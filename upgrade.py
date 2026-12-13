@@ -39,6 +39,8 @@ CORE_FILES={
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
+CORE_FILES.update({f'{BASE}/{name}':(name,0o750) for name in install_guard.BUNDLE_PATHS})
+BUNDLE_MANIFEST=f'{BASE}/{install_guard.BUNDLE_MANIFEST}'
 UI_BASE='usr/local/opnsense'
 UI_MANIFEST=f'{BASE}/ui-manifest.json'
 INSTALL_METADATA=f'{BASE}/installed.json'
@@ -48,10 +50,10 @@ LIMIT=2*1024*1024
 def target_modes():
     return {**{dst:mode for dst,(_,mode) in CORE_FILES.items()},
             **{f'{UI_BASE}/{rel}':0o644 for rel in ui.LEGACY},
-            UI_MANIFEST:0o600,UI_ACTIVATION:0o600,INSTALL_METADATA:0o600}
+            UI_MANIFEST:0o600,UI_ACTIVATION:0o600,INSTALL_METADATA:0o600,BUNDLE_MANIFEST:0o600}
 
 def backup_name(dst,stamp):
-    if dst in CORE_FILES or dst==INSTALL_METADATA:
+    if dst in CORE_FILES or dst in (INSTALL_METADATA,BUNDLE_MANIFEST):
         return Path(dst).name+'.'+stamp+'.bak'
     return 'ui-'+hashlib.sha256(dst.encode()).hexdigest()+'.'+stamp+'.bak'
 
@@ -59,7 +61,10 @@ def check_destination(root,dst):
     if dst not in target_modes():
         raise ValueError('Unknown upgrade target')
     path=root/dst
-    if dst not in CORE_FILES:
+    if dst in CORE_FILES or dst==BUNDLE_MANIFEST:
+        for parent in reversed(path.relative_to(root).parents):
+            install_guard.inspect(root/parent,True,os.geteuid())
+    else:
         ui.check_parents(root/UI_BASE,path)
     return path
 
@@ -124,6 +129,20 @@ def metadata_matches(version,root=ROOT):
 def digest(value):
     return None if value is None else hashlib.sha256(value[0]).hexdigest()
 
+def candidate_core(source):
+    """Generate a deterministic manifest from the exact planned source bytes."""
+    values={}
+    for dst,(src,mode) in CORE_FILES.items():
+        data=(source/src).read_bytes()
+        if not data or len(data)>LIMIT:
+            raise ValueError('Invalid candidate core file: '+src)
+        values[dst]=(data,mode)
+    hashes={name:digest(values[f'{BASE}/{name}']) for name in install_guard.BUNDLE_PATHS}
+    values[BUNDLE_MANIFEST]=((json.dumps(dict(schema=1,files=hashes),
+                              sort_keys=True,separators=(',',':'))+'\n').encode(),0o600)
+    return values
+
+
 def plan(root=ROOT,source=SOURCE,with_ui=False):
     """Validate existing and candidate files before stopping the old service."""
     root=Path(root)
@@ -141,12 +160,8 @@ def plan(root=ROOT,source=SOURCE,with_ui=False):
             raise ValueError('Oversized rc configuration file')
         mg.settings(rc[0])
     changes={}
-    for dst,(src,mode) in CORE_FILES.items():
-        data=(source/src).read_bytes()
-        if not data or len(data)>LIMIT:
-            raise ValueError('Invalid candidate core file: '+src)
-        old=existing(root/dst)
-        new=(data,mode)
+    for dst,new in candidate_core(source).items():
+        old=existing(check_destination(root,dst))
         if old!=new:
             changes[dst]=(old,new)
     if with_ui:
@@ -358,10 +373,10 @@ def uninstall_plan(root=ROOT,source=SOURCE):
         raise ValueError('Interrupted installation resume pending; cancel before removal')
     changes={}
     # Refuse unrecognized core files, including locally modified files.
-    for dst,(src,mode) in CORE_FILES.items():
+    for dst,new in candidate_core(source).items():
         old=existing(check_destination(root,dst))
         if old is not None:
-            if old[0]!=(source/src).read_bytes():
+            if old[0]!=new[0]:
                 raise ValueError('Core differs from this checkout; use matching release to uninstall')
             changes[dst]=(old,None)
     base=root/UI_BASE
