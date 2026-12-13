@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.2.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.3.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +25,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -563,6 +563,13 @@ def collect_inventory(requested, selected=None):
             except (ValueError,OSError,subprocess.SubprocessError):
                 routes.append(None)
         result=inventory_from_text(rules,queues,sched,requested,routes,selected)
+        # Missing parsed objects is not sufficient proof of emptiness.
+        # Require genuinely empty dummynet listings and no pipe/queue action,
+        # including unrecognized forms, outside comments.
+        result['empty_verified']=(result['state']=='setup_required' and
+            not queues.strip() and not sched.strip() and not any(
+                re.search(r'\b(?:pipe|queue)\b',line.split('//',1)[0])
+                for line in rules.splitlines()))
     except (ValueError,OSError,subprocess.SubprocessError) as exc:
         result=dict(schema=1,ready=False,state='unavailable',reason=str(exc))
     result['version']=VERSION
@@ -725,6 +732,133 @@ def setup_plan(persistent, live, selected=None):
 def read_persistent(config_path='/conf/config.xml'):
     with open(config_path,'rb') as stream:
         return persistent_shaper(stream.read(CONFIG_LIMIT+1))
+
+
+def creation_context(data, logical, physical):
+    """Conservative blank-firewall check. No raw config is returned."""
+    if len(data)>CONFIG_LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
+        raise ValueError('Unsupported or oversized configuration XML')
+    try:
+        root=ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError('Invalid configuration XML') from exc
+    if root.tag!='opnsense':
+        raise ValueError('Not an OPNsense configuration')
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,32}',logical) or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',physical):
+        raise ValueError('Invalid interface identity')
+    models=root.findall('./OPNsense/TrafficShaper')
+    if len(models)>1:
+        raise ValueError('Ambiguous persistent shaper model')
+    if models:
+        if models[0].get('version')!='1.0.3':
+            raise ValueError('Unverified TrafficShaper model version')
+        persistent=persistent_shaper(data)
+        if any(persistent[k] for k in ('pipes','queues','rules')) or persistent['external_target_references']:
+            raise ValueError('Persistent shaper is not empty; refusing creation')
+        if any(child.tag not in ('pipes','queues','rules') for child in models[0]):
+            raise ValueError('Unrecognized shaper model fields')
+    # Legacy shaper objects or PF shaping references are never silently adopted.
+    for node in root.iter():
+        if node.tag in ('shaper','shaper1','shaper2','dnpipe','dnqueue','dummynet','trafficshaper'):
+            if len(node) or (node.text or '').strip().lower() not in ('','0','none'):
+                raise ValueError('Existing legacy or firewall shaping configuration')
+    interfaces=root.findall('./interfaces')
+    if len(interfaces)!=1:
+        raise ValueError('Cannot verify configured interfaces')
+    matches=[n for n in interfaces[0] if n.tag==logical]
+    if len(matches)!=1 or matches[0].findtext('enable')!='1' or matches[0].findtext('if')!=physical:
+        raise ValueError('Logical interface does not directly match enabled runtime WAN')
+    if sum(n.findtext('if')==physical for n in interfaces[0])!=1:
+        raise ValueError('Runtime WAN has ambiguous logical interface mapping')
+    return hashlib.sha256(data).hexdigest()
+
+
+def creation_rate(value):
+    if value is None or isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not .001<=value<=TECH_MAX or abs(value*1000-round(value*1000))>1e-6:
+        raise ValueError('Supply both initial rates in Mbps (0.001–2000, Kbit/s resolution)')
+    return round(value*1000)
+
+
+def creation_plan(data, live, logical, down, up):
+    """Build an exact disabled-object plan for the native model helper."""
+    rates=(creation_rate(down),creation_rate(up))
+    iface=live.get('interface')
+    if live.get('empty_verified') is not True or live.get('state')!='setup_required' or not isinstance(iface,str):
+        raise ValueError('Live shaper is not verifiably empty; refusing creation')
+    digest=creation_context(data,logical,iface)
+    spec=dict(schema=1,config_sha256=digest,logical_interface=logical,
+              runtime_interface=iface,down_kbit=rates[0],up_kbit=rates[1])
+    objects=[]
+    for i,direction in enumerate(NAMES):
+        prefix='SQM_'+direction.upper()
+        objects.extend([
+            dict(kind='pipe',direction=direction,fields=dict(enabled='0',bandwidth=str(rates[i]),bandwidthMetric='Kbit',scheduler='fq_codel',mask='none',codel_enable='0',pie_enable='0',codel_target='5',codel_interval='100',codel_ecn_enable='1',fqcodel_limit='1024',fqcodel_flows='1024',description=prefix+'_PIPE',origin='AdaptiveSQM')),
+            dict(kind='queue',direction=direction,fields=dict(enabled='0',pipe='@'+direction+'_pipe',weight='100',mask='none',codel_enable='0',pie_enable='0',description=prefix+'_QUEUE',origin='AdaptiveSQM')),
+            dict(kind='rule',direction=direction,fields=dict(enabled='0',target='@'+direction+'_queue',interface=logical,direction='in' if i==0 else 'out',proto='ip',source='any',destination='any',src_port='any',dst_port='any',sequence=str(i+1),description=prefix+'_RULE',origin='AdaptiveSQM'))
+        ])
+    token=hashlib.sha256(json.dumps({'spec':spec,'objects':objects},sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return dict(schema=1,version=VERSION,state='creation_preview',ready=False,proposed_action='stage_disabled_pair',
+                spec=spec,objects=objects,confirmation_token=token,requires_manual_activation=True,
+                note='Disabled objects only. No shaper reload, no service start. Native model assigns IDs and validates before saving.')
+
+
+def read_creation_plan(requested, logical, down, up, config_path='/conf/config.xml'):
+    with open(config_path,'rb') as stream:
+        data=stream.read(CONFIG_LIMIT+1)
+    return creation_plan(data,collect_inventory(requested),logical,down,up)
+
+
+def stage_creation(requested,state_dir,logical,down,up,confirm):
+    """Root-only, explicit native model staging. Never activate or reload."""
+    if os.geteuid()!=0:
+        raise ValueError('Shaper staging requires root')
+    if Path(state_dir)!=Path('/var/db/adaptive_sqm'):
+        raise ValueError('Shaper staging requires the default service state directory')
+    state=private_dir(state_dir)
+    with open(state/'supervisor.lock','a') as supervisor_lock, open(WRITER_LOCK,'a') as writer_lock:
+        try:
+            fcntl.flock(supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError('Stop AdaptiveSQM and foreground trials before staging') from exc
+        if (state/'recovery.json').exists() or load_binding(state/'binding.json') is not None:
+            raise RuntimeError('Resolve existing recovery journal or binding before staging')
+        receipt=state/'setup-receipt.json'
+        if receipt.exists() or receipt.is_symlink():
+            raise RuntimeError('Previous setup receipt exists; inspect configuration before any retry')
+        plan=read_creation_plan(requested,logical,down,up)
+        if not confirm or confirm!=plan['confirmation_token']:
+            raise ValueError('Preview changed or confirmation token missing; generate a fresh creation plan')
+        helper=Path(__file__).resolve().with_name('stage_shaper.php')
+        if not helper.is_file():
+            raise RuntimeError('Native staging helper missing')
+        atomic_json(receipt,dict(schema=1,state='pending',spec=plan['spec'],confirmation_token=confirm))
+        try:
+            process=subprocess.run(['/usr/local/bin/php',str(helper)],input=json.dumps(plan['spec']),
+                                   text=True,capture_output=True,timeout=60,check=False)
+            if process.returncode!=0:
+                raise RuntimeError('Native staging refused or failed; inspect setup receipt and GUI')
+            result=json.loads(process.stdout)
+            if result.get('status')!='staged':
+                raise ValueError('Unexpected native staging result')
+            binding=validate_binding(result['binding'])
+            persistent=read_persistent()
+            for pair in binding['pairs']:
+                for plural,key in [('pipes','pipe_uuid'),('queues','queue_uuid'),('rules','rule_uuid')]:
+                    rows=[x for x in persistent[plural] if x['uuid']==pair[key]]
+                    if len(rows)!=1 or rows[0]['enabled']:
+                        raise ValueError('Staged object missing or unexpectedly enabled')
+                q=next(x for x in persistent['queues'] if x['uuid']==pair['queue_uuid'])
+                r=next(x for x in persistent['rules'] if x['uuid']==pair['rule_uuid'])
+                if q['pipe']!=pair['pipe_uuid'] or r['target']!=pair['queue_uuid'] or r['interface']!=logical:
+                    raise ValueError('Staged relationship mismatch')
+            atomic_json(receipt,dict(schema=1,state='staged',spec=plan['spec'],binding=binding))
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,TypeError) as exc:
+            # Keep the pending record. A timeout or invalid response does not
+            # establish that no persistent change occurred. Never retry blindly.
+            raise RuntimeError('Staging outcome uncertain or refused; inspect GUI and setup-receipt.json; no automatic retry or rollback') from exc
+        emit(event='shaper_staged',binding=binding,enabled=False,service_started=False,applied=False)
+        return 0
 
 
 def binding_from_plan(plan):
@@ -1036,6 +1170,12 @@ def main():
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
+    diagnostics.add_argument('--create-plan',action='store_true',help='preview creation of disabled shaper objects on empty WAN')
+    diagnostics.add_argument('--stage-shaper',action='store_true',help='explicitly stage disabled objects through native model')
+    parser.add_argument('--logical-interface',help='logical OPNsense interface for creation')
+    parser.add_argument('--initial-down',type=float,help='initial download Mbps for creation')
+    parser.add_argument('--initial-up',type=float,help='initial upload Mbps for creation')
+    parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
     diagnostics.add_argument('--bind-existing',action='store_true',help='save a verified explicit UUID pair while stopped')
     diagnostics.add_argument('--clear-binding',action='store_true',help='remove saved UUID pair while stopped; return to named rules')
     parser.add_argument('--binding-token',help=argparse.SUPPRESS)
@@ -1067,6 +1207,19 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    creating=args.create_plan or args.stage_shaper
+    if creating:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or args.down_rule_uuid or args.up_rule_uuid:
+            parser.error('creation must be a separate explicit operation')
+        if not args.logical_interface or args.initial_down is None or args.initial_up is None:
+            parser.error('creation requires logical interface and both initial rates')
+        if args.create_plan:
+            if args.confirm_plan is not None: parser.error('confirmation is for --stage-shaper only')
+            print(json.dumps(read_creation_plan(args.interface,args.logical_interface,args.initial_down,args.initial_up),indent=2,allow_nan=False))
+            return 0
+        return stage_creation(args.interface,args.state_dir,args.logical_interface,args.initial_down,args.initial_up,args.confirm_plan)
+    if any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.confirm_plan)):
+        parser.error('creation options require --create-plan or --stage-shaper')
     selected=None
     if args.down_rule_uuid is not None or args.up_rule_uuid is not None:
         if not (args.setup_plan or args.bind_existing) or not all(x and UUID_RE.fullmatch(x) for x in (args.down_rule_uuid,args.up_rule_uuid)):
