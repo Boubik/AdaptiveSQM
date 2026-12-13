@@ -32,7 +32,7 @@ def isolated_child_spec(args,binding,count,lock):
     if (not args.active or args.duration!=0 or
             Path(args.state_dir)!=Path('/var/db/adaptive_sqm') or
             not isinstance(binding,str) or not sqm.re.fullmatch(r'[0-9a-f]{64}',binding) or
-            type(count) is not int or not 1<=count<=3600):
+            type(count) is not int or not 1<=count<=86400):
         raise ValueError('Isolated launch requires active service and explicit UUID binding')
     fd=lock.fileno()
     if fd<3:
