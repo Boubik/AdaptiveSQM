@@ -75,3 +75,9 @@ console.log("Dashboard refresh and preference tests passed");
 const settings = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/settings.volt"),"utf8");
 new vm.Script(settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
 console.log("Settings script syntax passed");
+
+for (const name of ["diagnostics","logs"]) {
+    const template=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/"+name+".volt"),"utf8");
+    new vm.Script(template.match(/<script>([\s\S]*?)<\/script>/)[1]);
+}
+console.log("Diagnostics and logs script syntax passed");
