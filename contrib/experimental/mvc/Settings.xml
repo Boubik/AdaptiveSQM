@@ -5,7 +5,7 @@
     <items>
         <enable type="BooleanField"><Default>0</Default><Required>Y</Required></enable>
         <active type="BooleanField"><Default>0</Default><Required>Y</Required></active>
-        <interface type="TextField"><Default>auto</Default><Required>Y</Required></interface>
+        <interface type="TextField"><Default>auto</Default><Required>Y</Required><Mask>/^[A-Za-z0-9_]{1,15}$/D</Mask></interface>
         <profile type="OptionField">
             <Default>performance</Default><Required>Y</Required>
             <OptionValues>
@@ -15,12 +15,12 @@
                 <throughput>Throughput</throughput>
             </OptionValues>
         </profile>
-        <probe_targets type="TextField"><Default>1.1.1.1,8.8.8.8,9.9.9.9</Default><Required>Y</Required></probe_targets>
+        <probe_targets type="TextField"><Default>1.1.1.1,8.8.8.8,9.9.9.9</Default><Required>Y</Required><Mask>/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:,(?:[0-9]{1,3}\.){3}[0-9]{1,3}){2}$/D</Mask></probe_targets>
         <snapshot_interval type="IntegerField"><Default>1</Default><MinimumValue>1</MinimumValue><MaximumValue>5</MaximumValue><Required>Y</Required></snapshot_interval>
-        <min_down type="TextField"><Default>auto</Default><Required>Y</Required></min_down>
-        <min_up type="TextField"><Default>auto</Default><Required>Y</Required></min_up>
-        <max_down type="TextField"/>
-        <max_up type="TextField"/>
+        <min_down type="TextField"><Default>auto</Default><Required>Y</Required><Mask>/^(?:auto|[0-9]{1,4}(?:\.[0-9]{1,3})?)$/D</Mask></min_down>
+        <min_up type="TextField"><Default>auto</Default><Required>Y</Required><Mask>/^(?:auto|[0-9]{1,4}(?:\.[0-9]{1,3})?)$/D</Mask></min_up>
+        <max_down type="TextField"><Mask>/^(?:[0-9]{1,4}(?:\.[0-9]{1,3})?)?$/D</Mask></max_down>
+        <max_up type="TextField"><Mask>/^(?:[0-9]{1,4}(?:\.[0-9]{1,3})?)?$/D</Mask></max_up>
         <startup_timeout type="IntegerField"><Default>120</Default><MinimumValue>5</MinimumValue><MaximumValue>600</MaximumValue><Required>Y</Required></startup_timeout>
         <log_interval type="IntegerField"><Default>10</Default><MinimumValue>1</MinimumValue><MaximumValue>300</MaximumValue><Required>Y</Required></log_interval>
     </items>
