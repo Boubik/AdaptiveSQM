@@ -3,6 +3,8 @@
 set -eu
 mode=auto
 force=NO
+ui=YES
+ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
         --dry-run|--observe|--active|--install-only|--check)
@@ -10,7 +12,9 @@ for arg in "$@"; do
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check] [--force] (legacy --active/--observe supported)'; exit 0 ;;
+        --no-ui) ui=NO ;;
+        --defer-configd) ui_restart=NO ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -46,16 +50,27 @@ if [ "$mode" = check ]; then
     exit 0
 fi
 [ "$comparison" != older ] || { echo 'Downgrade refused; use a newer source checkout.' >&2; exit 1; }
+ui_deploy() {
+    [ "$ui" = YES ] || return 0
+    if [ "$ui_restart" = NO ] || [ "$mode" = install-only ]; then
+        "$python" deploy_ui.py --no-restart
+    else
+        "$python" deploy_ui.py
+    fi
+}
+if [ "$ui" = YES ]; then "$python" deploy_ui.py --check; fi
 copy=YES
 if [ "$comparison" = same ] && [ "$force" = NO ]; then copy=NO; fi
 if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
+    ui_deploy
     echo 'Already up to date; configuration and running service unchanged.'
     exit 0
 fi
 if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
+    ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile adaptive_sqm.py supervise.py overview.py
+"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
@@ -100,7 +115,7 @@ base,new,old,commit=sys.argv[1:]
 atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,source_commit=commit,installed_at=datetime.now(timezone.utc).isoformat()))
 PY
 fi
-if [ "$mode" = install-only ]; then echo "Installed $candidate; boot settings unchanged."; exit 0; fi
+if [ "$mode" = install-only ]; then ui_deploy; echo "Installed $candidate; boot settings unchanged."; exit 0; fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
 # Fresh installations default to autostart active; explicit modes start now.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
@@ -111,6 +126,7 @@ if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >
     sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO
     echo "Installed $candidate; setup required. Service and autostart remain disabled."
     echo "Run service adaptive_sqm setup; see docs/setup-wizard.md."
+    ui_deploy
     exit 0
 fi
 if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
@@ -121,6 +137,9 @@ elif [ "$was_running" = YES ]; then
     start=YES
 fi
 if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
+# Deploy only after restoring the previous service state. UI failure must not
+# prevent the existing controller from being started.
+ui_deploy
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
 cat "$rcconf"
