@@ -1,0 +1,11 @@
+<acl>
+    <page-firewall-adaptivesqm-overview>
+        <name>Firewall: AdaptiveSQM Overview</name>
+        <patterns>
+            <pattern>ui/adaptivesqm</pattern>
+            <pattern>ui/adaptivesqm/index</pattern>
+            <pattern>ui/adaptivesqm/index/index</pattern>
+            <pattern>api/adaptivesqm/overview/get</pattern>
+        </patterns>
+    </page-firewall-adaptivesqm-overview>
+</acl>
