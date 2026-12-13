@@ -51,12 +51,16 @@ def isolated_child_spec(args,binding,count,lock):
                     stdin=subprocess.DEVNULL)
 
 
-def spawn_isolated_child(args,binding,count,lock):
+def spawn_isolated_child(args,binding,count,lock,session):
     """Reserved launch helper; no fallback if the installed bundle is absent."""
     import stat
     if os.geteuid()!=0:
         raise ValueError('Isolated broker launch requires root')
+    if type(session) is not str or not sqm.re.fullmatch(r'[0-9a-f]{64}',session):
+        raise ValueError('Invalid isolated session identity')
     cmd,kwargs=isolated_child_spec(args,binding,count,lock)
+    kwargs['env'].update(ADAPTIVE_SQM_ISOLATED_SESSION=session,
+                        ADAPTIVE_SQM_ISOLATED_PROFILE=args.profile)
     entry=Path(cmd[5])
     for path in reversed(entry.parents):
         st=path.lstat()
