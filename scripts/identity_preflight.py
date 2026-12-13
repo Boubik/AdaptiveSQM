@@ -19,24 +19,29 @@ STATE=Path('/var/db/adaptive_sqm')
 
 def main():
     provision=sys.argv[1:]==['--provision']
+    stage='invocation'
     try:
         if (sys.argv[1:] not in ([],['--provision']) or
                 platform.system()!='FreeBSD' or os.geteuid()!=0):
             raise ValueError('Native root identity operation required')
+        stage='installation_paths'
         install_guard.check()
         system=identity_system.System()
         if provision:
+            stage='installer_lock'
             import upgrade
             upgrade.acquire_installer_lock(9)
             install_guard.check()
             for name in ('upgrade-pending.json','install-resume.json','reload-pending.json'):
                 if os.path.lexists(STATE/name):
                     raise ValueError('Pending lifecycle transaction')
+            stage='locked_provisioning'
             with identity.IdentityStore(STATE) as store:
                 row=system.provision(store)
             result=dict(schema=1,ok=True,status='owned',read_only=False,
                         uid=row['uid'],gid=row['gid'],service_activation=False)
         else:
+            stage='account_sources_and_allocation'
             status=identity.preview(STATE,system.records,system.validate_preview)
             ok=status in ('absent','owned','planned_absent','recoverable_complete')
             result=dict(schema=1,ok=ok,status=status,read_only=True,
@@ -44,7 +49,7 @@ def main():
             if system.candidate is not None:
                 result.update(candidate_uid=system.candidate,candidate_gid=system.candidate)
     except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):
-        result=dict(schema=1,ok=False,status='unverified',read_only=not provision,
+        result=dict(schema=1,ok=False,status='unverified',read_only=not provision,stage=stage,
                     note='Identity operation refused or incomplete; inspect before retrying.')
     print(json.dumps(result,sort_keys=True,indent=2))
     return 0 if result['ok'] else 2
