@@ -16,6 +16,8 @@ LEGACY = {
     'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php':'de09b829738c77a733f180ca9ae249ac058abc04',
     'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml':'74bfe1581bfc5e1337716643419e59fba9246f6c',
     'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml':'2089f83a630bf6e4897e4c16c85158f4ff3a6724',
+    'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/ManagementController.php':None,
+    'mvc/app/views/OPNsense/AdaptiveSQM/settings.volt':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/index.volt':'6669e3a81c752031ca25eacc40064ee40dbf6a58',
 }
 ACTION = next(iter(LEGACY))
