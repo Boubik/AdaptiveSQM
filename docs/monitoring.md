@@ -65,7 +65,7 @@ A first matched 11-sample idle comparison on native PPPoE reported 36 versus 12 
 
 The worker observes up to the latest 120 completed probe cycles (normally approximately two minutes, three requests per cycle). `probe_attempts` is the count of attempted probes in that window. `probe_no_reply_pct` is the percentage with no usable RTT result, not an end-to-end data packet loss measurement: ICMP filtering, rate limiting, timeout and local probe errors can contribute. `rtt_variation_ms` is the median absolute difference between adjacent successful RTT measurements of the same target; no delta is constructed across a missing reply. It is not the RFC IP packet delay variation metric or the Speedtest jitter algorithm. Until a valid pair exists, variation is null.
 
-The latest snapshot, new history samples, native overview and Prometheus export include these metrics. Old records remain readable with gaps. Counter windows reset on worker restart; no historical measurements are invented. This is instrumentation only, with no effect on rate decisions. Native measurement validation is pending.
+The latest snapshot, new history samples, native overview and Prometheus export include these metrics. Old records remain readable with gaps. Counter windows reset on worker restart; no historical measurements are invented. The aggregate non-response and variation values themselves remain instrumentation only. The development probe-quality guard separately checks a five-cycle window (see algorithm.md). Native measurement validation is pending.
 
 
 ## Peak-preserving history (1.12.0+)
@@ -107,3 +107,5 @@ Example for an already authorized local Telegraf collector (does not install or 
 ```
 
 Configure the InfluxDB output and credentials in Telegraf separately. See the [exec input documentation](https://docs.influxdata.com/telegraf/v1/input-plugins/exec/) and [line protocol parser](https://docs.influxdata.com/telegraf/v1/data_formats/input/influx/). Native collector ingestion is not yet verified.
+
+The development build additionally exposes `probe_stats.increase_allowed` in the worker snapshot/history, `probe_increase_allowed` in the sanitized overview JSON, `adaptive_sqm_probe_increase_allowed` (0/1) in Prometheus and `probe_increase_allowed` in the general Influx measurement. Older samples omit the field or project null. The flag is necessary but not sufficient for an increase; other existing control gates still apply. No extra probes or shaper commands are added.
