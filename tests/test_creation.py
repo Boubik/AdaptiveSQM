@@ -16,6 +16,44 @@ class CreationTests(unittest.TestCase):
     def plan(self,data=EMPTY,live=LIVE,logical='wan',down=200,up=41):
         return sqm.creation_plan(data,live,logical,down,up)
 
+    def test_cancel_pending_only_if_original_empty_setup_unchanged(self):
+        plan=self.plan()
+        receipt=dict(schema=1,state='pending',spec=plan['spec'],confirmation_token=plan['confirmation_token'])
+        preview=sqm.pending_creation_cancel_plan(receipt,EMPTY,LIVE,None)
+        self.assertEqual(preview['state'],'cancel_preview')
+        self.assertNotEqual(preview['confirmation_token'],plan['confirmation_token'])
+        for r,data,live,binding in (
+            (dict(receipt,state='staged'),EMPTY,LIVE,None),
+            (dict(receipt,confirmation_token='wrong'),EMPTY,LIVE,None),
+            (receipt,EMPTY+b' ',LIVE,None),
+            (receipt,EMPTY,dict(LIVE,empty_verified=False),None),
+            (receipt,EMPTY,dict(LIVE,interface='igc1'),None),
+            (receipt,EMPTY,LIVE,{}),
+            (dict(receipt,spec=dict(receipt['spec'],down_kbit=True)),EMPTY,LIVE,None)):
+            with self.subTest(r=r,live=live),self.assertRaises(ValueError):
+                sqm.pending_creation_cancel_plan(r,data,live,binding)
+
+    def test_cancel_pending_requires_confirmation_and_never_writes_native(self):
+        plan=self.plan()
+        receipt=dict(schema=1,state='pending',spec=plan['spec'],confirmation_token=plan['confirmation_token'])
+        token=sqm.pending_creation_cancel_plan(receipt,EMPTY,LIVE,None)['confirmation_token']
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            path=state/'setup-receipt.json'
+            sqm.atomic_json(path,receipt)
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=receipt),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'collect_inventory',return_value=LIVE),patch.object(sqm,'config_bytes',return_value=EMPTY),patch.object(sqm.subprocess,'run') as run,patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError,'confirmation'):
+                    sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','cancel_pending','wrong')
+                self.assertTrue(path.exists())
+                with patch.object(sqm,'config_bytes',side_effect=[EMPTY,EMPTY+b' ']):
+                    with self.assertRaisesRegex(ValueError,'changed'):
+                        sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','cancel_pending',token)
+                self.assertTrue(path.exists())
+                self.assertEqual(sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','cancel_pending',token),0)
+                self.assertFalse(path.exists())
+                run.assert_not_called()
+                write.assert_not_called()
+
     def test_preview_exact_disabled_objects(self):
         r=self.plan()
         self.assertEqual(r['state'],'creation_preview')
