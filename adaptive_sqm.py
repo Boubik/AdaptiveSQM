@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.12.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.13.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -1526,6 +1526,130 @@ class HistoryAggregate:
                     delay_samples=self.delay_count)
 
 
+# One bounded daily document, with 15-minute and hourly summaries.
+# Separate from the existing short history: no migration or extra probe I/O.
+ARCHIVE_DAYS = 31
+ARCHIVE_BYTES = 256 * 1024
+ARCHIVE_STEPS = (900,3600)
+ARCHIVE_RANGES = {'day':(86400,900), 'week':(7*86400,3600), 'month':(30*86400,3600)}
+ARCHIVE_NAME = re.compile(r'history-day-([0-9]{8})\.json\Z')
+
+
+def archive_path(state,day):
+    if not 0<=day<=99999999:
+        raise ValueError('Invalid archive day')
+    return Path(state)/('history-day-%08d.json'%day)
+
+
+def archive_document(path,day):
+    try:
+        fd=history_file(path,os.O_RDONLY)
+    except FileNotFoundError:
+        return {'schema':1,'day':day,'tiers':{str(step):[] for step in ARCHIVE_STEPS}}
+    with os.fdopen(fd,'rb') as f:
+        data=f.read(ARCHIVE_BYTES+1)
+    if len(data)>ARCHIVE_BYTES:
+        raise ValueError('Archive day exceeds size bound')
+    doc=json.loads(data)
+    if not isinstance(doc,dict) or doc.get('schema')!=1 or doc.get('day')!=day:
+        raise ValueError('Invalid archive day')
+    tiers=doc.get('tiers')
+    if not isinstance(tiers,dict) or set(tiers)!={str(step) for step in ARCHIVE_STEPS}:
+        raise ValueError('Invalid archive tiers')
+    for step in ARCHIVE_STEPS:
+        rows=tiers[str(step)]
+        if not isinstance(rows,list) or len(rows)>86400//step:
+            raise ValueError('Invalid archive bucket count')
+        last=-1
+        for row in rows:
+            if not isinstance(row,dict) or not isinstance(row.get('aggregate'),dict):
+                raise ValueError('Invalid archive row')
+            bucket=row.get('bucket_start')
+            ts=row.get('updated_at')
+            if type(bucket) is not int or bucket%step or not day*86400<=bucket<(day+1)*86400 or bucket<=last:
+                raise ValueError('Invalid archive bucket')
+            if type(ts) not in (int,float) or not bucket<=ts<bucket+step:
+                raise ValueError('Invalid archive timestamp')
+            last=bucket
+    return doc
+
+
+def combine_aggregates(a,b):
+    """Weighted by actual cycle counts, not by number of minute windows."""
+    n,m=a['samples'],b['samples']
+    if type(n) is not int or type(m) is not int or n<=0 or m<=0:
+        raise ValueError('Invalid aggregate sample count')
+    def extrema(x,y,fn):
+        values=[v for v in (x,y) if v is not None]
+        return fn(values) if values else None
+    result=dict(samples=n+m,delay_samples=a['delay_samples']+b['delay_samples'])
+    result['traffic_mean_mbps']=[(x*n+y*m)/(n+m) for x,y in zip(a['traffic_mean_mbps'],b['traffic_mean_mbps'])]
+    for key,fn in (('traffic_peak_mbps',max),('limit_min_mbps',min),('limit_max_mbps',max)):
+        result[key]=[extrema(x,y,fn) for x,y in zip(a[key],b[key])]
+    for key in ('excess_rtt_peak_ms','raw_excess_rtt_peak_ms'):
+        result[key]=extrema(a[key],b[key],max)
+    return result
+
+
+def append_archive(state,row):
+    """Commit both resolutions together; prune only recognized private archive days."""
+    if 'aggregate' not in row:
+        return
+    ts=row['updated_at']
+    if type(ts) not in (int,float) or not math.isfinite(ts) or ts<0:
+        raise ValueError('Invalid archive time')
+    day=int(ts//86400)
+    path=archive_path(state,day)
+    doc=archive_document(path,day)
+    # Ignore repeated or backward timestamps within a day, not missing data.
+    latest=doc['tiers']['900']
+    if latest and ts<=latest[-1]['updated_at']:
+        return
+    # Preflight existing filenames; never remove unrelated files or symlinks.
+    days=[]
+    for candidate in Path(state).glob('history-day-*.json'):
+        match=ARCHIVE_NAME.fullmatch(candidate.name)
+        if match:
+            days.append((int(match[1]),candidate))
+    # A clock jump backwards must not evict newer history or grow past the cap.
+    if days and day<max(d for d,_ in days)-ARCHIVE_DAYS+1:
+        return
+    keep=sorted({d for d,_ in days}|{day})[-ARCHIVE_DAYS:]
+    expired=[p for d,p in days if d not in keep or d<day-ARCHIVE_DAYS+1]
+    for old in expired:
+        fd=history_file(old,os.O_RDONLY)
+        os.close(fd)
+    # Trim before creating a new document to keep the number of files bounded.
+    for old in expired:
+        old.unlink(missing_ok=True)
+    for step in ARCHIVE_STEPS:
+        rows=doc['tiers'][str(step)]
+        bucket=int(ts//step)*step
+        item=history_record(row)
+        item['bucket_start']=bucket
+        if rows and rows[-1]['bucket_start']==bucket:
+            item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
+            rows[-1]=item
+        else:
+            rows.append(item)
+    if len(json.dumps(doc,separators=(',',':'),allow_nan=False).encode())>ARCHIVE_BYTES:
+        raise ValueError('Archive day exceeds size bound')
+    atomic_json(path,doc)
+
+
+def read_archive(state,range_name,now=None):
+    if range_name not in ARCHIVE_RANGES:
+        raise ValueError('Unknown history range')
+    duration,step=ARCHIVE_RANGES[range_name]
+    now=time.time() if now is None else now
+    start=now-duration
+    rows=[]
+    for day in range(max(0,int(start//86400)),int(now//86400)+1):
+        doc=archive_document(archive_path(state,day),day)
+        rows.extend(row for row in doc['tiers'][str(step)] if start<=row['updated_at']<=now)
+    return rows
+
+
 class MetricsPublisher:
     def __init__(self,state):
         self.state=Path(state)
@@ -1541,6 +1665,10 @@ class MetricsPublisher:
                 if self.aggregate.count:
                     row['aggregate']=self.aggregate.summary()
                 append_history(self.state,row)
+                try:
+                    append_archive(self.state,row)
+                except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:
+                    emit(event='history_error',error='archive: '+str(exc))
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 emit(event='history_error',error=str(exc))
             finally:
