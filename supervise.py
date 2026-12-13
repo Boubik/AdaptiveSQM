@@ -51,13 +51,13 @@ def wait_online(args, stopping):
             try:
                 route = sqm.route_identity()
                 replies = list(pool.map(sqm.ping, sqm.TARGETS))
-                valid = sum(x is not None for x in replies) >= 2
+                valid = sum(x is not None for x in replies) >= 2 and sqm.route_identity() == route
             except (ValueError, OSError, subprocess.SubprocessError):
                 route, valid = None, False
             streak = streak + 1 if valid and route == previous else int(valid)
             previous = route if valid else None
             if streak >= 2:
-                return True
+                return not stopping()
             if time.monotonic() >= deadline:
                 raise RuntimeError('Internet probe quorum timeout')
             time.sleep(2)
