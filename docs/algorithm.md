@@ -39,3 +39,7 @@ A rate reduction is evaluated against the pre-write median traffic of both direc
 ### Advisory congestion and capacity evidence
 
 Optional aggregate FQ-CoDel counters and sustained throughput trend are observational only. Neither missing queue rows nor local drops are treated as WAN packet loss; neither a lower qualified throughput median nor a lower configured rate authorizes a new cut. Native validation and a defensible demand/bottleneck model are required before any control integration. See monitoring.md for qualification and reset rules.
+
+## Adaptive upward step pacing (development)
+
+Each direction starts with the original upward step size and a multiplier of 1.0. Congestion, no confirmed gain or unstable replies during an upward probe halve that direction's multiplier, bounded below by 0.25; a confirmed gain restores 0.25 up to 1.0. Apply it to the already capped step, preserving the existing rounding and minimum 1 Kbit/s increment. A load ending alone does not penalize pacing. All existing baseline, probe-quality, cooldown, rate cap, rollback and route/ownership checks remain. The multiplier is worker-local and resets on controller reset; no faster-than-original step or persistent tuning is introduced. Decrease sizes and latency profile thresholds are unchanged. Native performance validation is pending.
