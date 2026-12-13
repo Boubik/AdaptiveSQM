@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.11.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.12.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -1427,6 +1427,7 @@ def history_record(sample):
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
     row['probe_stats']=sample.get('probe_stats',{})
+    if 'aggregate' in sample: row['aggregate']=sample['aggregate']
     return row
 
 
@@ -1484,19 +1485,66 @@ def read_history(state, limit):
     return list(records)
 
 
+class HistoryAggregate:
+    """Streaming summary of actual one-second measurements, not GUI snapshots."""
+    def __init__(self):
+        self.count=0
+        self.sums=[0.,0.]
+        self.peaks=[None,None]
+        self.low=[None,None]
+        self.high=[None,None]
+        self.delay_peak=None
+        self.raw_peak=None
+        self.delay_count=0
+
+    @staticmethod
+    def maximum(previous,value):
+        return value if previous is None else max(previous,value)
+
+    def limits(self,rates):
+        for i,v in enumerate(rates):
+            self.low[i]=v if self.low[i] is None else min(self.low[i],v)
+            self.high[i]=self.maximum(self.high[i],v)
+
+    def add(self,traffic,rates,delay=None,raw=None):
+        self.count+=1
+        self.limits(rates)
+        for i,v in enumerate(traffic):
+            self.sums[i]+=v
+            self.peaks[i]=self.maximum(self.peaks[i],v)
+        if delay is not None:
+            self.delay_count+=1
+            self.delay_peak=self.maximum(self.delay_peak,delay)
+        if raw is not None:
+            self.raw_peak=self.maximum(self.raw_peak,raw)
+
+    def summary(self):
+        return dict(samples=self.count,traffic_mean_mbps=[round(v/self.count,3) for v in self.sums] if self.count else [None,None],
+                    traffic_peak_mbps=[round(v,3) if v is not None else None for v in self.peaks],
+                    limit_min_mbps=self.low[:],limit_max_mbps=self.high[:],
+                    excess_rtt_peak_ms=self.delay_peak,raw_excess_rtt_peak_ms=self.raw_peak,
+                    delay_samples=self.delay_count)
+
+
 class MetricsPublisher:
     def __init__(self,state):
         self.state=Path(state)
         self.last_history=-math.inf
+        self.aggregate=HistoryAggregate()
 
     def publish(self,sample,now):
         atomic_json(self.state/'metrics.json',sample)
         if now-self.last_history>=HISTORY_PERIOD:
             self.last_history=now
             try:
-                append_history(self.state,sample)
+                row=dict(sample)
+                if self.aggregate.count:
+                    row['aggregate']=self.aggregate.summary()
+                append_history(self.state,row)
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 emit(event='history_error',error=str(exc))
+            finally:
+                self.aggregate=HistoryAggregate()
 
 
 def load_metrics(state_dir, now=None):
@@ -1780,6 +1828,7 @@ def main():
                     probe_telemetry.add(rtts)
                     if sum(v is not None for v in rtts.values())<2:
                         missed+=1
+                        if publisher is not None: publisher.aggregate.add(traffic,rates)
                         failures+=1; recent.clear(); ctl.hist.clear()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
@@ -1827,6 +1876,7 @@ def main():
                     if raw is not None: recent.append(raw)
                     else: recent.clear()
                     delay=statistics.median(recent) if len(recent)==3 else None
+                    if publisher is not None: publisher.aggregate.add(traffic,rates,delay,raw)
                     decision=ctl.step(now,rates,traffic,delay,ready,raw=raw)
                     suggested=list(rates)
                     if decision: suggested[decision[0]]=decision[1]
@@ -1849,6 +1899,7 @@ def main():
                         next_rates=list(current[1]); next_rates[i]=new
                         j=read_json(journal); j['allowed']=[list(current[1]),next_rates]; atomic_json(journal,j)
                         current=write_rate(current,i,new)
+                        if publisher is not None: publisher.aggregate.limits(current[1])
                         last_snapshot=time.monotonic()
                         writes+=1
                         j['allowed']=[list(current[1])]; atomic_json(journal,j)
