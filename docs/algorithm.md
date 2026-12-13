@@ -25,3 +25,5 @@ An upward rate probe requires five recent probe cycles with quorum and at most o
 ## Offline policy comparison
 
 From a reviewed source checkout on a development machine, run `python3 scripts/replay_controller.py --scenario all`. Seven deterministic synthetic scenarios compare the same controller with and without the new quality guard. The output records proposed/applied-in-simulation rate changes, blocked cycles and missing quorum cycles. It models the worker's no-quorum skip and filtered excess RTT but not baseline discovery, real queue dynamics, route checks, recovery journals or actual throughput response to rate changes. No firewall state, network commands or root privileges are used. Treat this as regression evidence, not a performance benchmark.
+
+After a missing quorum, the worker requires two consecutive valid cycles on the original route before resuming decisions; the offline replay models this short-outage gate. Longer outages trigger supervisor/journal handling outside the replay model. Interrupted upward probes are journaled and can be resolved only through verified recovery (see operations.md).
