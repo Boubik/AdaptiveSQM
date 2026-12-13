@@ -1,0 +1,107 @@
+"""Verify generated installation manifest and fixed-source loader in a temp tree."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import upgrade
+import install_guard
+import supervised_entry as entry
+import worker_runtime
+
+
+class BundleTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.uid=os.geteuid()
+        self.paths=install_guard.BUNDLE_PATHS
+        self.values=upgrade.candidate_core(ROOT)
+        for name in self.paths:
+            path=self.base/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            data,mode=self.values[f'{upgrade.BASE}/{name}']
+            path.write_bytes(data)
+            path.chmod(mode)
+        self.manifest=self.base/install_guard.BUNDLE_MANIFEST
+        data,mode=self.values[upgrade.BUNDLE_MANIFEST]
+        self.manifest.write_bytes(data)
+        self.manifest.chmod(mode)
+
+    def read(self):
+        return entry.pinned_sources(self.base,self.uid)
+
+    def test_manifest_matches_exact_candidate_sources(self):
+        sources=self.read()
+        self.assertEqual(set(sources),{Path(name).stem for name in self.paths})
+        doc=json.loads(self.manifest.read_bytes())
+        self.assertEqual(doc['files'],{name:hashlib.sha256((self.base/name).read_bytes()).hexdigest()
+                                       for name in self.paths})
+
+    def test_changed_source_and_missing_file_refused(self):
+        path=self.base/'contrib/experimental/worker_runtime.py'
+        path.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            self.read()
+        path.unlink()
+        with self.assertRaises(OSError):
+            self.read()
+
+    def test_wrong_mode_symlink_and_hardlink_refused(self):
+        path=self.base/'contrib/experimental/worker_runtime.py'
+        original=path.read_bytes()
+        path.chmod(0o777)
+        with self.assertRaises(ValueError):
+            self.read()
+        path.unlink()
+        other=self.base/'other'
+        other.write_bytes(original)
+        other.chmod(0o750)
+        path.symlink_to(other)
+        with self.assertRaises(OSError):
+            self.read()
+        path.unlink()
+        os.link(other,path)
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_manifest_rejects_added_missing_and_duplicate_keys(self):
+        raw=self.manifest.read_bytes()
+        doc=json.loads(raw)
+        for bad in (dict(doc,schema=True),dict(doc,extra=1),
+                    dict(doc,files=dict(doc['files'],other='a'*64)),
+                    dict(doc,files={}),):
+            self.manifest.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                self.read()
+        self.manifest.write_bytes(b'{"schema":1,'+raw[1:])
+        with self.assertRaises(ValueError):
+            self.read()
+
+    def test_loader_uses_pinned_bytes_not_subsequent_disk_change(self):
+        path=self.base/'probe.py'
+        path.write_text('answer=1')
+        loader=entry.PinnedLoader({'probe':(path,b'answer=42')})
+        spec=loader.find_spec('probe')
+        module=importlib.util.module_from_spec(spec)
+        path.write_text('answer=0')
+        loader.exec_module(module)
+        self.assertEqual(module.answer,42)
+        self.assertIsNone(loader.find_spec('unlisted'))
+
+    def test_worker_bootstrap_uses_pinned_controller(self):
+        sources=self.read()
+        pinned=tuple(sources[name][1].decode('utf-8')
+                     for name in ('sqm_controller','controller_channel'))
+        with patch.object(worker_runtime,'PINNED_CONTROLLER',pinned), \
+                patch.object(worker_runtime,'read_fixed',side_effect=AssertionError('unexpected read')):
+            compile(worker_runtime.child_source(),'<worker>','exec')
