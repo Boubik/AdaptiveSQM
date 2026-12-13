@@ -5,11 +5,12 @@ mode=auto
 force=NO
 for arg in "$@"; do
     case "$arg" in
-        --observe|--active|--install-only|--check)
+        --dry-run|--observe|--active|--install-only|--check)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
-            mode=${arg#--} ;;
+            mode=${arg#--}
+            [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
-        -h|--help) echo 'Usage: sh install.sh [--observe|--active|--install-only|--check] [--force]'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check] [--force] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -95,11 +96,11 @@ PY
 fi
 if [ "$mode" = install-only ]; then echo "Installed $candidate; boot settings unchanged."; exit 0; fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
-# Fresh installations default to autostart observe; explicit modes start now.
+# Fresh installations default to autostart active; explicit modes start now.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
 start=NO
 if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
-    active=NO; [ "$mode" != active ] || active=YES
+    active=YES; [ "$mode" != observe ] || active=NO
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
     start=YES
 elif [ "$was_running" = YES ]; then
