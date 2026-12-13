@@ -20,7 +20,7 @@ import time
 
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
-VERSION = "1.0.0-rc2"
+VERSION = "1.0.0-rc3"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -89,6 +89,32 @@ def percentile20(values):
 
 TECH_MAX = 2000.0  # implementation safety guard, not a configured WAN cap
 NAMES = ('down', 'up')
+
+
+PROFILES = {
+    'low-latency': (3., 5., 20.),
+    'balanced': (10., 15., 35.),
+    'performance': (20., 30., 50.),
+    'throughput': (40., 60., 90.),
+}
+DEFAULT_PROFILE = 'performance'
+
+
+def profile_thresholds(profile, low=None, high=None, severe=None):
+    """Resolve preset and optional overrides; all values are excess RTT in ms."""
+    values = tuple(base if override is None else override
+                   for base, override in zip(PROFILES[profile], (low, high, severe)))
+    if not all(math.isfinite(v) for v in values) or not 0 < values[0] < values[1] < values[2]:
+        raise ValueError('RTT thresholds must be finite and 0 < increase < decrease < severe')
+    return values
+
+
+def add_profile_arguments(parser):
+    parser.add_argument('--profile', choices=tuple(PROFILES), default=DEFAULT_PROFILE,
+                        help='latency policy (default: performance, +30 ms decrease threshold)')
+    parser.add_argument('--increase-rtt', type=float, help='override increase threshold in ms')
+    parser.add_argument('--decrease-rtt', type=float, help='override decrease threshold in ms')
+    parser.add_argument('--severe-rtt', type=float, help='override severe upload threshold in ms')
 
 
 def parse_floor(value):
@@ -526,9 +552,7 @@ def main():
     parser.add_argument('--min-up',type=parse_floor,default='auto',help='auto or minimum Mbps')
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
-    parser.add_argument('--increase-rtt',type=float,default=20)
-    parser.add_argument('--decrease-rtt',type=float,default=30)
-    parser.add_argument('--severe-rtt',type=float,default=50)
+    add_profile_arguments(parser)
     run_mode=parser.add_mutually_exclusive_group()
     run_mode.add_argument('--apply',action='store_true',help='explicit temporary active trial; restores initial rates on clean exit if ownership can be verified')
     run_mode.add_argument('--dry-run',action='store_true',help='read-only shaper monitoring (foreground default)')
@@ -538,6 +562,11 @@ def main():
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
     parser.add_argument('--recover',action='store_true',help='recover an interrupted active session using its journal')
     args=parser.parse_args()
+    try:
+        args.increase_rtt, args.decrease_rtt, args.severe_rtt = profile_thresholds(
+            args.profile, args.increase_rtt, args.decrease_rtt, args.severe_rtt)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not 1<=args.log_interval<=300: parser.error('log interval must be 1–300 seconds')
     global IFACE
     if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
@@ -594,7 +623,7 @@ def main():
     signal.signal(signal.SIGTERM,stop_handler)
     signal.signal(signal.SIGINT,stop_handler)
     emit(event='startup',version=VERSION,mode=mode,ids=current[0],limit_mbps=current[1],
-         bounds_mbps=list(zip(floors,caps)),minimum_policy=['auto' if f is None else 'fixed' for f in floor_specs],thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
+         profile=args.profile,bounds_mbps=list(zip(floors,caps)),minimum_policy=['auto' if f is None else 'fixed' for f in floor_specs],thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
          severe_by_direction_ms=ctl.severe, sample_interval_seconds=1)
     start=time.monotonic()
     try:
