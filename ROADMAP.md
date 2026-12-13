@@ -53,7 +53,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Bounded local history with approximately one sample/minute and read-only JSON query (1.6.0; native PPPoE history sample and one-minute persistence verified).
 - [x] Preserve short load bursts in minute-window mean/peak traffic, transient verified limit bounds and RTT maxima without increasing history publication frequency (1.12.0; offline regression tests, native verification pending).
 - [x] Multi-resolution history for 24 hours, 7 days and 30 days; preserve weighted means, peaks and limit extrema, bounded daily archive and native range selector (1.13.0; offline tests, native retention/overhead pending).
-- [ ] InfluxDB integration.
+- [x] Optional local InfluxDB line protocol export and Telegraf exec example (1.13.0; offline format tests, actual ingestion pending).
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
 - [ ] Longer sanitized reproducible CPU and loaded benchmarks.
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
