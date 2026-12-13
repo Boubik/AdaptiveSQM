@@ -14,20 +14,21 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 
 - [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
-- [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates.
+- [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–RC3 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review default-active installation, dry-run semantics and rollback failure paths.
 
 ## P1 — Portability and control (next release candidates / 1.x)
 
-- [ ] Automatically discover a single WAN from route consensus and the dedicated shaper rules; explicit interface override; refuse ambiguous/multi-WAN routing.
+- [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native validation and broader policy-routing detection remain open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
 - [ ] Reduce subprocess overhead with measured CPU budgets; keep pre-write verification and watchdog checks. Consider faster sampling only after benchmarking.
 - [ ] Configurable probe targets and validated per-target routing; graceful handling of partial failure and baseline changes.
 - [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
-- [ ] CLI configuration/status/diagnostic commands, read-only preflight, explicit update check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
+- [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
+- [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
 
