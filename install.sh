@@ -57,6 +57,8 @@ if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
 fi
 "$python" -m py_compile adaptive_sqm.py supervise.py
 sh -n contrib/freebsd/adaptive_sqm
+[ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
+/usr/local/bin/php -l stage_shaper.php >/dev/null
 was_running=NO
 if [ -x "$rcfile" ] && service adaptive_sqm onestatus >/dev/null 2>&1; then was_running=YES; fi
 if [ "$mode" = install-only ] && [ "$was_running" = YES ]; then
@@ -74,7 +76,7 @@ install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
 stamp=$(date +%Y%m%d-%H%M%S)
 if [ "$copy" = YES ]; then
-    for f in adaptive_sqm.py supervise.py installed.json; do
+    for f in adaptive_sqm.py supervise.py stage_shaper.php installed.json; do
         if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
     done
     for f in "$rcfile" /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
@@ -82,6 +84,7 @@ if [ "$copy" = YES ]; then
     done
     install -o root -g wheel -m 0750 adaptive_sqm.py "$base/adaptive_sqm.py"
     install -o root -g wheel -m 0750 supervise.py "$base/supervise.py"
+    install -o root -g wheel -m 0750 stage_shaper.php "$base/stage_shaper.php"
     install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm "$rcfile"
     install -o root -g wheel -m 0644 contrib/freebsd/newsyslog.conf /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf
     commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -99,6 +102,14 @@ if [ "$mode" = install-only ]; then echo "Installed $candidate; boot settings un
 # Fresh installations default to autostart active; explicit modes start now.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
 start=NO
+# A new installation without a verified compatible shaper must not start
+# the active writer or loop forever in waiting_wan.
+if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >/dev/null; then
+    sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO
+    echo "Installed $candidate; setup required. Service and autostart remain disabled."
+    echo "Run service adaptive_sqm setup; see docs/setup-wizard.md."
+    exit 0
+fi
 if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
     active=YES; [ "$mode" != observe ] || active=NO
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
