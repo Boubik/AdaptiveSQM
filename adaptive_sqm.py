@@ -1258,7 +1258,7 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
                 raise ValueError('WAN changed since staging')
             rates=tuple(next(x['limit_mbps'] for x in live['bindings'] if x['direction']==d) for d in NAMES)
             expected=tuple(receipt['spec'][d+'_kbit']/1000 for d in NAMES)
-            if old is None and not same_rates(rates,expected):
+            if (old is None or receipt['state']=='enabled_pending_apply') and not same_rates(rates,expected):
                 raise ValueError('Live rates do not match the staged initial rates; review GUI apply')
             if config_bytes()!=data:
                 raise ValueError('Configuration changed during finalization')
