@@ -15,7 +15,7 @@ MAX_BYTES=512*1024
 MAX_EVENTS=200
 EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_finished',
     'supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
-    'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored',
+    'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored','wan_readiness_restored',
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error'))
@@ -36,7 +36,7 @@ def project_event(row):
         value=row.get(key)
         if isinstance(value,str) and LABEL.fullmatch(value):
             out[key]=value
-    for key in ('retry_seconds','consecutive','missed_samples','before_mbps','after_mbps','valid_samples'):
+    for key in ('retry_seconds','consecutive','missed_samples','before_mbps','after_mbps','valid_samples','duration_seconds'):
         value=num(row.get(key))
         if value is not None: out[key]=value
     for key in ('limit_mbps','expected_mbps','observed_mbps','initial_mbps'):
