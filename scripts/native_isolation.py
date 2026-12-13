@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'contrib/experimental'))
 import broker_ipc
+import broker_journal
 import broker_policy
 
 
@@ -130,6 +131,7 @@ def probe(uid, gid, capsicum=False):
         fd = os.open(public, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         os.close(fd)
         public.chmod(0o644)
+        (root / "journal").mkdir(mode=0o700)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         with listener:
             listener.bind(str(root / "fixture.sock"))
@@ -151,11 +153,15 @@ def run_fixture(root, path, uid, gid, capsicum, listener):
 
 
 class FixtureBackend:
-    """Synthetic rates and in-memory journal only; never calls native code."""
-    def __init__(self):
+    """Synthetic rates and disposable durable receipt; never calls native code."""
+    def __init__(self, directory):
         self.rates = (200000, 40000)
         self.pending = None
         self.completed = False
+        self.directory = directory
+        self.policy = None
+        self.receipt = None
+        self.reopened = False
 
     def evidence(self):
         return broker_policy.Evidence("b"*64, "c"*64, self.rates, time.monotonic(), True)
@@ -163,16 +169,24 @@ class FixtureBackend:
     def prepare(self, intent):
         if self.pending is not None or intent.previous != self.rates:
             raise ValueError("Invalid fixture intent")
+        with broker_journal.Journal(self.directory) as journal:
+            self.receipt = journal.prepare(self.policy, intent)
         self.pending = intent
 
     def write(self, intent):
-        if self.pending != intent:
-            raise ValueError("Fixture journal missing")
+        with broker_journal.Journal(self.directory) as journal:
+            if self.pending != intent or journal.load() != self.receipt:
+                raise ValueError("Fixture journal missing")
+            self.reopened = True
         self.rates = intent.desired
 
     def complete(self, intent):
         if self.pending != intent or self.rates != intent.desired:
             raise ValueError("Fixture verification missing")
+        with broker_journal.Journal(self.directory) as journal:
+            journal.complete(self.receipt, self.evidence())
+            if journal.load() is not None:
+                raise ValueError("Fixture receipt retained")
         self.pending = None
         self.completed = True
 
@@ -191,9 +205,10 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
         child.close()
         try:
             parent.sendall(b"probe-v1")
-            backend = FixtureBackend()
+            backend = FixtureBackend(root / "journal")
             policy = broker_policy.Policy("a"*64, "b"*64, "c"*64,
                 backend.rates, (40000, 8000), (300000, 60000), active=True)
+            backend.policy = policy
             broker_ipc.Session(parent, policy, backend).step(timeout=3)
             data = bytearray()
             while True:
@@ -220,12 +235,13 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
     result = row["checks"]
     result["synthetic_broker_committed"] = (backend.completed and backend.pending is None and
         backend.rates == (195000, 40000) and policy.rates == backend.rates)
+    result["durable_broker_receipt_reopened"] = backend.reopened and backend.completed
     # Verify the fixture was not changed, independently of the child report.
     info = path.lstat()
     result["trusted_fixture_unchanged"] = (
         stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 0
         and stat.S_IMODE(info.st_mode) == 0o600
-        and set(p.name for p in root.iterdir()) == {"trusted", "public", "fixture.sock"})
+        and set(p.name for p in root.iterdir()) == {"trusted", "public", "fixture.sock", "journal"})
     if capsicum:
         # Independently count actual successful connections: baseline
         # must be the only one, not merely a child-reported denial.
@@ -239,6 +255,8 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
             conn.close()
             count += 1
         result["only_baseline_connection_observed"] = count == 1
+    with broker_journal.Journal(root / "journal") as journal:
+        result["durable_broker_receipt_cleared"] = journal.load() is None
     return {"schema": 1, "ok": all(result.values()), "checks": result,
             "observations": row["observations"],
             "note": "Temporary fixture and synthetic broker only; no native writes or configd connection."}
