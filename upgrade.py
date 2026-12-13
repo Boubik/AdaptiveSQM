@@ -298,8 +298,12 @@ def start_resume(root=ROOT):
 
 def complete_resume(root=ROOT):
     root=Path(root)
-    if resume_intent(root) is None:
+    row=resume_intent(root)
+    if row is None:
         return
+    installed=metadata_version(root)
+    if installed is None or release_check.compare(row['target'],installed)=='older':
+        raise ValueError('Installed version does not satisfy resume target')
     if (root/STATE/RECEIPT).exists() or (root/STATE/RECEIPT).is_symlink():
         raise ValueError('Incomplete file transaction')
     sqm.require_no_reload(root/STATE)
