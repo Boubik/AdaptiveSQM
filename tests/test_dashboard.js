@@ -1,0 +1,73 @@
+// Execute the actual Volt script with a deterministic browser/network harness.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+const view = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/index.volt"),"utf8");
+const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+function harness(initial={}) {
+    let seq=0, requests=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), window={};
+    function node() {return {firstChild:null,appendChild(){},removeChild(){},setAttribute(){},textContent:""};}
+    function $(selector) {
+        if (typeof selector==="function") {selector();return;}
+        if (!controls.has(selector)) {
+            let c={events:{},props:{},value:"",label:"",
+                on(k,fn){this.events[k]=fn;return this;},
+                prop(k,v){this.props[k]=v;return this;},
+                val(v){this.value=v;return this;},
+                text(v){this.label=v;return this;},
+                empty(){return this;},append(){return this;},appendTo(){return this;}};
+            controls.set(selector,c);
+        }
+        return controls.get(selector);
+    }
+    $.ajax=function(options) {
+        const req={options,done(fn){this.success=fn;return this;},fail(fn){this.failure=fn;return this;},always(fn){this.complete=fn;return this;}};
+        requests.push(req);
+        return req;
+    };
+    vm.runInNewContext(source,{$,window,Date,Number,JSON,Math,
+        document:{getElementById:node,createElementNS:node},
+        localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
+        setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
+        clearTimeout:id=>timers.delete(id)});
+    return {requests,timers,storage,controls,window,
+        control(id){return controls.get("#asqm-"+id);},
+        event(id,k,context){this.control(id).events[k].call(context);},
+        fire(){const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();},
+        finish(i){const r=requests[i];r.success({status:"ok",overview:{available:false,history_available:true,history:[]}});r.complete();}
+    };
+}
+
+const h=harness();
+assert.equal(h.requests.length,1);
+assert.equal(h.requests[0].options.method,"GET");
+assert.equal(h.timers.size,0);
+h.event("refresh","click");
+assert.equal(h.requests.length,1,"no overlapping request");
+h.finish(0);
+assert.equal([...h.timers.values()][0].ms,15000);
+h.event("interval","change",{value:"30"});
+assert.equal(h.timers.size,1);
+assert.equal([...h.timers.values()][0].ms,30000);
+h.event("auto","change",{checked:false});
+assert.equal(h.timers.size,0);
+assert.match(h.control("refresh-mode").label,/Paused/);
+h.event("refresh","click");
+assert.equal(h.requests.length,2);
+h.finish(1);
+assert.equal(h.timers.size,0,"manual refresh stays paused");
+h.event("auto","change",{checked:true});
+h.fire();
+assert.equal(h.requests.length,3);
+h.controls.get(h.window).events.pagehide();
+h.requests[2].complete();
+assert.equal(h.timers.size,0,"no timer after navigation");
+const paused=harness({"adaptivesqm.auto":"false","adaptivesqm.interval":"60","adaptivesqm.range":"15"});
+assert.equal(paused.control("auto").props.checked,false);
+assert.equal(paused.control("interval").value,"60");
+assert.equal(paused.control("range").value,"15");
+paused.finish(0);
+assert.equal(paused.timers.size,0);
+console.log("Dashboard refresh and preference tests passed");
