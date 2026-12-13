@@ -53,6 +53,22 @@ def send_frame(sock, frame, timeout=2):
     sock.sendall(struct.pack('!H', len(frame)) + frame)
 
 
+def execute(policy, backend, frame):
+    """Trusted transaction path, shared by IPC and the controller bridge."""
+    try:
+        policy.precheck(frame)
+        intent = policy.authorize(frame, backend.evidence())
+        backend.prepare(intent)
+        backend.write(intent)
+        verified = backend.evidence()
+        policy.commit(verified)
+        backend.complete(intent)
+        return intent
+    except BaseException:
+        policy.close()
+        raise
+
+
 class Session:
     """Single-owner experimental transaction coordinator.
 
@@ -77,14 +93,7 @@ class Session:
             frame = read_frame(self.sock, timeout)
             # Parse/authenticate before privileged evidence collection to
             # avoid allowing malformed or replayed requests to trigger work.
-            self.policy.precheck(frame)
-            evidence = self.backend.evidence()
-            intent = self.policy.authorize(frame, evidence)
-            self.backend.prepare(intent)
-            self.backend.write(intent)
-            verified = self.backend.evidence()
-            self.policy.commit(verified)
-            self.backend.complete(intent)
+            intent = execute(self.policy, self.backend, frame)
             send_frame(self.sock, b'{"schema":1,"status":"committed"}', timeout)
             return intent
         except BaseException:
