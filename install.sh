@@ -7,14 +7,14 @@ ui=YES
 ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
-        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups)
+        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups|--check-updates|--check-updates-rc)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
         --no-ui) ui=NO ;;
         --defer-configd) ui_restart=NO ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups|--check-updates|--check-updates-rc] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -27,6 +27,18 @@ rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
 case "$mode" in
+    check-updates|check-updates-rc)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible update check options' >&2; exit 2; }
+        if [ -f "$base/adaptive_sqm.py" ]; then
+            installed=$("$python" "$base/adaptive_sqm.py" --version)
+            installed=${installed#AdaptiveSQM }
+        else
+            installed=$("$python" upgrade.py detect-missing-controller)
+        fi
+        [ "$installed" != none ] || { echo 'AdaptiveSQM is not installed.' >&2; exit 1; }
+        channel=stable
+        [ "$mode" != check-updates-rc ] || channel=candidate
+        exec "$python" release_check.py --channel "$channel" --installed "$installed" ;;
     uninstall-check|backup-check|prune-backups)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
         exec "$python" upgrade.py "$mode" ;;
@@ -54,19 +66,7 @@ else
 fi
 printf 'Installed version: %s\nSource version:    %s\n' "$installed" "$candidate"
 # Strict version precedence: 1.0.0-rc1 < 1.0.0; legacy 0.5/0.6 supported.
-comparison=$("$python" - "$installed" "$candidate" <<'PY'
-import re,sys
-def key(v):
-    m=re.fullmatch(r'(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?',v)
-    if not m: raise SystemExit('Unsupported version: '+v)
-    a,b,c,rc=m.groups()
-    return int(a),int(b),int(c or 0),rc is None,int(rc or 0)
-a,b=sys.argv[1:]
-y=key(b)
-x=key(a) if a!='none' else None
-print('new' if x is None or x<y else 'same' if x==y else 'older')
-PY
-)
+comparison=$("$python" release_check.py --compare "$installed" "$candidate")
 if [ "$mode" = check ]; then
     printf 'Version comparison: %s\n' "$comparison"
     exit 0
@@ -98,7 +98,7 @@ if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py
+"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py release_check.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
@@ -120,7 +120,7 @@ install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
 stamp=$(date +%Y%m%d-%H%M%S)-$$
 # Refuse backup collisions before copying (including dangling links).
-for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json adaptive_sqm adaptive_sqm.conf rc.conf; do
+for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py release_check.py stage_shaper.php activate_shaper.php installed.json adaptive_sqm adaptive_sqm.conf rc.conf; do
     if [ -e "$base/$f.$stamp.bak" ] || [ -L "$base/$f.$stamp.bak" ]; then
         echo 'Backup collision; installation refused' >&2; exit 1
     fi
