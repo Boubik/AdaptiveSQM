@@ -244,7 +244,9 @@ def main():
             data=read_rc()
             config=sqm.config_bytes()
             result=migration_plan(data,config,state)
-            if running(): result['blockers'].append('service_running')
+            # Do not execute the rc service status when custom settings are
+            # already known to require review (it can invoke a custom Python).
+            if not result['blockers'] and running(): result['blockers'].append('service_running')
             if read_rc()!=data or sqm.config_bytes()!=config:
                 result['blockers'].append('configuration_changed')
             if result['blockers']: result['state']='review_required'
@@ -262,7 +264,7 @@ def main():
                     result=start(state)
     except (ValueError,RuntimeError,argparse.ArgumentTypeError,UnicodeError) as e:
         result=dict(status='failed',message=str(e))
-    except (OSError,subprocess.SubprocessError):
+    except (OSError,subprocess.SubprocessError,RecursionError,OverflowError):
         result=dict(status='failed',message='Operation failed, busy or timed out. Check CLI status before retrying.')
     print(json.dumps(result,allow_nan=False))
     return 0
