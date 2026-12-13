@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc2 — 2026-12-13 (release candidate)
+- Automatic per-direction minimum (20% of starting shaper rate); numeric overrides retained. Finer steps and gain thresholds for slower WANs.
+- Fresh normal installs start active; `--dry-run` installs observe-only; upgrades preserve the existing mode.
+- Smaller newsyslog rotation budget (2 MiB, three compressed archives).
+- Native outage, log rotation and reboot tests remain outstanding.
+
 ## 1.0.0-rc1 — 2026-12-13 (release candidate)
 - Retry classified WAN interruptions without blind writes; require stable probe quorum on reconnect and recalibrate.
 - Preserve service mode, boot configuration and running state on version-aware upgrades; skip equal versions and refuse downgrades. Record installation metadata.
