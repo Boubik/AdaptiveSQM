@@ -80,3 +80,18 @@ class DeployTests(unittest.TestCase):
         menu=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml')
         self.assertIsNotNone(menu.find('./Services/AdaptiveSQM/Overview'))
         self.assertIsNone(menu.find('./Firewall/AdaptiveSQM'))
+
+    def test_invalidate_only_exact_cache_files(self):
+        root=Path(self.tmp.name)
+        current=root/'current'
+        legacy=root/'legacy'
+        for directory in (current,legacy):
+            directory.mkdir()
+            for name in ui.CACHE_NAMES:
+                (directory/name).write_text('cached')
+            (directory/'unrelated.cache').write_text('keep')
+        ui.invalidate_caches((current,legacy,root/'missing'))
+        for directory in (current,legacy):
+            self.assertEqual([p.name for p in directory.iterdir()],['unrelated.cache'])
+        ui.invalidate_caches((current,legacy))
+        self.assertEqual(ui.CACHE_DIRS,(Path('/var/lib/php/tmp'),Path('/tmp')))
