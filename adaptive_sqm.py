@@ -24,6 +24,7 @@ IFACE = 'pppoe0'
 BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
+WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
 VERSION = "1.2.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
@@ -800,7 +801,7 @@ def change_binding(requested,state_dir,selected=None,clear=False):
     if os.geteuid()!=0:
         raise ValueError('Binding changes require root')
     state=private_dir(state_dir)
-    with open(state/'supervisor.lock','a') as supervisor_lock, open('/var/run/adaptive_sqm_trial.lock','a') as writer_lock:
+    with open(state/'supervisor.lock','a') as supervisor_lock, open(WRITER_LOCK,'a') as writer_lock:
         try:
             fcntl.flock(supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1094,7 +1095,7 @@ def main():
     mode='apply_service' if args.service else ('apply_trial' if args.apply else 'observe')
     lock=None
     if args.apply or args.recover or args.persist:
-        lock=open('/var/run/adaptive_sqm_trial.lock','a')
+        lock=open(WRITER_LOCK,'a')
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     state_dir=private_dir(args.state_dir) if args.apply or args.persist or args.recover else None
     journal=state_dir/'recovery.json' if state_dir else None
