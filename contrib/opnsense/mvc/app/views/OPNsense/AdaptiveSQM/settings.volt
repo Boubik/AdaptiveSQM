@@ -51,7 +51,7 @@ $(function () {
     buttons();load();
 });
 </script>
-<div class="tab-content content-box col-xs-12 __mb">
+<div class="tab-content content-box __mb">
     <div class="table-responsive">
         <table class="table table-striped opnsense_standard_table_form">
             <thead><tr><th colspan="2">Service management</th></tr></thead>
@@ -86,3 +86,5 @@ $(function () {
         </table>
     </div>
 </div>
+
+<div class="clearfix"></div>
