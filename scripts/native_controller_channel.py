@@ -20,37 +20,14 @@ import controller_replay as replay
 import controller_bridge
 import broker_journal
 import broker_policy
+import worker_runtime
 
 RATES=[200000,41000]
 FLOORS=[40000,8000]
 CAPS=[300000,60000]
 
-LOOP=r'''
-if capsicum:
-    import ctypes
-    libc=ctypes.CDLL(None,use_errno=True)
-    mode=ctypes.c_uint()
-    if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
-        raise RuntimeError("Capsicum required")
-def strict_receive():
-    size,=struct.unpack("!H",exact(2))
-    if not 1<=size<=512: raise ValueError("Invalid frame")
-    return decode(exact(size))
-engine=Engine(Controller((40.,8.),(300.,60.)),[200000,41000],[40000,8000],[300000,60000])
-send({"schema":1,"ready":True,"capsicum":bool(capsicum)})
-for seq in range(1,count+1):
-    send(engine.step(strict_receive()))
-    if engine.pending is not None:
-        send(engine.acknowledge(strict_receive()))
-s.close()
-'''
-
-
 def child_source():
-    return '\n'.join((native.BOOT,
-        (native.ROOT/'sqm_controller.py').read_text(encoding='utf-8'),
-        (native.ROOT/'contrib/experimental/controller_channel.py').read_text(encoding='utf-8'),
-        LOOP))
+    return worker_runtime.child_source()
 
 
 def sample(seq,rates,row,quorum=True):
@@ -62,18 +39,11 @@ def sample(seq,rates,row,quorum=True):
 
 
 def start(child,uid,gid,count,capsicum):
-    return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
-        str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum))],
-        user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
-        env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
-        pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    return worker_runtime.start(child,uid,gid,count,capsicum,RATES,FLOORS,CAPS)
 
 
 def ready(parent,capsicum):
-    if channel.decode(broker_ipc.read_frame(parent)) != {
-            'schema':1,'ready':True,'capsicum':capsicum}:
-        raise ValueError('Sandbox not ready')
+    worker_runtime.ready(parent,capsicum)
 
 
 class VirtualBackend:
@@ -255,6 +225,46 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                 proc.wait(timeout=3)
 
 
+def custom_settings_case(uid,gid,capsicum):
+    rates=[120000,25000]
+    floors=[35000,6000]
+    caps=[180000,35000]
+    thresholds=(10.,15.,30.)
+    rows=[(115.,1.,.5,.5,True,True)]*12
+    parent,child=socket.socketpair()
+    with parent,child:
+        proc=worker_runtime.start(child,uid,gid,len(rows),capsicum,rates,floors,caps,thresholds)
+        child.close()
+        client=controller_client.Client(parent,rates,floors,caps)
+        expected=channel.Engine(sqm.Controller(tuple(v/1000 for v in floors),
+            tuple(v/1000 for v in caps),*thresholds),rates,floors,caps)
+        decisions=0
+        try:
+            worker_runtime.ready(parent,capsicum)
+            for seq,row in enumerate(rows,1):
+                msg=sample(seq,client.rates,row)
+                reply=client.step(msg)
+                if reply!=expected.step(msg):
+                    raise ValueError('Custom worker settings parity mismatch')
+                if client.pending is not None:
+                    decisions+=1
+                    new=list(client.rates)
+                    new[client.pending[0]]=client.pending[1]
+                    # Synthetic acknowledgement only: this case tests launcher
+                    # settings, not authorization or a native write.
+                    ack=dict(schema=1,kind='applied',sequence=seq,rates=new)
+                    if client.acknowledge_verified(new)!=expected.acknowledge(ack):
+                        raise ValueError('Custom worker acknowledgement mismatch')
+            if not decisions or proc.wait(timeout=3)!=0:
+                raise ValueError('Custom worker fixture incomplete')
+            return dict(match=True,samples=len(rows),decisions=decisions)
+        finally:
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=3)
+
+
 def probe(uid,gid,capsicum):
     if os.geteuid()!=0 or uid<=0 or gid<=0:
         raise ValueError('Root and non-root fixture required')
@@ -273,7 +283,12 @@ def probe(uid,gid,capsicum):
         except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
             results[name]=dict(match=False)
             break
-    return dict(schema=1,ok=len(results)==len(cases) and all(v['match'] for v in results.values()),
+    if len(results)==len(cases) and all(v['match'] for v in results.values()):
+        try:
+            results['custom_worker_settings']=custom_settings_case(uid,gid,capsicum)
+        except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
+            results['custom_worker_settings']=dict(match=False)
+    return dict(schema=1,ok=len(results)==len(cases)+1 and all(v['match'] for v in results.values()),
                 cases=results,note='Full-cycle synthetic protocol, durable receipts and virtual acknowledgements only; no live writes.')
 
 
