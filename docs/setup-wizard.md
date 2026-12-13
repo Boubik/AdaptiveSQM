@@ -1,6 +1,6 @@
 # First-run setup and native GUI design
 
-Includes experimental native model staging in 1.3.0; automatic activation, rollback and GUI remain planned. The inventory and setup commands introduced in 1.1.0 are read-only.
+Includes experimental native model staging in 1.3.0; 1.4.0 adds guarded persistent activation, finalization and explicit disabling; automatic live reload, rollback and GUI remain planned. The inventory and setup commands introduced in 1.1.0 are read-only.
 
 ## Inventory
 
@@ -88,6 +88,42 @@ The root-only wrapper holds the supervisor and writer locks, rejects a saved bin
 Inspect the objects in Firewall → Shaper in the OPNsense GUI. Manual activation, applying changes, verifying runtime mapping and enabling observe mode are separate administrator actions. Automatic activation, cancellation/rollback of staged objects, and durable ownership recovery from a pending receipt are not implemented. If staging fails, inspect the receipt, GUI and native configuration history; do not delete unrelated objects or blindly retry. Native save and reload are not an atomic transaction.
 
 Once activation has been independently verified, use the existing setup and doctor commands and enable observe mode before active regulation. On a previously unprepared install, explicitly set `adaptive_sqm_enable=YES` and `adaptive_sqm_active=NO` using sysrc before starting the service. Existing installations do not need to stage anything.
+
+## Activate and finalize a staged pair (1.4.0+; test VM only)
+
+The staged receipt now records a fingerprint of the full TrafficShaper model. Receipts from 1.3.0 without that fingerprint cannot be automatically activated. Do not reconstruct or edit a receipt to bypass checks. Existing configurations without a setup receipt are unaffected.
+
+Use the installed controller at `/usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py`. Keep the service and foreground trials stopped; use independent console access. First inspect and preview:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --setup-status
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --activation-plan
+```
+
+If the model and empty runtime are verified, copy the activation confirmation token:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --enable-staged --confirm-plan TOKEN_FROM_PREVIEW
+```
+
+This enables only the six staged persistent objects via the native model, checks the model fingerprint again, and records `enabled_pending_apply`. It does **not** reload IPFW. Apply the shaper configuration in the OPNsense GUI, inspect the result, then run:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --finalize-setup
+service adaptive_sqm setup
+service adaptive_sqm doctor
+```
+
+Finalization checks the full model and live UUID mapping, refuses ambiguous or changed objects and saves the verified binding. Repeating finalization rechecks the configuration. No service is started automatically. Enable observe-only service explicitly as documented above. Active startup is blocked if a setup receipt exists but is not finalized with its matching binding.
+
+Before finalization, an explicit rollback preview and confirmation can disable the same unchanged six objects:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --rollback-plan
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --disable-staged --confirm-plan TOKEN_FROM_PREVIEW
+```
+
+Manually apply the disabled configuration in the GUI and verify runtime state. No objects are deleted and no unrelated configuration is restored. If the receipt is pending, activating or rollback_required, a model write may have completed despite an error. Inspect GUI and configuration history; automatic recovery of uncertain outcomes, deletion/cancellation, and automatic live reload/rollback remain unimplemented. A rolled_back receipt does not prove the live configuration has been reapplied. These features have offline tests only.
 
 ## Setup workflow (planned)
 
