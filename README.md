@@ -34,7 +34,7 @@ sh install.sh && cd && rm -r /tmp/adaptive-sqm-install
 
 No Git, wget or shell change is needed. Downloads are verified; after success the shell returns to your home directory and removes the temporary directory. If a step fails, stop and inspect the staging directory before retrying. For older systems without `sha256sum`, see the [installation guide](docs/setup.md).
 
-Fresh installs enable active regulation and autostart only after a compatible shaper passes setup checks. Otherwise they leave the service and autostart disabled. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip reinstalling the same controller version. Since 1.8.0 the native read-only GUI is installed automatically under Services → AdaptiveSQM → Overview. The installer restarts configd only if needed; use `--defer-configd` to defer activation or `--no-ui` to skip UI deployment.
+Fresh installs enable active regulation and autostart only after a compatible shaper passes setup checks. Otherwise they leave the service and autostart disabled. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip reinstalling the same controller version. Since 1.8.0 the native GUI is installed automatically under Services → AdaptiveSQM → Overview. The installer restarts configd only if needed; use `--defer-configd` to defer activation or `--no-ui` to skip UI deployment.
 
 ## Usage
 
@@ -78,7 +78,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 - [Configuration, service and recovery](docs/operations.md)
 - [Controller algorithm](docs/algorithm.md)
 - [Monitoring and measurement tuning](docs/monitoring.md)
-- [Experimental native read-only GUI](docs/native-ui.md)
+- [Experimental native overview and management](docs/native-ui.md)
 - [Development and releases](docs/development.md)
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
