@@ -1,12 +1,12 @@
 # AdaptiveSQM for OPNsense
 
-**v0.6.0 — experimental preview.** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
+**v0.6.1 — experimental preview.** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
 
 ## Safety and scope
 
 - Requires FreeBSD/OPNsense, Python 3.11+, IPv4, a single WAN, two dedicated FQ-CoDel schedulers, and local/independent console access for active tests.
 - v0.5 was exercised on OPNsense with PPPoE. v0.6 adds unverified FreeBSD runtime paths (route inspection, service, watchdog, journal and persistence). Offline tests do not prove appliance compatibility.
-- Observe is the default. Install does **not** enable or start a service. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
+- Observe is the default. Install enables and starts the supervised observe service unless `--install-only` is selected. `--active` explicitly opts into continuous bandwidth writes. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
 - Not designed for multi-WAN, IPv6, shared pipes, nonzero delay/burst, VLAN-specific matching rules, or unrelated traffic using the managed queues. Rule matching is deliberately strict. If your output differs, stop and inspect rather than weakening checks.
 - ICMP sampling targets are Cloudflare, Google and Quad9 (1.1.1.1, 8.8.8.8, 9.9.9.9). Each is probed about once per second; no periodic bandwidth-consuming speedtests. Use only where such probing is permitted. RTT is round-trip and not a one-way congestion measurement. One-second sampling misses some microbursts. WAN RX/TX is not client goodput and cannot prove the physical line rate or distinguish all congestion sources.
 
@@ -27,9 +27,9 @@ sh install.sh
 /usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --version
 ```
 
-The installer backs up existing project scripts; it does not alter the firewall shaper or launch processes. Stop any existing trial/service before updating. The installed files are under `/usr/local/opnsense/scripts/adaptive_sqm`, `/usr/local/etc/rc.d` and `/usr/local/etc/newsyslog.conf.d`. An unresolved recovery journal blocks installation.
+The installer backs up existing project scripts and service configuration. It stops an existing managed service cleanly before updating, enables autostart via `/etc/rc.conf.d/adaptive_sqm`, and launches the supervisor in observe mode. It does not directly alter the shaper. Stop any foreground trial before installing. Use `sh install.sh --active` only with an independently accessible console and after validating active trials; use `sh install.sh --install-only` to copy files without changing boot settings or starting a service (stop the service first). An upgrade without `--active` deliberately returns the service to observe mode. The installed files are under `/usr/local/opnsense/scripts/adaptive_sqm`, `/usr/local/etc/rc.d` and `/usr/local/etc/newsyslog.conf.d`. An unresolved recovery journal blocks installation.
 
-First test **without writes**:
+Check the running observe service with `service adaptive_sqm status` and `tail -n 20 /var/log/adaptive_sqm/service.jsonl`. Stop it before running a foreground trial. For a foreground test **without writes**:
 
 ```sh
 cd /usr/local/opnsense/scripts/adaptive_sqm
@@ -42,7 +42,7 @@ With independent console access only, run a bounded active trial (30–1800 seco
 
 ```sh
 python3 -u adaptive_sqm.py --interface pppoe0 --apply --persist --duration 1800 \
-  | tee /var/log/adaptive_sqm/active-v060.jsonl
+  | tee /var/log/adaptive_sqm/active-v061.jsonl
 ```
 
 Wait until `baseline_ready:true` before stressing the connection. Monitor `applied`, `probe_result`, `decrease_result`, `restored`, `fatal` events and live `ipfw sched show`. A clean trial restores its initial rates. No fixed maximum is needed; a 2000 Mbps technical safety guard remains. Optional `--min-down`, `--min-up`, `--max-down`, `--max-up` use Mbps; optional `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` are excess RTT in milliseconds. Floors are hard policy bounds, not a guarantee that latency can be controlled when the actual line falls below them.
@@ -52,28 +52,28 @@ Wait until `baseline_ready:true` before stressing the connection. Monitor `appli
 Start in observe mode and inspect output before enabling active operation:
 
 ```sh
-sysrc adaptive_sqm_enable=YES adaptive_sqm_active=NO
-sysrc adaptive_sqm_interface=pppoe0
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_enable=YES adaptive_sqm_active=NO
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_interface=pppoe0
 service adaptive_sqm start
 service adaptive_sqm status
 tail -f /var/log/adaptive_sqm/service.jsonl
 ```
 
-Optional rc settings: `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`. Set floors to match your line. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
+Optional rc settings: `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Set floors to match your line. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
 
 ```sh
 service adaptive_sqm stop
-sysrc adaptive_sqm_active=YES
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_active=YES
 service adaptive_sqm start
 ```
 
-A separate supervisor monitors worker heartbeats (30-second timeout), requests termination, then kills a nonresponsive worker after another 20 seconds. On worker exit it attempts journal-based recovery if a journal remains. The supervisor deliberately does **not** restart failed active workers. Stop and inspect any fault; boot service startup may race OPNsense shaper initialization, in which case start manually once rules are present. The service scripts and `newsyslog` integration are supplied for testing, not yet verified on a running appliance. Check that your OPNsense `newsyslog.conf` includes `/usr/local/etc/newsyslog.conf.d/*.conf`. Rotation is size-based (5 MiB at newsyslog checks, five compressed archives); it is not a strict disk usage cap. Foreground trial logs are not covered by this rule.
+A separate supervisor monitors worker heartbeats (30-second timeout), requests termination, then kills a nonresponsive worker after another 20 seconds. On worker exit it attempts journal-based recovery if a journal remains. The supervisor deliberately does **not** restart failed active workers. Stop and inspect any fault; the supervisor waits up to 120 seconds by default for WAN route, interface counters and shaper readiness at boot. Look for `preflight_ready` followed by worker `startup` in the service log. If readiness times out, inspect the error and start manually. A running supervisor PID alone does not establish worker readiness. The service scripts and `newsyslog` integration are supplied for testing, not yet verified on a running appliance. Check that your OPNsense `newsyslog.conf` includes `/usr/local/etc/newsyslog.conf.d/*.conf`. Rotation is size-based (5 MiB at newsyslog checks, five compressed archives); it is not a strict disk usage cap. Foreground trial logs are not covered by this rule.
 
 ```sh
 service adaptive_sqm stop
-sysrc adaptive_sqm_active=NO
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_active=NO
 # disable startup entirely if desired
-sysrc adaptive_sqm_enable=NO
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_enable=NO
 ```
 
 ## Recovery
