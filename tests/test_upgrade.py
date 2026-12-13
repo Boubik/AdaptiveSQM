@@ -428,6 +428,25 @@ class UpgradeTests(unittest.TestCase):
         with upgrade.sqm.open_lock(path) as third:
             fcntl.flock(third,fcntl.LOCK_EX|fcntl.LOCK_NB)
 
+    def test_inherited_installer_lock_survives_helper_exit(self):
+        import fcntl
+        import subprocess
+        import sys
+        path=upgrade.prepare_installer_lock(self.root)
+        code='import sys,upgrade; upgrade.acquire_installer_lock(int(sys.argv[1]),sys.argv[2])'
+        with upgrade.sqm.open_lock(path) as inherited:
+            fd=inherited.fileno()
+            subprocess.run([sys.executable,'-c',code,str(fd),str(self.root)],
+                           cwd=Path(upgrade.__file__).parent,pass_fds=(fd,),check=True,timeout=10)
+            with upgrade.sqm.open_lock(path) as other:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.rc.open('rb') as foreign:
+                with self.assertRaisesRegex(ValueError,'does not match'):
+                    upgrade.acquire_installer_lock(foreign.fileno(),self.root)
+        with upgrade.sqm.open_lock(path) as after:
+            fcntl.flock(after,fcntl.LOCK_EX|fcntl.LOCK_NB)
+
     def test_restart_intent_survives_file_recovery(self):
         upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
         self.interrupted()
