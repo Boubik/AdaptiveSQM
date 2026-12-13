@@ -41,6 +41,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
+- [x] Observe bounded probe non-response and same-target successive RTT variation (1.11.0; offline tests, not a control input).
 - [ ] Broader probe policy, partial failure handling and loss-aware regulation.
 - [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
@@ -56,11 +57,13 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
+- [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native verification pending).
 - [ ] Native persistent MVC settings model and config backup integration; migrate the existing rc settings without duplicate sources.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
-- [x] Native Settings page, OPNsense selectpicker and standard form layout; improved graph time axis and dashboard toolbar (1.10.0; native rendering pending).
+- [x] Native Settings page, OPNsense selectpicker and standard form layout; improved graph time axis and dashboard toolbar (1.10.0; native overview and Settings menu verified, Settings operations pending).
 - [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
+- [ ] System-wide native service registration and dashboard widget; preserve guarded operations and ACL separation.
 - [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
 
 ## P3 — Broader network support
