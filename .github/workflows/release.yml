@@ -28,6 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py
       - run: python -m unittest discover -s tests -v
+      - run: node tests/test_dashboard.js
       - run: sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm && php -l stage_shaper.php && php -l activate_shaper.php && sh -n install-ui.sh && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php
 
   package:
