@@ -196,47 +196,105 @@ def lease(paths,opener=sqm.open_lock):
         yield verify
 
 
-@contextmanager
-def open_backend(policy,reader,*,high):
-    """Acquire the existing service locks and create a fresh native journal.
-
-    Intended only for a future trusted supervisor. No automatic restore,
-    activation, resume, or replay; leave the normal recovery journal for
-    guarded recovery. Requires explicit persistent UUID binding.
+def inherited_supervisor(fd,parent_pid,path):
+    """Verify a trusted parent's inherited flock; never acquire a new lease
+    on behalf of an unrelated process. Caller retains fd for the whole session.
     """
+    if (type(fd) is not int or fd<3 or type(parent_pid) is not int or
+            parent_pid<=1 or os.getppid()!=parent_pid):
+        raise ValueError('Supervisor parent unavailable')
+    path=Path(path)
+    def verify():
+        if os.getppid()!=parent_pid:
+            raise ValueError('Supervisor parent lost')
+        info=os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or
+                info.st_mode&0o022 or info.st_nlink!=1 or
+                not os.path.samestat(info,path.lstat())):
+            raise ValueError('Inherited supervisor lock changed')
+        # An independent open must be excluded, and the inherited open
+        # description must itself own the flock.
+        with sqm.open_lock(path) as contender:
+            try:
+                fcntl.flock(contender,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise ValueError('Supervisor lock not held')
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if os.getppid()!=parent_pid:
+            raise ValueError('Supervisor parent lost')
+    verify()
+    os.set_inheritable(fd,False)
+    return verify
+
+
+def native_preflight():
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root backend required')
     install_guard.check()
     info=STATE.lstat()
     if info.st_uid!=0 or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode)!=0o700:
         raise ValueError('Unsafe native broker state')
-    # Standalone test-session lifecycle; a future supervised worker must
-    # inherit its supervisor's ownership rather than hold the installer
-    # lock across normal service lifetime.
+
+
+def lifecycle_guard():
+    sqm.require_no_reload(STATE)
+    sqm.require_setup_finalized(STATE)
+    for name in ('upgrade-pending.json','install-resume.json','broker-pending.json'):
+        if os.path.lexists(STATE/name):
+            raise ValueError('Pending lifecycle transaction')
+    if (sqm.BINDING is None or sqm.BINDING_PATH!=STATE/'binding.json' or
+            sqm.binding_token(sqm.load_binding(STATE/'binding.json'))!=sqm.BINDING_TOKEN):
+        raise ValueError('Explicit native broker binding required')
+
+
+@contextmanager
+def begin_backend(policy,reader,high,verify_lease):
+    def guard():
+        verify_lease()
+        lifecycle_guard()
+    backend=Backend(policy,reader,STATE/'recovery.json',guard,high=high)
+    try:
+        install_guard.check()
+        guard()
+        if os.path.lexists(backend.path):
+            raise ValueError('Existing recovery journal')
+        evidence=backend.evidence()
+        policy.verify(evidence,policy.rates,policy.clock())
+        live=backend.snapshot(policy.rates)
+        sqm.checked_route(policy.route)
+        guard()
+        sqm.begin_journal(backend.path,policy.route,live)
+        yield backend
+    finally:
+        policy.close()
+
+
+@contextmanager
+def open_backend(policy,reader,*,high):
+    """Standalone test-session lease; not a long-running service."""
+    native_preflight()
     paths=(STATE/'installer.lock',STATE/'management.lock',STATE/'supervisor.lock',
            Path(sqm.WRITER_LOCK))
     with lease(paths) as verify_lease:
-        def guard():
-            verify_lease()
-            sqm.require_no_reload(STATE)
-            sqm.require_setup_finalized(STATE)
-            for name in ('upgrade-pending.json','install-resume.json','broker-pending.json'):
-                if os.path.lexists(STATE/name):
-                    raise ValueError('Pending lifecycle transaction')
-            if (sqm.BINDING is None or sqm.BINDING_PATH!=STATE/'binding.json' or
-                    sqm.binding_token(sqm.load_binding(STATE/'binding.json'))!=sqm.BINDING_TOKEN):
-                raise ValueError('Explicit native broker binding required')
-        backend=Backend(policy,reader,STATE/'recovery.json',guard,high=high)
-        try:
-            install_guard.check()
-            guard()
-            if os.path.lexists(backend.path):
-                raise ValueError('Existing recovery journal')
-            evidence=backend.evidence()
-            policy.verify(evidence,policy.rates,policy.clock())
-            live=backend.snapshot(policy.rates)
-            sqm.checked_route(policy.route)
-            sqm.begin_journal(backend.path,policy.route,live)
+        with begin_backend(policy,reader,high,verify_lease) as backend:
             yield backend
-        finally:
-            policy.close()
+
+
+@contextmanager
+def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid):
+    """Source-only supervised broker factory. Parent must already own lock.
+
+    Do not hold installer/management locks across service life: they are
+    needed by the normal stop/upgrade path. Inherit the supervisor lease,
+    then acquire the same writer lock as RC4. No resume or automatic replay.
+    """
+    native_preflight()
+    supervisor=inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
+    with lease((Path(sqm.WRITER_LOCK),)) as writer:
+        def verify():
+            supervisor()
+            writer()
+        with begin_backend(policy,reader,high,verify) as backend:
+            yield backend
