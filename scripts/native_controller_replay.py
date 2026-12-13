@@ -22,7 +22,7 @@ import controller_replay as replay
 BOOT = r'''
 import hashlib, json, math, os, resource, socket, statistics, struct, sys
 from collections import deque
-uid, gid, fd, count, capsicum = map(int, sys.argv[1:])
+uid, gid, fd, count, capsicum = map(int, sys.argv[1:6])
 if (os.getresuid() != (uid,uid,uid) or os.getresgid() != (gid,gid,gid)
         or set(os.getgroups()) - {gid} or uid == 0 or gid == 0):
     raise RuntimeError("Fixture identity mismatch")
