@@ -511,7 +511,7 @@ def main():
         else:
             metadata=None
             if args.previous_version is not None or args.source_commit is not None:
-                if not re.fullmatch(r'(?:none|[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?)',args.previous_version or '') or not re.fullmatch(r'(?:unknown|[0-9a-f]{40})',args.source_commit or ''):
+                if (args.previous_version!='none' and not VERSION_RE.fullmatch(args.previous_version or '')) or not re.fullmatch(r'(?:unknown|[0-9a-f]{40})',args.source_commit or ''):
                     raise ValueError('Invalid installation version or source commit')
                 metadata=dict(version=sqm.VERSION,previous_version=args.previous_version,source_commit=args.source_commit,installed_at=datetime.now(timezone.utc).isoformat())
             print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui,metadata=metadata),settings='preserved')))
