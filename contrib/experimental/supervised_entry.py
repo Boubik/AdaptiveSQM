@@ -22,7 +22,7 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'gain_guard.py','identity_system.py','service_identity.py',
          'launch_identity.py','native_backend.py','regulation_cycle.py',
          'session_lifecycle.py','supervised_runtime.py','trusted_measurements.py',
-         'worker_runtime.py','supervised_entry.py')
+         'worker_runtime.py','isolated_telemetry.py','supervised_entry.py')
 
 
 def protected(path,directory):
@@ -122,16 +122,17 @@ def main():
         sys.meta_path.insert(0,PinnedLoader(sources))
         import platform
         import signal
-        import time
         import adaptive_sqm as sqm
         import supervised_runtime
         import worker_runtime
+        import isolated_telemetry
         worker_runtime.PINNED_CONTROLLER=tuple(sources[name][1].decode('utf-8')
             for name in ('sqm_controller','controller_channel'))
         if platform.system()!='FreeBSD' or os.getppid()!=parent_pid:
             raise ValueError('Native supervisor required')
         config=supervised_runtime.Config.decode(sys.argv[3])
         stopping=False
+        projection=isolated_telemetry.Projection()
         def stop(_signal,_frame):
             nonlocal stopping
             stopping=True
@@ -141,8 +142,9 @@ def main():
             # Distinct schema/file until legacy GUI integration is validated.
             # No worker-controlled digests, reasons, paths or configuration.
             sqm.atomic_json(STATE/'isolated-metrics.json',dict(schema=1,
-                updated_at=time.time(),broker_pid=os.getpid(),
-                supervisor_pid=parent_pid,**row))
+                broker_pid=os.getpid(),supervisor_pid=parent_pid,
+                metrics=projection.project(row),observed_rates_kbit=row['observed_rates_kbit'],
+                probe_quality=row['probe_quality']))
         def progress():
             sqm.atomic_json(STATE/'heartbeat',dict(schema=1,broker_pid=os.getpid()))
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
