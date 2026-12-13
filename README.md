@@ -29,10 +29,10 @@ fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM
 fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS && \
 sha256sum -c SHA256SUMS --ignore-missing && \
 tar -xzf AdaptiveSQM.tar.gz && cd AdaptiveSQM && \
-sh install.sh && cd /tmp && rm -r adaptive-sqm-install
+sh install.sh && cd && rm -r /tmp/adaptive-sqm-install
 ```
 
-No Git, wget or shell change is needed. Downloads are verified and the temporary directory is removed after success. If a step fails, stop and inspect the staging directory before retrying. For older systems without `sha256sum`, see the [installation guide](docs/setup.md).
+No Git, wget or shell change is needed. Downloads are verified; after success the shell returns to your home directory and removes the temporary directory. If a step fails, stop and inspect the staging directory before retrying. For older systems without `sha256sum`, see the [installation guide](docs/setup.md).
 
 Fresh installs enable active regulation and autostart. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip the same version.
 
