@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build complete versioned source archives from a clean committed checkout.
+# Build complete source archives with stable asset names from a clean committed checkout.
 # Run on a build machine with Git, Python, tar, unzip and sha256sum.
 set -eu
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9][0-9]*)?$'
 }
 git diff --quiet HEAD -- || { echo 'Tracked files must be committed' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
-base="AdaptiveSQM-$version"
+base="AdaptiveSQM"
 mkdir -p "$out"
 git archive --format=tar.gz --prefix="$base/" -o "$out/$base.tar.gz" "$commit"
 git archive --format=zip --prefix="$base/" -o "$out/$base.zip" "$commit"
@@ -52,4 +52,4 @@ awk -v version="$version" '
     printf '%s\n' 'Download either complete archive and verify its SHA-256 against SHA256SUMS. Extract it and review README.md; use sh install.sh --dry-run for an observe-only service, or sh install.sh for the normal installation. Existing upgrades preserve the configured mode.'
     printf '\n%s\n' 'Offline tests do not certify appliance safety. Use an independent console for active testing and review the documented limitations and ROADMAP.md.'
 } >> "$out/release-notes.md"
-printf 'Built and tested %s at %s\n' "$base" "$commit"
+printf 'Built and tested %s at %s\n' "$base-$version" "$commit"
