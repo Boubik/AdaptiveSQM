@@ -48,6 +48,9 @@ def main():
                         note='Advisory identity snapshot; no account mutation or launch authorization.')
             if system.candidate is not None:
                 result.update(candidate_uid=system.candidate,candidate_gid=system.candidate)
+    except identity_system.IdentitySourceError as exc:
+        result=dict(schema=1,ok=False,status='unverified',read_only=not provision,stage=stage,
+                    reason=exc.code,note='Identity source validation failed; no raw account data reported.')
     except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):
         result=dict(schema=1,ok=False,status='unverified',read_only=not provision,stage=stage,
                     note='Identity operation refused or incomplete; inspect before retrying.')
