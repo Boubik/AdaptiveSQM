@@ -101,7 +101,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
         sleep(min(.1,remaining))
 
 
-def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress):
+def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None):
     """Run one bounded native session while the parent retains its lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -109,6 +109,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress):
     No retry or legacy fallback after failure.
     """
     config.validate()
+    selection_check()
     native_backend.native_preflight()
     parent=native_backend.inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
     parent()
@@ -118,7 +119,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress):
     sqm.configure_binding(STATE,config.binding)
     sqm.IFACE=config.interface
     native_backend.lifecycle_guard()
-    with launch_identity.authorized_identity() as (uid,gid,identity_check):
+    with launch_identity.authorized_identity() as (uid,gid,verify_identity):
+        def identity_check():
+            selection_check()
+            return verify_identity()
         # Full source pinning is intentionally conservative. Any config or
         # account change closes this bounded session; optimize only after
         # native latency measurements of this exact path.
