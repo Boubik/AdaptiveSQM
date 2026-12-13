@@ -1,4 +1,5 @@
 """Exercise real recovery-file primitives and virtual native I/O only."""
+import fcntl
 import json
 from pathlib import Path
 import sys
@@ -198,3 +199,36 @@ class NativeBackendTests(unittest.TestCase):
             f.execute()
         self.assertEqual(self.journal(),j)
         self.assertEqual(f.writes,[])
+
+
+class NativeLeaseTests(unittest.TestCase):
+    def test_existing_lock_contention_and_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths=tuple(Path(tmp)/n for n in ('installer.lock','management.lock',
+                                               'supervisor.lock','writer.lock'))
+            with sqm.open_lock(paths[-1]) as held:
+                fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError):
+                    with native_backend.lease(paths):
+                        pass
+                # The partially acquired earlier locks must be released.
+                with native_backend.lease(paths[:-1]) as verify:
+                    verify()
+            with native_backend.lease(paths) as verify:
+                verify()
+                with self.assertRaises(BlockingIOError):
+                    with native_backend.lease(paths):
+                        pass
+            with native_backend.lease(paths) as verify:
+                verify()
+
+    def test_replaced_lock_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'writer.lock'
+            with native_backend.lease((path,)) as verify:
+                verify()
+                path.rename(Path(tmp)/'old.lock')
+                with sqm.open_lock(path):
+                    pass
+                with self.assertRaises(ValueError):
+                    verify()
