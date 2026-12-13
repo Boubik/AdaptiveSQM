@@ -64,10 +64,10 @@
         <div class="form-inline">
             <label for="asqm-range">Time range</label>
             <select id="asqm-range" class="selectpicker" data-width="160px" data-style="btn-default">
-                <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option>
+                <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option><option value="1440">Last 24 hours</option><option value="10080">Last 7 days</option><option value="43200">Last 30 days</option>
             </select>
         </div>
-        <p class="text-muted">Up to 120 windows, approximately one per minute. New windows summarize every measured cycle. Older records contain snapshots only; missing peaks are not reconstructed. Axes fit available data within the selected range.</p>
+        <p class="text-muted">Recent history uses minute windows; longer ranges use archived 15-minute or hourly summaries. Archive starts with 1.13.0. Empty periods are not reconstructed.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span> · <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span></p>
@@ -105,7 +105,10 @@
 $(function () {
     "use strict";
     var timer, disposed = false, inflight = false, lastRows = [], historyAvailable = false;
-    var intervals = [5,10,15,30,60,120], ranges = [15,60,120];
+    var intervals = [5,10,15,30,60,120], ranges = [15,60,120,1440,10080,43200];
+    function rangeName(){return range===1440?"day":range===10080?"week":range===43200?"month":"recent";}
+    function rangeStep(){return range===1440?900:range>1440?3600:60;}
+    var loadedRange=null;
     function preference(key, fallback, allowed) {
         try {
             var value = JSON.parse(localStorage.getItem("adaptivesqm."+key));
@@ -170,7 +173,7 @@ $(function () {
             points.forEach(function (r) {
                 var v=line.get(r);
                 if (!numeric(v) || v<0 || r.updated_at<start || r.updated_at>end) { prev=null; return; }
-                if (prev && r.updated_at>prev.t && r.updated_at-prev.t<=120) {
+                if (prev && r.updated_at>prev.t && r.updated_at-prev.t<=rangeStep()*2) {
                     svg.appendChild(svgElement("line",{x1:x(prev.t),y1:y(prev.v),x2:x(r.updated_at),y2:y(v),stroke:line.color,"stroke-width":2}));
                 }
                 var dot=svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color});
@@ -219,7 +222,7 @@ $(function () {
         $("#asqm-history-status").text(available ? rows.length+" historical samples (latest 12 shown)" : "History unavailable");
         var now=Date.now()/1000;
         rows=rows.filter(function(r){return numeric(r.updated_at) && r.updated_at>=now-range*60 && r.updated_at<=now;});
-        $("#asqm-history-status").text(available ? rows.length+" samples in selected range (latest 12 shown)" : "History unavailable");
+        $("#asqm-history-status").text(available ? rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution (latest 12 shown)" : "History unavailable");
         rateChart("asqm-down-chart",rows,0);
         rateChart("asqm-up-chart",rows,1);
         draw("asqm-chart",rows,[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
@@ -238,30 +241,35 @@ $(function () {
     }
     function schedule() {
         clearTimeout(timer);
-        $("#asqm-refresh-mode").text(auto ? "Auto: "+interval+" s" : "Paused — values may be stale");
-        if (!disposed && auto && !inflight) { timer=setTimeout(refresh,interval*1000); }
+        var effective=range>120?Math.max(60,interval):interval;
+        $("#asqm-refresh-mode").text(auto ? "Auto: "+effective+" s"+(effective!==interval?" (archive view)":"") : "Paused — values may be stale");
+        if (!disposed && auto && !inflight) { timer=setTimeout(refresh,effective*1000); }
     }
     function refresh() {
         clearTimeout(timer);
         if (disposed || inflight) { return; }
         inflight=true;
+        var requested=rangeName();
         $("#asqm-refresh").prop("disabled",true);
         $("#asqm-refresh-state").text("Refreshing…");
-        $.ajax({url:"/api/adaptivesqm/overview/get",method:"GET",dataType:"json",cache:false,timeout:10000})
+        $.ajax({url:"/api/adaptivesqm/overview/get?range="+requested,method:"GET",dataType:"json",cache:false,timeout:10000})
             .done(function (response) {
                 var data = response && response.status === "ok" ? response.overview : null;
                 live(data && data.available === true ? data.sample : null);
-                lastRows=data && Array.isArray(data.history) ? data.history.slice(-120) : [];
-                historyAvailable=!!(data && data.history_available);
-                history(lastRows,historyAvailable);
+                loadedRange=requested;
+                if(requested===rangeName()){
+                    lastRows=data && Array.isArray(data.history) ? data.history.slice(-744) : [];
+                    historyAvailable=!!(data && data.history_available);
+                    history(lastRows,historyAvailable);
+                }
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString() : "Refresh failed");
             })
-            .fail(function () { live(null); lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
-            .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); schedule(); });
+            .fail(function () { live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
+            .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
-    $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);history(lastRows,historyAvailable);}});
+    $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
     $("#asqm-refresh").on("click",refresh);
     $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     $(window).on("pageshow",function(e){if(e.originalEvent && e.originalEvent.persisted){disposed=false;refresh();}});
