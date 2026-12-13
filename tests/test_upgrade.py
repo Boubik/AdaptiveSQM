@@ -417,6 +417,78 @@ class UpgradeTests(unittest.TestCase):
             upgrade.recover(self.root)
         self.assertTrue(self.receipt.exists())
 
+    def test_installer_lock_serializes_mutations(self):
+        import fcntl
+        path=upgrade.prepare_installer_lock(self.root)
+        self.assertEqual(path,self.root/upgrade.STATE/upgrade.INSTALL_LOCK)
+        with upgrade.sqm.open_lock(path) as first,upgrade.sqm.open_lock(path) as second:
+            fcntl.flock(first,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(second,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with upgrade.sqm.open_lock(path) as third:
+            fcntl.flock(third,fcntl.LOCK_EX|fcntl.LOCK_NB)
+
+    def test_restart_intent_survives_file_recovery(self):
+        upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
+        self.interrupted()
+        self.assertTrue(upgrade.recover(self.root))
+        self.assertTrue(upgrade.validate_resume('1.15.1','1.16.0-rc2',self.root))
+        self.assertTrue(upgrade.validate_resume('1.16.0-rc2','1.16.0-rc3',self.root))
+        with self.assertRaisesRegex(ValueError,'matching or newer'):
+            upgrade.validate_resume('1.15.1','1.16.0-rc1',self.root)
+        self.assertEqual(self.rc.read_bytes(),self.original)
+        self.assertTrue((self.root/upgrade.STATE/upgrade.RESUME).exists())
+
+    def test_resume_rejects_changed_rc_and_can_cancel_while_stopped(self):
+        upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
+        path=self.root/upgrade.STATE/upgrade.RESUME
+        self.rc.write_bytes(self.original+b'adaptive_sqm_log_interval="20"\n')
+        with self.assertRaisesRegex(ValueError,'Configuration changed'):
+            upgrade.validate_resume('1.15.1','1.16.0-rc2',self.root)
+        self.assertTrue(path.exists())
+        upgrade.cancel_resume(self.root)
+        self.assertFalse(path.exists())
+        self.assertFalse(upgrade.validate_resume('1.15.1','1.16.0-rc2',self.root))
+
+    def test_resume_requires_committed_target_and_known_service_status(self):
+        upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
+        with patch.object(mg,'running') as running,patch.object(mg,'run_service') as service:
+            with self.assertRaisesRegex(ValueError,'resume target'):
+                upgrade.start_resume(self.root)
+            running.assert_not_called()
+            upgrade.save(self.root/upgrade.INSTALL_METADATA,(b'{"version":"1.16.0-rc2"}',0o600))
+            running.side_effect=RuntimeError('unknown service')
+            with self.assertRaisesRegex(RuntimeError,'unknown service'):
+                upgrade.start_resume(self.root)
+            service.assert_not_called()
+            running.side_effect=None
+            running.return_value=True
+            self.assertFalse(upgrade.start_resume(self.root))
+            service.assert_not_called()
+            running.side_effect=[False,True]
+            service.return_value.returncode=0
+            self.assertTrue(upgrade.start_resume(self.root))
+            service.assert_called_once_with('onestart')
+        upgrade.complete_resume(self.root)
+        self.assertFalse((self.root/upgrade.STATE/upgrade.RESUME).exists())
+
+    def test_resume_never_starts_with_unresolved_recovery(self):
+        upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
+        upgrade.save(self.root/upgrade.INSTALL_METADATA,(b'{"version":"1.16.0-rc2"}',0o600))
+        (self.root/upgrade.STATE/'recovery.json').touch()
+        with patch.object(mg,'running',return_value=False),patch.object(mg,'run_service') as service:
+            with self.assertRaisesRegex(ValueError,'Unresolved recovery'):
+                upgrade.start_resume(self.root)
+            service.assert_not_called()
+        with self.assertRaisesRegex(ValueError,'pending transactions'):
+            upgrade.backup_candidates(self.root)
+
+    def test_resume_rejects_newer_system_rc_fingerprint(self):
+        upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
+        (self.root/'etc/rc.conf.local').write_text('changed=YES')
+        with self.assertRaisesRegex(ValueError,'Configuration changed'):
+            upgrade.resume_intent(self.root)
+
     def test_management_blocked_with_pending_receipt(self):
         self.receipt.touch()
         with self.assertRaisesRegex(ValueError,'Incomplete core upgrade'):
