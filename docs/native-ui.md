@@ -71,3 +71,9 @@ New history windows display the arithmetic mean and peak traffic, last verified 
 The range selector includes 24 hours (15-minute summaries), 7 days and 30 days (hourly summaries). Existing 15-minute, 1-hour and 2-hour views retain minute windows. Longer ranges use fixed read-only configd actions via the existing overview ACL; no new management permissions. The selected range is saved locally. To limit archive read overhead, automatic refresh is at least 60 seconds in long-range views; manual refresh and switching ranges remain available even when auto refresh is disabled. The shorter views respect the selected refresh interval as before.
 
 The graphs preserve traffic and raw RTT peaks and transient rate extrema. Lines break at absent archive buckets. Archive starts at 1.13.0, with no artificial backfill. The footer/layout and native long-range rendering still require appliance verification.
+
+## Compact overview (1.14.0+)
+
+The default view shows four status cards and three charts: download and upload (mean/snapshot, peak, latest limit) and excess RTT (filtered and raw peak). Runtime diagnostics and advanced graphs/history are collapsed initially. Opening advanced graphs also enables transient limit extrema and RTT P90 in the primary charts. Technical metrics and all exports remain available; the change does not discard samples. Native layout verification remains pending.
+
+See [security validation](security.md) before enabling management access for other accounts. Global read-only privilege blocks all mutation endpoints in addition to normal native ACL and POST/CSRF controls.
