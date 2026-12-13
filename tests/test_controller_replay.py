@@ -57,6 +57,43 @@ class ControllerReplayTests(unittest.TestCase):
         self.assertNotIn('def run(',source)
         self.assertNotIn('/sbin/ipfw',source)
 
+    def test_live_projection_and_no_applied_write(self):
+        import native_controller_shadow as shadow
+        sample=dict(updated_at=100.,limit_mbps=[200.,41.],traffic_mbps=[195.,1.],
+                    excess_rtt_ms=.5,raw_excess_rtt_ms=.5,baseline_ready=True,
+                    probe_quorum=True,probe_stats={'increase_allowed':True})
+        row=shadow.project(sample,1,sample,None)
+        self.assertTrue(row['reset'])
+        next_row=shadow.project(dict(sample,updated_at=110.),2,sample,sample)
+        self.assertTrue(next_row['reset'])
+        with self.assertRaises(ValueError):
+            shadow.project(dict(sample,probe_quorum=False),2,sample,sample)
+        with self.assertRaises(ValueError):
+            shadow.project(sample,2,sample,sample)
+        ctl=sqm.Controller((40.,8.),(300.,60.))
+        with patch.object(ctl,'applied') as applied:
+            for seq in range(1,7):
+                row=shadow.project(dict(sample,updated_at=99.+seq),seq,sample,None)
+                row['reset']=seq==1
+                result=replay.advance_shadow(ctl,row,seq)
+                if result['decision'] is not None:
+                    break
+            self.assertIsNotNone(result['decision'])
+            applied.assert_not_called()
+            self.assertIsNone(ctl.probe)
+        compile(shadow.child_source(),'<shadow-child>','exec')
+
+    def test_pure_module_import_contract(self):
+        import ast
+        import sqm_controller as pure
+        self.assertIs(sqm.Controller,pure.Controller)
+        tree=ast.parse((ROOT/'sqm_controller.py').read_text())
+        imports=set()
+        for node in ast.walk(tree):
+            if isinstance(node,ast.Import): imports.update(n.name for n in node.names)
+            if isinstance(node,ast.ImportFrom): imports.add(node.module)
+        self.assertEqual(imports,{'collections','math','statistics'})
+
     def test_root_identity_refused(self):
         with patch.object(native.os,'geteuid',return_value=0):
             with self.assertRaises(ValueError): native.probe(0,1,False)
