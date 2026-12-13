@@ -100,6 +100,20 @@ def supervisor_status(state,now=None):
         return None
 
 
+def regulation_projection(value):
+    if not isinstance(value,dict) or not value:
+        return None
+    result={}
+    for name,kinds in (('writes',sqm.RegulationEvidence.WRITE_KINDS),
+                       ('probes',sqm.RegulationEvidence.PROBE_KINDS),
+                       ('feedback',sqm.RegulationEvidence.FEEDBACK_KINDS)):
+        source=value.get(name)
+        source=source if isinstance(source,dict) else {}
+        result[name]={key:pair(source.get(key)) for key in kinds}
+    result['last_write_age_seconds']=nonnegative(value.get('last_write_age_seconds'))
+    return result
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -126,6 +140,7 @@ def project(row):
                 sustained_decline=[x if type(x) is bool else None for x in windows['sustained_decline']] if isinstance(windows.get('sustained_decline'),list) and len(windows['sustained_decline'])==2 else [None,None],
                 queue_stats=queue_projection(row.get('queue_stats')),
                 quorum_episodes=episode_projection(row.get('quorum_episodes')),
+                regulation_stats=regulation_projection(row.get('regulation_stats')),
                 increase_scale=pair(windows.get('increase_scale')),
                 diagnostics=diagnostics(row),
                 baseline_ready=row.get('baseline_ready') is True,
