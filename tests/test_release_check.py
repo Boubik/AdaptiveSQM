@@ -7,7 +7,7 @@ import release_check as rc
 
 def release(version,**overrides):
     return dict(dict(tag_name='v'+version,draft=False,prerelease='-rc' in version,
-                     assets=[dict(name=n) for n in sorted(rc.ASSETS)]),**overrides)
+                     assets=[dict(name=n,state='uploaded',size=10) for n in sorted(rc.ASSETS)]),**overrides)
 
 
 class ReleaseCheckTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertNotIn('untrusted',json.dumps(result))
         self.assertNotIn('markup',json.dumps(result))
         for row in (release('1.16.0',draft=0),release('1.16.0',prerelease=True),
-                    release('1.16.0',assets=[{'name':[]}]),release('1.16.0/other')):
+                    release('1.16.0',assets=[{'name':[]}]),release('1.16.0',assets=[dict(name=n,state='new',size=10) for n in rc.ASSETS]),release('1.16.0/other')):
             with self.assertRaises(ValueError):
                 rc.evaluate('1.15.1','stable',row)
 
@@ -89,6 +89,12 @@ class ReleaseCheckTests(unittest.TestCase):
                 self.assertIsNone(result['update_available'])
                 response.read.assert_not_called()
                 conn.close.assert_called_once()
+
+    def test_cli_arms_and_cancels_total_deadline(self):
+        with patch.object(rc.sys,'argv',['release_check.py']),patch.object(rc.signal,'signal') as handler,patch.object(rc.signal,'alarm') as alarm,patch.object(rc,'check',return_value={'available':True}),patch('builtins.print'):
+            self.assertEqual(rc.main(),0)
+        self.assertEqual([c.args for c in alarm.call_args_list],[(15,),(0,)])
+        self.assertEqual(handler.call_count,2)
 
     def test_candidate_request_is_bounded_and_failure_is_unknown(self):
         conn,response=self.mock_connection(b'[]')
