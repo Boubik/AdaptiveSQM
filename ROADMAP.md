@@ -36,7 +36,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
 - [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
-- [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
+- [x] Add opt-in backup preview and pruning, retain five newest recognized timestamp groups and all recent groups, block pending recovery and reject unsafe files (development; offline tests; native acceptance pending).
+- [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
@@ -80,7 +81,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Compare static FQ-CoDel and AdaptiveSQM under repeatable stable and changing capacity, asymmetric and mixed load, with goodput, P95/P99 excess RTT, loss, CPU and verified write counts. Keep the responsive adaptive controller as the default active strategy; do not impose a daily update cadence or globally slow it for DSL. Consider an optional stable-link strategy only after evidence supports it; maintain fast congestion response and separate measurement cadence from write policy.
 - [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
-- [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
+- [x] Add stopped verified file uninstall with backups, interrupted removal recovery, and preserved settings, history, binding and shaper objects through install.sh (development; offline tests; native configd acceptance pending).
+- [ ] Further CLI configuration/status commands, remote version check and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
 
