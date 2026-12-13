@@ -6,7 +6,7 @@
     #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
 </style>
-<div class="tab-content content-box col-xs-12 __mb" id="asqm-overview">
+<div class="tab-content content-box __mb" id="asqm-overview">
     <div class="content-box-main">
         <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
@@ -42,6 +42,10 @@
                 <div class="asqm-value"><span id="asqm-probes">—</span> / 3</div>
                 <div>ICMP targets</div>
             </div></div>
+        </div>
+        <div class="row">
+            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div></div></div>
+            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
         </div>
         <details style="margin-bottom:16px">
             <summary>Runtime diagnostics</summary>
@@ -92,6 +96,7 @@
         <p class="text-muted">Live measurements are read-only. Settings and service actions are on the Settings page.</p>
     </div>
 </div>
+<div class="clearfix"></div>
 <script>
 $(function () {
     "use strict";
@@ -188,6 +193,9 @@ $(function () {
         $("#asqm-baseline").text(sample ? (sample.baseline_ready ? "Ready" : "Learning / unavailable") : "—");
         $("#asqm-summary").text(sample ? [sample.profile || "Unknown profile",sample.mode || "Unknown mode","Updated "+at(sample.updated_at)].join(" · ") : "");
         var d=sample && sample.diagnostics || {};
+        $("#asqm-no-reply").text(sample && numeric(sample.probe_no_reply_pct) ? fmt(sample.probe_no_reply_pct)+"%" : "—");
+        $("#asqm-attempts").text(sample && numeric(sample.probe_attempts) ? sample.probe_attempts+" probe attempts in window" : "No window data");
+        $("#asqm-variation").text(sample && numeric(sample.rtt_variation_ms) ? fmt(sample.rtt_variation_ms)+" ms" : "—");
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
         $("#asqm-elapsed").text(fmt(d.worker_elapsed_seconds));
