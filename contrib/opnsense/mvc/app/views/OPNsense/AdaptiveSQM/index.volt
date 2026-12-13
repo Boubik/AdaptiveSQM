@@ -57,6 +57,8 @@
                     <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
                     <tr><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
                     <tr><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
+                    <tr><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
+                    <tr><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
@@ -227,6 +229,11 @@ $(function () {
         [["asqm-sustained","sustained_latest_mbps"],["asqm-capacity-age","sustained_age_seconds"],["asqm-sustained-peak","sustained_peak_15m_mbps"],["asqm-capacity-count","sustained_windows_15m"]].forEach(function(entry){
             $("#"+entry[0]).text(sample && Array.isArray(sample[entry[1]]) ? sample[entry[1]].map(fmt).join(" / ") : "—");
         });
+        var queue=sample && sample.queue_stats;
+        [["asqm-queued","queued_packets"],["asqm-drops","drop_delta"]].forEach(function(entry){
+            $("#"+entry[0]).text(queue && Array.isArray(queue.directions) ? queue.directions.map(function(d){return fmt(d && d[entry[1]]);}).join(" / ") : "—");
+        });
+        $("#asqm-decline").text(sample && Array.isArray(sample.sustained_decline) ? sample.sustained_decline.map(function(v){return v===true ? "Lower" : v===false ? "Not detected" : "Unknown";}).join(" / ") : "—");
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
