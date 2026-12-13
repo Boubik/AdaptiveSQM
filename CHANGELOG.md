@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.0 — 2026-12-13
+- Add bounded multi-resolution archive: 15-minute and hourly UTC buckets, weighted traffic means, preserved traffic/RTT peaks and limit extrema. Up to 31 private daily files of 256 KiB, separate from short history; best-effort atomic updates and bounded retention.
+- Add 24-hour, 7-day and 30-day GUI ranges and fixed read-only configd actions. Archive refresh is at least 60 seconds automatically; manual refresh and paused range changes supported. No missing-data interpolation or historical backfill.
+- Existing settings, control decisions and short history unchanged. Native archive retention, GUI rendering and overhead remain to be verified.
+
 ## 1.12.0 — 2026-12-13
 - Accumulate per-cycle measurements into bounded history windows: traffic mean/peak, verified limit minimum/maximum, excess RTT maxima and sample counts. Preserve short load bursts and rate writes even when the final snapshot is idle. No extra probe or shaper commands and no change in history publication cadence or control policy.
 - Plot traffic peaks, interval averages and transient limit changes; show raw excess RTT peak. Older snapshots remain readable without invented peaks. History data remains capped at two 512 KiB segments.
