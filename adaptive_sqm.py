@@ -369,7 +369,7 @@ class Controller:
             'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
             'valid_samples':len(p['delays'])}
 
-    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None):
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
         raw=delay if raw is None else raw
@@ -404,6 +404,8 @@ class Controller:
             # probe. The next samples can drive a reduction independently.
             if congested:
                 return self.finish_probe(now,'congestion',120)
+            if not probe_quality_ok:
+                return self.finish_probe(now,'unstable_probe_replies',30)
             if elapsed>=.9:
                 if traffic[i]>=.85*p['old'] and traffic[1-i]<.60*rates[1-i] and delay is not None:
                     p['samples'].append(traffic[i]); p['delays'].append(max(raw,delay)); p['low_load']=0
@@ -437,6 +439,8 @@ class Controller:
             return None
         if not baseline_ready:
             self.reason='learning_baseline'; return None
+        if not probe_quality_ok:
+            self.reason='increase_blocked_probe_quality'; return None
         recent=self.window(now,5.5)[-5:]
         if len(recent)<5 or delay is None or any(x[2]>=self.high for x in recent): return None
         if self.feedback is not None: return None
@@ -1374,24 +1378,34 @@ def read_cache(path, route, identity):
 
 
 class ProbeTelemetry:
-    """Observation only: bounded 120-cycle window, no decisions or network I/O."""
+    """Bounded probe telemetry and conservative increase eligibility; no network I/O."""
     def __init__(self):
         self.rows=deque(maxlen=120)
 
     def add(self,rtts):
         self.rows.append(tuple(rtts.get(h) for h in TARGETS))
 
+    def increase_allowed(self):
+        # Five recent cycles must each have quorum, with at most one distinct
+        # nonresponding target across the window. A consistently missing third
+        # endpoint alone is not evidence of link-wide instability.
+        rows=list(self.rows)[-5:]
+        if len(rows)<5 or any(sum(v is not None for v in row)<2 for row in rows):
+            return False
+        return len({i for row in rows for i,v in enumerate(row) if v is None})<=1
+
     def summary(self):
         rows=list(self.rows)
         total=len(rows)*len(TARGETS)
         if not total:
-            return dict(probe_attempts=0,probe_no_reply_pct=None,rtt_variation_ms=None)
+            return dict(probe_attempts=0,probe_no_reply_pct=None,rtt_variation_ms=None,increase_allowed=False)
         missing=sum(v is None for row in rows for v in row)
         # Successive RTT differences of the same target only. Never bridge missing replies.
         variation=[abs(b-a) for old,new in zip(rows,rows[1:]) for a,b in zip(old,new)
                    if a is not None and b is not None]
         return dict(probe_attempts=total,probe_no_reply_pct=100*missing/total,
-                    rtt_variation_ms=statistics.median(variation) if variation else None)
+                    rtt_variation_ms=statistics.median(variation) if variation else None,
+                    increase_allowed=self.increase_allowed())
 
 
 def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None):
@@ -1737,6 +1751,8 @@ def influx_metrics(sample):
     stats=sample.get('probe_stats',{})
     for key in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
         fields[key]=stats.get(key)
+    if type(stats.get('increase_allowed')) is bool:
+        fields['probe_increase_allowed']=int(stats['increase_allowed'])
     windows=sample.get('latency_windows',{})
     for seconds in (10,30,120):
         fields['excess_rtt_p90_'+str(seconds)+'s_ms']=windows.get('rtt_p90_'+str(seconds)+'s')
@@ -1782,6 +1798,8 @@ def prometheus_metrics(sample):
     stats=sample.get('probe_stats',{})
     for field in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
         add(field,stats.get(field))
+    if type(stats.get('increase_allowed')) is bool:
+        add('probe_increase_allowed',int(stats['increase_allowed']))
     windows=sample.get('latency_windows',{})
     for seconds in (10,30,120):
         add('excess_rtt_p90_ms',windows.get(f'rtt_p90_{seconds}s'),'{window="'+str(seconds)+'s"}')
@@ -1985,7 +2003,7 @@ def main():
                         checked=checked_route(); last_route_check=time.monotonic()
                         if checked!=route:
                             if continuous or args.apply: raise WANInterrupted('WAN route changed')
-                            route=checked; cache=None; ctl.reset(); recent.clear()
+                            route=checked; cache=None; ctl.reset(); recent.clear(); probe_telemetry.rows.clear()
                             for v in baseline.values(): v.clear()
                     observed=current
                     if args.snapshot_interval==1 or time.monotonic()-last_snapshot>=args.snapshot_interval:
@@ -1996,7 +2014,7 @@ def main():
                             if continuous: checked_route(route)
                             emit(event='external_change', expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
                             raise RuntimeError('External shaper change; ending active trial')
-                        ctl.reset(); recent.clear(); cache=None
+                        ctl.reset(); recent.clear(); cache=None; probe_telemetry.rows.clear()
                         current=observed
                         floors=resolve_floors(floor_specs,current[1]); ctl.floors=floors
                     rates=current[1]
@@ -2061,7 +2079,8 @@ def main():
                     else: recent.clear()
                     delay=statistics.median(recent) if len(recent)==3 else None
                     if publisher is not None: publisher.aggregate.add(traffic,rates,delay,raw)
-                    decision=ctl.step(now,rates,traffic,delay,ready,raw=raw)
+                    decision=ctl.step(now,rates,traffic,delay,ready,raw=raw,
+                                      probe_quality_ok=probe_telemetry.increase_allowed())
                     suggested=list(rates)
                     if decision: suggested[decision[0]]=decision[1]
                     if decision or ctl.last_result or ctl.feedback_result or (raw is not None and raw>=args.decrease_rtt) or now-last_log>=args.log_interval:
@@ -2109,7 +2128,7 @@ def main():
                         checked_route(route)
                         raise  # unrelated system/shaper errors remain fatal
                     if args.apply: raise
-                    ctl.reset();recent.clear()
+                    ctl.reset();recent.clear();probe_telemetry.rows.clear()
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
     except WANInterrupted as exc:
