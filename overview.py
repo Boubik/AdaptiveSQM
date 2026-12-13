@@ -26,7 +26,7 @@ def project(row):
                 probe_quorum=row.get('probe_quorum') is True,
                 probe_replies=number(row.get('probe_replies')),
                 snapshot_interval_seconds=number(row.get('snapshot_interval_seconds')),
-                profile=row.get('profile') if row.get('profile') in sqm.PROFILES else None,
+                profile=row.get('profile') if isinstance(row.get('profile'),str) and row['profile'] in sqm.PROFILES else None,
                 mode=row.get('mode') if row.get('mode') in ('apply_service','observe') else None)
 
 def overview(state=STATE):
