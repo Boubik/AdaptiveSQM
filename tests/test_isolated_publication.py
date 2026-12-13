@@ -106,3 +106,15 @@ class PublicationTests(unittest.TestCase):
         self.status['runtime']='other'
         sqm.atomic_json(self.state/'status.json',self.status)
         self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+
+    def test_multi_epoch_counter_bound(self):
+        self.publish()
+        path=self.state/'isolated-metrics.json'
+        envelope=sqm.bounded_private_json(path,65536)
+        envelope['metrics']['samples_total']=86400
+        sqm.atomic_json(path,envelope)
+        self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],86400)
+        envelope['metrics']['samples_total']=86401
+        sqm.atomic_json(path,envelope)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
