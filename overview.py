@@ -16,12 +16,40 @@ def pair(value):
         return [None,None]
     return [number(x) for x in value]
 
+def nonnegative(value):
+    value=number(value)
+    return value if value is not None and value>=0 else None
+
+
+def ratio(a,b):
+    a,b=nonnegative(a),nonnegative(b)
+    return a/b if a is not None and b is not None and b>0 else None
+
+
+def diagnostics(row):
+    elapsed=nonnegative(row.get('worker_elapsed_seconds'))
+    calls=row.get('subprocess_calls_total')
+    calls=calls if isinstance(calls,dict) else {}
+    return dict(worker_elapsed_seconds=elapsed,
+                cpu_core_fraction=ratio(row.get('worker_cpu_seconds'),elapsed),
+                ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),
+                samples_total=nonnegative(row.get('samples_total')),
+                missed_quorum_total=nonnegative(row.get('missed_quorum_total')),
+                writes_total=nonnegative(row.get('writes_total')))
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
+    windows=row.get('latency_windows')
+    windows=windows if isinstance(windows,dict) else {}
     return dict(updated_at=number(row.get('updated_at')),
                 limit_mbps=pair(row.get('limit_mbps')),
                 traffic_mbps=pair(row.get('traffic_mbps')),
                 excess_rtt_ms=number(row.get('excess_rtt_ms')),
+                raw_excess_rtt_ms=nonnegative(row.get('raw_excess_rtt_ms')),
+                latency_p90_ms=[nonnegative(windows.get('rtt_p90_'+str(sec)+'s')) for sec in (10,30,120)],
+                observed_capacity_mbps=pair(windows.get('observed_capacity_p90_15m')),
+                diagnostics=diagnostics(row),
                 baseline_ready=row.get('baseline_ready') is True,
                 probe_quorum=row.get('probe_quorum') is True,
                 probe_replies=number(row.get('probe_replies')),
