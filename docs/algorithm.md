@@ -35,3 +35,7 @@ In addition to the existing loaded-throughput P90, each direction collects nonov
 ## Bidirectional reduction feedback (development)
 
 A rate reduction is evaluated against the pre-write median traffic of both directions. Only count post-write samples with target traffic at least 70% of the lesser of prior traffic and the new limit, and opposite-side traffic within 15% of its configured limit of the pre-write median. If the opposite load changes materially, a falling RTT is not sufficient to credit the reduction. Comparable bidirectional traffic can now provide feedback; shared RTT still cannot establish a one-way bottleneck. If the pre-write opposite direction had at least 30% utilization and feedback remains inconclusive, wait at least 15 more seconds before another cut in that direction. Existing rate floors, ambiguity guard, reduction sizes and backoff after ineffective cuts remain unchanged. Native loaded validation is required.
+
+### Advisory congestion and capacity evidence
+
+Optional aggregate FQ-CoDel counters and sustained throughput trend are observational only. Neither missing queue rows nor local drops are treated as WAN packet loss; neither a lower qualified throughput median nor a lower configured rate authorizes a new cut. Native validation and a defensible demand/bottleneck model are required before any control integration. See monitoring.md for qualification and reset rules.
