@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.1.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.2.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,10 @@ import xml.etree.ElementTree as ET
 
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
-VERSION = "1.1.0"
+BINDING = None
+BINDING_PATH = None
+BINDING_TOKEN = 'legacy'
+VERSION = "1.2.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -149,7 +152,19 @@ def snapshot():
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
-    return snapshot_from_text(rules, queues, sched, IFACE)
+    if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
+        raise RuntimeError('Saved binding changed during session; stop and inspect')
+    if BINDING is None:
+        return snapshot_from_text(rules, queues, sched, IFACE)
+    # The usual route identity guard runs separately; this snapshot validates
+    # the physical interface match and the persistent relationship on every read.
+    selected=binding_rules(BINDING)
+    live=inventory_from_text(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
+    plan=setup_plan(read_persistent(),live,selected)
+    verify_binding(BINDING,plan)
+    ids,rates,signatures=snapshot_from_text(rules,queues,sched,IFACE,selected)
+    # Journal/cache identity includes persistent UUIDs for explicit bindings.
+    return ids,rates,tuple(sig+(BINDING_TOKEN,) for sig in signatures)
 
 
 def snapshot_from_text(rules, queues, sched, iface, selected=None):
@@ -448,6 +463,10 @@ def discover_interface():
 
 def select_interface(requested):
     """Resolve once per session; never silently switch a live writer."""
+    if BINDING is not None:
+        live=collect_inventory(requested,binding_rules(BINDING))
+        verify_binding(BINDING,setup_plan(read_persistent(),live,binding_rules(BINDING)))
+        return live['interface']
     if requested == 'auto':
         return discover_interface()
     if not re.fullmatch(r'[A-Za-z0-9_]{1,15}', requested):
@@ -551,7 +570,7 @@ def collect_inventory(requested, selected=None):
 
 
 def inventory(requested):
-    result=collect_inventory(requested)
+    result=collect_inventory(requested,binding_rules(BINDING) if BINDING else None)
     print(json.dumps(result,indent=2,allow_nan=False))
     return 0 if result['ready'] else 1
 
@@ -702,12 +721,120 @@ def setup_plan(persistent, live, selected=None):
     return result
 
 
+def read_persistent(config_path='/conf/config.xml'):
+    with open(config_path,'rb') as stream:
+        return persistent_shaper(stream.read(CONFIG_LIMIT+1))
+
+
+def binding_from_plan(plan):
+    if not plan.get('ready') or len(plan.get('bindings',[]))!=2:
+        raise ValueError('Binding refused: '+plan.get('reason','unverified selection'))
+    obj={'schema':1,'pairs':[]}
+    for direction in NAMES:
+        rows=[b for b in plan['bindings'] if b['direction']==direction]
+        if len(rows)!=1:
+            raise ValueError('Ambiguous binding direction')
+        b=rows[0]
+        obj['pairs'].append({k:b[k] for k in ('direction','rule_uuid','queue_uuid','pipe_uuid','logical_interface')})
+    return validate_binding(obj)
+
+
+def validate_binding(obj):
+    if not isinstance(obj,dict) or set(obj)!= {'schema','pairs'} or type(obj['schema']) is not int or obj['schema']!=1 or not isinstance(obj['pairs'],list) or len(obj['pairs'])!=2:
+        raise ValueError('Invalid saved binding schema')
+    uuids=[]
+    for direction,b in zip(NAMES,obj['pairs']):
+        if not isinstance(b,dict) or set(b)!= {'direction','rule_uuid','queue_uuid','pipe_uuid','logical_interface'} or b['direction']!=direction:
+            raise ValueError('Invalid saved binding pair')
+        for key in ('rule_uuid','queue_uuid','pipe_uuid'):
+            if not isinstance(b[key],str) or not UUID_RE.fullmatch(b[key]) or b[key]!=b[key].lower():
+                raise ValueError('Invalid saved UUID')
+            uuids.append(b[key])
+        if not isinstance(b['logical_interface'],str) or not re.fullmatch(r'[A-Za-z0-9_]{1,32}',b['logical_interface']):
+            raise ValueError('Invalid saved logical interface')
+    if len(set(uuids))!=6 or obj['pairs'][0]['logical_interface']!=obj['pairs'][1]['logical_interface']:
+        raise ValueError('Shared UUID or inconsistent interface in binding')
+    return obj
+
+
+def load_binding(path):
+    path=Path(path)
+    try:
+        info=path.lstat()
+    except FileNotFoundError:
+        return None
+    if path.is_symlink() or not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode & 0o077 or info.st_size>16384:
+        raise ValueError('Binding must be a private regular file owned by the service user')
+    try:
+        return validate_binding(read_json(path))
+    except (TypeError,KeyError,UnicodeError) as exc:
+        raise ValueError('Invalid saved binding') from exc
+
+
+def binding_rules(binding):
+    return tuple(b['rule_uuid'] for b in binding['pairs'])
+
+
+def binding_token(binding):
+    return 'legacy' if binding is None else hashlib.sha256(json.dumps(binding,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def configure_binding(state_dir, expected=None):
+    global BINDING,BINDING_PATH,BINDING_TOKEN
+    path=Path(state_dir)/'binding.json'
+    binding=load_binding(path)
+    token=binding_token(binding)
+    if expected is not None and token!=expected:
+        raise RuntimeError('Binding changed since supervisor startup')
+    BINDING,BINDING_PATH,BINDING_TOKEN=binding,path,token
+    return token
+
+
+def verify_binding(binding,plan):
+    if binding_from_plan(plan)!=binding:
+        raise ValueError('Saved rule/queue/pipe UUID relationships changed; refusing use')
+
+
+def change_binding(requested,state_dir,selected=None,clear=False):
+    """Explicit admin action, only while supervisor and trial writer are stopped."""
+    if os.geteuid()!=0:
+        raise ValueError('Binding changes require root')
+    state=private_dir(state_dir)
+    with open(state/'supervisor.lock','a') as supervisor_lock, open('/var/run/adaptive_sqm_trial.lock','a') as writer_lock:
+        try:
+            fcntl.flock(supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError('Stop AdaptiveSQM and any foreground trial before changing binding') from exc
+        if (state/'recovery.json').exists():
+            raise RuntimeError('Resolve recovery journal before changing binding')
+        path=state/'binding.json'
+        old=load_binding(path)
+        if clear:
+            path.unlink(missing_ok=True)
+            emit(event='binding_cleared',policy='legacy_names')
+            return 0
+        if not selected:
+            raise ValueError('Explicit down and up rule UUIDs required')
+        plan=setup_plan(read_persistent(),collect_inventory(requested,selected),selected)
+        binding=binding_from_plan(plan)
+        if old is not None and old!=binding:
+            raise ValueError('Different binding already saved; explicitly clear it before selecting another')
+        atomic_json(path,binding)
+        emit(event='binding_saved',binding=binding,service_started=False)
+        return 0
+
+
 def setup_preview(requested, config_path='/conf/config.xml', selected=None):
     try:
-        with open(config_path,'rb') as stream:
-            persistent=persistent_shaper(stream.read(CONFIG_LIMIT+1))
+        persistent=read_persistent(config_path)
         live=collect_inventory(requested,selected) if selected else collect_inventory(requested)
         result=setup_plan(persistent,live,selected)
+        if BINDING is not None and selected==binding_rules(BINDING):
+            try:
+                verify_binding(BINDING,result)
+            except ValueError as exc:
+                result.update(ready=False,state='review_required',proposed_action='none',reason=str(exc),bindings=[])
     except (OSError,ValueError) as exc:
         # Avoid dumping config content or unrelated private fields on errors.
         result=dict(schema=1,version=VERSION,state='unavailable',ready=False,
@@ -722,7 +849,7 @@ def doctor(requested, state_dir, floor_specs, caps, profile, thresholds):
     global IFACE
     checks = {}
     details = dict(version=VERSION, requested_interface=requested, profile=profile,
-                   thresholds_ms=thresholds, checks=checks)
+                   thresholds_ms=thresholds, checks=checks, binding_policy='uuid' if BINDING else 'legacy_names')
     def check(name, fn):
         try:
             result = fn()
@@ -904,8 +1031,11 @@ def main():
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
-    parser.add_argument('--down-rule-uuid',help='explicit download rule UUID for setup preview only')
-    parser.add_argument('--up-rule-uuid',help='explicit upload rule UUID for setup preview only')
+    diagnostics.add_argument('--bind-existing',action='store_true',help='save a verified explicit UUID pair while stopped')
+    diagnostics.add_argument('--clear-binding',action='store_true',help='remove saved UUID pair while stopped; return to named rules')
+    parser.add_argument('--binding-token',help=argparse.SUPPRESS)
+    parser.add_argument('--down-rule-uuid',help='explicit download rule UUID for setup or binding')
+    parser.add_argument('--up-rule-uuid',help='explicit upload rule UUID for setup or binding')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm',help='private directory for cache and recovery journal')
     parser.add_argument('--persist',action='store_true',help='persist validated baseline and observed stable limits')
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
@@ -934,14 +1064,20 @@ def main():
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
     selected=None
     if args.down_rule_uuid is not None or args.up_rule_uuid is not None:
-        if not args.setup_plan or not all(x and UUID_RE.fullmatch(x) for x in (args.down_rule_uuid,args.up_rule_uuid)):
-            parser.error('both rule UUIDs are required and only supported with --setup-plan')
+        if not (args.setup_plan or args.bind_existing) or not all(x and UUID_RE.fullmatch(x) for x in (args.down_rule_uuid,args.up_rule_uuid)):
+            parser.error('both rule UUIDs are required for --setup-plan or --bind-existing')
         selected=(args.down_rule_uuid.lower(),args.up_rule_uuid.lower())
         if selected[0]==selected[1]: parser.error('rule UUIDs must be distinct')
+    if args.bind_existing or args.clear_binding:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None:
+            parser.error('binding changes must be a separate explicit operation')
+        return change_binding(args.interface,args.state_dir,selected,clear=args.clear_binding)
+    if args.setup_plan or args.inventory or args.doctor:
+        configure_binding(args.state_dir)
     if args.setup_plan:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--setup-plan cannot be combined with apply, recover, persist or service')
-        return setup_preview(args.interface,selected=selected)
+        return setup_preview(args.interface,selected=selected or (binding_rules(BINDING) if BINDING else None))
     if args.inventory:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--inventory cannot be combined with apply, recover, persist or service')
@@ -951,10 +1087,6 @@ def main():
             parser.error('--doctor cannot be combined with apply, recover, persist or service')
         return doctor(args.interface,args.state_dir,floor_specs,caps,args.profile,
                       (args.increase_rtt,args.decrease_rtt,args.severe_rtt))
-    try:
-        IFACE=select_interface(args.interface)
-    except (ValueError,OSError,subprocess.SubprocessError) as exc:
-        raise WANInterrupted(str(exc)) from exc
     mode='apply_service' if args.service else ('apply_trial' if args.apply else 'observe')
     lock=None
     if args.apply or args.recover or args.persist:
@@ -962,6 +1094,11 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     state_dir=private_dir(args.state_dir) if args.apply or args.persist or args.recover else None
     journal=state_dir/'recovery.json' if state_dir else None
+    configure_binding(args.state_dir,args.binding_token)
+    try:
+        IFACE=select_interface(args.interface)
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        raise WANInterrupted(str(exc)) from exc
     if args.recover:
         emit(event='recovery',limit_mbps=restore_journal(journal)); return
     continuous = bool(os.environ.get('ADAPTIVE_SQM_SUPERVISED')) and args.duration == 0
@@ -993,7 +1130,7 @@ def main():
         stop=True
     signal.signal(signal.SIGTERM,stop_handler)
     signal.signal(signal.SIGINT,stop_handler)
-    emit(event='startup',version=VERSION,mode=mode,interface=IFACE,ids=current[0],limit_mbps=current[1],
+    emit(event='startup',version=VERSION,mode=mode,interface=IFACE,binding_policy='uuid' if BINDING else 'legacy_names',ids=current[0],limit_mbps=current[1],
          profile=args.profile,bounds_mbps=list(zip(floors,caps)),minimum_policy=['auto' if f is None else 'fixed' for f in floor_specs],thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
          severe_by_direction_ms=ctl.severe, sample_interval_seconds=1)
     start=time.monotonic()
