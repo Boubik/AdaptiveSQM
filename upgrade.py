@@ -25,6 +25,8 @@ BASE='usr/local/opnsense/scripts/adaptive_sqm'
 STATE='var/db/adaptive_sqm'
 RC='etc/rc.conf.d/adaptive_sqm'
 RECEIPT='upgrade-pending.json'
+RESUME='install-resume.json'
+INSTALL_LOCK='installer.lock'
 # Only additive steps that can run on any supported starting version.
 # Runtime fallback for old missing values stays in rc.subr, except active
 # defaults to NO. Do not shadow /etc/rc.conf or shell-derived settings.
@@ -209,6 +211,92 @@ def save(path,value):
     for directory in missing:
         sync_directory(directory.parent)
 
+def prepare_installer_lock(root=ROOT):
+    root=Path(root)
+    install_guard.check(root)
+    state=sqm.private_dir(root/STATE)
+    with sqm.open_lock(state/INSTALL_LOCK):
+        pass
+    return state/INSTALL_LOCK
+
+
+def resume_config(root):
+    # Only hashes; never store system rc contents in the receipt.
+    return {name:digest(existing(root/name)) for name in
+            (RC,'etc/rc.conf','etc/rc.conf.local')}
+
+
+def resume_intent(root=ROOT):
+    root=Path(root)
+    path=root/STATE/RESUME
+    if not path.exists() and not path.is_symlink():
+        return None
+    row=sqm.bounded_private_json(path,4096)
+    if (not isinstance(row,dict) or set(row)!={'schema','previous','target','rc_hashes'} or
+            type(row['schema']) is not int or row['schema']!=1):
+        raise ValueError('Invalid installer resume receipt')
+    if release_check.compare(row['previous'],row['target'])=='older':
+        raise ValueError('Invalid installer resume versions')
+    hashes=row['rc_hashes']
+    if (not isinstance(hashes,dict) or set(hashes)!={RC,'etc/rc.conf','etc/rc.conf.local'} or
+            any(v is not None and (not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v)) for v in hashes.values())):
+        raise ValueError('Invalid installer resume configuration fingerprint')
+    if hashes!=resume_config(root):
+        raise ValueError('Configuration changed after interrupted update; cancel resume or review')
+    return row
+
+
+def prepare_resume(previous,target,root=ROOT):
+    root=Path(root)
+    if previous=='none' or release_check.compare(previous,target)=='older':
+        raise ValueError('Resume requires an existing non-downgrade installation')
+    install_guard.check(root)
+    sqm.require_no_reload(root/STATE)
+    if resume_intent(root) is not None:
+        raise ValueError('Existing installer resume receipt')
+    state=sqm.private_dir(root/STATE)
+    if root==ROOT and not mg.running():
+        raise ValueError('Resume requires a running service before stop')
+    sqm.atomic_json(state/RESUME,dict(schema=1,previous=previous,target=target,
+                                    rc_hashes=resume_config(root)))
+
+
+def validate_resume(installed,candidate,root=ROOT):
+    row=resume_intent(root)
+    if row is None:
+        return False
+    if (installed=='none' or release_check.compare(row['previous'],installed)=='older' or
+            release_check.compare(row['target'],candidate)=='older' or
+            release_check.compare(installed,candidate)=='older'):
+        raise ValueError('Interrupted upgrade requires matching or newer source')
+    return True
+
+
+def complete_resume(root=ROOT):
+    root=Path(root)
+    if resume_intent(root) is None:
+        return
+    if (root/STATE/RECEIPT).exists() or (root/STATE/RECEIPT).is_symlink():
+        raise ValueError('Incomplete file transaction')
+    sqm.require_no_reload(root/STATE)
+    if root==ROOT and not mg.running():
+        raise ValueError('Service start not confirmed; resume retained')
+    remove(root/STATE/RESUME)
+
+
+def cancel_resume(root=ROOT):
+    root=Path(root)
+    install_guard.check(root)
+    assert_stopped(root)
+    if (root/STATE/RECEIPT).exists() or (root/STATE/RECEIPT).is_symlink():
+        raise ValueError('Recover interrupted file transaction first')
+    path=root/STATE/RESUME
+    if path.exists() or path.is_symlink():
+        # Do not require matching rc hashes to cancel; do require private file.
+        sqm.bounded_private_json(path,4096)
+        remove(path)
+
+
 def assert_stopped(root):
     sqm.require_no_reload(root/STATE)
     if root==ROOT and (root/'usr/local/etc/rc.d/adaptive_sqm').exists() and mg.running():
@@ -225,6 +313,8 @@ def uninstall_plan(root=ROOT,source=SOURCE):
     sqm.require_no_reload(root/STATE)
     if existing(root/STATE/RECEIPT) is not None:
         raise ValueError('Interrupted upgrade; recover before removal')
+    if (root/STATE/RESUME).exists() or (root/STATE/RESUME).is_symlink():
+        raise ValueError('Interrupted installation resume pending; cancel before removal')
     changes={}
     # Refuse unrecognized core files, including locally modified files.
     for dst,(src,mode) in CORE_FILES.items():
@@ -426,7 +516,7 @@ def backup_candidates(root=ROOT,now=None):
     install_guard.check(root)
     state=root/STATE
     sqm.require_no_reload(state)
-    if any((state/n).exists() or (state/n).is_symlink() for n in (RECEIPT,'recovery.json')):
+    if any((state/n).exists() or (state/n).is_symlink() for n in (RECEIPT,'recovery.json',RESUME)):
         raise ValueError('Resolve pending transactions before pruning')
     now=time.time() if now is None else now
     base=root/BASE
@@ -474,16 +564,27 @@ def prune_backups(root=ROOT,now=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups'))
+    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups','lock-prepare','resume-prepare','resume-check','resume-complete','resume-cancel'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     parser.add_argument('--previous-version')
     parser.add_argument('--source-commit')
+    parser.add_argument('--target-version')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on FreeBSD')
     try:
-        if args.action=='detect-missing-controller':
+        if args.action=='lock-prepare':
+            print(prepare_installer_lock())
+        elif args.action=='resume-prepare':
+            prepare_resume(args.previous_version,args.target_version)
+        elif args.action=='resume-check':
+            print('YES' if validate_resume(args.previous_version,args.target_version) else 'NO')
+        elif args.action=='resume-complete':
+            complete_resume()
+        elif args.action=='resume-cancel':
+            cancel_resume()
+        elif args.action=='detect-missing-controller':
             print(missing_controller_version())
         elif args.action=='uninstall-check':
             print(json.dumps(dict(remove=list(uninstall_plan()),settings='preserved')))
