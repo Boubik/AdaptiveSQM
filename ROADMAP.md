@@ -20,7 +20,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Native injection/XSS, malformed requests, path/symlink and configuration integrity tests.
 - [ ] Native resource exhaustion, concurrent requests, log/archive retention and failure/recovery tests.
 - [ ] Compare firewall/NAT rules, routes, listeners and unrelated configuration before and after installation, setup, upgrade and recovery.
-- [ ] Supply-chain review, pinned actions, automated security/secret scans, signed releases and package provenance; private vulnerability disclosure workflow.
+- [x] Full commit-pinned workflow actions, Bandit high-severity gate, configd command contract, and GitHub artifact provenance workflow (1.15.0; publication/verification must pass).
+- [ ] Secret scanning, PHP security analysis, hash-locked scanner dependencies, package signing, independent supply-chain review and private vulnerability disclosure workflow.
 - [ ] Independent security review and fix all critical/high findings before production recommendation.
 
 ## P0 — Outstanding production validation after 1.0.0
@@ -30,7 +31,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
-- [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review default-active installation, dry-run semantics and rollback failure paths.
+- [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
+- [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
 
 ## P1 — Portability and control (next release candidates / 1.x)
 
@@ -78,7 +80,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
 - [x] Native Settings page, OPNsense selectpicker and standard form layout; improved graph time axis and dashboard toolbar (1.10.0; native overview and Settings menu verified, Settings operations pending).
 - [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
-- [ ] System-wide native service registration and dashboard widget; preserve guarded operations and ACL separation.
+- [ ] System-wide native service registration and dashboard widget; upstream service registration uses configd start/stop/restart mappings. Verify generic service API authorization and error propagation before exposing another mutation path.
 - [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
 
 ## P3 — Broader network support
