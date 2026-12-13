@@ -84,6 +84,61 @@ def ownership_fixture(root,checks):
             ('wheel',0,['root']) in groups)
 
 
+def coordinator_fixture(root,checks):
+    for fault in ('none','group','user'):
+        db=root/('coordinator-db-'+fault)
+        state=root/('coordinator-state-'+fault)
+        db.mkdir(mode=0o700)
+        state.mkdir(mode=0o700)
+        seed=db/'seed'
+        seed.write_text('root:*:0:0::0:0:Fixture:/root:/bin/sh\n')
+        seed.chmod(0o600)
+        (db/'group').write_text('wheel:*:0:root\n')
+        command(('/usr/sbin/pwd_mkdb','-d',str(db),'-p',str(seed)))
+        calls=[]
+        def records():
+            return (*identity.parse_fixture((db/'master.passwd').read_text(),
+                                             (db/'group').read_text()),None)
+        def group(row):
+            calls.append('group')
+            command(identity.fixture_commands(db,row['uid'],row['gid'],
+                        comment=identity.marker(row))[0])
+            if fault=='group':
+                raise OSError('fixture interruption')
+        def user(row):
+            calls.append('user')
+            command(identity.fixture_commands(db,row['uid'],row['gid'],
+                        comment=identity.marker(row))[1])
+            if fault=='user':
+                raise OSError('fixture interruption')
+        with identity.IdentityStore(state) as store:
+            try:
+                row=identity.provision(store,records,group,user,UID,GID)
+            except OSError:
+                if fault=='none':
+                    raise
+            else:
+                if fault!='none' or row['phase']!='owned':
+                    raise ValueError('Unexpected provisioning result')
+        def forbidden(row):
+            raise ValueError('Account command repeated')
+        with identity.IdentityStore(state) as store:
+            if fault=='group':
+                try:
+                    identity.provision(store,records,forbidden,forbidden)
+                except ValueError:
+                    checks['coordinator_group_restart_blocked']=(
+                        calls==['group'] and store.load()['phase']=='planned' and
+                        identity.lifecycle(*records()[:2],store.load())=='partial_group_blocked')
+                else:
+                    checks['coordinator_group_restart_blocked']=False
+            else:
+                row=identity.provision(store,records,forbidden,forbidden)
+                checks['coordinator_'+fault+'_restart_verified']=(
+                    row['phase']=='owned' and calls==['group','user'] and
+                    identity.lifecycle(*records()[:2],row)=='owned')
+
+
 def probe():
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root fixture required')
@@ -123,10 +178,13 @@ def probe():
             stage='ownership_lifecycle'
             ownership_fixture(root,checks)
             checks[stage]=True
+            stage='provisioning_coordinator'
+            coordinator_fixture(root,checks)
+            checks[stage]=True
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
         checks[stage]=False
     checks['real_account_databases_unchanged']=before==system_fingerprints()
-    return dict(schema=1,ok=len(checks)==18 and all(checks.values()),checks=checks,
+    return dict(schema=1,ok=len(checks)==22 and all(checks.values()),checks=checks,
                 note='Alternate synthetic password/group databases and disposable ownership receipt only; no live account creation or adoption.')
 
 
