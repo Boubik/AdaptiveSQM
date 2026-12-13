@@ -8,7 +8,7 @@ import json
 import broker_ipc
 
 
-def commit_pending(client,policy,backend):
+def commit_pending(client,policy,backend,live_check=None):
     try:
         if (client.closed or policy.closed or client.pending is None or
                 tuple(client.rates)!=policy.rates or
@@ -19,7 +19,7 @@ def commit_pending(client,policy,backend):
         frame=json.dumps(dict(schema=1,session=policy.session,sequence=policy.sequence+1,
             operation='set_rate',direction=('down','up')[i],rate_kbit=rate),
             separators=(',',':'),allow_nan=False).encode('ascii')
-        intent=broker_ipc.execute(policy,backend,frame)
+        intent=broker_ipc.execute(policy,backend,frame,live_check=live_check)
         # The completed, verified broker transaction is the only source of
         # an applied acknowledgement. Failure here closes both sides; a
         # production supervisor must reconcile from trusted durable state.
