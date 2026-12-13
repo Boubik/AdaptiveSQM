@@ -42,6 +42,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
+- [x] Add operator-only native smoke checks for service health, existing configd read actions, rc fingerprint readability and isolated actual shell lock inheritance (RC3 development; offline harness tests, appliance execution pending).
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
 
 ## P1 — Portability and control (next release candidates / 1.x)
