@@ -43,6 +43,21 @@ class NativeIntegrityTests(unittest.TestCase):
         self.assertEqual(audit.compare(capture(), capture(listener=LISTEN.replace(b":443", b":444")))["changed"], ["listeners"])
         self.assertEqual(audit.compare(capture(), capture(listener=LISTEN + LISTEN.splitlines()[1] + b"\n"))["changed"], ["listeners"])
 
+    def test_unowned_native_sockets_are_preserved(self):
+        unowned = b"?? ?? ?? ?? udp4 *:123 *:*\n"
+        before = capture(listener=LISTEN + unowned)
+        self.assertEqual(audit.compare(before, capture(listener=LISTEN + unowned))["changed"], [])
+        self.assertEqual(audit.compare(before, capture(listener=LISTEN))["changed"], ["listeners"])
+        self.assertEqual(audit.compare(before, capture(listener=LISTEN + unowned.replace(b":123", b":124")))["changed"], ["listeners"])
+        self.assertEqual(audit.compare(before, capture(listener=LISTEN + unowned * 2))["changed"], ["listeners"])
+
+    def test_partial_unknown_ownership_and_unknown_header_refused(self):
+        for data in (HEADER + b"root nginx ?? 3 tcp4 127.0.0.1:443 *:*\n",
+                     HEADER + b"?? ?? ?? 3 udp4 *:123 *:*\n",
+                     LISTEN.replace(b"FOREIGN ADDRESS", b"OTHER ADDRESS")):
+            with self.assertRaises(ValueError):
+                audit.listener_fingerprint(data)
+
     def test_listener_unknown_format_refused(self):
         with self.assertRaises(ValueError):
             capture(listener=b"not a native listing")
