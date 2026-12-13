@@ -41,10 +41,14 @@ Fresh installs enable active regulation and autostart. For a new appliance, repl
 ```sh
 service adaptive_sqm status
 service adaptive_sqm doctor
+service adaptive_sqm inventory
+service adaptive_sqm setup
 service adaptive_sqm start
 service adaptive_sqm stop
 service adaptive_sqm restart
 ```
+
+`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); automatic shaper creation is not implemented yet.
 
 Logs: `/var/log/adaptive_sqm/service.jsonl`
 
