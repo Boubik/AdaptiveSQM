@@ -81,7 +81,7 @@ def wait_online(args, stopping, progress=lambda: None):
 
 def can_retry(code, fault, stopping, continuous, journal):
     return (continuous and not fault and not stopping and code == sqm.WAN_RETRY
-            and (not journal.exists() or sqm.journal_suspended(journal)))
+            and (not (journal.exists() or journal.is_symlink()) or sqm.journal_suspended(journal)))
 
 
 def main():
@@ -171,7 +171,7 @@ def main():
                 time.sleep(min(1,max(0,end-time.monotonic())))
         status('starting')
         continuous=args.duration==0
-        if args.active and journal.exists() and not sqm.journal_suspended(journal):
+        if args.active and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
             status('fault',reason='unresolved recovery journal')
             raise RuntimeError('Unresolved recovery journal; run adaptive_sqm.py --recover')
         env=dict(os.environ,ADAPTIVE_SQM_SUPERVISED=str(os.getpid()),ADAPTIVE_SQM_HEARTBEAT=str(heartbeat))
@@ -231,7 +231,7 @@ def main():
                 sleep_interruptible(delay); delay=min(60,delay*2); continue
             # A cleanly suspended journal is retained if stopped offline. Other
             # journals require guarded recovery; unexpected faults never retry.
-            if args.active and journal.exists() and not sqm.journal_suspended(journal):
+            if args.active and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
                 try:
                     recovery=subprocess.run(common+['--interface',args.resolved_interface,'--recover'],timeout=45,check=False)
                     fault=fault or recovery.returncode!=0
