@@ -3,6 +3,8 @@
 No installed entry point. Only the local collector supplies measurements; the
 worker can propose rates, never supply measurements, evidence or telemetry.
 """
+import math
+
 import controller_bridge
 from broker_policy import DIRECTIONS
 
@@ -14,6 +16,8 @@ class Cycle:
         self.origin=policy.clock()
         self.closed=False
         self.started=False
+        self.sequence=0
+        self.holds=(0.,0.)
 
     def close(self):
         self.closed=True
@@ -43,6 +47,51 @@ class Cycle:
             self.close()
             raise
 
+    def rotation_receipt(self):
+        """Read-only quiescence proof; never replace a pending probe."""
+        self.check()
+        p=self.policy
+        if self.backend.prepared is not None or self.backend.gain.probe is not None:
+            return None
+        evidence=self.backend.evidence()
+        p.verify(evidence,p.rates,p.clock())
+        live=self.backend.snapshot(p.rates)
+        row=self.backend.journal(live)
+        if (row['allowed']!=[list(live[1])] or 'unconfirmed_increase' in row):
+            raise ValueError('Rotation recovery state unresolved')
+        self.backend.guard()
+        p.verify(evidence,p.rates,p.clock())
+        if self.backend.ops.read_recovery(self.backend.path)!=row:
+            raise ValueError('Rotation recovery journal changed')
+        return row
+
+    def rotation_holds(self):
+        # Do not trust a departing worker's retry/backoff state. Retain the
+        # conservative maximum controller retry and feedback cooldown from
+        # the most recent verified broker write, on the same time axis.
+        last=self.policy.last_write
+        if not math.isfinite(last):
+            return self.holds
+        return (max(self.holds[0],last-self.origin+1800.),
+                max(self.holds[1],last-self.origin+30.))
+
+    def replace_worker(self,client,alive,receipt,holds):
+        """Switch IPC only; preserve policy, lease, baseline and original journal."""
+        try:
+            if (not self.started or not self.client.closed or receipt is None or
+                    client.sequence!=0 or client.pending is not None or
+                    tuple(holds)!=self.rotation_holds()):
+                raise ValueError('Invalid replacement worker epoch')
+            self.client,self.alive=client,alive
+            self.holds=tuple(holds)
+            if self.rotation_receipt()!=receipt:
+                raise ValueError('Replacement worker recovery mismatch')
+            self.collector.prime(self.policy.rates)
+            self.backend.gain.reset()
+        except BaseException:
+            self.close()
+            raise
+
     def step(self):
         try:
             if not self.started:
@@ -66,6 +115,8 @@ class Cycle:
                 rollback=(pending is not None and
                     DIRECTIONS[i]==pending[0].direction and
                     rate==pending[0].previous[i])
+                if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
+                    raise ValueError('Proposal violates rotation cooldown')
                 if rate<p.rates[i] and not rollback:
                     if (not sample.ready or sample.raw is None or
                             sample.raw<self.backend.gain.high or
@@ -91,7 +142,8 @@ class Cycle:
                     raise ValueError('Unresolved upward probe expired')
             # Only local measurements and verified rates leave this boundary.
             # Worker reason strings and state digests are not telemetry.
-            return dict(sequence=self.client.sequence,observed_rates_kbit=list(sample.evidence.rates),
+            self.sequence+=1
+            return dict(sequence=self.sequence,observed_rates_kbit=list(sample.evidence.rates),
                         verified_rates_kbit=list(p.rates),traffic_mbps=list(sample.traffic),
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
