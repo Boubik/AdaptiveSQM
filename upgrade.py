@@ -235,10 +235,17 @@ def uninstall_plan(root=ROOT,source=SOURCE):
     base=root/UI_BASE
     manifest=existing(check_destination(root,UI_MANIFEST))
     # plan verifies fixed names, legacy hashes and saved ownership hashes.
-    ui.plan(source/'contrib/opnsense',base,root/UI_MANIFEST)
+    ui_changes,hashes=ui.plan(source/'contrib/opnsense',base,root/UI_MANIFEST)
+    if existing(check_destination(root,UI_MANIFEST))!=manifest:
+        raise ValueError('UI manifest changed during removal preflight')
     for rel in ui.LEGACY:
         dst=f'{UI_BASE}/{rel}'
         old=existing(check_destination(root,dst))
+        if rel in ui_changes:
+            if (old[0] if old is not None else None)!=ui_changes[rel][0]:
+                raise ValueError('UI changed during removal preflight')
+        elif old is None or digest(old)!=hashes[rel]:
+            raise ValueError('UI changed during removal preflight')
         if old is not None:
             changes[dst]=(old,None)
     activation=existing(check_destination(root,UI_ACTIVATION))
@@ -477,8 +484,14 @@ def main():
             print(json.dumps(dict(remove=list(uninstall_plan()),settings='preserved')))
         elif args.action=='uninstall':
             removed=apply(stamp=args.stamp,uninstall=True)
-            ui.invalidate_caches()
-            subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+            # Retry also when removal is already committed. Never restart
+            # configd if another installation has recreated the action file.
+            with sqm.open_lock(Path('/')/STATE/'management.lock') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                if existing(ROOT/f'{UI_BASE}/{ui.ACTION}') is not None:
+                    raise ValueError('GUI reinstalled during removal; inspect state')
+                ui.invalidate_caches()
+                subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
             print(json.dumps(dict(removed=removed,settings='preserved')))
         elif args.action=='backup-check':
             print(json.dumps(dict(eligible=[p.name for p,*_ in backup_candidates()],retain_groups=5,minimum_age_days=30)))
