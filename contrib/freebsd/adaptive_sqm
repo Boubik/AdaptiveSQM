@@ -85,6 +85,9 @@ adaptive_sqm_status() {
     fi
 }
 adaptive_sqm_start() {
+    if [ -e /var/db/adaptive_sqm/upgrade-pending.json ] || [ -L /var/db/adaptive_sqm/upgrade-pending.json ]; then
+        echo "Incomplete AdaptiveSQM upgrade; rerun the installer before starting." >&2; return 1
+    fi
     if [ -e "$pidfile" ] && check_pidfile "$pidfile" "$command" >/dev/null 2>&1; then
         echo "AdaptiveSQM is already running"; return 1
     fi
