@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 — 2026-12-13
+- Add local supervised-worker metrics snapshot and read-only JSON/Prometheus commands, including limits, traffic, RTT, baseline, quorum, latency windows, observed capacity, subprocess attempts, writes and CPU seconds. Reject stale snapshots; no network listener.
+- Configurable three distinct IPv4 ICMP targets. Pass settings to supervisor/worker/recovery and pin targets in recovery journals; retain default targets and route validation.
+- Optional passive shaper snapshot interval 1–5 seconds with default one second. Every write retains full pre/post verification. Native CPU and loaded behavior benchmarks remain pending. Controller decision thresholds and sampling policy unchanged.
+- Native 1.4.0 installation observed; worker readiness and new lifecycle validation still pending.
+
 ## 1.4.0 — 2026-12-13
 - Experimental staged setup lifecycle: full-model fingerprint, activation preview and explicit persistent enable, finalization after manual GUI apply and guarded pre-finalization disable. Receipt status and active-start guard for incomplete setup. No automatic live reload, service start, deletion or uncertain-outcome rollback.
 - Native 1.3.0 upgrade, setup, doctor, running legacy worker and baseline reuse observed. New setup lifecycle remains offline-tested; use an isolated OPNsense VM. Existing installations without a receipt retain their settings and behavior.
