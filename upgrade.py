@@ -24,7 +24,7 @@ RECEIPT='upgrade-pending.json'
 # Only additive steps that can run on any supported starting version.
 # Runtime fallback for old missing values stays in rc.subr, except active
 # defaults to NO. Do not shadow /etc/rc.conf or shell-derived settings.
-MIGRATIONS=('core-atomic-replacement-v1','ui-sha256-ownership-v1')
+CORE_STEPS=('core-atomic-replacement-v1',)
 CORE_FILES={
     # Install the receipt-aware rc guard before touching worker files.
     'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
@@ -65,6 +65,8 @@ def plan(root=ROOT,source=SOURCE):
     if rc is not None:
         # The rc fragment is preserved byte-for-byte. The parser is only a
         # compatibility preflight for settings we know how to manage.
+        if len(rc[0])>32768:
+            raise ValueError('Oversized rc configuration file')
         mg.settings(rc[0])
     changes={}
     for dst,(src,mode) in CORE_FILES.items():
@@ -245,7 +247,7 @@ def main():
     try:
         if args.action=='check':
             changes=plan()
-            print(json.dumps(dict(steps=MIGRATIONS,changed_files=len(changes),settings='preserved')))
+            print(json.dumps(dict(steps=CORE_STEPS,changed_files=len(changes),settings='preserved')))
         elif args.action=='recover':
             if recover(): print('Recovered interrupted core upgrade; retrying from restored version.')
         else:
