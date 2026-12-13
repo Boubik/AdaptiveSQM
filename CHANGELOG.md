@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0 — 2026-12-13
+- Add native Diagnostics and Log File pages with independent read-only ACL, doctor/setup status, bounded sanitized event tail, rate-change/fault filters and search. No raw logs, config or journal exposed.
+- Observe rolling ICMP non-response and median successive same-target RTT variation; export live/history/Prometheus metrics and graphs. Missing samples remain missing. No change to regulation decisions.
+- Move guarded service controls to the native page header on Settings; remove floated outer overview/settings panels to address footer overlap. Native validation pending. System-wide service registration and MVC settings migration remain open.
+- Native 1.10.0 integrated upgrade, configd restart, overview and Settings menu observed. Actual management operations and non-admin ACL enforcement are not yet verified.
+
 ## 1.10.0 — 2026-12-13
 - Native Settings page: service status/start/stop/restart, autostart, mode, profile, WAN, probes, snapshot cadence and bandwidth bounds. Separate management ACL and fixed configd actions. Saves require a clean stopped service, revision match and writer/supervisor locks; start requires doctor and finalized setup. No automatic restart on save.
 - Use native selectpicker and standard OPNsense form/content layout; fit graphs to available data within the selected time range. Existing rc configuration remains the sole settings source. Native MVC configuration model and setup wizard remain planned.
