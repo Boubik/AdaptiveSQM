@@ -2,6 +2,7 @@
 
 ## 1.15.0 — 2026-12-13
 - Pin workflow actions to full commit IDs. Gate packaging on Bandit high-severity scanning and exact configd command / workflow contract tests. Add GitHub artifact build provenance for tar.gz, ZIP and checksum manifest before publication.
+- Replace legacy UI adoption SHA-1 identifiers with SHA-256 derived from the exact v1.7.0 source blobs. The initial Bandit high-severity finding is addressed, without suppressing the check.
 - Check fixed installer destinations and ancestors for unsafe file types, ownership, hardlinks and write permissions before executing installed code or stopping service. Refuse backup collisions and dangling recovery journals. Fresh verified installs default to observe-only; normal upgrades preserve their mode.
 - Native service registration remains deferred until generic service-control authorization and error handling are validated. No changes to the regulation algorithm or firewall policy. Native preflight and recovery validation remain pending.
 
