@@ -1,0 +1,46 @@
+# AdaptiveSQM roadmap
+
+Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The default profile remains Performance (+30 ms excess RTT); user choice ranges from +5 to +60 ms. Dates and version assignments are indicative, not commitments. Checkboxes describe implementation or verification explicitly.
+
+## Implemented in the release candidates
+
+- [x] Asymmetric rate control, corroborated RTT, spike filtering, independent direction backoff and probe rollback.
+- [x] Automatic rate floors and optional explicit rate bounds.
+- [x] Supervised service, autostart, recovery journal, classified WAN reconnect, persistent calibration cache.
+- [x] Version-aware installer, preserve configuration, runtime status, log throttling and newsyslog policy.
+- [x] Four latency profiles with a backward-compatible default (RC3).
+
+## P0 — Before stable 1.0.0
+
+- [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
+- [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
+- [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates.
+- [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
+- [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
+- [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review default-active installation, dry-run semantics and rollback failure paths.
+
+## P1 — Portability and control (next release candidates / 1.x)
+
+- [ ] Automatically discover a single WAN from route consensus and the dedicated shaper rules; explicit interface override; refuse ambiguous/multi-WAN routing.
+- [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
+- [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
+- [ ] Reduce subprocess overhead with measured CPU budgets; keep pre-write verification and watchdog checks. Consider faster sampling only after benchmarking.
+- [ ] Configurable probe targets and validated per-target routing; graceful handling of partial failure and baseline changes.
+- [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
+- [ ] CLI configuration/status/diagnostic commands, read-only preflight, explicit update check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
+
+## P2 — Observability and native OPNsense integration (1.x)
+
+- [ ] Local metrics snapshot and optional Prometheus/InfluxDB export; no unauthenticated WAN listener. Record counters, percentiles, profile, limits, capacity and recovery state.
+- [ ] Grafana example dashboard and sanitized reproducible benchmarks.
+- [ ] OPNsense configd actions and service management, with validated settings and access controls.
+- [ ] Native GUI: overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable.
+- [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
+
+## P3 — Broader network support
+
+- [ ] IPv6 probe and shaper support, with dual-stack route verification and tests.
+- [ ] Multi-WAN with independent per-link state and explicit route binding; never apply a measurement from one WAN to another.
+- [ ] Validate DSL, cable, fiber, wireless, cellular and satellite on different hardware and bandwidth ranges.
+
+Stable release gate: P0 verification is documented with reproducible results, no known critical recovery or ownership bugs, and a tested safe rollback. P1–P3 features need not block 1.0 unless they expose a safety defect. Do not publish private addresses or raw user logs.
