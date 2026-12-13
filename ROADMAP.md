@@ -23,9 +23,10 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 ## P1 — Portability and control (next release candidates / 1.x)
 
 - [x] Read-only live shaper inventory: report rules, queue/scheduler mappings, rule UUID hints, readiness and missing/ambiguous setup (development implementation; appliance validation pending).
-- [ ] Discover persistent pipe/queue/rule UUID relationships from the OPNsense TrafficShaper model and validate their mapping to live IPFW objects. Keep numeric IDs ephemeral.
+- [x] Read-only persistent pipe/queue/rule UUID relationship inspection and corroboration against the existing named live shaper (development; native validation pending). Numeric IDs remain ephemeral; UUIDs are not yet saved as writer bindings.
 - [ ] Allow explicit selection of a compatible existing pair with arbitrary descriptions; reject shared or conflicting targets and ambiguous mappings.
-- [ ] First-run setup planner: detect absent, partial, compatible or conflicting persistent shaper configuration; preview changes and require confirmation and safe initial rates from the operator.
+- [x] Read-only initial setup preview: compare persistent and runtime inventory; propose creation only when both explicitly empty, require safe starting rates, flag conflicts/unknown state (development; native validation pending).
+- [ ] Complete first-run planner with validated operator rates, explicit arbitrary-pair selection, persistent UUID bindings, rule-order analysis and confirmation UI.
 - [ ] Idempotent provisioning using OPNsense model/API validation: create two dedicated FQ-CoDel pipes, queues and rules only after conflict checks; track UUID ownership, backup, apply, verify and rollback only owned changes. Never auto-create from missing runtime objects alone.
 - [ ] Integrate setup readiness with installer and service status; missing configuration must not result in active writes or blind provisioning. Preserve current installs and explicit dry-run.
 
