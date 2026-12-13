@@ -67,3 +67,8 @@ Operator reported all 25 isolation checks and six independent native evidence ch
 ## Native sandboxed synthetic controller replay (2026-12-13)
 
 Operator reported all seven cases matched at 8c50f9b: 83 samples, eight decisions and maximum observed roundtrip 0.420 ms. No actual rate writes. Subsequently moved unchanged computation definitions to a standalone module and added a five-sample read-only live telemetry parity fixture; native retest pending. Published telemetry is sparse and does not reproduce the live controller's internal state or actual decisions.
+
+
+## Native pure controller replay and sparse live telemetry (2026-12-13)
+
+Operator reported checkout f809399 passed all seven replay cases (83 samples, eight proposals, max observed roundtrip 0.382 ms) and five of five live telemetry parity samples (five resets, zero proposals, max observed roundtrip 0.527 ms). Sparse publication gaps prevented continuous evidence, so no proof of active controller decision parity under load. The new full-cycle two-phase controller/broker fixture and alternate account database fixture require separate native acceptance. No live service changes.

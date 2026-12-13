@@ -26,6 +26,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Experimental sandboxed exact-controller synthetic replay and parity regression tests (native acceptance pending; no live shadow or production worker).
 - [x] Native isolated synthetic controller replay: seven cases, 83 matched samples, eight proposals, max observed roundtrip 0.420 ms (one appliance; not a production benchmark).
 - [x] Extract shared pure computation module and integrate transactional installation/package validation; read-only live published telemetry parity fixture (development; native retest pending, sparse observations).
+- [x] Native pure-module replay (83/83) and sparse live telemetry parity (5/5) passed; observed max exchange 0.527 ms, not a live write/throughput benchmark.
+- [x] Experimental full-cycle sample/proposal/verified acknowledgement channel, quorum and pending-worker-loss guards, durable virtual broker bridge and alternate account-database fixture (native retest pending; no installed worker, real writer or account migration).
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
