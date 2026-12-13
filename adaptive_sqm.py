@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.8.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.9.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -1396,12 +1396,16 @@ def history_file(path, flags):
 
 def history_record(sample):
     # Only selected numerical measurements; no config XML, route or journal.
-    return {key:sample[key] for key in (
+    row={key:sample[key] for key in (
         'updated_at','version','worker_pid','supervisor_pid','mode','profile',
         'snapshot_interval_seconds','limit_mbps','traffic_mbps','excess_rtt_ms',
         'probe_replies','probe_quorum','baseline_ready','samples_total',
         'missed_quorum_total','writes_total','worker_cpu_seconds','worker_elapsed_seconds',
         'subprocess_calls_total')}
+    windows=sample.get('latency_windows',{})
+    row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
+    row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
+    return row
 
 
 def append_history(state, sample):
