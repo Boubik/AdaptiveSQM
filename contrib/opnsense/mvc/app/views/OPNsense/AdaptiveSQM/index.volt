@@ -1,25 +1,44 @@
-<div class="content-box">
+<style>
+    #asqm-overview { padding: 16px; margin-bottom: 48px; }
+    #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
+    #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
+    #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
+    #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
+</style>
+<div class="content-box" id="asqm-overview">
     <div class="content-box-main">
         <h2>AdaptiveSQM — Overview</h2>
         <p id="asqm-health" role="status" class="text-muted">Loading…</p>
         <p id="asqm-summary"></p>
-        <table class="table table-striped">
-            <thead><tr><th>Direction</th><th>Limit (Mbit/s)</th><th>WAN traffic (Mbit/s)</th></tr></thead>
-            <tbody>
-                <tr><th>Download</th><td id="asqm-down-limit">—</td><td id="asqm-down-traffic">—</td></tr>
-                <tr><th>Upload</th><td id="asqm-up-limit">—</td><td id="asqm-up-traffic">—</td></tr>
-            </tbody>
-        </table>
-        <p>Excess RTT: <strong id="asqm-rtt">—</strong> ms |
-            Probe replies: <strong id="asqm-probes">—</strong> / 3 |
-            Baseline: <strong id="asqm-baseline">—</strong></p>
+        <div class="row">
+            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
+                <div class="text-muted">Download limit</div>
+                <div class="asqm-value"><span id="asqm-down-limit">—</span> <small>Mbit/s</small></div>
+                <div>Traffic: <span id="asqm-down-traffic">—</span> Mbit/s</div>
+            </div></div>
+            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
+                <div class="text-muted">Upload limit</div>
+                <div class="asqm-value"><span id="asqm-up-limit">—</span> <small>Mbit/s</small></div>
+                <div>Traffic: <span id="asqm-up-traffic">—</span> Mbit/s</div>
+            </div></div>
+            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
+                <div class="text-muted">Excess RTT</div>
+                <div class="asqm-value"><span id="asqm-rtt">—</span> <small>ms</small></div>
+                <div>Baseline: <span id="asqm-baseline">—</span></div>
+            </div></div>
+            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
+                <div class="text-muted">Probe replies</div>
+                <div class="asqm-value"><span id="asqm-probes">—</span> / 3</div>
+                <div>ICMP targets</div>
+            </div></div>
+        </div>
         <h3>Recent history</h3>
         <p class="text-muted">Up to 120 samples, approximately one per minute. Gaps indicate unavailable measurements.</p>
         <div style="width:100%;overflow-x:auto">
-            <svg id="asqm-chart" viewBox="0 0 720 210" width="100%" role="img" aria-label="Historical excess RTT in milliseconds"></svg>
+            <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" width="100%" role="img" aria-label="Historical excess RTT in milliseconds"></svg>
         </div>
         <p id="asqm-history-status" class="text-muted"></p>
-        <div class="table-responsive">
+        <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
                 <thead><tr><th>Time</th><th>DL limit</th><th>UL limit</th><th>DL traffic</th><th>UL traffic</th><th>Excess RTT (ms)</th><th>Probe quorum</th></tr></thead>
                 <tbody id="asqm-history"></tbody>
@@ -31,7 +50,7 @@
 <script>
 $(function () {
     "use strict";
-    var timer;
+    var timer, disposed = false;
     function numeric(v) {
         return typeof v === "number" && Number.isFinite(v);
     }
@@ -114,9 +133,9 @@ $(function () {
                 history(data && Array.isArray(data.history) ? data.history.slice(-120) : [],!!(data && data.history_available));
             })
             .fail(function () { live(null); history([],false); })
-            .always(function () { timer = setTimeout(refresh,15000); });
+            .always(function () { if (!disposed) { timer = setTimeout(refresh,15000); } });
     }
-    $(window).on("pagehide",function () { clearTimeout(timer); });
+    $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     refresh();
 });
 </script>
