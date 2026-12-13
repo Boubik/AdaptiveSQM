@@ -35,8 +35,8 @@ class UpgradeTests(unittest.TestCase):
 
     def test_direct_upgrade_and_idempotence(self):
         for dst in upgrade.CORE_FILES: self.old(dst)
-        self.assertEqual(set(upgrade.plan(self.root,self.source)),set(upgrade.CORE_FILES))
-        self.assertEqual(set(upgrade.apply(self.root,self.source,STAMP)),set(upgrade.CORE_FILES))
+        self.assertEqual(set(upgrade.plan(self.root,self.source)),set(upgrade.CORE_FILES)|{upgrade.BUNDLE_MANIFEST})
+        self.assertEqual(set(upgrade.apply(self.root,self.source,STAMP)),set(upgrade.CORE_FILES)|{upgrade.BUNDLE_MANIFEST})
         self.assertEqual(upgrade.plan(self.root,self.source),{})
         self.assertEqual(upgrade.apply(self.root,self.source,STAMP),[])
         self.assertEqual(self.rc.read_bytes(),self.original)
@@ -123,7 +123,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(p.read_bytes(),before)
         self.assertFalse((self.root/dst[1]).exists())
         self.assertFalse(upgrade.recover(self.root))
-        self.assertEqual(set(upgrade.apply(self.root,self.source,'20261213-120001-123')),set(dst))
+        self.assertEqual(set(upgrade.apply(self.root,self.source,'20261213-120001-123')),set(dst)|{upgrade.BUNDLE_MANIFEST})
 
     def test_interrupted_copy_external_change_refused(self):
         p,before,dst=self.interrupted()
@@ -541,3 +541,36 @@ class UpgradeTests(unittest.TestCase):
             mg.stopped_clean(self.root/upgrade.STATE)
 
 if __name__=='__main__': unittest.main()
+
+
+    def test_nested_bundle_interruption_recovers_manifest_and_files(self):
+        upgrade.apply(self.root,self.source,STAMP)
+        manifest=self.root/upgrade.BUNDLE_MANIFEST
+        before=manifest.read_bytes()
+        name='contrib/experimental/worker_runtime.py'
+        dst=self.root/upgrade.BASE/name
+        old=dst.read_bytes()
+        (self.source/name).write_bytes(b'changed worker')
+        original=upgrade.save
+        def interrupt(path,value):
+            original(path,value)
+            if path==manifest:
+                raise KeyboardInterrupt()
+        with patch.object(upgrade,'save',side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                upgrade.apply(self.root,self.source,'20261213-120001-123')
+        self.assertNotEqual(manifest.read_bytes(),before)
+        self.assertTrue(upgrade.recover(self.root))
+        self.assertEqual(manifest.read_bytes(),before)
+        self.assertEqual(dst.read_bytes(),old)
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def test_nested_bundle_symlink_refused_before_copy(self):
+        directory=self.root/upgrade.BASE/'contrib/experimental'
+        directory.rmdir()
+        outside=self.root/'outside'
+        outside.mkdir()
+        directory.symlink_to(outside,target_is_directory=True)
+        with self.assertRaises(ValueError):
+            upgrade.plan(self.root,self.source)
+        self.assertEqual(list(outside.iterdir()),[])
