@@ -140,6 +140,8 @@ def lifecycle(users,groups,row=None,extra_groups=None):
     recovery blocker even if the numeric GID matches the plan.
     """
     if row is None:
+        if any(NAME in g[2] for g in groups):
+            return 'conflict'
         return check(users,groups)
     valid_record(row)
     receipt=dict(schema=1,uid=row['uid'],gid=row['gid'])
