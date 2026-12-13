@@ -128,3 +128,5 @@ Post-RC4 native 8ab9d6e: all 36 selected unit tests passed, identity preflight a
 Post-RC4 e89d6d3 offline CI passed; native tests deferred. Added session-selected isolated telemetry/health/overview/export and archive integration, isolated pinned bundle import, reserved watchdog/stop tests. Intermediate CI caught missing optional Prometheus fields; fixed. Final CI and native acceptance tracked separately; no live changes or activation.
 
 Post-RC4 97401ed offline CI completed successfully. Added migration plan/commit tests and bounded residual numeric ownership review; native preflight remains read-only. Native acceptance deferred; no new release or live changes.
+
+Post-RC4 27e4ea6 migration CI passed. Planned worker rotation added with eight unit cases (quiescence, retained journal/baseline, global sequence, replacement failure, external changes, budget, hold enforcement). Native session lifecycle fixture now includes a 64-sample multi-worker scenario with disposable recovery and virtual shaper writes. Native validation deferred; no production activation or installation.
