@@ -104,13 +104,13 @@ class VirtualBackend:
         self.commits+=1
 
 
-def run_case(uid,gid,rows,capsicum,drop=False,missing=(),lose_ack=False):
+def run_case(uid,gid,rows,capsicum,drop=False,missing=(),lose_ack=False,expire_prepare=False):
     with tempfile.TemporaryDirectory(prefix='adaptivesqm-channel-') as tmp:
         with broker_journal.Journal(tmp) as store:
-            return exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack)
+            return exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack,expire_prepare)
 
 
-def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False):
+def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire_prepare=False):
     parent,child=socket.socketpair()
     with parent,child:
         proc=start(child,uid,gid,len(rows),capsicum)
@@ -179,6 +179,34 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False):
                     # This is a virtual backend acknowledgement, not a live write.
                     ctl.applied(msg['at'],old,d)
                     begin=time.monotonic()
+                    if expire_prepare:
+                        # Advance only the synthetic evidence clock after the
+                        # actual durable prepare. No sleep or real rate write.
+                        original_prepare=backend.prepare
+                        def prepare_then_expire(intent):
+                            original_prepare(intent)
+                            backend.now+=2.001
+                        backend.prepare=prepare_then_expire
+                        try:
+                            controller_bridge.commit_pending(client,policy,backend)
+                        except ValueError:
+                            pass
+                        else:
+                            raise ValueError('Expired authorization accepted')
+                        record=store.load()
+                        if not (client.closed and policy.closed and backend.commits==0 and
+                                backend.rates==tuple(RATES) and record is not None and
+                                broker_journal.classify(record,backend.evidence(),backend.now)=='before'):
+                            raise ValueError('Expired prepare changed virtual state')
+                        try:
+                            controller_bridge.commit_pending(client,policy,backend)
+                        except ValueError:
+                            pass
+                        else:
+                            raise ValueError('Expired transaction replayed')
+                        return dict(match=(backend.commits==0 and backend.rates==tuple(RATES) and
+                                           store.load()==record),authorization_expired=True,
+                                    durable_receipt_retained=True,no_broker_write=True,no_replay=True)
                     if lose_ack:
                         # Kill the actual sandbox only after the verified virtual
                         # write and durable receipt completion, before the ACK.
@@ -214,7 +242,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False):
                     if result['state']!=channel.digest(ctl):
                         raise ValueError('Acknowledgement parity mismatch')
                     acks+=1
-            if drop or lose_ack or backend.commits!=acks or store.load() is not None or proc.wait(timeout=3)!=0:
+            if drop or lose_ack or expire_prepare or backend.commits!=acks or store.load() is not None or proc.wait(timeout=3)!=0:
                 raise ValueError('Unexpected fixture completion')
             return dict(match=True,samples=len(rows),decisions=decisions,acknowledgements=acks,
                         durable_virtual_commits=backend.commits,
@@ -235,11 +263,13 @@ def probe(uid,gid,capsicum):
     cases.append(('quorum_recovery',[(195.,1.,.5,.5,True,True)]*12))
     cases.append(('pending_worker_loss',[(195.,1.,.5,.5,True,True)]*8))
     cases.append(('completed_write_ack_loss',[(195.,1.,.5,.5,True,True)]*8))
+    cases.append(('expired_durable_prepare',[(195.,1.,.5,.5,True,True)]*8))
     for name,rows in cases:
         try:
             results[name]=run_case(uid,gid,rows,capsicum,
                 drop=name=='pending_worker_loss',missing=(3,4) if name=='quorum_recovery' else (),
-                lose_ack=name=='completed_write_ack_loss')
+                lose_ack=name=='completed_write_ack_loss',
+                expire_prepare=name=='expired_durable_prepare')
         except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
             results[name]=dict(match=False)
             break
