@@ -2213,18 +2213,20 @@ def prometheus_metrics(sample):
         for direction,value in zip(NAMES,sample[field]):
             add(field,value,'{direction="'+direction+'"}')
     for field in ('rtt_ms','baseline_ms'):
-        for host in sample['probe_targets']:
+        for host in sample.get('probe_targets',[]):
             # Literal validated IPv4 addresses only; no arbitrary label text.
             host=str(ipaddress.IPv4Address(host))
-            add(field,sample[field].get(host),'{target="'+host+'"}')
+            add(field,sample.get(field,{}).get(host),'{target="'+host+'"}')
     for field in ('excess_rtt_ms','raw_excess_rtt_ms','probe_replies','snapshot_interval_seconds','worker_elapsed_seconds','updated_at'):
         add(field,sample.get(field))
     add('baseline_ready',int(sample['baseline_ready']))
     add('probe_quorum',int(sample.get('probe_quorum',False)))
     for field in ('samples_total','missed_quorum_total','writes_total','worker_cpu_seconds'):
         add('worker_cpu_seconds_total' if field=='worker_cpu_seconds' else field,sample.get(field),kind='counter')
-    for command in ('ipfw','ping','netstat','route','ifconfig'):
-        add('subprocess_calls_total',sample['subprocess_calls_total'].get(command,0),'{command="'+command+'"}','counter')
+    calls=sample.get('subprocess_calls_total')
+    if isinstance(calls,dict):
+        for command in ('ipfw','ping','netstat','route','ifconfig'):
+            add('subprocess_calls_total',calls.get(command,0),'{command="'+command+'"}','counter')
     stats=sample.get('probe_stats',{})
     for field in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
         add(field,stats.get(field))
