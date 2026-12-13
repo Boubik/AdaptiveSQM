@@ -88,3 +88,7 @@ Operator reported 882d9e8: all ten identity unit tests and eighteen alternate Fr
 ## Native provisioning coordinator acceptance (2026-12-13)
 
 Operator reported d916c9a: sixteen unit tests passed, all twenty-two alternate database checks passed, real account database fingerprints unchanged and `sh install.sh --check-identity` reported `absent`. The subsequent fixed native account adapter and stronger read-only allocation preview require separate native acceptance. Explicit live account provisioning is implemented but not yet requested for native testing or verified; it must not be confused with an ordinary installation or activation.
+
+## Native account command acceptance and live preflight refusal (2026-12-13)
+
+Operator reported 98aa240: 23/23 identity unit tests and 26/26 alternate database checks passed, real account databases unchanged. The strengthened live identity preflight failed closed at account_sources_and_allocation with no account mutation. Fixed redacted error codes are added for native diagnosis; no real provisioning should be attempted until the refusal is resolved.
