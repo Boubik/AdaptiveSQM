@@ -86,6 +86,9 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
         proc=start(child,uid,gid,len(rows),capsicum)
         child.close()
         client=controller_client.Client(parent,RATES,FLOORS,CAPS)
+        def alive():
+            if proc.poll() is not None:
+                raise ValueError('Worker no longer available')
         ctl=sqm.Controller((40.,8.),(300.,60.))
         rates=list(RATES)
         # Virtual clock is advanced by the trusted fixture, not the worker.
@@ -136,7 +139,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                         else:
                             raise ValueError('Unresolved proposal accepted')
                         try:
-                            controller_bridge.commit_pending(client,policy,backend)
+                            controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                         except ValueError:
                             pass
                         else:
@@ -158,7 +161,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                             backend.now+=2.001
                         backend.prepare=prepare_then_expire
                         try:
-                            controller_bridge.commit_pending(client,policy,backend)
+                            controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                         except ValueError:
                             pass
                         else:
@@ -169,7 +172,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                                 broker_journal.classify(record,backend.evidence(),backend.now)=='before'):
                             raise ValueError('Expired prepare changed virtual state')
                         try:
-                            controller_bridge.commit_pending(client,policy,backend)
+                            controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                         except ValueError:
                             pass
                         else:
@@ -187,7 +190,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                             proc.wait(timeout=3)
                         backend.complete=complete_then_exit
                         try:
-                            controller_bridge.commit_pending(client,policy,backend)
+                            controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                         except (OSError,EOFError):
                             pass
                         else:
@@ -196,7 +199,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                                 backend.rates==tuple(rates) and store.load() is None):
                             raise ValueError('Uncertain acknowledgement state')
                         try:
-                            controller_bridge.commit_pending(client,policy,backend)
+                            controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                         except ValueError:
                             pass
                         else:
@@ -205,7 +208,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                                            store.load() is None),ack_lost=True,
                                     both_sides_closed=client.closed and policy.closed,
                                     durable_virtual_commits=backend.commits,no_replay=True)
-                    result=controller_bridge.commit_pending(client,policy,backend)
+                    result=controller_bridge.commit_pending(client,policy,backend,live_check=alive)
                     if tuple(rates)!=backend.rates or store.load() is not None:
                         raise ValueError('Virtual broker verification mismatch')
                     worst=max(worst,time.monotonic()-begin)
