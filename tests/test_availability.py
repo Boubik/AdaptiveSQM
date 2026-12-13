@@ -1,0 +1,117 @@
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import adaptive_sqm as sqm
+import overview
+import supervise
+
+SCOPE='a'*64
+
+class AvailabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state=Path(self.tmp.name)
+
+    def test_empty_unknown(self):
+        self.assertIsNone(sqm.availability_summary(self.state,600))
+
+    def test_persist_and_gap_without_inventing_availability(self):
+        sqm.availability_record(self.state,SCOPE,600,'Q')
+        sqm.availability_record(self.state,SCOPE,780,'M')
+        sqm.availability_record(self.state,SCOPE,840,'W')
+        self.assertEqual(sqm.availability_document(self.state)['slots'],'Q??MW')
+        result=sqm.availability_summary(self.state,900)
+        self.assertEqual(result['day'],dict(quorum=1,missing=1,waiting=1,unknown=1437))
+        self.assertEqual(sum(result['week'].values()),10080)
+
+    def test_same_minute_and_clock_rollback_ignored(self):
+        sqm.availability_record(self.state,SCOPE,600,'Q')
+        original=(self.state/'availability.json').read_bytes()
+        self.assertFalse(sqm.availability_record(self.state,SCOPE,659,'M'))
+        self.assertFalse(sqm.availability_record(self.state,SCOPE,540,'W'))
+        self.assertEqual((self.state/'availability.json').read_bytes(),original)
+        self.assertIsNone(sqm.availability_summary(self.state,540))
+
+    def test_bounded_retention_large_gap(self):
+        sqm.availability_record(self.state,SCOPE,60,'Q')
+        sqm.availability_record(self.state,SCOPE,60*20000,'M')
+        row=sqm.availability_document(self.state)
+        self.assertEqual(len(row['slots']),10080)
+        self.assertEqual(row['slots'].count('Q'),0)
+        self.assertEqual(sqm.availability_summary(self.state,60*20000)['week']['unknown'],10079)
+        self.assertLess((self.state/'availability.json').stat().st_size,16384)
+
+    def test_scope_change_does_not_mix_measurements(self):
+        sqm.availability_record(self.state,SCOPE,600,'Q')
+        sqm.availability_record(self.state,'b'*64,660,'M')
+        self.assertEqual(sqm.availability_document(self.state)['slots'],'M')
+
+    def test_corrupt_file_preserved(self):
+        p=self.state/'availability.json'
+        p.write_text('{"schema":1}')
+        p.chmod(0o600)
+        with self.assertRaises(ValueError): sqm.availability_record(self.state,SCOPE,600,'Q')
+        self.assertEqual(p.read_text(),'{"schema":1}')
+        self.assertIsNone(overview.overview(self.state)['availability_history'])
+
+    def test_symlink_and_oversized_file_refused(self):
+        p=self.state/'availability.json'
+        other=self.state/'other'
+        other.write_text('secret')
+        p.symlink_to(other)
+        with self.assertRaises(OSError): sqm.availability_record(self.state,SCOPE,600,'Q')
+        self.assertEqual(other.read_text(),'secret')
+        p.unlink()
+        p.write_text('x'*16385)
+        p.chmod(0o600)
+        with self.assertRaises(ValueError): sqm.availability_document(self.state)
+
+    def test_overview_exposes_only_counts(self):
+        sqm.availability_record(self.state,SCOPE,600,'Q')
+        with patch.object(sqm.time,'time',return_value=660):
+            row=overview.overview(self.state)
+        self.assertEqual(row['availability_history']['day']['quorum'],1)
+        self.assertNotIn(SCOPE,json.dumps(row))
+
+class ClassificationTests(unittest.TestCase):
+    def test_no_ipv4_and_route_mismatch(self):
+        with patch.object(sqm,'run',return_value='pppoe0: flags'):
+            with self.assertRaises(sqm.WANInterrupted) as exc: sqm.checked_route()
+        self.assertEqual(exc.exception.reason,'wan_no_ipv4')
+        with patch.object(sqm,'run',side_effect=[' inet 192.0.2.2\n',' interface: em0\n']):
+            with self.assertRaises(sqm.WANInterrupted) as exc: sqm.checked_route()
+        self.assertEqual(exc.exception.reason,'probe_route_mismatch')
+
+    def test_route_changed_and_generic_failure(self):
+        with patch.object(sqm,'route_identity',return_value='new'):
+            with self.assertRaises(sqm.WANInterrupted) as exc: sqm.checked_route('old')
+        self.assertEqual(exc.exception.reason,'route_changed')
+        with patch.object(sqm,'route_identity',side_effect=OSError('private')):
+            with self.assertRaises(sqm.WANInterrupted) as exc: sqm.checked_route()
+        self.assertEqual(exc.exception.reason,'route_check_failed')
+
+    def test_readiness_reason_when_quorum_missing(self):
+        args=argparse.Namespace(startup_timeout=0)
+        with patch.object(sqm,'route_identity',return_value='same'),patch.object(sqm,'ping',return_value=None):
+            with self.assertRaisesRegex(RuntimeError,'quorum timeout'):
+                supervise.wait_online(args,lambda:False)
+        self.assertEqual(args.wait_reason,'probe_quorum_lost')
+
+    def test_shaper_change_classification_no_write(self):
+        live=((1,2),(200.,40.),('a','b'))
+        with patch.object(sqm,'write_rate') as write:
+            self.assertIsNone(sqm.shaper_change_kind(live,live))
+            self.assertEqual(sqm.shaper_change_kind(live,((3,4),live[1],live[2])),'scheduler_ids_changed')
+            self.assertEqual(sqm.shaper_change_kind(live,(live[0],live[1],('c','b'))),'scheduler_signature_changed')
+            self.assertEqual(sqm.shaper_change_kind(live,(live[0],(190.,40.),live[2])),'scheduler_rates_changed')
+            write.assert_not_called()
+
+    def test_missing_rc_active_flag_defaults_observe(self):
+        script=Path(__file__).resolve().parents[1]/'contrib/freebsd/adaptive_sqm'
+        self.assertIn(': ${adaptive_sqm_active:=NO}',script.read_text())
+
+if __name__=='__main__': unittest.main()
