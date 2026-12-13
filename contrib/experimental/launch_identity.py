@@ -1,5 +1,6 @@
 """Authorize a dedicated worker identity without provisioning or adoption."""
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -38,5 +39,6 @@ def authorized_identity():
         row=owned_record(store,system)
         def verify():
             owned_record(store,system,row)
+            return hashlib.sha256(system.config).hexdigest()
         verify()
         yield row['uid'],row['gid'],verify
