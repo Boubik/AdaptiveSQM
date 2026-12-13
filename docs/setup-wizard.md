@@ -1,6 +1,6 @@
 # First-run setup and native GUI design
 
-This is a design for future provisioning, not an implemented write path. The inventory and setup commands introduced in 1.1.0 are read-only.
+Includes experimental native model staging in 1.3.0; automatic activation, rollback and GUI remain planned. The inventory and setup commands introduced in 1.1.0 are read-only.
 
 ## Inventory
 
@@ -64,6 +64,30 @@ service adaptive_sqm status
 The binding file at `/var/db/adaptive_sqm/binding.json` stores the six UUIDs and logical interface, not numeric runtime IDs. The worker checks persistent relationships and exclusive live shaper mapping on every snapshot; the supervisor pins the binding identity, and the recovery journal and cache identity are tied to it. A changed, malformed or inaccessible binding fails closed. Stop the service before changing selection; an unresolved journal blocks the operation. To return to the named-pair policy, stop the service and explicitly run `python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --clear-binding`, then verify the named pair before starting. Do not manually delete or edit the binding or journal to bypass a fault.
 
 This opt-in path has offline tests but still needs native validation. It cannot establish ownership of every possible PF consumer, prevent all concurrent OPNsense configuration changes, or make IPFW verification and writes atomic. Automatic shaper creation and trusted reload integration remain planned.
+
+## Create a new dedicated shaper (experimental, 1.3.0+)
+
+On a fresh installation, setup checks must pass before the installer enables the service. Without a verified pair, installation completes with service and autostart disabled. Existing installations keep their prior mode and settings.
+
+Do not use creation on an appliance with an existing shaper. It requires a verifiably empty live IPFW/dummynet shaper, an empty or absent persistent TrafficShaper model, no detected legacy/PF shaping references, and direct agreement between the enabled logical interface and all three probe routes. Unsupported mappings, models or ambiguous output are refused. Native validation of creation is still pending; use an isolated OPNsense test VM with console access.
+
+First preview the exact six disabled objects. The rates below are examples, not automatically measured capacity:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --create-plan --logical-interface wan --initial-down 100 --initial-up 20
+```
+
+If the preview is correct, stop the service and any trials, and explicitly confirm the token from the preview:
+
+```sh
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --stage-shaper --logical-interface wan --initial-down 100 --initial-up 20 --confirm-plan TOKEN_FROM_PREVIEW
+```
+
+The root-only wrapper holds the supervisor and writer locks, rejects a saved binding or unresolved journal, rechecks the complete plan, and records a private pending receipt before invoking the OPNsense PHP model adapter. The adapter checks its supported model version and configuration hash under the native configuration lock, allocates IDs through the model, validates all objects, and saves with native configuration history. It stages two disabled pipes, queues and rules, using symbolic references in the preview and actual UUID relationships in the saved model. It does not call reconfigure, start the service, or write runtime bandwidth. The wrapper verifies disabled objects and relationships after saving and records their UUIDs in `/var/db/adaptive_sqm/setup-receipt.json`. A pending or existing receipt blocks a second creation attempt. Never assume a timeout implies no change.
+
+Inspect the objects in Firewall → Shaper in the OPNsense GUI. Manual activation, applying changes, verifying runtime mapping and enabling observe mode are separate administrator actions. Automatic activation, cancellation/rollback of staged objects, and durable ownership recovery from a pending receipt are not implemented. If staging fails, inspect the receipt, GUI and native configuration history; do not delete unrelated objects or blindly retry. Native save and reload are not an atomic transaction.
+
+Once activation has been independently verified, use the existing setup and doctor commands and enable observe mode before active regulation. On a previously unprepared install, explicitly set `adaptive_sqm_enable=YES` and `adaptive_sqm_active=NO` using sysrc before starting the service. Existing installations do not need to stage anything.
 
 ## Setup workflow (planned)
 
