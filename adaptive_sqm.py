@@ -1450,14 +1450,10 @@ def validate_binding(obj):
 def load_binding(path):
     path=Path(path)
     try:
-        info=path.lstat()
+        return validate_binding(bounded_private_json(path,16384))
     except FileNotFoundError:
         return None
-    if path.is_symlink() or not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode & 0o077 or info.st_size>16384:
-        raise ValueError('Binding must be a private regular file owned by the service user')
-    try:
-        return validate_binding(read_json(path))
-    except (TypeError,KeyError,UnicodeError) as exc:
+    except (TypeError,KeyError,UnicodeError,RecursionError) as exc:
         raise ValueError('Invalid saved binding') from exc
 
 
