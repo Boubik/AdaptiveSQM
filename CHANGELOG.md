@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.0-rc4 — 2026-12-14
+- Extract the existing regulation controller into a shared module, preserving the current active strategy and defaults. Add deterministic replay and isolated controller channel fixtures; the production service still runs with its existing privileges.
+- Harden Python startup and child environment, improve native integrity capture bounds, and prevent managed-start inherited-output-pipe timeouts. Native upgrade and integrity comparison required for this candidate.
+- Add operator-only read-only identity preflight for OPNsense, including documented wwwonly:wheel configuration ownership, local/NSS/configured-ID collision checks and advisory allocation. No account creation or service activation; experimental live provisioning CLI is disabled.
+- Add source-only experimental broker authorization, durable transaction/ownership receipts, isolated worker channel, and native backend using existing recovery and writer primitives. Virtual writes and alternate account databases only in test fixtures. No production broker or dedicated account deployment.
+- Experimental prerelease; stable remains 1.15.1. Native ACL, reboot/crash, loaded tests, automatic migration, telemetry isolation and independent security review remain pending. Use a test appliance and independent console.
+
 ## 1.16.0-rc3 — 2026-12-13
 - Serialize cooperating installer invocations across file recovery, service stop/start and GUI activation using a private inherited flock.
 - Preserve restart intent for normal upgrades of a running service; retry only with verified files, unchanged local rc fingerprints and matching/newer source. Explicit cancellation while stopped; no automatic replay of mode changes.
