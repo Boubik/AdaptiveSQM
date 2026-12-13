@@ -64,3 +64,10 @@ Settings uses the native page-header service control slot with the existing guar
 ## Peak-preserving graphs (1.12.0+)
 
 New history windows display the arithmetic mean and peak traffic, last verified bandwidth limit, transient minimum/maximum limits when different from the last limit, and maximum raw excess RTT. Older records show their original snapshot only. The live summary cards still display the latest published measurement. A completed history window can appear only after the next periodic history publication; refreshing the browser does not force a measurement or close a window. Existing history and settings are preserved.
+
+
+## Longer history (1.13.0+)
+
+The range selector includes 24 hours (15-minute summaries), 7 days and 30 days (hourly summaries). Existing 15-minute, 1-hour and 2-hour views retain minute windows. Longer ranges use fixed read-only configd actions via the existing overview ACL; no new management permissions. The selected range is saved locally. To limit archive read overhead, automatic refresh is at least 60 seconds in long-range views; manual refresh and switching ranges remain available even when auto refresh is disabled. The shorter views respect the selected refresh interval as before.
+
+The graphs preserve traffic and raw RTT peaks and transient rate extrema. Lines break at absent archive buckets. Archive starts at 1.13.0, with no artificial backfill. The footer/layout and native long-range rendering still require appliance verification.
