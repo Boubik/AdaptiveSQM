@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -60,8 +61,14 @@ def check_parents(base,path):
 def plan(source,base,manifest):
     check_parents(base,manifest)
     saved=existing(manifest)
-    known=json.loads(saved) if saved is not None else {}
-    if not isinstance(known,dict) or any(k not in LEGACY or not isinstance(v,str) or len(v)!=64 for k,v in known.items()):
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('Duplicate UI ownership field')
+            result[key]=value
+        return result
+    known=json.loads(saved,object_pairs_hook=unique) if saved is not None else {}
+    if not isinstance(known,dict) or any(k not in LEGACY or not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for k,v in known.items()):
         raise ValueError('Invalid UI ownership manifest')
     changes={}
     hashes={}
