@@ -53,6 +53,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
+- [x] Add optional scheduler-local aggregate queue gauges and counter deltas from existing snapshots, and advisory sustained throughput decline detection (development; offline tests, native format and semantics pending).
 - [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
