@@ -51,16 +51,18 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Complete first-run planner with broader interface mapping, rule-order analysis and confirmation UI.
 - [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
 - [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
-- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and pending receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
+- [x] Reconcile interrupted staged enable/disable against exact model fingerprint, verified runtime and stable config without repeating native writes (development; offline tests).
+- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and uncertain creation receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
 - [x] Show receipt-only setup review and retained recovery journal in management GUI; stop success remains distinct from recovery completion (development; offline tests).
-- [ ] Distinguish verified missing setup from transient WAN/shaper readiness in native service status.
+- [x] Distinguish verified empty supported persistent/live setup from transient WAN/shaper readiness after timeout (development; offline tests, native validation pending).
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [x] Classify verified shaper changes (scheduler IDs, signatures or rates) without weakening ownership checks (development; offline tests).
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; authenticate the reload origin and distinguish it from an external edit or uncertain write.
 - [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
 - [x] Add optional scheduler-local aggregate queue gauges and counter deltas from existing snapshots, and advisory sustained throughput decline detection (development; offline tests, native format and semantics pending).
+- [x] Preserve original auto-floor anchor across same-route reconnect, validate bounded baseline cache, and seed only independently corroborated RTT targets (development; offline tests).
 - [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
