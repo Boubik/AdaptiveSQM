@@ -43,6 +43,23 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(self.receipt.exists())
         self.assertEqual(len(list((self.root/upgrade.BASE).glob('*.bak'))),len(upgrade.CORE_FILES))
 
+    def test_legacy_sparse_and_modern_rc_fragments_preserved(self):
+        for data in (b'adaptive_sqm_enable="YES"\n',
+                     b'adaptive_sqm_enable="NO"\nadaptive_sqm_active="NO"\n',
+                     self.original+b'adaptive_sqm_log_interval="30"\nadaptive_sqm_snapshot_interval="3"\n'):
+            with self.subTest(data=data):
+                self.rc.write_bytes(data)
+                upgrade.plan(self.root,self.source)
+                self.assertEqual(self.rc.read_bytes(),data)
+
+    def test_same_version_missing_component_repaired(self):
+        upgrade.apply(self.root,self.source,STAMP)
+        dst=next(iter(upgrade.CORE_FILES))
+        (self.root/dst).unlink()
+        self.assertEqual(list(upgrade.plan(self.root,self.source)),[dst])
+        self.assertEqual(upgrade.apply(self.root,self.source,'20261213-120001-123'),[dst])
+        self.assertEqual(upgrade.plan(self.root,self.source),{})
+
     def test_fresh_install_does_not_create_settings(self):
         self.rc.unlink()
         upgrade.apply(self.root,self.source,STAMP)
