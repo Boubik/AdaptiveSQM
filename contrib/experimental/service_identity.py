@@ -216,16 +216,7 @@ class IdentityStore:
 
     def load(self):
         self._require_lock()
-        try:
-            fd=os.open(RECEIPT,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
-        except FileNotFoundError:
-            return None
-        with os.fdopen(fd,'rb') as stream:
-            self._check(stream.fileno())
-            data=stream.read(LIMIT+1)
-        if not 1<=len(data)<=LIMIT:
-            raise ValueError('Invalid identity record size')
-        return valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique))
+        return read_record(self.fd)
 
     def _write_new(self,name,row):
         self._require_lock()
@@ -303,3 +294,71 @@ def provision(store,records,create_group,create_user,uid=None,gid=None):
     create_user(row)
     users,groups,extra=records()
     return store.confirm(users,groups,extra)
+
+
+def read_record(directory_fd):
+    """Read a bounded record without creating or changing any file."""
+    try:
+        fd=os.open(RECEIPT,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,'rb') as stream:
+        IdentityStore._check(stream.fileno())
+        data=stream.read(LIMIT+1)
+    if not 1<=len(data)<=LIMIT:
+        raise ValueError('Invalid identity record size')
+    return valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique))
+
+
+def preview(directory,records):
+    """Advisory read-only snapshot. Not authorization to provision or launch."""
+    try:
+        fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    except FileNotFoundError:
+        users,groups,extra=records()
+        return lifecycle(users,groups,None,extra)
+    try:
+        info=os.fstat(fd)
+        if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+            raise ValueError('Unsafe identity directory')
+        row=read_record(fd)
+        users,groups,extra=records()
+        if read_record(fd)!=row:
+            raise ValueError('Identity record changed during preview')
+        return lifecycle(users,groups,row,extra)
+    finally:
+        os.close(fd)
+
+
+def system_records():
+    """Read local FreeBSD NSS records, corroborating targeted lookups.
+
+    This is an advisory snapshot, not an atomic account-database lock.
+    """
+    import pwd
+    import grp
+    def user(u):
+        return (u.pw_name,u.pw_uid,u.pw_gid,u.pw_shell,u.pw_dir,u.pw_passwd,u.pw_gecos)
+    def group(g):
+        return (g.gr_name,g.gr_gid,g.gr_mem)
+    users=[user(u) for u in pwd.getpwall()]
+    groups=[group(g) for g in grp.getgrall()]
+    try:
+        u=user(pwd.getpwnam(NAME))
+    except KeyError:
+        u=None
+    try:
+        g=group(grp.getgrnam(NAME))
+    except KeyError:
+        g=None
+    if [x for x in users if x[0]==NAME]!=([] if u is None else [u]) or (
+            [x for x in groups if x[0]==NAME]!=([] if g is None else [g])):
+        raise ValueError('Inconsistent identity lookup')
+    extra=None
+    if u is not None:
+        if user(pwd.getpwuid(u[1]))!=u:
+            raise ValueError('Inconsistent UID lookup')
+        extra=os.getgrouplist(NAME,u[2])
+    if g is not None and group(grp.getgrgid(g[1]))!=g:
+        raise ValueError('Inconsistent GID lookup')
+    return users,groups,extra
