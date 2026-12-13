@@ -1,0 +1,132 @@
+"""Root-side measurement collection; no worker input, writes or telemetry reads.
+
+The caller supplies trusted native operations and pins the source/route/shaper
+epoch. Counter intervals never intentionally cross an owned bandwidth write.
+"""
+from collections import deque
+from dataclasses import dataclass
+import math
+import statistics
+
+from broker_evidence import fingerprint,snapshot_fields
+from broker_policy import Evidence,integer,token,MAX_KBIT
+
+
+@dataclass(frozen=True)
+class Measurement:
+    evidence: Evidence
+    traffic: tuple
+    raw: float | None
+    delay: float | None
+    ready: bool
+    quality: bool
+
+    def frame(self,sequence,origin):
+        return dict(schema=1,kind='sample',sequence=sequence,
+                    at=self.evidence.measured_at-origin,
+                    rates=list(self.evidence.rates),traffic=list(self.traffic),
+                    raw=self.raw,delay=self.delay,ready=self.ready,
+                    quality=self.quality,quorum=self.evidence.quorum)
+
+
+class Collector:
+    """Bracket each counter/RTT acquisition with fixed source and native state.
+
+    Baseline is learned locally from idle traffic, never from worker telemetry.
+    The extra snapshots are conservative and must be benchmarked before use.
+    No quorum is a session-ending error at the current experimental boundary.
+    """
+    def __init__(self,reader,counters,probes,identity,route,floors):
+        if (not token(identity) or not token(route) or type(floors) is not tuple or
+                len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
+            raise ValueError('Invalid trusted measurement epoch')
+        self.reader,self.counters,self.probes=reader,counters,probes
+        self.identity,self.route,self.floors=identity,route,floors
+        self.clock=reader.clock
+        self.previous=None
+        self.baseline=[deque(maxlen=600) for _ in range(3)]
+        self.recent=deque(maxlen=3)
+        self.quality=deque(maxlen=5)
+
+    def state(self,rates):
+        r=self.reader
+        if r.sources()!=r.source or r.route()!=self.route:
+            raise ValueError('Measurement source or route changed')
+        signature,observed=snapshot_fields(r.snapshot())
+        if observed!=rates or fingerprint([r.source,signature])!=self.identity:
+            raise ValueError('Measurement shaper epoch changed')
+
+    def read_counters(self):
+        values=self.counters()
+        if (type(values) is not tuple or len(values)!=2 or
+                not all(integer(v,0,2**64-1) for v in values)):
+            raise ValueError('Invalid interface counters')
+        return values
+
+    def prime(self,rates):
+        """Start a new rate interval after commit; retain RTT calibration."""
+        self.previous=None
+        start=self.clock()
+        self.state(rates)
+        counters=self.read_counters()
+        at=self.clock()
+        self.state(rates)
+        if not 0<=at-start<=self.clock()-start<=2:
+            raise ValueError('Counter prime deadline exceeded')
+        self.previous=(at,counters,rates)
+
+    def poll(self,rates):
+        if self.previous is None:
+            raise ValueError('Measurement counter epoch not primed')
+        start=self.clock()
+        self.state(rates)
+        counters=self.read_counters()
+        at=self.clock()
+        old_at,old,rates_before=self.previous
+        gap=at-old_at
+        if rates!=rates_before or not .5<=gap<=2.5 or any(a<b for a,b in zip(counters,old)):
+            self.previous=None
+            raise ValueError('Counter epoch changed or measurement gap')
+        traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
+        if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
+            raise ValueError('Invalid measured traffic')
+        replies=self.probes()
+        if (type(replies) is not tuple or len(replies)!=3 or
+                any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
+                    or not 0<=v<=60000) for v in replies)):
+            raise ValueError('Invalid trusted probe replies')
+        self.state(rates)
+        end=self.clock()
+        if not 0<=at-start<=end-start<=2:
+            raise ValueError('Measurement collection deadline exceeded')
+        if sum(v is not None for v in replies)<2:
+            self.previous=None
+            self.recent.clear()
+            self.quality.clear()
+            raise ValueError('Measurement quorum unavailable')
+        self.previous=(at,counters,rates)
+        self.quality.append(replies)
+        quality=len(self.quality)==5 and len({
+            i for row in self.quality for i,v in enumerate(row) if v is None})<=1
+        # Conservative idle threshold (five percent of current rate, capped by
+        # ten percent of floor); no cache restoration in this initial runtime.
+        if all(t<min(.05*r,.10*f)/1000 for t,r,f in zip(traffic,rates,self.floors)):
+            for baseline,v in zip(self.baseline,replies):
+                if v is not None and (len(baseline)<5 or v<=self.base(baseline)+15):
+                    baseline.append(v)
+        ready=sum(len(b)>=15 and v is not None for b,v in zip(self.baseline,replies))>=2
+        deltas=[max(0.,v-self.base(b)) for b,v in zip(self.baseline,replies)
+                if v is not None and len(b)>=(15 if ready else 5)]
+        raw=(statistics.median(deltas) if len(deltas)==3 else min(deltas)) if len(deltas)>=2 else None
+        if raw is None:
+            self.recent.clear()
+        else:
+            self.recent.append(raw)
+        delay=statistics.median(self.recent) if len(self.recent)==3 else None
+        return Measurement(Evidence(self.identity,self.route,rates,at,True),
+                           traffic,raw,delay,ready,quality)
+
+    @staticmethod
+    def base(values):
+        ordered=sorted(values)
+        return ordered[int(.2*(len(ordered)-1))]
