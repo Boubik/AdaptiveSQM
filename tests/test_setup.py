@@ -1,0 +1,106 @@
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import adaptive_sqm as sqm
+from test_inventory import RULES, QUEUES, SCHED
+
+P1='11111111-1111-4111-8111-111111111111'
+P2='22222222-2222-4222-8222-222222222222'
+Q1='33333333-3333-4333-8333-333333333333'
+Q2='44444444-4444-4444-8444-444444444444'
+R1='12345678-1234-1234-1234-123456789abc'
+R2='66666666-6666-4666-8666-666666666666'
+
+def config(extra='', transform=lambda s:s):
+    pipes=''.join(f'<pipe uuid="{p}"><number>{n}</number><enabled>1</enabled><bandwidth>{v}</bandwidth><bandwidthMetric>Mbit</bandwidthMetric><scheduler>fq_codel</scheduler><mask>none</mask></pipe>' for p,n,v in [(P1,10000,200),(P2,10001,41)])
+    queues=''.join(f'<queue uuid="{q}"><number>{n}</number><enabled>1</enabled><pipe>{p}</pipe><mask>none</mask></queue>' for q,n,p in [(Q1,10010,P1),(Q2,10011,P2)])
+    rules=''.join(f'<rule uuid="{r}"><enabled>1</enabled><target>{q}</target><interface>wan</interface><direction>{d}</direction><proto>ip</proto><source>any</source><destination>any</destination><src_port>any</src_port><dst_port>any</dst_port></rule>' for r,q,d in [(R1,Q1,'in'),(R2,Q2,'out')])
+    return transform(f'<opnsense><OPNsense><TrafficShaper version="1.0.3"><pipes>{pipes}</pipes><queues>{queues}</queues><rules>{rules}</rules></TrafficShaper></OPNsense>{extra}</opnsense>').encode()
+
+def live():
+    rules=RULES.replace(R1+' SQM_DOWN_QUEUE',R1+' wan: SQM_DOWN_QUEUE').replace('synthetic SQM_UP_QUEUE',R2+' wan: SQM_UP_QUEUE')
+    return sqm.inventory_from_text(rules,QUEUES,SCHED,'auto',('igc0',)*3)
+
+class SetupTests(unittest.TestCase):
+    def test_uuid_mapping(self):
+        r=sqm.setup_plan(sqm.persistent_shaper(config()),live())
+        self.assertTrue(r['ready'],r)
+        self.assertEqual(r['bindings'][0]['pipe_uuid'],P1)
+        self.assertEqual(r['bindings'][0]['queue_uuid'],Q1)
+        self.assertEqual(r['bindings'][1]['rule_uuid'],R2)
+        self.assertEqual(r['bindings'][0]['queue_id'],10010)
+
+    def test_dynamic_rates_need_not_equal_persistent_rate(self):
+        r=live()
+        r['bindings'][0]['limit_mbps']=190
+        self.assertTrue(sqm.setup_plan(sqm.persistent_shaper(config()),r)['ready'])
+
+    def test_mismatched_runtime_id(self):
+        r=live()
+        r['bindings'][0]['queue_id']=10009
+        self.assertFalse(sqm.setup_plan(sqm.persistent_shaper(config()),r)['ready'])
+
+    def test_disabled_object(self):
+        p=sqm.persistent_shaper(config(transform=lambda s:s.replace('<enabled>1</enabled>','<enabled>0</enabled>',1)))
+        self.assertFalse(sqm.setup_plan(p,live())['ready'])
+
+    def test_external_references_without_secret_export(self):
+        p=sqm.persistent_shaper(config(extra=f'<filter><rule><shaper1>{Q1}</shaper1><password>not-for-output</password></rule></filter>'))
+        self.assertEqual(p['external_target_references'],[Q1])
+        r=sqm.setup_plan(p,live())
+        self.assertFalse(r['ready'])
+        self.assertNotIn('not-for-output',json.dumps(r))
+
+    def test_shared_queue_ref_even_disabled(self):
+        extra=f'<rule uuid="77777777-7777-4777-8777-777777777777"><enabled>0</enabled><target>{Q1}</target></rule>'
+        p=sqm.persistent_shaper(config(transform=lambda s:s.replace('</rules>',extra+'</rules>')))
+        self.assertFalse(sqm.setup_plan(p,live())['ready'])
+
+    def test_wrong_logical_interface(self):
+        p=sqm.persistent_shaper(config(transform=lambda s:s.replace('<interface>wan</interface>','<interface>opt1</interface>',1)))
+        self.assertFalse(sqm.setup_plan(p,live())['ready'])
+
+    def test_empty_model_and_empty_live_requires_user_rates(self):
+        p=sqm.persistent_shaper(b'<opnsense><OPNsense><TrafficShaper><pipes/><queues/><rules/></TrafficShaper></OPNsense></opnsense>')
+        r=sqm.setup_plan(p,dict(state='setup_required',interface='igc0',ready=False))
+        self.assertEqual(r['proposed_action'],'create_dedicated_pair')
+        self.assertEqual(r['proposed_counts'],dict(pipes=2,queues=2,rules=2))
+        self.assertFalse(r['ready'])
+        self.assertEqual(len(r['required_inputs']),2)
+        self.assertEqual(sqm.setup_plan(p,live())['state'],'review_required')
+
+    def test_existing_persistent_objects_with_empty_live_not_create(self):
+        r=sqm.setup_plan(sqm.persistent_shaper(config()),dict(state='setup_required',interface='igc0',ready=False))
+        self.assertEqual(r['state'],'review_required')
+        self.assertEqual(r['proposed_action'],'none')
+
+    def test_unknown_or_unsafe_config(self):
+        for data in (b'<opnsense/>',b'<!DOCTYPE opnsense><opnsense/>',b'<bad/>',b'<opnsense>'):
+            with self.assertRaises(ValueError):
+                sqm.persistent_shaper(data)
+
+    def test_duplicate_uuid(self):
+        with self.assertRaises(ValueError):
+            sqm.persistent_shaper(config(transform=lambda s:s.replace(P2,P1)))
+
+    def test_preview_read_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/'config.xml'
+            f.write_bytes(config())
+            before=f.read_bytes()
+            with patch.object(sqm,'collect_inventory',return_value=live()),patch.object(sqm,'write_rate') as write,patch.object(sqm,'atomic_json') as save,contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(sqm.setup_preview('auto',str(f)),0)
+                self.assertTrue(json.loads(out.getvalue())['ready'])
+                write.assert_not_called()
+                save.assert_not_called()
+            self.assertEqual(f.read_bytes(),before)
+
+    def test_missing_config_no_live_probe(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(sqm,'collect_inventory') as collect,contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(sqm.setup_preview('auto',str(Path(d)/'missing')),1)
+            self.assertEqual(json.loads(out.getvalue())['state'],'unavailable')
+            collect.assert_not_called()
