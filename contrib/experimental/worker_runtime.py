@@ -68,7 +68,7 @@ def receive():
 ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds)
 ctl.blocked_until=[holds[0]]*2
 ctl.down_until=[holds[1]]*2
-engine=Engine(ctl,rates,floors,caps)
+engine=Engine(ctl,rates,floors,caps,holds=holds)
 send({"schema":1,"ready":True,"capsicum":bool(capsicum)})
 for seq in range(1,count+1):
     send(engine.step(receive()))
