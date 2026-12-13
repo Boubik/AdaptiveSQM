@@ -1,0 +1,132 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import upgrade
+import management as mg
+
+STAMP='20261213-120000-123'
+
+class UpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'root'
+        self.source=Path(self.tmp.name)/'source'
+        for name in upgrade.install_guard.DIRECTORIES:
+            (self.root/name.lstrip('/')).mkdir(parents=True,exist_ok=True)
+        (self.root/'var/run').mkdir()
+        for dst,(src,mode) in upgrade.CORE_FILES.items():
+            path=self.source/src
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(('new '+src).encode())
+        self.rc=self.root/upgrade.RC
+        self.rc.write_bytes(b'# retained\nadaptive_sqm_active="YES"\nadaptive_sqm_enable="YES"\nadaptive_sqm_profile="balanced"\n')
+        self.original=self.rc.read_bytes()
+        self.receipt=self.root/upgrade.STATE/upgrade.RECEIPT
+
+    def old(self,dst):
+        p=self.root/dst
+        p.write_bytes(('old '+dst).encode())
+        p.chmod(0o750)
+        return p
+
+    def test_direct_upgrade_and_idempotence(self):
+        for dst in upgrade.CORE_FILES: self.old(dst)
+        self.assertEqual(set(upgrade.plan(self.root,self.source)),set(upgrade.CORE_FILES))
+        self.assertEqual(set(upgrade.apply(self.root,self.source,STAMP)),set(upgrade.CORE_FILES))
+        self.assertEqual(upgrade.plan(self.root,self.source),{})
+        self.assertEqual(upgrade.apply(self.root,self.source,STAMP),[])
+        self.assertEqual(self.rc.read_bytes(),self.original)
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(len(list((self.root/upgrade.BASE).glob('*.bak'))),len(upgrade.CORE_FILES))
+
+    def test_fresh_install_does_not_create_settings(self):
+        self.rc.unlink()
+        upgrade.apply(self.root,self.source,STAMP)
+        self.assertFalse(self.rc.exists())
+        self.assertEqual(upgrade.plan(self.root,self.source),{})
+
+    def test_preflight_refuses_unsafe_or_unparseable_rc(self):
+        self.rc.write_bytes(b'adaptive_sqm_profile="$(id)"\n')
+        with self.assertRaises(ValueError): upgrade.plan(self.root,self.source)
+        self.assertFalse(self.receipt.exists())
+
+    def test_backup_collision_before_any_copy(self):
+        dst=next(iter(upgrade.CORE_FILES))
+        p=self.old(dst)
+        backup=self.root/upgrade.BASE/(p.name+'.'+STAMP+'.bak')
+        backup.write_bytes(b'untouched')
+        before=p.read_bytes()
+        with self.assertRaisesRegex(ValueError,'collision'):
+            upgrade.apply(self.root,self.source,STAMP)
+        self.assertEqual(p.read_bytes(),before)
+        self.assertEqual(backup.read_bytes(),b'untouched')
+
+    def test_recovery_journal_blocks_changes(self):
+        (self.root/upgrade.STATE/'recovery.json').touch()
+        with self.assertRaisesRegex(ValueError,'recovery'):
+            upgrade.apply(self.root,self.source,STAMP)
+        self.assertFalse(self.receipt.exists())
+
+    def test_partial_failure_restores_existing_and_removes_new(self):
+        destinations=list(upgrade.CORE_FILES)
+        p=self.old(destinations[0])
+        before=p.read_bytes()
+        original=upgrade.save
+        def fail(path,value):
+            if path==self.root/destinations[2]: raise OSError('mock write failure')
+            original(path,value)
+        with patch.object(upgrade,'save',side_effect=fail):
+            with self.assertRaises(OSError): upgrade.apply(self.root,self.source,STAMP)
+        self.assertEqual(p.read_bytes(),before)
+        self.assertFalse((self.root/destinations[1]).exists())
+        self.assertFalse(self.receipt.exists())
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def interrupted(self):
+        destinations=list(upgrade.CORE_FILES)
+        p=self.old(destinations[0])
+        before=p.read_bytes()
+        original=upgrade.save
+        def interrupt(path,value):
+            if path==self.root/destinations[2]: raise KeyboardInterrupt()
+            original(path,value)
+        with patch.object(upgrade,'save',side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt): upgrade.apply(self.root,self.source,STAMP)
+        self.assertTrue(self.receipt.exists())
+        return p,before,destinations
+
+    def test_interrupted_copy_automatically_recovered(self):
+        p,before,dst=self.interrupted()
+        with self.assertRaisesRegex(ValueError,'Interrupted'): upgrade.plan(self.root,self.source)
+        self.assertTrue(upgrade.recover(self.root))
+        self.assertEqual(p.read_bytes(),before)
+        self.assertFalse((self.root/dst[1]).exists())
+        self.assertFalse(upgrade.recover(self.root))
+        self.assertEqual(set(upgrade.apply(self.root,self.source,'20261213-120001-123')),set(dst))
+
+    def test_interrupted_copy_external_change_refused(self):
+        p,before,dst=self.interrupted()
+        p.write_bytes(b'external edit')
+        with self.assertRaisesRegex(ValueError,'changed'):
+            upgrade.recover(self.root)
+        self.assertEqual(p.read_bytes(),b'external edit')
+        self.assertTrue(self.receipt.exists())
+
+    def test_receipt_cannot_redirect_backup_or_destination(self):
+        p,before,dst=self.interrupted()
+        doc=json.loads(self.receipt.read_text())
+        doc['files'][0]['path']='etc/passwd'
+        self.receipt.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError,'Unknown upgrade target'):
+            upgrade.recover(self.root)
+        self.assertTrue(self.receipt.exists())
+
+    def test_management_blocked_with_pending_receipt(self):
+        self.receipt.touch()
+        with self.assertRaisesRegex(ValueError,'Incomplete core upgrade'):
+            mg.stopped_clean(self.root/upgrade.STATE)
+
+if __name__=='__main__': unittest.main()
