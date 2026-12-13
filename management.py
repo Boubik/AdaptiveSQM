@@ -158,6 +158,7 @@ def migration_plan(data,config,state):
     if existing: blockers.append('native_model_already_present')
     if custom or python!='/usr/local/bin/python3': blockers.append('custom_rc_options')
     if recovery_pending(state): blockers.append('recovery_pending')
+    if sqm.reload_pending(state): blockers.append('reload_pending')
     if setup_state(state)!='no_pending_receipt': blockers.append('setup_review_required')
     # UUID binding and setup receipts remain separate state in this prototype.
     for name in ('binding.json','setup-receipt.json'):
@@ -176,6 +177,7 @@ def migration_plan(data,config,state):
 
 
 def stopped_clean(state):
+    sqm.require_no_reload(state)
     pending=Path(state)/'upgrade-pending.json'
     if pending.exists() or pending.is_symlink():
         raise ValueError('Incomplete core upgrade; rerun installer')
