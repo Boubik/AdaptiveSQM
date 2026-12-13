@@ -1020,6 +1020,10 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             verify_binding(binding,setup_plan(persistent_shaper(data),live,selected))
             if live['interface']!=receipt['spec']['runtime_interface']:
                 raise ValueError('WAN changed since staging')
+            rates=tuple(next(x['limit_mbps'] for x in live['bindings'] if x['direction']==d) for d in NAMES)
+            expected=tuple(receipt['spec'][d+'_kbit']/1000 for d in NAMES)
+            if old is None and not same_rates(rates,expected):
+                raise ValueError('Live rates do not match the staged initial rates; review GUI apply')
             if config_bytes()!=data:
                 raise ValueError('Configuration changed during finalization')
             atomic_json(state/'binding.json',binding)
