@@ -48,7 +48,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
 - [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and pending receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
-- [ ] Distinct setup-required service status and GUI integration.
+- [x] Show receipt-only setup review and retained recovery journal in management GUI; stop success remains distinct from recovery completion (development; offline tests).
+- [ ] Distinguish verified missing setup from transient WAN/shaper readiness in native service status.
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [x] Classify verified shaper changes (scheduler IDs, signatures or rates) without weakening ownership checks (development; offline tests).
@@ -85,7 +86,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
 - [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
 - [x] Compact default overview with three principal graphs, collapsible diagnostics and advanced graphs/table (1.14.0; native layout verification pending).
-- [ ] Native persistent MVC settings model and config backup integration; migrate the existing rc settings without duplicate sources.
+- [x] Prepare non-deployed MVC settings schema/class and root-only read-only migration plan with source revisions and blockers (development; offline tests).
+- [ ] Native persistent MVC settings model and config backup integration; validate candidate model, implement transactional source cutover/rollback, restore-safe behavior and migration of binding/receipts without duplicate sources.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
 - [x] Native Settings page, OPNsense selectpicker and standard form layout; improved graph time axis and dashboard toolbar (1.10.0; native overview and Settings menu verified, Settings operations pending).
