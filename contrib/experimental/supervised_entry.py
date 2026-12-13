@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Reserved installed broker entry point; development checkout refuses launch.
 
-Not included in the RC4 installer. No general-purpose commands or paths.
+Installed as dormant source by the development installer; no activation.
 """
+import hashlib
+import importlib.abc
+import importlib.util
+import json
 import os
 from pathlib import Path
 import stat
@@ -29,28 +33,93 @@ def protected(path,directory):
         raise ValueError('Unsafe supervised source bundle')
 
 
+def read_pinned(path,uid,mode,limit):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as f:
+        before=os.fstat(f.fileno())
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid!=uid or
+                stat.S_IMODE(before.st_mode)!=mode or before.st_nlink!=1 or
+                not 0<before.st_size<=limit):
+            raise ValueError('Unsafe pinned bundle file')
+        data=f.read(limit+1)
+        after=os.fstat(f.fileno())
+        if (len(data)!=before.st_size or
+                (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns) or
+                not os.path.samestat(after,path.lstat())):
+            raise ValueError('Pinned bundle file changed')
+    return data
+
+
+def unique(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:
+            raise ValueError('Duplicate bundle field')
+        result[k]=v
+    return result
+
+
+def pinned_sources(base,uid=0):
+    paths=CORE+tuple('contrib/experimental/'+name for name in MODULES)
+    manifest=read_pinned(base/'isolated-bundle.json',uid,0o600,16384)
+    row=json.loads(manifest,object_pairs_hook=unique)
+    if (type(row) is not dict or set(row)!={'schema','files'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            type(row['files']) is not dict or set(row['files'])!=set(paths)):
+        raise ValueError('Invalid installed bundle manifest')
+    result={}
+    for name in paths:
+        path=base/name
+        data=read_pinned(path,uid,0o750,2*1024*1024)
+        if hashlib.sha256(data).hexdigest()!=row['files'][name]:
+            raise ValueError('Installed bundle digest mismatch')
+        result[path.stem]=(path,data)
+    if read_pinned(base/'isolated-bundle.json',uid,0o600,16384)!=manifest:
+        raise ValueError('Installed manifest changed')
+    return result
+
+
+class PinnedLoader(importlib.abc.MetaPathFinder,importlib.abc.Loader):
+    """Load exact verified source bytes, ignoring local bytecode and extra files."""
+    def __init__(self,sources):
+        self.sources=sources
+
+    def find_spec(self,fullname,path=None,target=None):
+        if fullname not in self.sources:
+            return None
+        file,_=self.sources[fullname]
+        return importlib.util.spec_from_file_location(fullname,file,loader=self)
+
+    def create_module(self,spec):
+        return None
+
+    def exec_module(self,module):
+        file,data=self.sources[module.__name__]
+        exec(compile(data,str(file),'exec'),module.__dict__)  # nosec B102: verified fixed sources
+
+
 def verify_bundle():
-    if Path(__file__).absolute()!=ENTRY or os.geteuid()!=0 or not sys.flags.isolated:
+    if (Path(__file__).absolute()!=ENTRY or os.geteuid()!=0 or
+            not sys.flags.isolated or not sys.flags.no_site):
         raise ValueError('Installed isolated broker bundle required')
     for path in reversed(ENTRY.parents):
         protected(path,True)
-    for name in CORE:
-        protected(BASE/name,False)
-    for name in MODULES:
-        protected(ENTRY.parent/name,False)
+    sources=pinned_sources(BASE)
+    if set(sources)&set(sys.modules):
+        raise ValueError('Bundle module already imported')
+    return sources
 
 
 def main():
     # Import no project code before verifying protected installed paths.
     try:
-        verify_bundle()
+        sources=verify_bundle()
         if len(sys.argv)!=4 or not all(v.isascii() and v.isdigit() and len(v)<=10
                                      for v in sys.argv[1:3]):
             raise ValueError('Invalid supervisor handoff')
         fd,parent_pid=map(int,sys.argv[1:3])
-        sys.path.insert(0,str(BASE))
-        sys.path.insert(0,str(ENTRY.parent))
-        import json
+        sys.meta_path.insert(0,PinnedLoader(sources))
         import platform
         import signal
         import time
