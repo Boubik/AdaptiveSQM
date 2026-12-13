@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.0 — 2026-12-13
+- Pin workflow actions to full commit IDs. Gate packaging on Bandit high-severity scanning and exact configd command / workflow contract tests. Add GitHub artifact build provenance for tar.gz, ZIP and checksum manifest before publication.
+- Check fixed installer destinations and ancestors for unsafe file types, ownership, hardlinks and write permissions before executing installed code or stopping service. Refuse backup collisions and dangling recovery journals. Fresh verified installs default to observe-only; normal upgrades preserve their mode.
+- Native service registration remains deferred until generic service-control authorization and error handling are validated. No changes to the regulation algorithm or firewall policy. Native preflight and recovery validation remain pending.
+
 ## 1.14.0 — 2026-12-13
 - Simplify overview: default download/upload mean, peak and last limit; filtered RTT and raw peak. Move technical metrics, limit extrema, P90, CPU, ICMP non-response, RTT variation and history table into expandable sections. Retain all data and export formats.
 - Honor OPNsense global read-only privilege in addition to existing management ACL; bound raw JSON request body, preserve duplicate-key validation, reject invalid rc syntax/control characters and unsafe file/lock types. Add PHP API regression harness and Python negative tests to CI and packaging.
