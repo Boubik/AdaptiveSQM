@@ -55,7 +55,7 @@ class NativeIntegrityTests(unittest.TestCase):
             audit.collect(lambda: next(values), lambda args: LISTEN)
 
     def test_unexpected_xml_refused(self):
-        for data in (b"<wrong/>", b"<!DOCTYPE opnsense><opnsense/>"):
+        for data in (b"<wrong/>", b"<!DOCTYPE opnsense><opnsense/>", "<!DOCTYPE opnsense><opnsense/>".encode("utf-16")):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 audit.config_fingerprints(data)
 
