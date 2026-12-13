@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import stat
 import sys
+import time
+import subprocess
 
 import adaptive_sqm as sqm
 import install_guard
@@ -214,7 +216,49 @@ def assert_stopped(root):
     if journal.exists() or journal.is_symlink():
         raise ValueError('Unresolved recovery journal')
 
-def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
+def uninstall_plan(root=ROOT,source=SOURCE):
+    """Remove only exact source-owned files or manifest-verified GUI files."""
+    root=Path(root)
+    source=Path(source)
+    install_guard.check(root)
+    sqm.require_no_reload(root/STATE)
+    if existing(root/STATE/RECEIPT) is not None:
+        raise ValueError('Interrupted upgrade; recover before removal')
+    changes={}
+    # Refuse unrecognized core files, including locally modified files.
+    for dst,(src,mode) in CORE_FILES.items():
+        old=existing(check_destination(root,dst))
+        if old is not None:
+            if old[0]!=(source/src).read_bytes():
+                raise ValueError('Core differs from this checkout; use matching release to uninstall')
+            changes[dst]=(old,None)
+    base=root/UI_BASE
+    manifest=existing(check_destination(root,UI_MANIFEST))
+    # plan verifies fixed names, legacy hashes and saved ownership hashes.
+    ui.plan(source/'contrib/opnsense',base,root/UI_MANIFEST)
+    for rel in ui.LEGACY:
+        dst=f'{UI_BASE}/{rel}'
+        old=existing(check_destination(root,dst))
+        if old is not None:
+            changes[dst]=(old,None)
+    activation=existing(check_destination(root,UI_ACTIVATION))
+    if activation is not None:
+        if manifest is None or activation!=(ui.activation_receipt(manifest[0]),0o600):
+            raise ValueError('Invalid UI activation receipt')
+        changes[UI_ACTIVATION]=(activation,None)
+    if manifest is not None:
+        changes[UI_MANIFEST]=(manifest,None)
+    # Preserve version metadata so reinstall is repair, not fresh setup.
+    if changes and metadata_version(root) is None:
+        raise ValueError('Missing installed metadata; repair installation first')
+    # Remove configd action file first, rc script last. No shaper, logs,
+    # settings, runtime state or unowned files are removed.
+    return dict(sorted(changes.items(),key=lambda item:
+        0 if item[0]==f'{UI_BASE}/{ui.ACTION}' else
+        2 if item[0]=='usr/local/etc/rc.d/adaptive_sqm' else 1))
+
+
+def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None,uninstall=False):
     """Replace only fixed owned files, restore on ordinary write failure.
 
     A durable receipt blocks another upgrade after abrupt interruption.
@@ -233,7 +277,9 @@ def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
         for lock in (ml,sl,wl):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert_stopped(root)
-        changes=plan(root,source,with_ui)
+        changes=uninstall_plan(root,source) if uninstall else plan(root,source,with_ui)
+        if uninstall and metadata is not None:
+            raise ValueError('Removal cannot change install metadata')
         if metadata is not None:
             old=existing(check_destination(root,INSTALL_METADATA))
             data=(json.dumps(metadata,sort_keys=True)+'\n').encode()
@@ -248,7 +294,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
                 raise ValueError('Backup collision')
             records.append(dict(path=dst,backup=backup.name if old is not None else None,
                                 before_sha256=digest(old),after_sha256=digest(new),
-                                before_mode=old[1] if old is not None else None,after_mode=new[1]))
+                                before_mode=old[1] if old is not None else None,after_mode=new[1] if new is not None else None))
         # Exclusive creation of backups: never overwrite even on a race.
         for record,(old,new) in zip(records,changes.values()):
             if old is not None:
@@ -258,7 +304,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
                     stream.write(old[0]); stream.flush(); os.fsync(stream.fileno())
         sync_directory(base)
         receipt=state/RECEIPT
-        sqm.atomic_json(receipt,dict(schema=1,stamp=stamp,files=records))
+        sqm.atomic_json(receipt,dict(schema=2 if uninstall else 1,stamp=stamp,files=records))
         applied=[]
         try:
             for dst,(old,new) in changes.items():
@@ -266,7 +312,8 @@ def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
                 if existing(path)!=old:
                     raise ValueError('Core file changed during upgrade')
                 applied.append(dst)
-                save(path,new)
+                if new is None: remove(path)
+                else: save(path,new)
                 if existing(path)!=new:
                     raise ValueError('Core replacement verification failed')
         except Exception:
@@ -315,7 +362,7 @@ def recover(root=ROOT):
         doc=json.loads(raw[0],object_pairs_hook=unique)
         modes=target_modes()
         if (not isinstance(doc,dict) or set(doc)!={'schema','stamp','files'} or
-                type(doc['schema']) is not int or doc['schema']!=1 or
+                type(doc['schema']) is not int or doc['schema'] not in (1,2) or
                 not isinstance(doc['stamp'],str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]+',doc['stamp']) or
                 not isinstance(doc['files'],list) or not 1<=len(doc['files'])<=len(modes)):
             raise ValueError('Invalid upgrade receipt')
@@ -327,7 +374,8 @@ def recover(root=ROOT):
                 raise ValueError('Invalid upgrade record')
             dst=rec['path']
             if (not isinstance(dst,str) or dst not in modes or dst in changes or
-                    not valid_hash(rec['after_sha256']) or rec['after_mode']!=modes[dst]):
+                    (doc['schema']==1 and (not valid_hash(rec['after_sha256']) or rec['after_mode']!=modes[dst])) or
+                    (doc['schema']==2 and (dst==INSTALL_METADATA or rec['after_sha256'] is not None or rec['after_mode'] is not None or rec['before_sha256'] is None))):
                 raise ValueError('Unknown upgrade target')
             old=None
             if rec['before_sha256'] is not None:
@@ -343,7 +391,8 @@ def recover(root=ROOT):
             elif rec['backup'] is not None or rec['before_mode'] is not None:
                 raise ValueError('Unexpected upgrade backup')
             current=existing(check_destination(root,dst))
-            if current!=old and (current is None or digest(current)!=rec['after_sha256'] or current[1]!=rec['after_mode']):
+            after_matches=(current is None if doc['schema']==2 else current is not None and digest(current)==rec['after_sha256'] and current[1]==rec['after_mode'])
+            if current!=old and not after_matches:
                 raise ValueError('Core changed after interrupted upgrade; review required')
             changes[dst]=(old,current)
         # Verify all targets/backups before touching any destination.
@@ -363,9 +412,57 @@ def recover(root=ROOT):
         return True
 
 
+def backup_candidates(root=ROOT,now=None):
+    """Opt-in pruning: retain newest five backup groups and all recent files."""
+    root=Path(root)
+    install_guard.check(root)
+    state=root/STATE
+    sqm.require_no_reload(state)
+    if any((state/n).exists() or (state/n).is_symlink() for n in (RECEIPT,'recovery.json')):
+        raise ValueError('Resolve pending transactions before pruning')
+    now=time.time() if now is None else now
+    base=root/BASE
+    groups={}
+    names={backup_name(dst,'STAMP').removesuffix('.STAMP.bak') for dst in target_modes()}|{'rc.conf'}
+    for path in base.glob('*.bak'):
+        m=re.fullmatch(r'(.+)\.([0-9]{8}-[0-9]{6}-[0-9]+)\.bak',path.name)
+        if not m or m[1] not in names:
+            continue
+        old=existing(path)
+        if old is None: continue
+        info=path.lstat()
+        groups.setdefault(m[2],[]).append((path,old,info.st_mtime_ns,info.st_ino))
+    # Sort by newest actual modification time per group, not a user-set name.
+    ordered=sorted(groups.values(),key=lambda rows:max(row[2] for row in rows),reverse=True)
+    return [row for group in ordered[5:] if all(0<=row[2]/1e9<now-30*86400 for row in group) for row in group]
+
+
+def prune_backups(root=ROOT,now=None):
+    root=Path(root)
+    state=root/STATE
+    install_guard.check(root)
+    sqm.private_dir(state)
+    with sqm.open_lock(state/'management.lock') as ml, sqm.open_lock(state/'supervisor.lock') as sl, \
+            sqm.open_lock(root/'var/run/adaptive_sqm_trial.lock') as wl:
+        for lock in (ml,sl,wl):
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert_stopped(root)
+        rows=backup_candidates(root,now)
+        for path,old,mtime,ino in rows:
+            info=path.lstat()
+            if existing(path)!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
+                raise ValueError('Backup changed during pruning')
+        for path,old,mtime,ino in rows:
+            info=path.lstat()
+            if existing(path)!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
+                raise ValueError('Backup changed during pruning')
+            remove(path)
+        return [p.name for p,*_ in rows]
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller'))
+    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     parser.add_argument('--previous-version')
@@ -376,6 +473,17 @@ def main():
     try:
         if args.action=='detect-missing-controller':
             print(missing_controller_version())
+        elif args.action=='uninstall-check':
+            print(json.dumps(dict(remove=list(uninstall_plan()),settings='preserved')))
+        elif args.action=='uninstall':
+            removed=apply(stamp=args.stamp,uninstall=True)
+            ui.invalidate_caches()
+            subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+            print(json.dumps(dict(removed=removed,settings='preserved')))
+        elif args.action=='backup-check':
+            print(json.dumps(dict(eligible=[p.name for p,*_ in backup_candidates()],retain_groups=5,minimum_age_days=30)))
+        elif args.action=='prune-backups':
+            print(json.dumps(dict(removed=prune_backups())))
         elif args.action=='check':
             changes=plan(with_ui=args.with_ui)
             print(json.dumps(dict(steps=CORE_STEPS+('ui-atomic-replacement-v1',) if args.with_ui else CORE_STEPS,changed_files=len(changes),settings='preserved')))
@@ -389,7 +497,7 @@ def main():
                 metadata=dict(version=sqm.VERSION,previous_version=args.previous_version,source_commit=args.source_commit,installed_at=datetime.now(timezone.utc).isoformat())
             print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui,metadata=metadata),settings='preserved')))
         return 0
-    except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError,TypeError,KeyError,RecursionError) as exc:
+    except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError,TypeError,KeyError,RecursionError,subprocess.SubprocessError) as exc:
         print('AdaptiveSQM upgrade: '+str(exc),file=sys.stderr)
         return 1
 
