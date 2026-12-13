@@ -100,33 +100,42 @@ class Policy:
                 not math.isfinite(evidence.measured_at) or not 0 <= now-evidence.measured_at <= 2):
             raise ValueError('Unverified broker evidence')
 
-    def authorize(self, frame, evidence):
+    def precheck(self, frame):
+        """Reject malformed, unauthorized or flooding requests before native I/O."""
         if self.closed:
             raise ValueError('Broker session closed')
         try:
             now = self.clock()
             if not math.isfinite(now) or now-self.last_request < .25:
                 raise ValueError('Broker request rate exceeded')
-            self.last_request = now
             if self.pending is not None or not self.active:
                 raise ValueError('Broker write unavailable')
             row = decode(frame)
             if row['session'] != self.session or row['sequence'] != self.sequence+1:
                 raise ValueError('Stale broker request')
-            self.verify(evidence, self.rates, now)
             i = DIRECTIONS.index(row['direction'])
             rate, old = row['rate_kbit'], self.rates[i]
             if not self.floors[i] <= rate <= self.caps[i] or rate == old:
                 raise ValueError('Broker rate outside approved bounds')
-            # Experimental outer safety envelope; not controller tuning.
-            # At most 3%/5 Mbps increase, 15% decrease, per global second.
             if now-self.last_write < 1:
                 raise ValueError('Broker write cooldown')
+            # Provisional outer safety envelope, not controller tuning.
             delta = rate-old
             if delta > min(5000,max(1,old*3//100)) or -delta > max(1,old*15//100):
                 raise ValueError('Broker step exceeds approved envelope')
+            return row
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            self.close()
+            raise
+
+    def authorize(self, frame, evidence):
+        row = self.precheck(frame)
+        try:
+            now = self.clock()
+            self.last_request = now
+            self.verify(evidence, self.rates, now)
             desired = list(self.rates)
-            desired[i] = rate
+            desired[DIRECTIONS.index(row['direction'])] = row['rate_kbit']
             self.pending = Intent(row['direction'], self.rates, tuple(desired))
             self.sequence = row['sequence']
             return self.pending
