@@ -39,7 +39,7 @@ def bounded_read(path):
 
 
 def config_fingerprints(data):
-    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+    if len(data)>MAX_BYTES or b"\x00" in data or re.search(br"<!\s*(?:DOCTYPE|ENTITY)\b",data,re.I):
         raise ValueError("unexpected XML declaration")
     root = ET.fromstring(data)
     if root.tag != "opnsense":
