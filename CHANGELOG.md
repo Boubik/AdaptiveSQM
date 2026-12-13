@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 — 2026-12-13 (experimental)
+- Install enables boot startup and launches supervised observe mode by default; explicit `--active` and `--install-only` modes.
+- Clean managed-service stop before upgrade, configuration backup and service-specific rc.conf.d registration.
+- Bounded read-only WAN/shaper preflight before worker launch, including delayed PPPoE readiness and cancellation.
+- No change to controller tuning or journal recovery policy. Native service and reboot validation remain outstanding.
+
 ## 0.6.0 — 2026-12-13 (experimental)
 - Retain 10/30/120-second diagnostic RTT windows across writes; extended chronic congestion evidence and advisory 15-minute capacity P90.
 - Independent exponential retry backoff, validated baseline cache, persisted observed rates and retry hints (no automatic replay of cached bandwidth).
