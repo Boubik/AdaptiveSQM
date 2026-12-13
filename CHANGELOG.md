@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Preview explicit download/upload rule UUIDs independent of queue descriptions; enumerate candidate rules and reject potential overlapping shaper rules. No persistent selection or active adoption yet.
+- Verify that the exclusive scheduler child is the exact selected rule's queue.
+- Native 1.1.0 PPPoE inventory and persistent setup preview passed; release installation and running worker confirmed.
+
 ## 1.1.0 — 2026-12-13
 - New diagnostics-only feature release; adaptive control and defaults remain unchanged. New inventory and setup commands are not yet validated on native OPNsense. Automatic provisioning, arbitrary-pair adoption and GUI remain planned. Existing production validation limitations still apply (ROADMAP.md).
 - Corroborate persistent shaper UUID relationships with runtime inventory; add read-only setup preview for existing or explicitly empty configurations. No automatic creation or adoption yet.
