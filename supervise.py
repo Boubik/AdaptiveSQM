@@ -15,14 +15,17 @@ from adaptive_sqm import private_dir, emit
 
 def wait_for_shaper(args, stopping):
     """Bounded read-only readiness check. Continuous service can retry it."""
-    sqm.IFACE = args.interface
     deadline = time.monotonic() + args.startup_timeout
     next_log = 0
     while not stopping():
         try:
+            # Pin the first verified WAN for this supervisor lifetime. On a
+            # later outage, do not migrate a writer to a different WAN.
+            iface = getattr(args, 'resolved_interface', None) or sqm.select_interface(args.interface)
+            sqm.IFACE = iface
             initial = sqm.snapshot()
             sqm.route_identity()
-            sqm.parse_counters(sqm.run('/usr/bin/netstat', '-ibn', '-I', args.interface))
+            sqm.parse_counters(sqm.run('/usr/bin/netstat', '-ibn', '-I', iface))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             now = time.monotonic()
             if now >= deadline:
@@ -32,7 +35,8 @@ def wait_for_shaper(args, stopping):
                 next_log = now + 10
             time.sleep(min(2, max(0, deadline - now)))
         else:
-            emit(event='preflight_ready', ids=initial[0], limit_mbps=initial[1])
+            args.resolved_interface = iface
+            emit(event='preflight_ready', interface=iface, ids=initial[0], limit_mbps=initial[1])
             return not stopping()
     return False
 
@@ -68,7 +72,7 @@ def can_retry(code, fault, stopping, continuous, journal):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--active', action='store_true', help='continuous writes; default observe')
-    parser.add_argument('--interface',default='pppoe0')
+    parser.add_argument('--interface',default='auto')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm')
     parser.add_argument('--duration',type=int,default=0,help='observe seconds, or zero for continuous; active must be zero')
     parser.add_argument('--startup-timeout',type=int,default=120,help='seconds per WAN readiness attempt')
@@ -94,7 +98,7 @@ def main():
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
-        common=[sys.executable,'-u',str(script),'--interface',args.interface,'--state-dir',str(state)]
+        common=[sys.executable,'-u',str(script),'--state-dir',str(state)]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
@@ -109,6 +113,7 @@ def main():
         def status(phase, **fields):
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,
+                requested_interface=args.interface,interface=getattr(args,'resolved_interface',None),
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
                 supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
         def sleep_interruptible(seconds):
@@ -131,7 +136,7 @@ def main():
                 emit(event='wan_wait_retry',error=str(exc),retry_seconds=delay)
                 status('waiting_wan',reason=str(exc)); sleep_interruptible(delay); delay=min(60,delay*2); continue
             heartbeat.touch(mode=0o600)
-            child=subprocess.Popen(cmd,env=env)
+            child=subprocess.Popen(cmd+['--interface',args.resolved_interface],env=env)
             status('running',worker_pid=child.pid)
             emit(event='supervisor_started',version=sqm.VERSION,active=args.active,pid=child.pid)
             fault=False
@@ -172,7 +177,7 @@ def main():
             # journals require guarded recovery; unexpected faults never retry.
             if args.active and journal.exists() and not sqm.journal_suspended(journal):
                 try:
-                    recovery=subprocess.run(common+['--recover'],timeout=45,check=False)
+                    recovery=subprocess.run(common+['--interface',args.resolved_interface,'--recover'],timeout=45,check=False)
                     fault=fault or recovery.returncode!=0
                 except subprocess.TimeoutExpired:
                     emit(event='watchdog_recovery_timeout'); fault=True
