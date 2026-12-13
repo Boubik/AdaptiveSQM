@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.3.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.4.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +25,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -802,6 +802,34 @@ def creation_plan(data, live, logical, down, up):
                 note='Disabled objects only. No shaper reload, no service start. Native model assigns IDs and validates before saving.')
 
 
+def config_bytes():
+    with open('/conf/config.xml','rb') as stream:
+        return stream.read(CONFIG_LIMIT+1)
+
+
+def staged_identity(data, binding, enabled):
+    """Fingerprint complete native model, ignoring only enabled flags."""
+    persistent=persistent_shaper(data)
+    if persistent['model_version']!='1.0.3' or persistent['external_target_references']:
+        raise ValueError('Unsupported model or external shaper references')
+    model=ET.fromstring(data).find('./OPNsense/TrafficShaper')
+    if any(c.tag not in ('pipes','queues','rules') for c in model):
+        raise ValueError('Unknown shaper model field')
+    for plural,key in [('pipes','pipe_uuid'),('queues','queue_uuid'),('rules','rule_uuid')]:
+        expected={p[key] for p in binding['pairs']}
+        rows=persistent[plural]
+        if len(rows)!=2 or {x['uuid'] for x in rows}!=expected or any(x['enabled']!=enabled for x in rows):
+            raise ValueError('Staged objects changed or unexpected objects present')
+        for node in model.findall(plural+'/'+plural[:-1]):
+            node.find('enabled').text='0'
+    for pair in binding['pairs']:
+        q=next(x for x in persistent['queues'] if x['uuid']==pair['queue_uuid'])
+        r=next(x for x in persistent['rules'] if x['uuid']==pair['rule_uuid'])
+        if q['pipe']!=pair['pipe_uuid'] or r['target']!=pair['queue_uuid'] or r['interface']!=pair['logical_interface']:
+            raise ValueError('Staged relationships changed')
+    return hashlib.sha256(ET.canonicalize(ET.tostring(model,encoding='unicode'),strip_text=True).encode()).hexdigest()
+
+
 def read_creation_plan(requested, logical, down, up, config_path='/conf/config.xml'):
     with open(config_path,'rb') as stream:
         data=stream.read(CONFIG_LIMIT+1)
@@ -852,13 +880,114 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
                 r=next(x for x in persistent['rules'] if x['uuid']==pair['rule_uuid'])
                 if q['pipe']!=pair['pipe_uuid'] or r['target']!=pair['queue_uuid'] or r['interface']!=logical:
                     raise ValueError('Staged relationship mismatch')
-            atomic_json(receipt,dict(schema=1,state='staged',spec=plan['spec'],binding=binding))
+            fingerprint=staged_identity(config_bytes(),binding,False)
+            atomic_json(receipt,dict(schema=1,state='staged',spec=plan['spec'],binding=binding,model_sha256=fingerprint))
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,TypeError) as exc:
             # Keep the pending record. A timeout or invalid response does not
             # establish that no persistent change occurred. Never retry blindly.
             raise RuntimeError('Staging outcome uncertain or refused; inspect GUI and setup-receipt.json; no automatic retry or rollback') from exc
         emit(event='shaper_staged',binding=binding,enabled=False,service_started=False,applied=False)
         return 0
+
+
+def read_setup_receipt(state):
+    path=Path(state)/'setup-receipt.json'
+    if not path.exists() and not path.is_symlink():
+        return None
+    info=path.lstat()
+    if path.is_symlink() or not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode & 0o077 or info.st_size>16384:
+        raise ValueError('Invalid setup receipt file')
+    r=read_json(path)
+    if not isinstance(r,dict) or r.get('schema')!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
+        raise ValueError('Invalid setup receipt')
+    return r
+
+
+def activation_preview(receipt,data,live):
+    if not receipt or receipt.get('state')!='staged':
+        raise ValueError('A completed staging receipt is required')
+    binding=validate_binding(receipt['binding'])
+    if staged_identity(data,binding,False)!=receipt.get('model_sha256'):
+        raise ValueError('Staged model changed or receipt predates fingerprint; review manually')
+    if not live.get('empty_verified') or live.get('interface')!=receipt['spec']['runtime_interface']:
+        raise ValueError('Live shaper or WAN changed since staging')
+    root=ET.fromstring(data)
+    parent=root.find('./OPNsense')
+    parent.remove(parent.find('TrafficShaper'))
+    creation_context(ET.tostring(root),receipt['spec']['logical_interface'],live['interface'])
+    spec=dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),binding=binding,action='enable')
+    token=hashlib.sha256(json.dumps(spec,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return dict(state='activation_preview',spec=spec,confirmation_token=token,
+                note='Enable staged persistent objects; apply separately in OPNsense GUI. No service start.')
+
+
+def native_toggle(spec):
+    helper=Path(__file__).resolve().with_name('activate_shaper.php')
+    p=subprocess.run(['/usr/local/bin/php',str(helper)],input=json.dumps(spec),
+                     text=True,capture_output=True,timeout=60,check=False)
+    if p.returncode!=0 or json.loads(p.stdout).get('status')!='saved':
+        raise RuntimeError('Native model change failed or uncertain')
+
+
+def setup_lifecycle(requested,state_dir,action,confirm=None):
+    state=Path(state_dir)
+    if action=='status':
+        r=read_setup_receipt(state)
+        print(json.dumps(dict(state=r['state'] if r else 'not_staged',
+            binding=r.get('binding') if r else None, note='Receipt only; not proof of live state'),indent=2))
+        return 0
+    if action=='preview':
+        print(json.dumps(activation_preview(read_setup_receipt(state),config_bytes(),collect_inventory(requested)),indent=2))
+        return 0
+    if os.geteuid()!=0 or state!=Path('/var/db/adaptive_sqm'):
+        raise ValueError('Setup changes require root and default state directory')
+    state=private_dir(state)
+    with open(state/'supervisor.lock','a') as sl, open(WRITER_LOCK,'a') as wl:
+        try:
+            fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError('Stop service and trials before setup changes') from exc
+        if (state/'recovery.json').exists():
+            raise RuntimeError('Unresolved recovery journal')
+        receipt=read_setup_receipt(state)
+        if not receipt or receipt.get('state')=='pending':
+            raise ValueError('Missing or uncertain setup receipt; inspect manually')
+        binding=validate_binding(receipt['binding'])
+        old=load_binding(state/'binding.json')
+        if old is not None and old!=binding:
+            raise ValueError('Another binding exists')
+        path=state/'setup-receipt.json'
+        if action=='enable':
+            if old is not None: raise ValueError('Binding already exists')
+            preview=activation_preview(receipt,config_bytes(),collect_inventory(requested))
+            if confirm!=preview['confirmation_token']:
+                raise ValueError('Stale or missing activation confirmation')
+            atomic_json(path,dict(receipt,state='activating'))
+            native_toggle(preview['spec'])
+            if staged_identity(config_bytes(),binding,True)!=receipt['model_sha256']:
+                raise RuntimeError('Enabled model differs from staged identity; inspect receipt')
+            atomic_json(path,dict(receipt,state='enabled_pending_apply'))
+            emit(event='setup_enabled',applied=False,service_started=False)
+            return 0
+        if action=='finalize':
+            if receipt['state'] not in ('enabled_pending_apply','finalized'):
+                raise ValueError('Setup is not ready for finalization')
+            data=config_bytes()
+            if staged_identity(data,binding,True)!=receipt.get('model_sha256'):
+                raise ValueError('Enabled model changed; refusing finalization')
+            selected=binding_rules(binding)
+            live=collect_inventory(requested,selected)
+            verify_binding(binding,setup_plan(persistent_shaper(data),live,selected))
+            if live['interface']!=receipt['spec']['runtime_interface']:
+                raise ValueError('WAN changed since staging')
+            if config_bytes()!=data:
+                raise ValueError('Configuration changed during finalization')
+            atomic_json(state/'binding.json',binding)
+            atomic_json(path,dict(receipt,state='finalized'))
+            emit(event='setup_finalized',binding=binding,service_started=False)
+            return 0
+        raise ValueError('Unknown setup operation')
 
 
 def binding_from_plan(plan):
@@ -1176,6 +1305,10 @@ def main():
     parser.add_argument('--initial-down',type=float,help='initial download Mbps for creation')
     parser.add_argument('--initial-up',type=float,help='initial upload Mbps for creation')
     parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
+    diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
+    diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
+    diagnostics.add_argument('--enable-staged',action='store_true',help='enable staged persistent objects, no reload')
+    diagnostics.add_argument('--finalize-setup',action='store_true',help='verify manually applied setup and save binding')
     diagnostics.add_argument('--bind-existing',action='store_true',help='save a verified explicit UUID pair while stopped')
     diagnostics.add_argument('--clear-binding',action='store_true',help='remove saved UUID pair while stopped; return to named rules')
     parser.add_argument('--binding-token',help=argparse.SUPPRESS)
@@ -1207,6 +1340,13 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize')] if flag),None)
+    if lifecycle:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
+            parser.error('setup lifecycle must be a separate operation')
+        if lifecycle!='enable' and args.confirm_plan is not None:
+            parser.error('confirmation applies only to enable')
+        return setup_lifecycle(args.interface,args.state_dir,lifecycle,args.confirm_plan)
     creating=args.create_plan or args.stage_shaper
     if creating:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or args.down_rule_uuid or args.up_rule_uuid:
