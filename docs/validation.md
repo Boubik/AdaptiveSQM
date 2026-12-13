@@ -76,3 +76,7 @@ Operator reported checkout f809399 passed all seven replay cases (83 samples, ei
 ## Native full-cycle controller channel and alternate account database (2026-12-13)
 
 Operator reported ad5b2f1 passed all nine cases, including pending worker loss, with 95 samples across the eight completed traces, nine durable virtual commits and a maximum observed exchange/virtual commit of 4.126 ms. Eight alternate account-database checks passed without modifying real account files. Additional actual-child acknowledgement-loss and synthetic expiry-after-fsync tests are implemented but native acceptance is pending. No live shaper writes, production isolation or account migration verified.
+
+## Native broker fault acceptance and identity lifecycle (2026-12-13)
+
+Operator reported a994944: eight broker IPC unit tests and all eleven channel scenarios passed, including exactly one durable virtual commit after ACK loss with no replay and no write after evidence expiry. Maximum reported exchange/virtual transaction 6.267 ms. The new dedicated identity ownership lifecycle and extended alternate account-database fixture require native acceptance. No real account changes or live shaper mutations are part of the tests.
