@@ -84,7 +84,7 @@ class BindingTests(unittest.TestCase):
         sqm.BINDING_TOKEN='bound'
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'recovery.json'
-            sqm.atomic_json(p,{'schema':1,'suspended':True,'route':'old','identity':[]})
+            sqm.atomic_json(p,{'schema':1,'suspended':True,'route':'old','identity':[[1,2],[]],'initial':[200.,41.],'allowed':[[200.,41.]]})
             with patch.object(sqm,'snapshot') as snap,patch.object(sqm,'write_rate') as write:
                 with self.assertRaisesRegex(RuntimeError,'binding identity'):
                     sqm.restore_journal(p)

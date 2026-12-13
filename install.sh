@@ -7,14 +7,14 @@ ui=YES
 ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
-        --dry-run|--observe|--active|--install-only|--check)
+        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
         --no-ui) ui=NO ;;
         --defer-configd) ui_restart=NO ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -26,10 +26,31 @@ base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
+case "$mode" in
+    uninstall-check|backup-check|prune-backups)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
+        exec "$python" upgrade.py "$mode" ;;
+    uninstall)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
+        "$python" upgrade.py recover
+        "$python" upgrade.py uninstall-check
+        # Require an explicit stopped service; do not kill a trial or
+        # reset an active shaper as part of removal.
+        exec "$python" upgrade.py uninstall --stamp "$(date +%Y%m%d-%H%M%S)-$$" ;;
+esac
+# Repair only a provably interrupted core transaction; --check is read-only.
+if [ "$mode" != check ]; then "$python" upgrade.py recover; fi
+upgrade_step() {
+    if [ "$ui" = YES ]; then "$python" upgrade.py "$@" --with-ui
+    else "$python" upgrade.py "$@"
+    fi
+}
+upgrade_step check
 candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
-installed=none
 if [ -f "$base/adaptive_sqm.py" ]; then
     installed=$("$python" "$base/adaptive_sqm.py" --version | sed 's/^AdaptiveSQM //')
+else
+    installed=$("$python" upgrade.py detect-missing-controller)
 fi
 printf 'Installed version: %s\nSource version:    %s\n' "$installed" "$candidate"
 # Strict version precedence: 1.0.0-rc1 < 1.0.0; legacy 0.5/0.6 supported.
@@ -54,15 +75,21 @@ fi
 ui_deploy() {
     [ "$ui" = YES ] || return 0
     if [ "$ui_restart" = NO ] || [ "$mode" = install-only ]; then
-        "$python" deploy_ui.py --no-restart
+        "$python" deploy_ui.py --activate-only --no-restart
+    elif [ "$copy" = YES ]; then
+        "$python" deploy_ui.py --activate-only --reload
     else
-        "$python" deploy_ui.py
+        "$python" deploy_ui.py --activate-only
     fi
 }
 if [ "$ui" = YES ]; then "$python" deploy_ui.py --check; fi
 copy=YES
-if [ "$comparison" = same ] && [ "$force" = NO ]; then copy=NO; fi
-if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
+if [ "$comparison" = same ] && [ "$force" = NO ]; then
+    # Repair interrupted/incomplete same-version installation instead of
+    # assuming the version string proves that all components are present.
+    if "$python" -c 'import upgrade,sys; sys.exit(not upgrade.metadata_matches(sys.argv[2]) or bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui" "$candidate"; then copy=NO; fi
+fi
+if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     ui_deploy
     echo 'Already up to date; configuration and running service unchanged.'
     exit 0
@@ -71,7 +98,7 @@ if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py
+"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
@@ -91,7 +118,7 @@ if [ -e /var/db/adaptive_sqm/recovery.json ] || [ -L /var/db/adaptive_sqm/recove
 fi
 install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /etc/rc.conf.d
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
-stamp=$(date +%Y%m%d-%H%M%S)-$
+stamp=$(date +%Y%m%d-%H%M%S)-$$
 # Refuse backup collisions before copying (including dangling links).
 for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json adaptive_sqm adaptive_sqm.conf rc.conf; do
     if [ -e "$base/$f.$stamp.bak" ] || [ -L "$base/$f.$stamp.bak" ]; then
@@ -99,32 +126,16 @@ for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py s
     fi
 done
 if [ "$copy" = YES ]; then
-    for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json; do
-        if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
-    done
-    for f in "$rcfile" /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
-        if [ -f "$f" ]; then cp -p "$f" "$base/$(basename "$f").$stamp.bak"; fi
-    done
-    install -o root -g wheel -m 0750 adaptive_sqm.py "$base/adaptive_sqm.py"
-    install -o root -g wheel -m 0750 supervise.py "$base/supervise.py"
-    install -o root -g wheel -m 0750 overview.py "$base/overview.py"
-    install -o root -g wheel -m 0750 management.py "$base/management.py"
-    install -o root -g wheel -m 0750 diagnostics.py "$base/diagnostics.py"
-    install -o root -g wheel -m 0750 stage_shaper.php "$base/stage_shaper.php"
-    install -o root -g wheel -m 0750 activate_shaper.php "$base/activate_shaper.php"
-    install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm "$rcfile"
-    install -o root -g wheel -m 0644 contrib/freebsd/newsyslog.conf /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf
     commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-    "$python" - "$base" "$candidate" "$installed" "$commit" <<'PY'
-from datetime import datetime,timezone
-import sys
-from pathlib import Path
-from adaptive_sqm import atomic_json
-base,new,old,commit=sys.argv[1:]
-atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,source_commit=commit,installed_at=datetime.now(timezone.utc).isoformat()))
-PY
+    if ! upgrade_step apply --stamp "$stamp" --previous-version "$installed" --source-commit "$commit"; then
+        echo "Upgrade failed. Check recovery/upgrade receipts and service status before restarting." >&2
+        exit 1
+    fi
 fi
-if [ "$mode" = install-only ]; then ui_deploy; echo "Installed $candidate; boot settings unchanged."; exit 0; fi
+if [ "$mode" = install-only ]; then
+    if [ "$installed" = none ] && [ ! -f "$rcconf" ]; then sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO; fi
+    ui_deploy; echo "Installed $candidate; existing boot settings unchanged."; exit 0
+fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
 # Fresh verified installations default to observe; only explicit --active enables writes.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
@@ -138,7 +149,7 @@ if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >
     ui_deploy
     exit 0
 fi
-if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
+if [ "$mode" = active ] || [ "$mode" = observe ] || { [ "$installed" = none ] && [ ! -f "$rcconf" ]; }; then
     active=NO; [ "$mode" != active ] || active=YES
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
     start=YES
@@ -146,11 +157,11 @@ elif [ "$was_running" = YES ]; then
     start=YES
 fi
 if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
-# Deploy only after restoring the previous service state. UI failure must not
-# prevent the existing controller from being started.
+# GUI files were already installed in the same transaction as the core.
+# Activate configd after restoring the previous service state.
 ui_deploy
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
-cat "$rcconf"
+if [ -f "$rcconf" ]; then cat "$rcconf"; else echo "No local rc fragment; existing system rc settings retained."; fi
 service adaptive_sqm onestatus || true
 echo 'Check /var/log/adaptive_sqm/service.jsonl for readiness.'

@@ -2,6 +2,8 @@
 """Fixed read-only configd entry point; never accepts request parameters."""
 import json
 import math
+import os
+import time
 import sys
 from pathlib import Path
 import adaptive_sqm as sqm
@@ -52,6 +54,66 @@ def aggregate(row):
                 raw_excess_rtt_peak_ms=nonnegative(data.get('raw_excess_rtt_peak_ms')))
 
 
+def queue_projection(value):
+    if not isinstance(value,dict):
+        return None
+    age=nonnegative(value.get('age_seconds'))
+    dirs=value.get('directions')
+    if age is None or age>7 or not isinstance(dirs,list) or len(dirs)!=2:
+        return None
+    keys=('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds')
+    return dict(age_seconds=age,directions=[
+        {key:nonnegative(item.get(key)) for key in keys} if isinstance(item,dict) else None
+        for item in dirs])
+
+
+def episode_projection(value):
+    if not isinstance(value,dict):
+        return None
+    keys=('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds')
+    return {key:nonnegative(value.get(key)) for key in keys}
+
+
+def supervisor_status(state,now=None):
+    """Best effort live status even when the worker is unavailable."""
+    now=time.time() if now is None else now
+    try:
+        fd=sqm.history_file(Path(state)/'status.json',os.O_RDONLY)
+        with os.fdopen(fd,'rb') as stream:
+            data=stream.read(16385)
+        if len(data)>16384: return None
+        row=json.loads(data)
+        phase=row.get('phase')
+        age=now-row['updated_at']
+        pid=row['supervisor_pid']
+        if (row.get('version')!=sqm.VERSION or phase not in ('starting','waiting_wan','running') or
+                not 0<=age<=30 or type(pid) is not int or pid<=1):
+            return None
+        os.kill(pid,0)
+        reason=row.get('wait_reason')
+        if reason not in ('setup_required','interface_discovery','shaper_readiness','route_readiness','counter_readiness',
+                          'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4',
+                          'probe_route_mismatch','route_check_failed','wan_unverified'): reason=None
+        return dict(phase=phase,age_seconds=round(age,1),wait_reason=reason,
+                    reconnect_wait=episode_projection(row.get('reconnect_wait')))
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        return None
+
+
+def regulation_projection(value):
+    if not isinstance(value,dict) or not value:
+        return None
+    result={}
+    for name,kinds in (('writes',sqm.RegulationEvidence.WRITE_KINDS),
+                       ('probes',sqm.RegulationEvidence.PROBE_KINDS),
+                       ('feedback',sqm.RegulationEvidence.FEEDBACK_KINDS)):
+        source=value.get(name)
+        source=source if isinstance(source,dict) else {}
+        result[name]={key:pair(source.get(key)) for key in kinds}
+    result['last_write_age_seconds']=nonnegative(value.get('last_write_age_seconds'))
+    return result
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -61,6 +123,7 @@ def project(row):
     return dict(updated_at=number(row.get('updated_at')),
                 aggregate=aggregate(row),
                 bucket_start=nonnegative(row.get('bucket_start')),
+                probe_increase_allowed=stats.get('increase_allowed') if type(stats.get('increase_allowed')) is bool else None,
                 probe_attempts=nonnegative(stats.get('probe_attempts')),
                 probe_no_reply_pct=nonnegative(stats.get('probe_no_reply_pct')),
                 rtt_variation_ms=nonnegative(stats.get('rtt_variation_ms')),
@@ -70,6 +133,15 @@ def project(row):
                 raw_excess_rtt_ms=nonnegative(row.get('raw_excess_rtt_ms')),
                 latency_p90_ms=[nonnegative(windows.get('rtt_p90_'+str(sec)+'s')) for sec in (10,30,120)],
                 observed_capacity_mbps=pair(windows.get('observed_capacity_p90_15m')),
+                sustained_latest_mbps=pair(windows.get('sustained_latest_mbps')),
+                sustained_peak_15m_mbps=pair(windows.get('sustained_peak_15m_mbps')),
+                sustained_age_seconds=pair(windows.get('sustained_age_seconds')),
+                sustained_windows_15m=pair(windows.get('sustained_windows_15m')),
+                sustained_decline=[x if type(x) is bool else None for x in windows['sustained_decline']] if isinstance(windows.get('sustained_decline'),list) and len(windows['sustained_decline'])==2 else [None,None],
+                queue_stats=queue_projection(row.get('queue_stats')),
+                quorum_episodes=episode_projection(row.get('quorum_episodes')),
+                regulation_stats=regulation_projection(row.get('regulation_stats')),
+                increase_scale=pair(windows.get('increase_scale')),
                 diagnostics=diagnostics(row),
                 baseline_ready=row.get('baseline_ready') is True,
                 probe_quorum=row.get('probe_quorum') is True,
@@ -84,8 +156,13 @@ def overview(state=STATE,range_name='recent'):
     sample=sqm.load_metrics(state)
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
+                supervisor=supervisor_status(state),
                 history_available=True,history=[],history_range=range_name,
                 history_step_seconds=60 if range_name=='recent' else sqm.ARCHIVE_RANGES[range_name][1])
+    try:
+        result['availability_history']=sqm.availability_summary(state)
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        result['availability_history']=None
     try:
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
         result['history']=[project(row) for row in rows]

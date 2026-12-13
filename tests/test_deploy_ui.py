@@ -74,6 +74,31 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((self.dst/self.rel).read_bytes(),self.legacy)
         self.assertFalse(self.manifest.exists())
 
+    def test_failed_or_deferred_activation_retains_receipt(self):
+        ui.deploy(self.src,self.dst,self.manifest)
+        pending=self.manifest.with_name('ui-activation-pending.json')
+        expected=ui.activation_receipt(self.manifest.read_bytes())
+        ui.replace_file(pending,expected,0o600)
+        with patch.object(ui,'invalidate_caches'),patch.object(ui.subprocess,'run') as run,patch.object(ui,'probe',return_value=False):
+            self.assertFalse(ui.activate_configd(pending,expected,defer=True))
+            run.assert_not_called()
+            with self.assertRaises(RuntimeError):
+                ui.activate_configd(pending,expected)
+            run.assert_called_once()
+            self.assertEqual(pending.read_bytes(),expected)
+        with patch.object(ui,'invalidate_caches'),patch.object(ui.subprocess,'run') as run,patch.object(ui,'probe',return_value=True):
+            self.assertTrue(ui.activate_configd(pending,expected))
+            run.assert_called_once()
+        self.assertFalse(pending.exists())
+
+    def test_activation_receipt_must_match_manifest(self):
+        ui.deploy(self.src,self.dst,self.manifest)
+        pending=self.manifest.with_name('ui-activation-pending.json')
+        ui.replace_file(pending,ui.activation_receipt(b'other manifest'),0o600)
+        with self.assertRaisesRegex(ValueError,'Invalid UI activation'):
+            ui.pending_activation(pending,self.manifest.read_bytes())
+        self.assertTrue(pending.exists())
+
     def test_menu_under_services(self):
         import xml.etree.ElementTree as ET
         root=Path(__file__).resolve().parents[1]/'contrib/opnsense'

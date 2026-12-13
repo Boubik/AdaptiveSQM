@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Install the fixed AdaptiveSQM UI manifest; adopt only exact 1.7.0 files."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
+from adaptive_sqm import open_lock, private_dir
 
 LEGACY = {
     'service/conf/actions.d/actions_adaptivesqm.conf':'523a162b4c6d003250a34183ffdf60003d520204e19c469aa7f3cc538ea939a1',
@@ -27,6 +30,7 @@ ACTION = next(iter(LEGACY))
 SOURCE = Path(__file__).resolve().parent/'contrib/opnsense'
 BASE = Path('/usr/local/opnsense')
 MANIFEST = BASE/'scripts/adaptive_sqm/ui-manifest.json'
+ACTIVATION = BASE/'scripts/adaptive_sqm/ui-activation-pending.json'
 
 
 def digest(data):
@@ -60,8 +64,14 @@ def check_parents(base,path):
 def plan(source,base,manifest):
     check_parents(base,manifest)
     saved=existing(manifest)
-    known=json.loads(saved) if saved is not None else {}
-    if not isinstance(known,dict) or any(k not in LEGACY or not isinstance(v,str) or len(v)!=64 for k,v in known.items()):
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('Duplicate UI ownership field')
+            result[key]=value
+        return result
+    known=json.loads(saved,object_pairs_hook=unique) if saved is not None else {}
+    if not isinstance(known,dict) or any(k not in LEGACY or not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for k,v in known.items()):
         raise ValueError('Invalid UI ownership manifest')
     changes={}
     hashes={}
@@ -143,30 +153,74 @@ def invalidate_caches(directories=CACHE_DIRS):
             (directory/name).unlink(missing_ok=True)
 
 
+def activation_receipt(manifest_bytes):
+    return (json.dumps(dict(schema=1,manifest_sha256=digest(manifest_bytes)),sort_keys=True)+'\n').encode()
+
+
+def pending_activation(path,manifest_bytes):
+    raw=existing(path)
+    if raw is not None and raw!=activation_receipt(manifest_bytes):
+        raise ValueError('Invalid UI activation receipt; review installer state')
+    return raw
+
+
+def finish_activation(path,receipt):
+    if receipt is None:
+        return
+    if existing(path)!=receipt:
+        raise ValueError('UI activation receipt changed during activation')
+    path.unlink()
+    fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def activate_configd(path,receipt,reload=False,defer=False):
+    invalidate_caches()
+    if defer:
+        return False
+    if receipt is not None or reload or not probe():
+        subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+    if not probe():
+        raise RuntimeError('configd overview unavailable after installation')
+    finish_activation(path,receipt)
+    return True
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--no-restart',action='store_true')
+    parser.add_argument('--activate-only',action='store_true',help='verify installed GUI; do not copy files')
+    parser.add_argument('--reload',action='store_true',help='reload configd after transactional update')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on OPNsense')
     try:
-        plan(SOURCE,BASE,MANIFEST)
+        pending=Path('/var/db/adaptive_sqm/upgrade-pending.json')
+        if pending.exists() or pending.is_symlink():
+            raise RuntimeError('Incomplete upgrade; rerun install.sh')
+        changes,hashes=plan(SOURCE,BASE,MANIFEST)
         for rel in LEGACY:
             if rel.endswith('.php'):
                 subprocess.run(['/usr/local/bin/php','-l',str(SOURCE/rel)],check=True,stdout=subprocess.DEVNULL)
         if args.check:
             return 0
-        changed=deploy(SOURCE,BASE,MANIFEST)
-        invalidate_caches()
-        if args.no_restart:
-            print('AdaptiveSQM GUI installed; configd activation deferred.')
-        else:
-            if ACTION in changed or not probe():
-                subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
-            if not probe():
-                raise RuntimeError('configd overview unavailable after installation')
-            print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
+        if not args.activate_only:
+            raise RuntimeError('GUI deployment is part of install.sh; run the installer')
+        with open_lock(private_dir('/var/db/adaptive_sqm')/'management.lock') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            if pending.exists() or pending.is_symlink():
+                raise RuntimeError('Incomplete upgrade; rerun install.sh')
+            changes,hashes=plan(SOURCE,BASE,MANIFEST)
+            expected=(json.dumps(hashes,sort_keys=True)+'\n').encode()
+            if changes or existing(MANIFEST)!=expected:
+                raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
+            receipt=pending_activation(ACTIVATION,expected)
+            if activate_configd(ACTIVATION,receipt,args.reload,args.no_restart):
+                print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
+            else:
+                print('AdaptiveSQM GUI installed; configd activation deferred.')
         return 0
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         print('AdaptiveSQM GUI: '+str(exc),file=sys.stderr)

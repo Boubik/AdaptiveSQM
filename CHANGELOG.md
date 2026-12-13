@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.16.0-rc1 — 2026-12-13
+- Experimental prerelease for controlled native validation; retain stable 1.15.1 for users not participating in testing.
+- Responsive per-direction control: probe-quality gating, adaptive upward steps, mixed-load feedback checks, passive sustained throughput evidence and optional queue statistics. No daily or global slowdown.
+- WAN recovery: route-bracketed quorum, interrupted upward-probe rollback, strict journal validation and original same-route floor anchor; refuse unexpected live rates or changed identity.
+- Target-specific baseline cache corroboration, bounded private JSON, session-local write/outcome counts, reconnect statistics and sampled seven-day availability history.
+- Cumulative installer: atomic core/UI/metadata replacement, verified interrupted recovery, same-version repair, retryable configd activation, explicit file uninstall and optional backup retention. Preserve existing explicit settings and active mode on normal upgrade; no intermediate version required for supported standard installations.
+- Setup receipt reconciliation, verified empty-setup diagnostics and stopped reload verification for unchanged exclusive shaper; no automatic global reload or changed-ID adoption.
+- Non-deployed MVC model and read-only migration preview only. Automatic MVC source cutover, physical capacity estimation and complete native setup remain unfinished.
+- Offline CI and packaging gates do not establish native safety. Use an isolated OPNsense test instance and independent console; native Dummynet behavior, ACL/CSRF, power-loss/reboot, GUI activation and comparative loaded tests are pending. Do not deploy unattended on a critical firewall. No new network listener or GUI mutation permission.
+
 ## 1.15.1 — 2026-12-13
 - Add operator-only, read-only firewall integrity snapshot and comparison utility, with fixture tests. Native output format, completeness and before/after acceptance remain unverified.
 - Gate CI and releases on redacted Gitleaks history scans in addition to existing checks.

@@ -28,10 +28,16 @@ See [security model and native acceptance matrix](docs/security.md).
 
 ## P0 — Outstanding production validation after 1.0.0
 
-- [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
+- [x] Implement short-outage two-cycle recovery gate, route-bracketed startup/recovery quorum, durable interrupted upward-probe recovery, and reject changed scheduler identity even after WAN route change (development; offline tests added).
+- [x] Harden recovery journal reads (bounded private files, duplicate keys and invalid numeric fields), reject unexpected live rates even after route change, and enforce configured bounds before interrupted-probe rollback (development; offline tests added).
+- [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates. Validate both legacy and explicit UUID bindings and fault paths.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
+- [x] Add cumulative state-based core upgrades, same-version file repair, exclusive backups, pending receipt and automatic verified rollback on installer retry (development; offline tests; native interruption validation pending).
+- [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
+- [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
-- [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
+- [x] Add opt-in backup preview and pruning, retain five newest recognized timestamp groups and all recent groups, block pending recovery and reject unsafe files (development; offline tests; native acceptance pending).
+- [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
@@ -47,21 +53,36 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Complete first-run planner with broader interface mapping, rule-order analysis and confirmation UI.
 - [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
 - [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
-- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and pending receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
+- [x] Reconcile interrupted staged enable/disable against exact model fingerprint, verified runtime and stable config without repeating native writes (development; offline tests).
+- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and uncertain creation receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
-- [ ] Distinct setup-required service status and GUI integration.
+- [x] Show receipt-only setup review and retained recovery journal in management GUI; stop success remains distinct from recovery completion (development; offline tests).
+- [x] Distinguish verified empty supported persistent/live setup from transient WAN/shaper readiness after timeout (development; offline tests, native validation pending).
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
-- [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
-- [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
+- [x] Classify verified shaper changes (scheduler IDs, signatures or rates) without weakening ownership checks (development; offline tests).
+- [x] Add explicit stopped reload handoff for unchanged dedicated configuration: pin full config, UUID relationships, rates, route/quorum and live signatures; hold starts and mutations until verification (development; offline tests).
+- [ ] Safely rediscover after a legitimate OPNsense shaper reload; authenticate the reload origin and distinguish it from an external edit or uncertain write.
+- [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
+- [x] Add optional scheduler-local aggregate queue gauges and counter deltas from existing snapshots, and advisory sustained throughput decline detection (development; offline tests, native format and semantics pending).
+- [x] Preserve original auto-floor anchor across same-route reconnect, validate bounded baseline cache, and seed only independently corroborated RTT targets (development; offline tests).
+- [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
 - [x] Observe bounded probe non-response and same-target successive RTT variation (1.11.0; offline tests, not a control input).
-- [ ] Broader probe policy, partial failure handling and loss-aware regulation.
-- [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
+- [x] Implement conservative five-cycle probe-quality gate for increases and rollback of unstable upward probes after quorum returns (development branch; native validation pending).
+- [x] Implement bounded per-direction adaptive upward step multiplier based on probe outcomes; never exceed prior step ceiling (development; offline tests, native tuning pending).
+- [ ] Broader probe policy, validated data-loss attribution and loss-aware reductions; native loaded validation of the quality gate.
+- [x] Add deterministic offline controller comparison for healthy, single/rotating probe failure, quorum outage, upload congestion, mixed congestion and low-speed scenarios (development branch).
+- [x] Compare both directions' demand during reduction feedback and pause repeated cuts after inconclusive mixed-load feedback (development; offline tests added).
+- [ ] Better mixed-direction congestion attribution, packet loss evidence, and native low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
+- [x] Expose per-direction committed write counts and observed probe/reduction outcomes, and verify route after every active regulation write (development; offline tests, native validation pending).
+- [ ] Compare static FQ-CoDel and AdaptiveSQM under repeatable stable and changing capacity, asymmetric and mixed load, with goodput, P95/P99 excess RTT, loss, CPU and verified write counts. Keep the responsive adaptive controller as the default active strategy; do not impose a daily update cadence or globally slow it for DSL. Consider an optional stable-link strategy only after evidence supports it; maintain fast congestion response and separate measurement cadence from write policy.
+- [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
-- [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
+- [x] Add stopped verified file uninstall with backups, interrupted removal recovery, and preserved settings, history, binding and shaper objects through install.sh (development; offline tests; native configd acceptance pending).
+- [ ] Further CLI configuration/status commands, remote version check and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
 
@@ -71,13 +92,16 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Multi-resolution history for 24 hours, 7 days and 30 days; preserve weighted means, peaks and limit extrema, bounded daily archive and native range selector (1.13.0; offline tests, native retention/overhead pending).
 - [x] Optional local InfluxDB line protocol export and Telegraf exec example (1.13.0; offline format tests, actual ingestion pending).
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
-- [ ] Longer sanitized reproducible CPU and loaded benchmarks.
+- [x] Add worker quorum episode durations and supervisor reconnect wait statistics with fresh read-only waiting status (development; session-local, native validation pending).
+- [x] Persist seven-day sampled availability evidence across supervisor restarts with unknown gaps and scope reset, plus fixed WAN/readiness diagnostic reasons (development; offline tests, native validation pending).
+- [ ] Distinguish physical WAN state from remote probe failure; longer sanitized reproducible CPU and loaded benchmarks.
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
 - [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
 - [x] Compact default overview with three principal graphs, collapsible diagnostics and advanced graphs/table (1.14.0; native layout verification pending).
-- [ ] Native persistent MVC settings model and config backup integration; migrate the existing rc settings without duplicate sources.
+- [x] Prepare non-deployed MVC settings schema/class and root-only read-only migration plan with source revisions and blockers (development; offline tests).
+- [ ] Native persistent MVC settings model and config backup integration; validate candidate model, implement automatic installer-driven transactional source cutover/rollback, restore-safe behavior and migration of binding/receipts without duplicate sources; no intermediate-version or manual migration requirement for standard upgrades.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
 - [x] Native Settings page, OPNsense selectpicker and standard form layout; improved graph time axis and dashboard toolbar (1.10.0; native overview and Settings menu verified, Settings operations pending).

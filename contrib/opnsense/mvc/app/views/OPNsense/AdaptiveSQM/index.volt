@@ -21,6 +21,7 @@
         <p class="text-muted">Refresh interval affects this page only.</p>
         <p id="asqm-health" role="status" class="text-muted">Loading…</p>
         <p id="asqm-summary"></p>
+        <p id="asqm-wan-status" class="text-muted" role="status"></p>
         <div class="row">
             <div class="col-sm-6 col-lg-3"><div class="asqm-card">
                 <div class="text-muted">Download limit</div>
@@ -45,7 +46,7 @@
         </div>
         <details id="asqm-runtime" style="margin-bottom:16px"><summary>Runtime diagnostics</summary>
         <div class="row" style="margin-top:12px">
-            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div></div></div>
+            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div><div id="asqm-probe-quality">—</div></div></div>
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
         </div>
 
@@ -55,6 +56,15 @@
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Missed quorum samples</th><td id="asqm-missed">—</td><th>Bandwidth writes</th><td id="asqm-writes">—</td></tr>
                     <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
+                    <tr><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
+                    <tr><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
+                    <tr><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
+                    <tr><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
+                    <tr><th>Increase step scale (DL / UL)</th><td id="asqm-increase-scale">—</td><th>Completed worker quorum interruptions</th><td id="asqm-quorum-episodes">—</td></tr>
+                    <tr><th>Verified writes (DL / UL)</th><td id="asqm-regulation-writes" colspan="3">—</td></tr>
+                    <tr><th>Observed regulation outcomes (DL / UL)</th><td id="asqm-regulation-outcomes" colspan="3">—</td></tr>
+                    <tr><th>WAN observations, 24h</th><td id="asqm-availability-day" colspan="3">—</td></tr>
+                    <tr><th>WAN observations, 7 days</th><td id="asqm-availability-week" colspan="3">—</td></tr>
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
@@ -212,6 +222,7 @@ $(function () {
         var d=sample && sample.diagnostics || {};
         $("#asqm-no-reply").text(sample && numeric(sample.probe_no_reply_pct) ? fmt(sample.probe_no_reply_pct)+"%" : "—");
         $("#asqm-attempts").text(sample && numeric(sample.probe_attempts) ? sample.probe_attempts+" probe attempts in window" : "No window data");
+        $("#asqm-probe-quality").text(!sample || typeof sample.probe_increase_allowed !== "boolean" ? "Increase guard: unavailable" : (sample.probe_increase_allowed ? "Increase guard: eligible" : "Increase guard: holding"));
         $("#asqm-variation").text(sample && numeric(sample.rtt_variation_ms) ? fmt(sample.rtt_variation_ms)+" ms" : "—");
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
@@ -221,6 +232,23 @@ $(function () {
         $("#asqm-writes").text(numeric(d.writes_total) ? d.writes_total : "—");
         $("#asqm-snapshot").text(sample ? fmt(sample.snapshot_interval_seconds) : "—");
         $("#asqm-capacity").text(sample && Array.isArray(sample.observed_capacity_mbps) ? sample.observed_capacity_mbps.map(fmt).join(" / ") : "—");
+        [["asqm-sustained","sustained_latest_mbps"],["asqm-capacity-age","sustained_age_seconds"],["asqm-sustained-peak","sustained_peak_15m_mbps"],["asqm-capacity-count","sustained_windows_15m"]].forEach(function(entry){
+            $("#"+entry[0]).text(sample && Array.isArray(sample[entry[1]]) ? sample[entry[1]].map(fmt).join(" / ") : "—");
+        });
+        var queue=sample && sample.queue_stats;
+        [["asqm-queued","queued_packets"],["asqm-drops","drop_delta"]].forEach(function(entry){
+            $("#"+entry[0]).text(queue && Array.isArray(queue.directions) ? queue.directions.map(function(d){return fmt(d && d[entry[1]]);}).join(" / ") : "—");
+        });
+        $("#asqm-decline").text(sample && Array.isArray(sample.sustained_decline) ? sample.sustained_decline.map(function(v){return v===true ? "Lower" : v===false ? "Not detected" : "Unknown";}).join(" / ") : "—");
+        $("#asqm-increase-scale").text(sample && Array.isArray(sample.increase_scale) ? sample.increase_scale.map(fmt).join(" / ") : "—");
+        $("#asqm-quorum-episodes").text(sample && sample.quorum_episodes ? fmt(sample.quorum_episodes.completed) : "—");
+        var reg=sample && sample.regulation_stats;
+        function counts(group,key){
+            var v=reg && reg[group] && reg[group][key];
+            return Array.isArray(v) && v.length===2 && v.every(function(n){return numeric(n) && n>=0 && Number.isInteger(n);}) ? v.join(" / ") : "—";
+        }
+        $("#asqm-regulation-writes").text(reg ? "Increase "+counts("writes","increase")+" · Decrease "+counts("writes","decrease")+" · Rollback "+counts("writes","rollback") : "—");
+        $("#asqm-regulation-outcomes").text(reg ? "Gain "+counts("probes","gain_observed")+" · Delay improved "+counts("feedback","delay_improved")+" · No clear delay gain "+counts("feedback","no_clear_delay_gain") : "—");
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
@@ -265,6 +293,17 @@ $(function () {
             .done(function (response) {
                 var data = response && response.status === "ok" ? response.overview : null;
                 live(data && data.available === true ? data.sample : null);
+                var sup=data && data.supervisor, reconnect=sup && sup.reconnect_wait;
+                var message=sup && sup.phase==="waiting_wan" ? "Waiting for WAN / shaper readiness" : "";
+                if(reconnect && numeric(reconnect.ongoing_seconds) && sup.phase==="waiting_wan"){message+=" · "+fmt(reconnect.ongoing_seconds)+" s";}
+                if(reconnect && numeric(reconnect.completed) && reconnect.completed>0){message+=(message?" · ":"")+"Completed reconnect waits: "+reconnect.completed+"; last "+fmt(reconnect.last_seconds)+" s";}
+                var reasons={setup_required:"Setup required: no configured or live shaper",interface_discovery:"Interface discovery",shaper_readiness:"Shaper not ready",route_readiness:"Checking routes",counter_readiness:"Checking counters",probe_quorum_pending:"Checking probe quorum",probe_quorum_lost:"Probe quorum missing",route_changed:"Route changed",wan_no_ipv4:"No WAN IPv4 address",probe_route_mismatch:"Probe route mismatch",route_check_failed:"Route check failed",wan_unverified:"WAN unverified"};
+                if(sup && sup.phase==="waiting_wan" && Object.prototype.hasOwnProperty.call(reasons,sup.wait_reason)){message+=" · "+reasons[sup.wait_reason];}
+                $("#asqm-wan-status").text(message);
+                ["day","week"].forEach(function(key){
+                    var a=data && data.availability_history && data.availability_history[key];
+                    $("#asqm-availability-"+key).text(a ? "Quorum "+fmt(a.quorum)+" · Missing "+fmt(a.missing)+" · Waiting "+fmt(a.waiting)+" · Unknown "+fmt(a.unknown)+" sampled min" : "—");
+                });
                 loadedRange=requested;
                 if(requested===rangeName()){
                     lastRows=data && Array.isArray(data.history) ? data.history.slice(-744) : [];
@@ -273,7 +312,8 @@ $(function () {
                 }
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString() : "Refresh failed");
             })
-            .fail(function () { live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
+            .fail(function () {
+                $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});

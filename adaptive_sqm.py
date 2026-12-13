@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.15.1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.16.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.15.1"
+VERSION = "1.16.0-rc1"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -169,6 +169,10 @@ def resolve_floors(specs, rates):
     return tuple(f if f is not None else min(r, max(.001, round(.20*r,3))) for f,r in zip(specs,rates))
 
 
+def recovery_floor_anchor(saved,route,live_rates):
+    return saved['initial'] if saved is not None and saved['route']==route else live_rates
+
+
 def round_rate(value, reference):
     # Retain the existing 100 Kbit/s granularity on normal links; slow links
     # require finer steps. The underlying write unit is 1 Kbit/s.
@@ -180,14 +184,16 @@ def emit(**fields):
                       **fields}, separators=(',', ':'), allow_nan=False), flush=True)
 
 
-def snapshot():
+def snapshot(queue_stats=None):
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
     if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
         raise RuntimeError('Saved binding changed during session; stop and inspect')
     if BINDING is None:
-        return snapshot_from_text(rules, queues, sched, IFACE)
+        result=snapshot_from_text(rules, queues, sched, IFACE)
+        if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,result[0]))
+        return result
     # The usual route identity guard runs separately; this snapshot validates
     # the physical interface match and the persistent relationship on every read.
     selected=binding_rules(BINDING)
@@ -196,6 +202,7 @@ def snapshot():
     verify_binding(BINDING,plan)
     ids,rates,signatures=snapshot_from_text(rules,queues,sched,IFACE,selected)
     # Journal/cache identity includes persistent UUIDs for explicit bindings.
+    if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,ids))
     return ids,rates,tuple(sig+(BINDING_TOKEN,) for sig in signatures)
 
 
@@ -230,6 +237,82 @@ def snapshot_from_text(rules, queues, sched, iface, selected=None):
     return ids, rates, tuple(signatures)
 
 
+def parse_scheduler_stats(text, ids):
+    """Optional single unmasked aggregate DN_FLOW row; no raw flow data escapes."""
+    blocks=re.split(r'(?m)(?=^\d+:\s)',text)
+    result=[]
+    for sid in ids:
+        matches=[b for b in blocks if b.startswith(str(sid)+':')]
+        if len(matches)!=1:
+            result.append(None); continue
+        block=matches[0]
+        headers=list(re.finditer(r'(?m)^\s*sched\s+(\d+)\s+type\s+(\S+)\s+flags\s+(\S+)\s+(\d+)\s+buckets\s+(\d+)\s+active\s*$',block))
+        if len(headers)!=1 or headers[0].groups()!=(str(sid),'FQ_CODEL','0x0','0','1'):
+            result.append(None); continue
+        tail=block[headers[0].end():]
+        rows=[]
+        valid=True
+        for line in tail.splitlines():
+            line=line.strip()
+            if not line or line.startswith(('FQ_CODEL ','Children flowsets:','BKT Prot ')):
+                continue
+            # Only a single aggregate IPv4 zero-mask row; no per-flow identities.
+            m=re.fullmatch(r'0\s+ip\s+0\.0\.0\.0/0\s+0\.0\.0\.0/0\s+(\d{1,20})\s+(\d{1,20})\s+(\d{1,10})\s+(\d{1,10})\s+(\d{1,10})',line)
+            if not m:
+                valid=False; break
+            values=tuple(map(int,m.groups()))
+            if any(v>=2**bits for v,bits in zip(values,(64,64,32,32,32))):
+                valid=False; break
+            rows.append(values)
+        result.append(rows[0] if valid and len(rows)==1 else None)
+    return result
+
+
+class QueueTelemetry:
+    """Scheduler-local gauges and deltas; unknown on resets or missing rows."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.previous=None
+        self.current=None
+
+    def observe(self,now,live,rows):
+        previous=self.previous
+        identity=normalized(live)
+        self.previous=(now,identity,rows)
+        values=[]
+        for i,row in enumerate(rows):
+            if row is None:
+                values.append(None); continue
+            packets,byte_count,queued,queued_bytes,drops=row
+            item=dict(queued_packets=queued,queued_bytes=queued_bytes,
+                      drop_delta=None,packet_delta=None,interval_seconds=None)
+            if previous is not None and previous[1]==identity and 0<now-previous[0]<=7:
+                old=previous[2][i]
+                if old is not None and packets>=old[0] and byte_count>=old[1] and drops>=old[4]:
+                    item.update(drop_delta=drops-old[4],packet_delta=packets-old[0],
+                                interval_seconds=round(now-previous[0],3))
+            values.append(item)
+        self.current=(now,values)
+
+    def summary(self,now,max_age):
+        if self.current is None or not 0<=now-self.current[0]<=max_age:
+            return {}
+        return dict(age_seconds=round(now-self.current[0],3),directions=self.current[1])
+
+
+def shaper_change_kind(expected, observed):
+    """Classify verified snapshots, not the origin or authorization of a reload."""
+    if expected[0]!=observed[0]:
+        return 'scheduler_ids_changed'
+    if expected[2]!=observed[2]:
+        return 'scheduler_signature_changed'
+    if not same_rates(expected[1],observed[1]):
+        return 'scheduler_rates_changed'
+    return None
+
+
 def same_rates(a, b):
     return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
 
@@ -248,6 +331,58 @@ def write_rate(expected, i, rate):
     return after
 
 
+class CapacityEvidence:
+    """Passive sustained delivered-throughput evidence, not physical line capacity.
+
+    Nonoverlapping five-cycle medians avoid treating individual bursts as
+    capacity. No new system calls, and no rate decision depends on this class.
+    """
+    def __init__(self):
+        self.pending=[[],[]]
+        self.blocks=[deque(maxlen=180),deque(maxlen=180)]
+
+    def interrupt(self):
+        for row in self.pending: row.clear()
+
+    def reset(self):
+        self.interrupt()
+        for row in self.blocks: row.clear()
+
+    def observe(self, now, rates, traffic, eligible):
+        for i in range(2):
+            window=self.pending[i]
+            if (not eligible or traffic[i] < (.90,.85)[i]*rates[i] or
+                    traffic[1-i] >= .60*rates[1-i] or
+                    not all(math.isfinite(v) and v>=0 for v in traffic)):
+                window.clear()
+                continue
+            if window and (not 0 < now-window[-1][0] <= 2.5 or
+                           not same_rates(rates,window[-1][1])):
+                window.clear()
+            window.append((now,tuple(rates),traffic[i]))
+            if len(window)==5:
+                self.blocks[i].append((now,statistics.median(v for _,_,v in window)))
+                window.clear()
+
+    def summary(self,now):
+        latest=[]; peak=[]; age=[]; counts=[]
+        for blocks in self.blocks:
+            while blocks and now-blocks[0][0]>900: blocks.popleft()
+            latest.append(round(blocks[-1][1],3) if blocks else None)
+            peak.append(round(max(v for _,v in blocks),3) if blocks else None)
+            age.append(round(now-blocks[-1][0],1) if blocks else None)
+            counts.append(len(blocks))
+        decline=[]
+        for blocks in self.blocks:
+            recent=[v for t,v in blocks if 0<=now-t<=60]
+            prior=[v for t,v in blocks if 60<now-t<=900]
+            decline.append(statistics.median(recent)<=.80*statistics.median(prior)
+                           if len(recent)>=3 and len(prior)>=3 else None)
+        return dict(sustained_latest_mbps=latest,sustained_peak_15m_mbps=peak,
+                    sustained_age_seconds=age,sustained_windows_15m=counts,
+                    sustained_decline=decline)
+
+
 class Controller:
     """One write at a time; independent retry timers and time-window evidence.
 
@@ -261,7 +396,9 @@ class Controller:
         self.hist = deque(maxlen=120)
         self.telemetry = deque(maxlen=1800)
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
+        self.capacity_evidence = CapacityEvidence()
         self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
         self.blocked_until = [0.,0.]
         self.down_until = [0.,0.]
         self.probe = None
@@ -276,7 +413,9 @@ class Controller:
         self.hist.clear()
         self.telemetry.clear()
         for window in self.capacity: window.clear()
+        self.capacity_evidence.reset()
         self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
         self.probe = None
         self.feedback = None
         self.blocked_until = [0.,0.]
@@ -295,6 +434,10 @@ class Controller:
             self.retry_delay[i] = min(1800, retry*2)
         elif outcome == 'gain_observed':
             self.retry_delay[i] = 300
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies'):
+            self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
+        elif outcome=='gain_observed':
+            self.increase_scale[i]=min(1.,self.increase_scale[i]+.25)
         self.blocked_until[i]=now+retry
         after=statistics.median(p['samples']) if p['samples'] else None
         self.last_result={'direction':NAMES[i], 'outcome':outcome,
@@ -303,6 +446,7 @@ class Controller:
             'after_traffic_mbps':round(after,3) if after is not None else None,
             'valid_samples':len(p['samples']), 'retry_seconds':retry}
         self.reason=outcome
+        self.metrics['increase_scale']=list(self.increase_scale)
         if rollback:
             return i,p['old'],'rollback_probe_'+outcome
         return None
@@ -350,7 +494,12 @@ class Controller:
         p=self.feedback
         if p is None: return
         i=p['i']
-        if now-p['start']>=.9 and traffic[i]>=.70*min(p['traffic'],rates[i]) and traffic[1-i]<.60*rates[1-i]:
+        # Compare demand in both directions; otherwise falling opposite-side
+        # traffic can masquerade as a successful reduction in this direction.
+        other=p['other_traffic']
+        comparable=abs(traffic[1-i]-other)<=.15*rates[1-i]
+        if (now-p['start']>=.9 and comparable and
+                traffic[i]>=.70*min(p['traffic'],rates[i])):
             p['delays'].append(raw)
         if now-p['start']<6: return
         self.feedback=None
@@ -358,6 +507,8 @@ class Controller:
         improved=after is not None and (after<self.high or after<=.80*p['delay'])
         if after is None:
             outcome='inconclusive'
+            if p['mixed']:
+                self.down_until[i]=max(self.down_until[i],now+15)
         elif improved:
             outcome='delay_improved'; self.no_response[i]=0
         else:
@@ -367,13 +518,14 @@ class Controller:
                 self.no_response[i]=0
         self.feedback_result={'direction':NAMES[i], 'outcome':outcome,
             'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
-            'valid_samples':len(p['delays'])}
+            'valid_samples':len(p['delays']), 'mixed_load':p['mixed']}
 
-    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None):
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
         raw=delay if raw is None else raw
         if raw is None:
+            self.capacity_evidence.interrupt()
             self.reason='learning_or_probe_failure'; self.hist.clear()
             if self.probe and now-self.probe['start']>=8:
                 return self.finish_probe(now,'missing_rtt',30)
@@ -394,6 +546,11 @@ class Controller:
             values=sorted(x[2] for x in self.telemetry if now-x[0]<=seconds)
             self.metrics.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
                 f'spikes_{seconds}s':sum(x>=self.high for x in values), f'samples_{seconds}s':len(values)})
+        self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
+                                       raw<=self.low and delay is not None and delay<=self.low and
+                                       self.probe is None and self.feedback is None)
+        self.metrics.update(self.capacity_evidence.summary(now))
+        self.metrics['increase_scale']=list(self.increase_scale)
         self.metrics['window_samples']=self.metrics['samples_30s']
         self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
         self.assess_feedback(now,traffic,raw,rates)
@@ -404,6 +561,8 @@ class Controller:
             # probe. The next samples can drive a reduction independently.
             if congested:
                 return self.finish_probe(now,'congestion',120)
+            if not probe_quality_ok:
+                return self.finish_probe(now,'unstable_probe_replies',30)
             if elapsed>=.9:
                 if traffic[i]>=.85*p['old'] and traffic[1-i]<.60*rates[1-i] and delay is not None:
                     p['samples'].append(traffic[i]); p['delays'].append(max(raw,delay)); p['low_load']=0
@@ -437,6 +596,8 @@ class Controller:
             return None
         if not baseline_ready:
             self.reason='learning_baseline'; return None
+        if not probe_quality_ok:
+            self.reason='increase_blocked_probe_quality'; return None
         recent=self.window(now,5.5)[-5:]
         if len(recent)<5 or delay is None or any(x[2]>=self.high for x in recent): return None
         if self.feedback is not None: return None
@@ -451,7 +612,7 @@ class Controller:
         i=candidates[0]
         factor=.03 if all(x[2]<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
-        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i]),rates[i])))
+        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i])*self.increase_scale[i],rates[i])))
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
@@ -464,11 +625,14 @@ class Controller:
         elif reason.startswith('decrease_'):
             rows=[x for x in self.window(now,5) if x[2]>=self.high and self.loaded(x,i,old)]
             if rows:
+                other=statistics.median(x[1][1-i] for x in rows)
                 self.feedback={'i':i,'start':now,'delay':statistics.median(x[2] for x in rows),
-                               'traffic':statistics.median(x[1][i] for x in rows),'delays':[]}
+                               'traffic':statistics.median(x[1][i] for x in rows),'delays':[],
+                               'other_traffic':other,'mixed':other>=.30*old[1-i]}
         # Never attribute pre-write traffic to a new rate. Main retains its
         # independent RTT filter; controller evidence starts fresh.
         self.hist.clear()
+        self.capacity_evidence.interrupt()
 
 
 def discover_interface():
@@ -880,8 +1044,8 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and foreground trials before staging') from exc
-        if (state/'recovery.json').exists() or load_binding(state/'binding.json') is not None:
-            raise RuntimeError('Resolve existing recovery journal or binding before staging')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')) or load_binding(state/'binding.json') is not None:
+            raise RuntimeError('Resolve existing recovery journal, installer transaction or binding before staging')
         receipt=state/'setup-receipt.json'
         if receipt.exists() or receipt.is_symlink():
             raise RuntimeError('Previous setup receipt exists; inspect configuration before any retry')
@@ -925,13 +1089,113 @@ def read_setup_receipt(state):
     path=Path(state)/'setup-receipt.json'
     if not path.exists() and not path.is_symlink():
         return None
-    info=path.lstat()
-    if path.is_symlink() or not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode & 0o077 or info.st_size>16384:
-        raise ValueError('Invalid setup receipt file')
-    r=read_json(path)
-    if not isinstance(r,dict) or r.get('schema')!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
+    r=bounded_private_json(path,16384)
+    if not isinstance(r,dict) or type(r.get('schema')) is not int or r['schema']!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
         raise ValueError('Invalid setup receipt')
     return r
+
+
+RELOAD_RECEIPT='reload-pending.json'
+
+
+def reload_pending(state):
+    path=Path(state)/RELOAD_RECEIPT
+    return path.exists() or path.is_symlink()
+
+
+def require_no_reload(state):
+    if reload_pending(state):
+        raise RuntimeError('Shaper reload handoff pending; verify before starting or modifying setup')
+
+
+def reload_evidence(data,live,binding,route):
+    """Only a dedicated, exclusive pair with unchanged configured rates."""
+    persistent=persistent_shaper(data)
+    if (persistent['model_version']!='1.0.3' or persistent['external_target_references'] or
+            any(len(persistent[k])!=2 for k in ('pipes','queues','rules'))):
+        raise ValueError('Reload handoff requires an exclusive supported shaper model')
+    selected=binding_rules(binding) if binding else None
+    plan=setup_plan(persistent,live,selected)
+    verified=binding_from_plan(plan)
+    if binding is not None and verified!=binding:
+        raise ValueError('Saved binding changed')
+    if (len(live.get('rules',[]))!=2 or len(live.get('queues',[]))!=2 or
+            len(live.get('schedulers',[]))!=2):
+        raise ValueError('Reload handoff requires exclusive live shaping objects')
+    rates=[]
+    for pair,row in zip(verified['pairs'],plan['bindings']):
+        pipe=next(p for p in persistent['pipes'] if p['uuid']==pair['pipe_uuid'])
+        if pipe['bandwidthMetric'] not in ('Kbit','Mbit','Gbit'):
+            raise ValueError('Unsupported configured rate unit')
+        try:
+            expected=float(pipe['bandwidth'])*{'Kbit':.001,'Mbit':1.,'Gbit':1000.}[pipe['bandwidthMetric']]
+        except (ValueError,OverflowError) as exc:
+            raise ValueError('Invalid configured rate') from exc
+        if not math.isfinite(expected) or not .001<=expected<=TECH_MAX or not same_rates((expected,),(row['limit_mbps'],)):
+            raise ValueError('Live rate differs from persistent rate; stop and restore first')
+        rates.append(expected)
+    return dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),
+                binding=verified,binding_token=binding_token(binding),
+                interface=live['interface'],route=route,probe_targets=list(TARGETS),
+                rates_mbps=rates)
+
+
+def reload_lifecycle(requested,state_dir,action):
+    """Root-only stopped handoff for a manually applied, unchanged shaper.
+    Does not execute a global reload or prove that a reload took place.
+    """
+    global IFACE
+    if os.geteuid()!=0 or Path(state_dir)!=Path('/var/db/adaptive_sqm'):
+        raise ValueError('Reload handoff requires root and default state directory')
+    state=private_dir(state_dir)
+    path=state/RELOAD_RECEIPT
+    with open_lock(state/'management.lock') as ml, open_lock(state/'supervisor.lock') as sl, open_lock(WRITER_LOCK) as wl:
+        for lock in (ml,sl,wl):
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+            raise RuntimeError('Resolve recovery or installer transaction before reload')
+        require_setup_finalized(state)
+        if action=='begin':
+            require_no_reload(state)
+            saved=None
+        elif action=='finish':
+            saved=bounded_private_json(path,16384)
+        else:
+            raise ValueError('Unknown reload operation')
+        configure_binding(state)
+        binding=BINDING
+        selected=binding_rules(binding) if binding else None
+        data=config_bytes()
+        live=collect_inventory(requested,selected)
+        IFACE=live.get('interface')
+        if not isinstance(IFACE,str) or not live.get('ready'):
+            raise ValueError('Cannot verify live WAN/shaper before reload handoff')
+        route=route_identity()
+        evidence=reload_evidence(data,live,binding,route)
+        first=snapshot()
+        if not same_rates(first[1],evidence['rates_mbps']):
+            raise ValueError('Live snapshot differs from configured rates')
+        evidence['live_identity']=normalized((first[0],first[2]))
+        # Recheck route, live pair and full persistent bytes before the receipt
+        # changes. No live rate is written or cached for replay.
+        verify_online(route)
+        confirmed=reload_evidence(config_bytes(),collect_inventory(requested,selected),binding,route_identity())
+        second=snapshot()
+        confirmed['live_identity']=normalized((second[0],second[2]))
+        if (evidence!=confirmed or not same_rates(second[1],evidence['rates_mbps']) or
+                config_bytes()!=data or route_identity()!=route or load_binding(state/'binding.json')!=binding):
+            raise ValueError('Shaper, binding or WAN changed during reload verification')
+        if action=='begin':
+            atomic_json(path,evidence)
+        else:
+            if saved!=evidence:
+                raise ValueError('Reload differs from verified handoff; review required')
+            path.unlink()
+            fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        emit(event='reload_handoff_'+action,service_started=False,limit_mbps=evidence['rates_mbps'])
+    return 0
 
 
 def require_setup_finalized(state):
@@ -983,6 +1247,39 @@ def native_toggle(spec):
         raise RuntimeError('Native model change failed or uncertain')
 
 
+def reconcile_setup(receipt,data,live,existing_binding):
+    """Resolve only an interrupted toggle whose complete model is verified.
+    No native writes, reloads, deletion or binding changes.
+    """
+    if not receipt or receipt.get('state') not in ('activating','rollback_required'):
+        raise ValueError('Only interrupted enable/disable can be reconciled')
+    if existing_binding is not None:
+        raise ValueError('Existing binding requires manual review')
+    binding=validate_binding(receipt['binding'])
+    if live.get('interface')!=receipt['spec']['runtime_interface']:
+        raise ValueError('WAN changed; review setup manually')
+    enabled=None
+    for flag in (False,True):
+        try:
+            fingerprint=staged_identity(data,binding,flag)
+        except ValueError:
+            continue
+        if fingerprint==receipt.get('model_sha256'):
+            enabled=flag
+            break
+    if enabled is None:
+        raise ValueError('Interrupted setup model differs from receipt')
+    # An empty runtime is valid before GUI apply. If runtime is populated,
+    # require the enabled model and its exact verified live relationships.
+    if live.get('empty_verified') is not True:
+        if not enabled:
+            raise ValueError('Disabled model still has live objects; apply and review')
+        verify_binding(binding,setup_plan(persistent_shaper(data),live,binding_rules(binding)))
+    state=('enabled_pending_apply' if enabled else
+           'staged' if receipt['state']=='activating' else 'rolled_back')
+    return dict(receipt,state=state)
+
+
 def setup_lifecycle(requested,state_dir,action,confirm=None):
     state=Path(state_dir)
     if action=='status':
@@ -1005,8 +1302,8 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop service and trials before setup changes') from exc
-        if (state/'recovery.json').exists():
-            raise RuntimeError('Unresolved recovery journal')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
+            raise RuntimeError('Unresolved recovery journal or installer transaction')
         receipt=read_setup_receipt(state)
         if not receipt or receipt.get('state')=='pending':
             raise ValueError('Missing or uncertain setup receipt; inspect manually')
@@ -1015,6 +1312,17 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
         if old is not None and old!=binding:
             raise ValueError('Another binding exists')
         path=state/'setup-receipt.json'
+        if action=='reconcile':
+            data=config_bytes()
+            live=collect_inventory(requested)
+            if live.get('empty_verified') is not True:
+                live=collect_inventory(requested,binding_rules(binding))
+            updated=reconcile_setup(receipt,data,live,old)
+            if config_bytes()!=data:
+                raise ValueError('Configuration changed during reconciliation')
+            atomic_json(path,updated)
+            emit(event='setup_reconciled',state=updated['state'],service_started=False)
+            return 0
         if action=='enable':
             if old is not None: raise ValueError('Binding already exists')
             preview=activation_preview(receipt,config_bytes(),collect_inventory(requested))
@@ -1053,7 +1361,7 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
                 raise ValueError('WAN changed since staging')
             rates=tuple(next(x['limit_mbps'] for x in live['bindings'] if x['direction']==d) for d in NAMES)
             expected=tuple(receipt['spec'][d+'_kbit']/1000 for d in NAMES)
-            if old is None and not same_rates(rates,expected):
+            if (old is None or receipt['state']=='enabled_pending_apply') and not same_rates(rates,expected):
                 raise ValueError('Live rates do not match the staged initial rates; review GUI apply')
             if config_bytes()!=data:
                 raise ValueError('Configuration changed during finalization')
@@ -1144,8 +1452,8 @@ def change_binding(requested,state_dir,selected=None,clear=False):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and any foreground trial before changing binding') from exc
-        if (state/'recovery.json').exists():
-            raise RuntimeError('Resolve recovery journal before changing binding')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
+            raise RuntimeError('Resolve recovery journal or installer transaction before changing binding')
         path=state/'binding.json'
         old=load_binding(path)
         if clear:
@@ -1217,18 +1525,24 @@ def doctor(requested, state_dir, floor_specs, caps, profile, thresholds):
     return 0 if details['ok'] else 1
 
 
+class RouteUnavailable(ValueError):
+    def __init__(self,message,reason):
+        super().__init__(message)
+        self.reason=reason
+
+
 def route_identity():
     """Require every probe to use the shaped interface; hash local addressing."""
     interface = run('/sbin/ifconfig', IFACE)
     addresses = sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)', interface))
     if not addresses:
-        raise ValueError('WAN has no IPv4 address')
+        raise RouteUnavailable('WAN has no IPv4 address','wan_no_ipv4')
     routes = []
     for host in TARGETS:
         output = run('/sbin/route', '-n', 'get', '-inet', host)
         fields = dict(re.findall(r'(?m)^\s*(interface|gateway):\s*(\S+)', output))
         if fields.get('interface') != IFACE:
-            raise ValueError('Probe route does not use shaped WAN')
+            raise RouteUnavailable('Probe route does not use shaped WAN','probe_route_mismatch')
         routes.append((host, fields.get('gateway','')))
     return hashlib.sha256(json.dumps([IFACE, addresses, routes]).encode()).hexdigest()
 
@@ -1280,11 +1594,42 @@ def normalized(value):
     return json.loads(json.dumps(value))
 
 
+def read_recovery(path):
+    """Private bounded recovery journal. Validate before allowing any write."""
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError('Duplicate recovery field')
+            result[key]=value
+        return result
+    fd=history_file(Path(path),os.O_RDONLY)
+    with os.fdopen(fd,'rb') as stream:
+        data=stream.read(65537)
+    if len(data)>65536:
+        raise ValueError('Oversized recovery journal')
+    def pair(values):
+        return (isinstance(values,list) and len(values)==2 and
+                all(type(v) in (int,float) and math.isfinite(v) and 0<v<=TECH_MAX for v in values))
+    try:
+        j=json.loads(data,object_pairs_hook=unique)
+        if (not isinstance(j,dict) or type(j.get('schema')) is not int or j['schema']!=1 or
+                not isinstance(j.get('route'),str) or not j['route'] or
+                not isinstance(j.get('identity'),list) or len(j['identity'])!=2 or
+                not pair(j.get('initial')) or not isinstance(j.get('allowed'),list) or
+                not 1<=len(j['allowed'])<=2 or not all(pair(v) for v in j['allowed']) or
+                ('suspended' in j and type(j['suspended']) is not bool)):
+            raise ValueError('Invalid recovery journal')
+        return j
+    except (TypeError,KeyError,OverflowError,RecursionError) as exc:
+        raise ValueError('Invalid recovery journal') from exc
+
+
 def restore_journal(path):
     """Caller holds the writer lock. Never overwrite unrelated live rules."""
     path = Path(path)
-    if not path.exists(): return None
-    j = read_json(path)
+    if not path.exists() and not path.is_symlink(): return None
+    j = read_recovery(path)
     if tuple(j.get('probe_targets',DEFAULT_TARGETS))!=TARGETS:
         raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
     if j.get('binding_token','legacy')!=BINDING_TOKEN:
@@ -1302,16 +1647,21 @@ def restore_journal(path):
     for i in range(2):
         if not same_rates((state[1][i],),(initial[i],)):
             next_rates = list(state[1]); next_rates[i]=initial[i]
+            verify_online(j['route'])
+            j['suspended']=False
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
-            if route_identity()!=j['route']: raise RuntimeError('Recovery refused: WAN route changed')
             state=write_rate(state,i,initial[i])
+            checked_route(j['route'])
     path.unlink()
     return state[1]
 
 
 class WANInterrupted(RuntimeError):
     """Known network interruption, never an uncertain IPFW write."""
+    def __init__(self,message,reason='wan_unverified'):
+        super().__init__(message)
+        self.reason=reason
 
 
 WAN_RETRY = 75
@@ -1321,16 +1671,72 @@ def checked_route(expected=None):
     try:
         route = route_identity()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
-        raise WANInterrupted(str(exc)) from exc
+        raise WANInterrupted(str(exc),getattr(exc,'reason','route_check_failed')) from exc
     if expected is not None and route != expected:
-        raise WANInterrupted('WAN route changed')
+        raise WANInterrupted('WAN route changed','route_changed')
     return route
 
 
+def verify_online(expected):
+    """Fresh quorum bracketed by the same route; never changes shaper state."""
+    checked_route(expected)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        replies=list(pool.map(ping,TARGETS))
+    checked_route(expected)
+    if sum(v is not None for v in replies)<2:
+        raise WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
+
+
+def resume_pending_increase(path, route, live, floor_specs=(None,None), caps=(None,None)):
+    """Undo an interrupted upward probe only on the original verified route."""
+    if not journal_suspended(path):
+        return live
+    j=read_recovery(path)
+    pending=j.get('unconfirmed_increase')
+    if pending is None:
+        return live
+    if (tuple(j.get('probe_targets',DEFAULT_TARGETS))!=TARGETS or
+            j.get('binding_token','legacy')!=BINDING_TOKEN or
+            j['identity']!=normalized((live[0],live[2]))):
+        raise RuntimeError('Recovery refused: pending probe ownership changed')
+    if not isinstance(pending,dict) or set(pending)!={'direction','before','after'}:
+        raise RuntimeError('Invalid pending increase')
+    i=pending['direction']
+    before,after=pending['before'],pending['after']
+    if (type(i) is not int or i not in (0,1) or
+            any(not isinstance(pair,list) or len(pair)!=2 or
+                any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=TECH_MAX for v in pair)
+                for pair in (before,after)) or
+            not same_rates((before[1-i],),(after[1-i],)) or after[i]<=before[i] or
+            same_rates((before[i],),(after[i],)) or
+            not any(same_rates(live[1],r) for r in j['allowed'])):
+        raise RuntimeError('Invalid or unexpected pending increase state')
+    floors=resolve_floors(floor_specs,recovery_floor_anchor(j,route,before))
+    if any(not f<=r<=(cap if cap is not None else TECH_MAX) for r,f,cap in zip(before,floors,caps)):
+        raise RuntimeError('Recovery refused: pending rollback outside configured bounds')
+    if not same_rates(live[1],before):
+        if j['route']!=route or not same_rates(live[1],after):
+            raise RuntimeError('Recovery refused: unconfirmed increase on changed route or rate')
+        verify_online(route)
+        # Mark uncertain writes before dispatch. The supervisor must not retry
+        # automatically if anything fails between journal and verification.
+        j['suspended']=False
+        j['allowed']=[list(live[1]),before]
+        atomic_json(path,j)
+        live=write_rate(live,i,before[i])
+        checked_route(route)
+        j['suspended']=True
+    j['allowed']=[list(live[1])]
+    j.pop('unconfirmed_increase',None)
+    atomic_json(path,j)
+    emit(event='interrupted_probe_resolved',direction=NAMES[i],limit_mbps=live[1])
+    return live
+
+
 def journal_suspended(path):
-    if not Path(path).exists():
+    if not Path(path).exists() and not Path(path).is_symlink():
         return False
-    j = read_json(path)
+    j = read_recovery(path)
     return j.get('schema') == 1 and j.get('suspended') is True
 
 
@@ -1338,63 +1744,150 @@ def begin_journal(path, route, live, resume=False):
     """Start a fresh verified session; never write rates from an old route."""
     identity = normalized((live[0], live[2]))
     initial = list(live[1])
-    if path.exists():
+    if path.exists() or path.is_symlink():
         if not resume or not journal_suspended(path):
             raise RuntimeError('Unresolved recovery journal; inspect or run --recover')
-        old = read_json(path)
+        old = read_recovery(path)
         if tuple(old.get('probe_targets',DEFAULT_TARGETS))!=TARGETS:
             raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
         if old.get('binding_token','legacy')!=BINDING_TOKEN:
             raise RuntimeError('Recovery refused: saved binding identity changed')
-        if old['route'] == route and old['identity'] == identity:
-            if any(same_rates(live[1], r) for r in old['allowed']):
-                initial = old['initial']
-            else:
-                raise RuntimeError('Recovery refused: external bandwidth change on same WAN')
-        elif old['route'] == route:
-            raise RuntimeError('Recovery refused: external shaper change on same WAN')
+        if old.get('unconfirmed_increase') is not None:
+            raise RuntimeError('Recovery refused: unresolved interrupted increase')
+        if old['identity'] != identity:
+            raise RuntimeError('Recovery refused: external shaper change during WAN interruption')
+        if not any(same_rates(live[1],r) for r in old['allowed']):
+            raise RuntimeError('Recovery refused: external bandwidth change during WAN interruption')
+        if old['route'] == route:
+            initial = old['initial']
         atomic_json(path.with_name('last-wan-recovery.json'), old)
     atomic_json(path, {'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
         'initial':initial,'allowed':[list(live[1])],'probe_targets':TARGETS})
     return initial
 
 
+def calibration_matches(cached, fresh):
+    """Validate each target independently; never seed an unverified target."""
+    return tuple(h for h in TARGETS if len(fresh[h])>=5 and
+                 len(cached[h])>=5 and abs(percentile20(fresh[h])-percentile20(cached[h]))<=5)
+
+
 def read_cache(path, route, identity):
     """Cache is advisory; validate route, age, and fresh idle samples first."""
     try:
-        data=read_json(path)
+        data=bounded_private_json(path,65536)
+        if not isinstance(data,dict) or type(data.get('saved_at')) not in (int,float) or type(data.get('schema')) is not int:
+            return None
         age=time.time()-data['saved_at']
         if data['schema']!=1 or data['route']!=route or data['identity']!=identity or not 0<=age<=86400:
             return None
-        samples={h:[float(v) for v in data['baseline'][h][-60:]] for h in TARGETS}
-        if any(not math.isfinite(v) or not 0<v<1000 for vs in samples.values() for v in vs): return None
+        raw=data['baseline']
+        if not isinstance(raw,dict) or any(not isinstance(raw.get(h),list) for h in TARGETS):
+            return None
+        samples={h:raw[h][-60:] for h in TARGETS}
+        if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<1000 for vs in samples.values() for v in vs): return None
         data['baseline']=samples
         return data
-    except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError): return None
+
+
+class RegulationEvidence:
+    """Session-local counters of observed controller outcomes, not a causal benchmark."""
+    WRITE_KINDS=('increase','decrease','rollback')
+    PROBE_KINDS=('gain_observed','congestion','no_confirmed_gain','load_ended',
+                 'insufficient_or_unstable_gain','unstable_probe_replies','missing_rtt')
+    FEEDBACK_KINDS=('delay_improved','no_clear_delay_gain','inconclusive')
+
+    def __init__(self):
+        self.writes={key:[0,0] for key in self.WRITE_KINDS}
+        self.probes={key:[0,0] for key in self.PROBE_KINDS}
+        self.feedback={key:[0,0] for key in self.FEEDBACK_KINDS}
+        self.last_write=None
+
+    def written(self,now,decision):
+        i,_,reason=decision
+        kind=('rollback' if reason.startswith('rollback_probe_') else
+              'increase' if reason.startswith('increase_') else
+              'decrease' if reason.startswith('decrease_') else None)
+        if kind is None or type(i) is not int or i not in (0,1):
+            return
+        self.writes[kind][i]+=1
+        self.last_write=now
+
+    def outcome(self,result,feedback=False):
+        counts=self.feedback if feedback else self.probes
+        direction=result.get('direction')
+        outcome=result.get('outcome')
+        if direction in NAMES and isinstance(outcome,str) and outcome in counts:
+            counts[outcome][NAMES.index(direction)]+=1
+
+    def summary(self,now):
+        return dict(writes={k:list(v) for k,v in self.writes.items()},
+                    probes={k:list(v) for k,v in self.probes.items()},
+                    feedback={k:list(v) for k,v in self.feedback.items()},
+                    last_write_age_seconds=round(max(0.,now-self.last_write),3) if self.last_write is not None else None)
+
+
+class QuorumEpisodes:
+    """Worker-local missing-quorum episodes, measured by monotonic time."""
+    def __init__(self):
+        self.started=None
+        self.completed=0
+        self.total=0.
+        self.last=None
+        self.longest=None
+
+    def missing(self,now):
+        if self.started is None: self.started=now
+
+    def recovered(self,now):
+        if self.started is None: return
+        duration=max(0.,now-self.started)
+        self.completed+=1
+        self.total+=duration
+        self.last=duration
+        self.longest=max(self.longest or 0.,duration)
+        self.started=None
+
+    def summary(self,now):
+        return dict(completed=self.completed,completed_seconds=round(self.total,3),
+                    last_seconds=round(self.last,3) if self.last is not None else None,
+                    longest_seconds=round(self.longest,3) if self.longest is not None else None,
+                    ongoing_seconds=round(max(0.,now-self.started),3) if self.started is not None else None)
 
 
 class ProbeTelemetry:
-    """Observation only: bounded 120-cycle window, no decisions or network I/O."""
+    """Bounded probe telemetry and conservative increase eligibility; no network I/O."""
     def __init__(self):
         self.rows=deque(maxlen=120)
 
     def add(self,rtts):
         self.rows.append(tuple(rtts.get(h) for h in TARGETS))
 
+    def increase_allowed(self):
+        # Five recent cycles must each have quorum, with at most one distinct
+        # nonresponding target across the window. A consistently missing third
+        # endpoint alone is not evidence of link-wide instability.
+        rows=list(self.rows)[-5:]
+        if len(rows)<5 or any(sum(v is not None for v in row)<2 for row in rows):
+            return False
+        return len({i for row in rows for i,v in enumerate(row) if v is None})<=1
+
     def summary(self):
         rows=list(self.rows)
         total=len(rows)*len(TARGETS)
         if not total:
-            return dict(probe_attempts=0,probe_no_reply_pct=None,rtt_variation_ms=None)
+            return dict(probe_attempts=0,probe_no_reply_pct=None,rtt_variation_ms=None,increase_allowed=False)
         missing=sum(v is None for row in rows for v in row)
         # Successive RTT differences of the same target only. Never bridge missing replies.
         variation=[abs(b-a) for old,new in zip(rows,rows[1:]) for a,b in zip(old,new)
                    if a is not None and b is not None]
         return dict(probe_attempts=total,probe_no_reply_pct=100*missing/total,
-                    rtt_variation_ms=statistics.median(variation) if variation else None)
+                    rtt_variation_ms=statistics.median(variation) if variation else None,
+                    increase_allowed=self.increase_allowed())
 
 
-def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None):
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None, quorum_episodes=None, regulation_stats=None):
     times=os.times()
     with COMMAND_LOCK:
         commands=dict(COMMAND_COUNTS)
@@ -1408,7 +1901,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
-        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {})
+        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {},quorum_episodes=quorum_episodes or {},regulation_stats=regulation_stats or {})
 
 
 HISTORY_BYTES = 512 * 1024
@@ -1689,13 +2182,88 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
+AVAILABILITY_SLOTS=7*24*60
+AVAILABILITY_CODES=frozenset('QMW?')
+
+
+def bounded_private_json(path,limit):
+    fd=history_file(path,os.O_RDONLY)
+    with os.fdopen(fd,'rb') as stream:
+        data=stream.read(limit+1)
+    if len(data)>limit:
+        raise ValueError('Private JSON exceeds size limit')
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('Duplicate private JSON field')
+            result[key]=value
+        return result
+    return json.loads(data,object_pairs_hook=unique)
+
+
+def availability_document(state):
+    """One bounded file; no routes, targets, identifiers or raw log messages."""
+    try:
+        row=bounded_private_json(Path(state)/'availability.json',16384)
+    except FileNotFoundError:
+        return None
+    if (not isinstance(row,dict) or set(row)!={'schema','scope','first_minute','slots'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            not isinstance(row['scope'],str) or not re.fullmatch(r'[a-f0-9]{64}',row['scope']) or
+            type(row['first_minute']) is not int or not 0<=row['first_minute']<=10**10 or
+            not isinstance(row['slots'],str) or not 1<=len(row['slots'])<=AVAILABILITY_SLOTS or
+            set(row['slots'])-AVAILABILITY_CODES):
+        raise ValueError('Invalid availability history')
+    return row
+
+
+def availability_record(state,scope,now,code):
+    """Supervisor-only writer. Gaps are unknown, never extrapolated."""
+    if (not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope) or
+            type(now) not in (float,int) or not math.isfinite(now) or not 0<=now<60*10**10 or
+            not isinstance(code,str) or code not in AVAILABILITY_CODES):
+        raise ValueError('Invalid availability observation')
+    minute=int(now//60)
+    row=availability_document(state)
+    if row is not None:
+        last=row['first_minute']+len(row['slots'])-1
+        if minute<=last: return False
+    if row is None or row['scope']!=scope:
+        slots=code
+    else:
+        gap=minute-last-1
+        slots=(row['slots']+'?'*min(gap,AVAILABILITY_SLOTS)+code)[-AVAILABILITY_SLOTS:]
+    atomic_json(Path(state)/'availability.json',
+                dict(schema=1,scope=scope,first_minute=minute-len(slots)+1,slots=slots))
+    return True
+
+
+def availability_summary(state,now=None):
+    """Counts sampled minutes, not estimated downtime or SLA."""
+    now=time.time() if now is None else now
+    row=availability_document(state)
+    if row is None: return None
+    minute=int(now//60)
+    first=row['first_minute']
+    last=first+len(row['slots'])-1
+    if minute<last: return None
+    result={}
+    for name,n in (('day',1440),('week',AVAILABILITY_SLOTS)):
+        start=minute-n+1
+        offset=max(0,start-first)
+        values=row['slots'][offset:]
+        result[name]=dict(quorum=values.count('Q'),missing=values.count('M'),
+                          waiting=values.count('W'),unknown=n-sum(values.count(v) for v in 'QMW'))
+    return result
+
+
 def load_metrics(state_dir, now=None):
     """Only return a fresh snapshot from the currently reported live worker."""
     state=Path(state_dir)
     now=time.time() if now is None else now
     try:
-        status=read_json(state/'status.json')
-        sample=read_json(state/'metrics.json')
+        status=bounded_private_json(state/'status.json',16384)
+        sample=bounded_private_json(state/'metrics.json',65536)
         if (status.get('phase')!='running' or sample.get('schema')!=1 or
             status.get('version')!=VERSION or sample.get('version')!=VERSION or
             status.get('worker_pid')!=sample.get('worker_pid') or
@@ -1708,7 +2276,7 @@ def load_metrics(state_dir, now=None):
                 return None
             os.kill(sample[key],0)
         return sample
-    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return None
 
 
@@ -1737,15 +2305,34 @@ def influx_metrics(sample):
     stats=sample.get('probe_stats',{})
     for key in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
         fields[key]=stats.get(key)
+    if type(stats.get('increase_allowed')) is bool:
+        fields['probe_increase_allowed']=int(stats['increase_allowed'])
     windows=sample.get('latency_windows',{})
     for seconds in (10,30,120):
         fields['excess_rtt_p90_'+str(seconds)+'s_ms']=windows.get('rtt_p90_'+str(seconds)+'s')
     for command in ('ipfw','ping','netstat','route','ifconfig'):
         fields['calls_'+command]=sample.get('subprocess_calls_total',{}).get(command)
+    episodes=sample.get('quorum_episodes',{})
+    for key in ('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds'):
+        fields['quorum_episode_'+key]=episodes.get(key)
     emit_line('adaptive_sqm',fields)
     for i,direction in enumerate(NAMES):
         fields={key:(sample.get(key) or [None,None])[i] for key in ('limit_mbps','traffic_mbps')}
         fields['observed_capacity_p90_mbps']=(windows.get('observed_capacity_p90_15m') or [None,None])[i]
+        for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
+            values=windows.get(key)
+            if isinstance(values,(list,tuple)) and len(values)==2: fields[key]=values[i]
+        scale=windows.get('increase_scale')
+        if isinstance(scale,list) and len(scale)==2: fields['increase_scale']=scale[i]
+        trend=windows.get('sustained_decline')
+        if isinstance(trend,list) and len(trend)==2 and type(trend[i]) is bool:
+            fields['sustained_decline']=int(trend[i])
+        queue=sample.get('queue_stats',{})
+        rows=queue.get('directions',[])
+        if len(rows)==2 and isinstance(rows[i],dict):
+            for key in ('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds'):
+                fields['queue_'+key]=rows[i].get(key)
+            fields['queue_age_seconds']=queue.get('age_seconds')
         emit_line('adaptive_sqm_direction',fields,',direction='+direction)
     for host in sample.get('probe_targets',[]):
         host=str(ipaddress.IPv4Address(host))
@@ -1782,11 +2369,37 @@ def prometheus_metrics(sample):
     stats=sample.get('probe_stats',{})
     for field in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
         add(field,stats.get(field))
+    if type(stats.get('increase_allowed')) is bool:
+        add('probe_increase_allowed',int(stats['increase_allowed']))
     windows=sample.get('latency_windows',{})
     for seconds in (10,30,120):
         add('excess_rtt_p90_ms',windows.get(f'rtt_p90_{seconds}s'),'{window="'+str(seconds)+'s"}')
     for direction,value in zip(NAMES,windows.get('observed_capacity_p90_15m') or []):
         add('observed_capacity_p90_mbps',value,'{direction="'+direction+'"}')
+    for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
+        values=windows.get(key)
+        if isinstance(values,(list,tuple)) and len(values)==2:
+            for direction,value in zip(NAMES,values):
+                add(key,value,'{direction="'+direction+'"}')
+    episodes=sample.get('quorum_episodes',{})
+    for key in ('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds'):
+        add('quorum_episode_'+key,episodes.get(key))
+    scale=windows.get('increase_scale')
+    if isinstance(scale,list) and len(scale)==2:
+        for direction,value in zip(NAMES,scale): add('increase_scale',value,'{direction="'+direction+'"}')
+    trend=windows.get('sustained_decline')
+    if isinstance(trend,list) and len(trend)==2:
+        for direction,value in zip(NAMES,trend):
+            if type(value) is bool: add('sustained_decline',int(value),'{direction="'+direction+'"}')
+    queue=sample.get('queue_stats',{})
+    rows=queue.get('directions',[])
+    if len(rows)==2:
+        for direction,row in zip(NAMES,rows):
+            if isinstance(row,dict):
+                labels='{direction="'+direction+'"}'
+                for key in ('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds'):
+                    add('queue_'+key,row.get(key),labels)
+                add('queue_age_seconds',queue.get('age_seconds'),labels)
     return '\n'.join(lines)+'\n'
 
 
@@ -1818,6 +2431,9 @@ def main():
     parser.add_argument('--initial-up',type=float,help='initial upload Mbps for creation')
     parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
     diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
+    diagnostics.add_argument('--reconcile-setup',action='store_true',help='reconcile interrupted enable/disable without changing native configuration')
+    diagnostics.add_argument('--prepare-reload',action='store_true',help='verify stopped dedicated shaper and hold active starts before manual reload')
+    diagnostics.add_argument('--finish-reload',action='store_true',help='verify unchanged shaper after manual reload and release hold')
     diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
     diagnostics.add_argument('--enable-staged',action='store_true',help='enable staged persistent objects, no reload')
     diagnostics.add_argument('--rollback-plan',action='store_true',help='preview disabling unfinalized staged objects')
@@ -1868,7 +2484,11 @@ def main():
         elif args.metrics=='influx': print(influx_metrics(sample),end='')
         else: print(json.dumps({'available':sample is not None,'sample':sample},indent=2,allow_nan=False))
         return 0 if sample is not None else 1
-    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable')] if flag),None)
+    if args.prepare_reload or args.finish_reload:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid,args.confirm_plan)):
+            parser.error('reload handoff must be a separate operation')
+        return reload_lifecycle(args.interface,args.state_dir,'begin' if args.prepare_reload else 'finish')
+    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable'),(args.reconcile_setup,'reconcile')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
             parser.error('setup lifecycle must be a separate operation')
@@ -1922,6 +2542,10 @@ def main():
     journal=state_dir/'recovery.json' if state_dir else None
     configure_binding(args.state_dir,args.binding_token)
     if args.apply:
+        require_no_reload(state_dir)
+        pending=state_dir/'upgrade-pending.json'
+        if pending.exists() or pending.is_symlink():
+            raise RuntimeError('Incomplete core upgrade; rerun installer')
         require_setup_finalized(args.state_dir)
     try:
         IFACE=select_interface(args.interface)
@@ -1930,11 +2554,19 @@ def main():
     if args.recover:
         emit(event='recovery',limit_mbps=restore_journal(journal)); return
     continuous = bool(os.environ.get('ADAPTIVE_SQM_SUPERVISED')) and args.duration == 0
-    if args.apply and journal.exists() and not (continuous and journal_suspended(journal)):
+    if args.apply and (journal.exists() or journal.is_symlink()) and not (continuous and journal_suspended(journal)):
         raise RuntimeError('Previous recovery journal exists; run --recover or inspect manually')
     route=checked_route()
     initial=snapshot(); current=initial
-    floors=resolve_floors(floor_specs,initial[1])
+    if args.apply and continuous and journal_suspended(journal):
+        current=initial=resume_pending_increase(journal,route,current,floor_specs,caps)
+    # A same-route suspended session keeps its original floor anchor, not
+    # the possibly reduced live rate. A new route starts a new epoch.
+    floor_anchor=initial[1]
+    if args.apply and continuous and journal_suspended(journal):
+        saved=read_recovery(journal)
+        floor_anchor=recovery_floor_anchor(saved,route,initial[1])
+    floors=resolve_floors(floor_specs,floor_anchor)
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
     identity=normalized((initial[0],initial[2]))
@@ -1947,6 +2579,9 @@ def main():
     publisher=MetricsPublisher(state_dir) if continuous and args.persist else None
     samples=writes=missed=0
     probe_telemetry=ProbeTelemetry()
+    queue_telemetry=QueueTelemetry()
+    quorum_episodes=QuorumEpisodes()
+    regulation=RegulationEvidence()
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -1955,6 +2590,7 @@ def main():
     baseline={h:deque(maxlen=600) for h in TARGETS}
     recent=deque(maxlen=3)
     failures=0
+    recovery_streak=0
     stop=False
     suspended=False
     write_in_progress=False
@@ -1984,19 +2620,22 @@ def main():
                     if time.monotonic()-last_route_check>=5:
                         checked=checked_route(); last_route_check=time.monotonic()
                         if checked!=route:
-                            if continuous or args.apply: raise WANInterrupted('WAN route changed')
-                            route=checked; cache=None; ctl.reset(); recent.clear()
+                            if continuous or args.apply: raise WANInterrupted('WAN route changed','route_changed')
+                            route=checked; cache=None; ctl.reset(); recent.clear(); probe_telemetry.rows.clear(); queue_telemetry.reset()
                             for v in baseline.values(): v.clear()
                     observed=current
                     if args.snapshot_interval==1 or time.monotonic()-last_snapshot>=args.snapshot_interval:
-                        observed=snapshot()
+                        queue_rows=[]
+                        observed=snapshot(queue_rows)
                         last_snapshot=time.monotonic()
-                    if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
+                        queue_telemetry.observe(last_snapshot,observed,queue_rows)
+                    change=shaper_change_kind(current,observed)
+                    if change is not None:
                         if args.apply:
                             if continuous: checked_route(route)
-                            emit(event='external_change', expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
+                            emit(event='external_change', reason=change, expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
                             raise RuntimeError('External shaper change; ending active trial')
-                        ctl.reset(); recent.clear(); cache=None
+                        ctl.reset(); recent.clear(); cache=None; probe_telemetry.rows.clear(); queue_telemetry.reset()
                         current=observed
                         floors=resolve_floors(floor_specs,current[1]); ctl.floors=floors
                     rates=current[1]
@@ -2005,7 +2644,7 @@ def main():
                     traffic=tuple((a-b)*8/1e6/(now-last_at) for a,b in zip(counters,last))
                     last,last_at=counters,now
                     if min(traffic)<0:
-                        if continuous: raise WANInterrupted('Interface counters reset')
+                        if continuous: raise WANInterrupted('Interface counters reset','interface_counters_reset')
                         raise ValueError('Interface counters reset')
                     rtts=dict(zip(TARGETS,pool.map(ping,TARGETS)))
                     samples+=1
@@ -2013,42 +2652,54 @@ def main():
                     if sum(v is not None for v in rtts.values())<2:
                         missed+=1
                         if publisher is not None: publisher.aggregate.add(traffic,rates)
-                        failures+=1; recent.clear(); ctl.hist.clear()
+                        quorum_episodes.missing(now)
+                        failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
+                        ctl.feedback=None
+                        ctl.capacity_evidence.interrupt()
+                        queue_telemetry.reset()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
-                            raise WANInterrupted('Probe quorum lost')
+                            raise WANInterrupted('Probe quorum lost','probe_quorum_lost')
                         if continuous and args.persist and (failures==1 or now-last_metrics>=10):
                             last_metrics=now
                             try:
-                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary())
+                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),quorum_episodes=quorum_episodes.summary(now),regulation_stats=regulation.summary(now))
                                 failed.update(reason='probe_quorum_missing',latency_windows={})
                                 publisher.publish(failed,now)
                             except (OSError,ValueError,TypeError) as exc:
                                 emit(event='metrics_error',error=str(exc))
                         continue  # no decisions, including probe rollback, without quorum
                     if failures:
-                        emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
+                        checked_route(route)
+                        recovery_streak+=1
+                        if recovery_streak<2:
+                            if publisher is not None: publisher.aggregate.add(traffic,rates)
+                            continue  # two consecutive valid cycles before any decision
+                        quorum_episodes.recovered(now)
+                        emit(event='probe_quorum_restored', mode=mode, missed_samples=failures,
+                             duration_seconds=quorum_episodes.last)
                         last_metrics=-math.inf
-                    failures=0
+                        failures=0; recovery_streak=0
                     idle=all(t<(.05*r if spec is None else .10*min(r,f)) for t,r,f,spec in zip(traffic,rates,floors,floor_specs))
                     if idle:
                         for h,v in rtts.items():
                             if v is not None and (len(baseline[h])<5 or v<=percentile20(baseline[h])+15):
                                 baseline[h].append(v)
-                    if cache is not None and all(len(v)>=5 for v in baseline.values()):
-                        matches=all(len(cache['baseline'][h])>=5 and abs(percentile20(baseline[h])-percentile20(cache['baseline'][h]))<=5 for h in TARGETS)
+                    if cache is not None and sum(len(v)>=5 for v in baseline.values())>=2:
+                        matched=calibration_matches(cache['baseline'],baseline)
+                        matches=len(matched)>=2
                         if matches:
-                            for h in TARGETS: baseline[h].extendleft(reversed(cache['baseline'][h]))
+                            for h in matched: baseline[h].extendleft(reversed(cache['baseline'][h]))
                             # Only restore retry timers for the same live rates.
                             # Never apply cached rates automatically.
                             try:
                                 for i in range(2):
-                                    if args.apply and same_rates((rates[i],),(float(cache['last_observed_limits_mbps'][i]),)):
+                                    if args.apply and len(matched)==len(TARGETS) and same_rates((rates[i],),(float(cache['last_observed_limits_mbps'][i]),)):
                                         remaining=float(cache['retry_until_epoch'][i])-time.time()
                                         if math.isfinite(remaining) and 0<remaining<=1800:
                                             ctl.blocked_until[i]=now+remaining
                             except (KeyError,TypeError,ValueError,IndexError): pass
-                        emit(event='baseline_cache',accepted=matches)
+                        emit(event='baseline_cache',accepted=matches,valid_samples=len(matched))
                         cache=None
                     bases={h:round(percentile20(v),2) if len(v)>=5 else None for h,v in baseline.items()}
                     ready=sum(len(v)>=15 for v in baseline.values())>=2
@@ -2061,7 +2712,8 @@ def main():
                     else: recent.clear()
                     delay=statistics.median(recent) if len(recent)==3 else None
                     if publisher is not None: publisher.aggregate.add(traffic,rates,delay,raw)
-                    decision=ctl.step(now,rates,traffic,delay,ready,raw=raw)
+                    decision=ctl.step(now,rates,traffic,delay,ready,raw=raw,
+                                      probe_quality_ok=probe_telemetry.increase_allowed())
                     suggested=list(rates)
                     if decision: suggested[decision[0]]=decision[1]
                     if decision or ctl.last_result or ctl.feedback_result or (raw is not None and raw>=args.decrease_rtt) or now-last_log>=args.log_interval:
@@ -2073,28 +2725,41 @@ def main():
                              probe=ctl.probe['i'] if ctl.probe else None)
                         last_log=now
                     if ctl.last_result:
+                        if args.apply and ctl.last_result['outcome']=='gain_observed':
+                            j=read_recovery(journal); j.pop('unconfirmed_increase',None); atomic_json(journal,j)
+                        if args.apply: regulation.outcome(ctl.last_result)
                         emit(event='probe_result',**ctl.last_result)
                     if ctl.feedback_result:
+                        if args.apply: regulation.outcome(ctl.feedback_result,feedback=True)
                         emit(event='decrease_result',**ctl.feedback_result)
                     if args.apply and decision and not stop:
-                        i,new,_=decision
+                        i,new,reason=decision
                         checked_route(route)
                         write_in_progress=True
                         next_rates=list(current[1]); next_rates[i]=new
-                        j=read_json(journal); j['allowed']=[list(current[1]),next_rates]; atomic_json(journal,j)
+                        j=read_recovery(journal); j['allowed']=[list(current[1]),next_rates]
+                        if reason.startswith('increase_'):
+                            j['unconfirmed_increase']={'direction':i,'before':list(current[1]),'after':next_rates}
+                        atomic_json(journal,j)
                         current=write_rate(current,i,new)
+                        checked_route(route)
+                        queue_telemetry.reset()
                         if publisher is not None: publisher.aggregate.limits(current[1])
                         last_snapshot=time.monotonic()
                         writes+=1
-                        j['allowed']=[list(current[1])]; atomic_json(journal,j)
+                        j['allowed']=[list(current[1])]
+                        if reason.startswith('rollback_probe_'): j.pop('unconfirmed_increase',None)
+                        atomic_json(journal,j)
                         write_in_progress=False
+                        regulation.written(now,decision)
                         ctl.applied(now,rates,decision)
                         # Keep per-target RTT filter across our own writes.
                         emit(event='applied',ids=current[0],limit_mbps=current[1],reason=decision[2])
                     if continuous and args.persist and now-last_metrics>=10:
                         last_metrics=now
                         try:
-                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary()),now)
+                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),
+                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2),quorum_episodes.summary(now),regulation.summary(now)),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
@@ -2109,16 +2774,22 @@ def main():
                         checked_route(route)
                         raise  # unrelated system/shaper errors remain fatal
                     if args.apply: raise
-                    ctl.reset();recent.clear()
+                    ctl.reset();recent.clear();probe_telemetry.rows.clear();queue_telemetry.reset()
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
     except WANInterrupted as exc:
-        if not continuous: raise
+        if write_in_progress:
+            raise RuntimeError('WAN changed during uncommitted bandwidth write; guarded recovery required') from exc
+        if not continuous and not args.apply: raise
         if args.apply:
-            j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
+            j=read_recovery(journal); j['suspended']=True; atomic_json(journal,j)
         suspended=True
-        emit(event='wan_suspended',mode=mode,error=str(exc))
+        emit(event='wan_suspended',mode=mode,error=str(exc),reason=exc.reason)
     finally:
+        if args.apply and not suspended and failures and not write_in_progress:
+            j=read_recovery(journal); j['suspended']=True; atomic_json(journal,j)
+            suspended=True
+            emit(event='wan_suspended',mode=mode,error='Stopped before quorum recovery',reason='stop_without_quorum')
         if args.apply and not suspended:
             try:
                 restored=restore_journal(journal)
@@ -2136,7 +2807,7 @@ if __name__=='__main__':
     try:
         sys.exit(main())
     except WANInterrupted as exc:
-        emit(event='wan_unavailable',error=str(exc)); sys.exit(WAN_RETRY if os.environ.get('ADAPTIVE_SQM_SUPERVISED') else 1)
+        emit(event='wan_unavailable',error=str(exc),reason=exc.reason); sys.exit(WAN_RETRY if os.environ.get('ADAPTIVE_SQM_SUPERVISED') else 1)
     except Exception as exc:
         emit(event='fatal',error=str(exc))
         sys.exit(1)

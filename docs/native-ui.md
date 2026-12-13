@@ -10,15 +10,15 @@ The authenticated GET API `/api/adaptivesqm/overview/get` invokes a fixed read-o
 sh install.sh
 ```
 
-The installer checks UI files before stopping the controller. It migrates exact 1.7.0 files and tracks SHA-256 hashes of managed files. Locally modified or unrelated files are refused before deployment. File replacements are atomic individually and the deployer attempts to restore replaced files if a later write fails. This is not a crash-atomic package transaction. The controller is restored to its previous service state before UI deployment. If UI deployment fails afterwards, the controller upgrade may still be complete; inspect the error and service status.
+The installer checks UI files before stopping the controller. It migrates exact 1.7.0 files and tracks SHA-256 hashes of managed files. Locally modified or unrelated files are refused before deployment. In the development installer, core files, owned UI files, manifest and installed-version metadata are replaced together under a durable recovery receipt. Interrupted file replacement is recovered on the next installer run if identities are still verified. This is not a complete native service transaction: configd activation happens after the files commit and after restoring the previous service state when known. Inspect activation errors and retry the installer; a manifest-bound activation receipt forces a new configd restart/probe until successful, even on a same-version install. No automatic rollback of a running controller.
 
-Configd is restarted only when its action file changes or the action check fails. The shared menu/ACL caches are invalidated. To defer configd activation on a remote appliance:
+Configd is restarted after a file upgrade or when the action check fails. The shared menu/ACL caches are invalidated. To defer configd activation on a remote appliance:
 
 ```sh
 sh install.sh --defer-configd
 ```
 
-With independent console access, complete activation using `service configd restart` and `configctl adaptivesqm overview`. Do not restart configd during other configuration operations. To skip GUI deployment altogether, use `sh install.sh --no-ui`; this does not remove an existing UI. Install-only mode copies UI files but defers configd activation. Since 1.9.1 the separate UI installer is removed. Re-run `sh install.sh` from the matching version to repair missing managed GUI files without restarting the controller.
+With independent console access, complete activation using `service configd restart` and `configctl adaptivesqm overview`. Do not restart configd during other configuration operations. To skip GUI deployment altogether, use `sh install.sh --no-ui`; this does not remove an existing UI. Install-only mode copies UI files but defers configd activation. Since 1.9.1 the separate UI installer is removed. Re-run `sh install.sh` from the matching version to repair missing managed GUI files; the combined transaction may stop and restart the controller when files need repair.
 
 ## Verification
 
