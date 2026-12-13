@@ -1,6 +1,6 @@
 # AdaptiveSQM for OPNsense
 
-**v1.0.0-rc3 — release candidate (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
+**v1.0.0-rc4 — release candidate (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
 
 ## Safety and scope
 
@@ -47,6 +47,31 @@ python3 -u adaptive_sqm.py --interface pppoe0 --apply --persist --duration 1800 
 
 Wait until `baseline_ready:true` before stressing the connection. Monitor `applied`, `probe_result`, `decrease_result`, `restored`, `fatal` events and live `ipfw sched show`. A clean trial restores its initial rates. No fixed maximum is needed; a 2000 Mbps technical safety guard remains. Optional `--min-down`, `--min-up`, `--max-down`, `--max-up` use Mbps; optional `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` are excess RTT in milliseconds. Floors are hard policy bounds, not a guarantee that latency can be controlled when the actual line falls below them.
 
+## WAN discovery and diagnostics
+
+The default interface is now `auto`. Discovery requires exactly one dedicated download and upload rule, both referring to the same interface, and all three probe routes must use that interface. The subsequent shaper snapshot, address and counter checks still apply. Missing or ambiguous rules or split routing prevent startup. An explicit interface override is still supported, including existing rc settings.
+
+```sh
+service adaptive_sqm doctor
+# Or directly, independent of service configuration:
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --doctor --interface auto
+```
+
+Doctor reports the interface, scheduler IDs, live rates, effective bounds, profile, route and counter checks, and journal presence as JSON. It never sends pings, starts/stops the service, modifies state, or changes IPFW. Exit status 1 indicates a failed check; a passing result does not guarantee Internet connectivity. A recovery journal is expected while active. Do not delete it merely because doctor reports it.
+
+An auto-discovered interface is pinned for the supervisor lifetime. It is revalidated after an outage; no automatic migration to a second WAN. Explicitly configure an interface if required:
+
+```sh
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_interface=pppoe0
+service adaptive_sqm restart
+```
+
+To return to discovery, set the value to `auto`. Multi-WAN and policy routing remain unsupported; route agreement for the probes does not prove that all forwarded traffic follows that path.
+
+### Planned shaper changes
+
+RC4 still stops on unexpected same-route shaper changes. Do not infer ownership from a rule name alone. Before applying a planned shaper change, stop AdaptiveSQM, verify the worker stopped and any recovery journal is resolved, apply the GUI shaper configuration, run doctor, then start the service. Automatic trusted reload integration remains future work; do not bypass an ownership failure.
+
 ## Latency profiles
 
 All thresholds are excess RTT above the learned baseline, not absolute ping or a guaranteed ceiling. The normal reduction threshold is +30 ms by default, unchanged from RC2. Download's severe threshold remains 10 ms above upload's.
@@ -80,7 +105,7 @@ service adaptive_sqm status
 tail -f /var/log/adaptive_sqm/service.jsonl
 ```
 
-Optional rc settings: `adaptive_sqm_profile` (default `performance`), `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Both minimum settings default to `auto`; numeric overrides remain supported. Effective floors and policy are logged at startup. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
+Optional rc settings: `adaptive_sqm_interface` (default `auto`), `adaptive_sqm_profile` (default `performance`), `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Both minimum settings default to `auto`; numeric overrides remain supported. Effective floors and policy are logged at startup. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
 
 ```sh
 service adaptive_sqm stop
