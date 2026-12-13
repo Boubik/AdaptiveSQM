@@ -163,3 +163,23 @@ Pass the same configured --interface and --probe-targets to both handoff calls i
 ## Repairing incomplete installations (development)
 
 When the main controller is missing, the installer uses a bounded, validated installed.json version record to distinguish repair from a fresh install and enforce downgrade policy. Existing core/GUI files or rc settings without any usable version evidence require review instead of being treated as a fresh installation. A valid installed controller with missing, malformed or mismatched metadata can repair that metadata via the ordinary installer. Existing settings are not silently reset in this process. This is not proof of source authenticity; continue verifying release archives.
+
+## Safe file uninstall and optional backup retention (development)
+
+Use the same release checkout as the installed core. With independent console access:
+
+```sh
+sh install.sh --uninstall-check
+service adaptive_sqm onestop
+sh install.sh --uninstall
+```
+
+The check lists fixed removal destinations and does not stop the service. Actual removal requires the service and foreground trials to be stopped, no shaper recovery or reload hold, and exact core file content from the matching checkout or verified GUI ownership. Unknown or modified files block removal. The file transaction backs up each removed file with verified digests; a schema-2 receipt allows the ordinary installer to restore interrupted removal before retrying. The configd action file is removed before its backend; the rc script is removed last. Native configd restart and cache invalidation follow commit; if activation fails, repeat the same uninstall command. No automatic shaper changes or config.xml edits. The rc fragment (including existing enable/active values), installed version record, state, history, logs, binding, setup receipts, backups and directories remain. With the rc script removed, the service cannot start normally; reinstall preserves the prior settings and may restore autostart on the next boot. There is no purge option, no deletion of shaper objects, and no guarantee of rollback for previously unverified local modifications. Use the matching or newer installer to reinstall, not manual copying of backups.
+
+```sh
+sh install.sh --backup-check
+# Stop the service normally before the explicit cleanup:
+sh install.sh --prune-backups
+```
+
+Cleanup is opt-in, never part of a normal upgrade. Retain the five newest recognized timestamped groups (ordered by newest member mtime) and every group with a member less than 30 days old; future timestamps are retained. Only fixed known backup filename patterns under the managed program directory are eligible, including legacy rc backups. Legacy backup content is not authenticated by a historical manifest. Unknown names are untouched; unsafe files and pending recovery/upgrade/reload block cleanup. The scan bounds eligible entries and hashes one file at a time, rechecks identity before removal and holds the management, supervisor and writer locks. Pruning itself is irreversible and not a group-atomic operation; retain independent backups. Log and trial-log retention are separate. Native filesystem, service removal, configd cache and interrupted removal tests remain required.
