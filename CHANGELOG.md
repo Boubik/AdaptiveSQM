@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.0-rc3 — 2026-12-13
+- Serialize cooperating installer invocations across file recovery, service stop/start and GUI activation using a private inherited flock.
+- Preserve restart intent for normal upgrades of a running service; retry only with verified files, unchanged local rc fingerprints and matching/newer source. Explicit cancellation while stopped; no automatic replay of mode changes.
+- Add strict twelve-field candidate MVC reverse validation and read-only equivalence verification. The candidate remains non-deployed; rc.conf is still the sole active settings source.
+- Permit explicitly confirmed cancellation of a pending setup only when the original full config fingerprint, creation token and verified empty runtime are unchanged. No native object deletion or reload.
+- Add operator-only native smoke checks for health, doctor, existing read-only configd actions, rc fingerprint readability and isolated shell lock inheritance. Record native RC2 normal upgrade and HTTPS discovery evidence.
+- Controller regulation strategy and default settings unchanged. Native interruption/reboot, ACL, load and MVC cutover validation remain pending. Experimental prerelease; stable remains 1.15.1.
+
 ## 1.16.0-rc2 — 2026-12-13
 - Add explicit stable and release-candidate update checks via service and install.sh. Fixed HTTPS endpoint, verified TLS, bounded response/deadline, strict version ordering shared with the installer. No automatic fetch of archives, installation or scheduled network traffic.
 - Add read-only service health command and bounded post-install readiness report. Distinguish daemon startup, WAN wait, missing fresh metrics, calibration, quorum loss and ready state. No additional shaper writes or service restart.
