@@ -1,35 +1,16 @@
 """Synthetic replay for the exact current controller, with no native writes.
 
-Extract only the pure computation definitions from the trusted checkout.
+Read the dedicated pure computation module from the trusted checkout.
 The child is not given the root-owned application directory or native API.
 This is an experiment, not an installed worker or a live shadow service.
 """
-import ast
 import json
 import math
 from pathlib import Path
 
-NAMES = ('TECH_MAX', 'NAMES', 'same_rates', 'round_rate',
-         'CapacityEvidence', 'Controller')
-
 
 def computation_source(path):
-    tree = ast.parse(Path(path).read_text(encoding='utf-8'))
-    nodes = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-            name = node.name
-        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            name = node.targets[0].id
-        else:
-            continue
-        if name in NAMES:
-            if name in nodes:
-                raise ValueError('Duplicate controller definition')
-            nodes[name] = node
-    if set(nodes) != set(NAMES):
-        raise ValueError('Missing controller definition')
-    return '\n'.join(ast.unparse(nodes[name]) for name in NAMES)
+    return Path(path).read_text(encoding='utf-8')
 
 
 def cases():

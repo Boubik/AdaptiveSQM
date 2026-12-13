@@ -70,7 +70,7 @@ s.close()
 
 
 def child_source():
-    return '\n'.join((BOOT, replay.computation_source(ROOT/'adaptive_sqm.py'),
+    return '\n'.join((BOOT, replay.computation_source(ROOT/'sqm_controller.py'),
                       inspect.getsource(replay.validate_sample),
                       inspect.getsource(replay.advance), LOOP))
 

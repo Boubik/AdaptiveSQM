@@ -1,0 +1,326 @@
+"""Pure AdaptiveSQM controller; no native I/O or privileged dependencies."""
+from collections import deque
+import math
+import statistics
+
+TECH_MAX = 2000.0  # implementation safety guard, not a configured WAN cap
+NAMES = ('down', 'up')
+
+
+
+def round_rate(value, reference):
+    # Retain the existing 100 Kbit/s granularity on normal links; slow links
+    # require finer steps. The underlying write unit is 1 Kbit/s.
+    return round(value, 1 if reference>=10 else 2 if reference>=1 else 3)
+
+
+
+def same_rates(a, b):
+    return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
+
+
+
+class CapacityEvidence:
+    """Passive sustained delivered-throughput evidence, not physical line capacity.
+
+    Nonoverlapping five-cycle medians avoid treating individual bursts as
+    capacity. No new system calls, and no rate decision depends on this class.
+    """
+    def __init__(self):
+        self.pending=[[],[]]
+        self.blocks=[deque(maxlen=180),deque(maxlen=180)]
+
+    def interrupt(self):
+        for row in self.pending: row.clear()
+
+    def reset(self):
+        self.interrupt()
+        for row in self.blocks: row.clear()
+
+    def observe(self, now, rates, traffic, eligible):
+        for i in range(2):
+            window=self.pending[i]
+            if (not eligible or traffic[i] < (.90,.85)[i]*rates[i] or
+                    traffic[1-i] >= .60*rates[1-i] or
+                    not all(math.isfinite(v) and v>=0 for v in traffic)):
+                window.clear()
+                continue
+            if window and (not 0 < now-window[-1][0] <= 2.5 or
+                           not same_rates(rates,window[-1][1])):
+                window.clear()
+            window.append((now,tuple(rates),traffic[i]))
+            if len(window)==5:
+                self.blocks[i].append((now,statistics.median(v for _,_,v in window)))
+                window.clear()
+
+    def summary(self,now):
+        latest=[]; peak=[]; age=[]; counts=[]
+        for blocks in self.blocks:
+            while blocks and now-blocks[0][0]>900: blocks.popleft()
+            latest.append(round(blocks[-1][1],3) if blocks else None)
+            peak.append(round(max(v for _,v in blocks),3) if blocks else None)
+            age.append(round(now-blocks[-1][0],1) if blocks else None)
+            counts.append(len(blocks))
+        decline=[]
+        for blocks in self.blocks:
+            recent=[v for t,v in blocks if 0<=now-t<=60]
+            prior=[v for t,v in blocks if 60<now-t<=900]
+            decline.append(statistics.median(recent)<=.80*statistics.median(prior)
+                           if len(recent)>=3 and len(prior)>=3 else None)
+        return dict(sustained_latest_mbps=latest,sustained_peak_15m_mbps=peak,
+                    sustained_age_seconds=age,sustained_windows_15m=counts,
+                    sustained_decline=decline)
+
+
+class Controller:
+    """One write at a time; independent retry timers and time-window evidence.
+
+    All delay values are *excess* RTT, not absolute RTT. A single ICMP outlier
+    never causes a reduction. Traffic is aggregate WAN throughput, not goodput.
+    """
+    def __init__(self, floors, caps, low=20, high=30, severe=50):
+        self.floors, self.caps = floors, caps
+        self.low, self.high = low, high
+        self.severe = (severe+10, severe)
+        self.hist = deque(maxlen=120)
+        self.telemetry = deque(maxlen=1800)
+        self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
+        self.capacity_evidence = CapacityEvidence()
+        self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
+        self.blocked_until = [0.,0.]
+        self.down_until = [0.,0.]
+        self.probe = None
+        self.last_result = None
+        self.reason = 'hold'
+        self.metrics = {}
+        self.feedback = None
+        self.no_response = [0,0]
+        self.feedback_result = None
+
+    def reset(self):
+        self.hist.clear()
+        self.telemetry.clear()
+        for window in self.capacity: window.clear()
+        self.capacity_evidence.reset()
+        self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
+        self.probe = None
+        self.feedback = None
+        self.blocked_until = [0.,0.]
+        self.down_until = [0.,0.]
+        self.no_response = [0,0]
+        self.last_result = self.feedback_result = None
+        self.metrics = {}
+
+    def window(self, now, seconds):
+        return [x for x in self.hist if now-x[0] <= seconds]
+
+    def finish_probe(self, now, outcome, retry, rollback=True):
+        p=self.probe; i=p['i']; self.probe=None
+        if outcome == 'no_confirmed_gain':
+            retry = self.retry_delay[i]
+            self.retry_delay[i] = min(1800, retry*2)
+        elif outcome == 'gain_observed':
+            self.retry_delay[i] = 300
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies'):
+            self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
+        elif outcome=='gain_observed':
+            self.increase_scale[i]=min(1.,self.increase_scale[i]+.25)
+        self.blocked_until[i]=now+retry
+        after=statistics.median(p['samples']) if p['samples'] else None
+        self.last_result={'direction':NAMES[i], 'outcome':outcome,
+            'old_mbps':p['old'], 'tested_mbps':p['new'],
+            'before_traffic_mbps':round(p['before'],3),
+            'after_traffic_mbps':round(after,3) if after is not None else None,
+            'valid_samples':len(p['samples']), 'retry_seconds':retry}
+        self.reason=outcome
+        self.metrics['increase_scale']=list(self.increase_scale)
+        if rollback:
+            return i,p['old'],'rollback_probe_'+outcome
+        return None
+
+    def loaded(self, row, i, rates):
+        # Allow evidence below the configured shaper when physical capacity falls.
+        # Low traffic by itself is never congestion evidence.
+        return row[1][i] >= max(.05*rates[i], min(.60*rates[i], .50*self.floors[i]))
+
+    def classify(self, now, rates, ready):
+        """Attribute elevated RTT only to contemporaneous loaded directions."""
+        recent=self.window(now, 4.5)
+        medium=self.window(now, 12.5)
+        long=self.window(now, 30.)
+        extended=self.window(now,120.)
+        out=[]
+        for i in range(2):
+            fast=recent[-3:]
+            severe=[x for x in fast if x[2]>=self.severe[i] and self.loaded(x,i,rates)]
+            high=[x for x in recent if x[3] is not None and x[3]>=self.high and x[2]>=self.high and self.loaded(x,i,rates)]
+            bursts=[x for x in medium if x[2]>=self.severe[i] and self.loaded(x,i,rates)]
+            chronic=[x for x in long if x[2]>=self.high and self.loaded(x,i,rates)]
+            prolonged=[x for x in extended if x[2]>=self.high and self.loaded(x,i,rates)]
+            # Require recent evidence, even for a long-window trigger. Counts
+            # cannot be accumulated forever, nor across a write/reset/gap.
+            active=bool(recent and self.loaded(recent[-1],i,rates) and recent[-1][2]>=self.high)
+            kind=None
+            if active and len(severe)>=2:
+                kind='severe'
+            elif ready and active and len(bursts)>=3:
+                kind='repeated_spikes'
+            elif ready and active and len(high)>=3:
+                kind='sustained'
+            elif ready and active and len(chronic)>=6 and len(chronic)>=.25*len(long):
+                kind='chronic'
+            elif ready and active and len(extended)>=30 and len(prolonged)>=12 and len(prolonged)>=.15*len(extended):
+                kind='chronic_long'
+            if kind:
+                relevant=[x for x in medium if x[2]>=self.high and self.loaded(x,i,rates)]
+                score=statistics.median(x[1][i]/rates[i] for x in relevant)
+                out.append((i,kind,score))
+        return out
+
+    def assess_feedback(self, now, traffic, raw, rates):
+        p=self.feedback
+        if p is None: return
+        i=p['i']
+        # Compare demand in both directions; otherwise falling opposite-side
+        # traffic can masquerade as a successful reduction in this direction.
+        other=p['other_traffic']
+        comparable=abs(traffic[1-i]-other)<=.15*rates[1-i]
+        if (now-p['start']>=.9 and comparable and
+                traffic[i]>=.70*min(p['traffic'],rates[i])):
+            p['delays'].append(raw)
+        if now-p['start']<6: return
+        self.feedback=None
+        after=statistics.median(p['delays']) if len(p['delays'])>=3 else None
+        improved=after is not None and (after<self.high or after<=.80*p['delay'])
+        if after is None:
+            outcome='inconclusive'
+            if p['mixed']:
+                self.down_until[i]=max(self.down_until[i],now+15)
+        elif improved:
+            outcome='delay_improved'; self.no_response[i]=0
+        else:
+            outcome='no_clear_delay_gain'; self.no_response[i]+=1
+            if self.no_response[i]>=2:
+                self.down_until[i]=max(self.down_until[i],now+30)
+                self.no_response[i]=0
+        self.feedback_result={'direction':NAMES[i], 'outcome':outcome,
+            'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
+            'valid_samples':len(p['delays']), 'mixed_load':p['mixed']}
+
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True):
+        self.reason='hold'; self.last_result=self.feedback_result=None
+        self.metrics={}
+        raw=delay if raw is None else raw
+        if raw is None:
+            self.capacity_evidence.interrupt()
+            self.reason='learning_or_probe_failure'; self.hist.clear()
+            if self.probe and now-self.probe['start']>=8:
+                return self.finish_probe(now,'missing_rtt',30)
+            return None
+        if self.hist and now-self.hist[-1][0]>2.5: self.hist.clear()
+        self.hist.append((now,traffic,raw,delay))
+        self.telemetry.append((now,traffic,raw,delay))
+        # Long-lived telemetry is intentionally independent of write epochs.
+        # Control evidence remains epoch-local to avoid repeated stale cuts.
+        while self.telemetry and now-self.telemetry[0][0]>120:
+            self.telemetry.popleft()
+        for i in range(2):
+            w=self.capacity[i]
+            while w and now-w[0][0]>900: w.popleft()
+            if baseline_ready and raw<self.high and traffic[i]>=(.90,.85)[i]*rates[i] and traffic[1-i]<.60*rates[1-i]:
+                w.append((now,traffic[i]))
+        for seconds in (10,30,120):
+            values=sorted(x[2] for x in self.telemetry if now-x[0]<=seconds)
+            self.metrics.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
+                f'spikes_{seconds}s':sum(x>=self.high for x in values), f'samples_{seconds}s':len(values)})
+        self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
+                                       raw<=self.low and delay is not None and delay<=self.low and
+                                       self.probe is None and self.feedback is None)
+        self.metrics.update(self.capacity_evidence.summary(now))
+        self.metrics['increase_scale']=list(self.increase_scale)
+        self.metrics['window_samples']=self.metrics['samples_30s']
+        self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
+        self.assess_feedback(now,traffic,raw,rates)
+        congested=self.classify(now,rates,baseline_ready)
+        if self.probe:
+            p=self.probe; i=p['i']; elapsed=now-p['start']
+            # Even congestion attributed to the opposite direction preempts a
+            # probe. The next samples can drive a reduction independently.
+            if congested:
+                return self.finish_probe(now,'congestion',120)
+            if not probe_quality_ok:
+                return self.finish_probe(now,'unstable_probe_replies',30)
+            if elapsed>=.9:
+                if traffic[i]>=.85*p['old'] and traffic[1-i]<.60*rates[1-i] and delay is not None:
+                    p['samples'].append(traffic[i]); p['delays'].append(max(raw,delay)); p['low_load']=0
+                else: p['low_load']+=1
+            needed=max(min((.5,.20)[i],max(.001,.005*p['old'])),(p['new']-p['old'])*.40)
+            n=len(p['samples']); gain=statistics.median(p['samples'])-p['before'] if n else 0
+            if (n>=3 and elapsed>=3 and gain>=needed and
+                    sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
+                    max(p['delays'])<self.high):
+                return self.finish_probe(now,'gain_observed',20,False)
+            if p['low_load']>=2 or elapsed>=8:
+                if n>=3 and gain<needed: return self.finish_probe(now,'no_confirmed_gain',300)
+                if p['low_load']>=2: return self.finish_probe(now,'load_ended',20)
+                return self.finish_probe(now,'insufficient_or_unstable_gain',20)
+            self.reason='probe_in_progress'; return None
+        if congested:
+            # Shared RTT does not identify a one-way bottleneck. Only select
+            # a clear dominant direction; never blindly reduce both.
+            congested.sort(key=lambda x:x[2],reverse=True)
+            if len(congested)>1 and congested[0][2]-congested[1][2]<.25:
+                self.reason='congestion_direction_ambiguous'; return None
+            i,kind,_=congested[0]
+            if now<self.down_until[i] or self.feedback is not None: self.reason='decrease_cooldown'; return None
+            if rates[i]<=self.floors[i]: self.reason='at_minimum'; return None
+            fraction=((.10,.15) if kind=='severe' else (.03,.05))[i]
+            new=max(self.floors[i],min(round_rate(rates[i]*(1-fraction),rates[i]),round(rates[i]-.001,3)))
+            if new<rates[i]:
+                self.down_until[i]=now+6
+                self.blocked_until[i]=now+120
+                return i,new,'decrease_'+NAMES[i]+'_'+kind
+            return None
+        if not baseline_ready:
+            self.reason='learning_baseline'; return None
+        if not probe_quality_ok:
+            self.reason='increase_blocked_probe_quality'; return None
+        recent=self.window(now,5.5)[-5:]
+        if len(recent)<5 or delay is None or any(x[2]>=self.high for x in recent): return None
+        if self.feedback is not None: return None
+        # Avoid increasing while the other direction may be generating RTT.
+        candidates=[]
+        for i in range(2):
+            if now<self.blocked_until[i] or now<self.down_until[i]: continue
+            threshold=(.90,.85)[i]*rates[i]
+            if (traffic[i]>=threshold and sum(x[1][i]>=threshold and x[1][1-i]<.60*rates[1-i] for x in recent)>=4
+                    and traffic[1-i]<.60*rates[1-i]): candidates.append(i)
+        if len(candidates)!=1: return None
+        i=candidates[0]
+        factor=.03 if all(x[2]<=self.low for x in recent) else .01
+        cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
+        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i])*self.increase_scale[i],rates[i])))
+        if new<=rates[i]: return None
+        return i,new,'increase_'+NAMES[i]
+
+    def applied(self, now, old, decision):
+        i,new,reason=decision
+        if reason.startswith('increase_'):
+            samples=[x[1][i] for x in self.window(now,5.5)[-5:] if x[1][i]>=(.90,.85)[i]*old[i]]
+            self.probe={'i':i,'old':old[i],'new':new,'before':statistics.median(samples),
+                        'start':now,'samples':[], 'delays':[], 'low_load':0}
+        elif reason.startswith('decrease_'):
+            rows=[x for x in self.window(now,5) if x[2]>=self.high and self.loaded(x,i,old)]
+            if rows:
+                other=statistics.median(x[1][1-i] for x in rows)
+                self.feedback={'i':i,'start':now,'delay':statistics.median(x[2] for x in rows),
+                               'traffic':statistics.median(x[1][i] for x in rows),'delays':[],
+                               'other_traffic':other,'mixed':other>=.30*old[1-i]}
+        # Never attribute pre-write traffic to a new rate. Main retains its
+        # independent RTT filter; controller evidence starts fresh.
+        self.hist.clear()
+        self.capacity_evidence.interrupt()
+
+

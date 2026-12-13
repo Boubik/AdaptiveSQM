@@ -17,7 +17,7 @@ import native_controller_replay as native
 class ControllerReplayTests(unittest.TestCase):
     def test_exact_extracted_controller_matches_all_traces(self):
         scope=dict(math=math,statistics=statistics,deque=deque)
-        exec(compile(replay.computation_source(ROOT/'adaptive_sqm.py'),
+        exec(compile(replay.computation_source(ROOT/'sqm_controller.py'),
                      '<trusted-controller>','exec'),scope)
         counts={}
         for name,rows in replay.cases():

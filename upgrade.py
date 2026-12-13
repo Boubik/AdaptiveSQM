@@ -35,7 +35,7 @@ CORE_FILES={
     # Install the receipt-aware rc guard before touching worker files.
     'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
     **{f'{BASE}/{name}':(name,0o750) for name in (
-        'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py','release_check.py',
+        'sqm_controller.py','adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py','release_check.py',
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }

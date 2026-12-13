@@ -10,7 +10,7 @@ DIRECTORIES=('/usr/local/opnsense/scripts/adaptive_sqm','/usr/local/etc/rc.d',
              '/var/db/adaptive_sqm','/var/log/adaptive_sqm')
 FILES=('/etc/rc.conf.d/adaptive_sqm','/usr/local/etc/rc.d/adaptive_sqm',
        '/usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf')
-CORE=('adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
+CORE=('sqm_controller.py','adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
       'stage_shaper.php','activate_shaper.php','release_check.py','installed.json','ui-manifest.json','ui-activation-pending.json')
 
 def inspect(path, directory, uid):
