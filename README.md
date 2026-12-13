@@ -36,7 +36,7 @@ No Git, wget or shell change is needed. Downloads are verified; after success th
 
 Since 1.15.0, fresh installs start in observe-only mode with autostart only after a compatible shaper passes setup checks. Otherwise they leave the service and autostart disabled. After reviewing the safety requirements and with console access, explicitly select `sh install.sh --active` to enable rate changes. Existing normal upgrades preserve their configured mode. Updates are cumulative: run the latest installer directly, without installing intermediate versions. The development upgrade path validates and replaces only changed owned core and GUI files together with ownership and installed-version metadata, preserves the rc fragment and repairs verified interrupted file upgrades on the next run. Same-version updates also repair missing/changed owned components and installation metadata. If the main controller is missing, validated installed-version metadata identifies the repair; ambiguous legacy remnants require review. `install.sh` is the sole normal entry point; `install_guard.py`, `upgrade.py` and `deploy_ui.py` are internal helpers. Unsafe or custom unparseable settings and uncertain recovery still require review. Since 1.8.0 the native GUI is installed automatically under Services → AdaptiveSQM → Overview. The installer reloads configd after a file upgrade or a failed action check; use `--defer-configd` to defer activation or `--no-ui` to skip UI deployment.
 
-## Checking for updates (next development version)
+## Checking for updates (1.16.0-rc2+)
 
 ```sh
 service adaptive_sqm updates      # stable releases
@@ -54,6 +54,7 @@ Use the matching release checkout and independent console access. Preview remova
 ```sh
 service adaptive_sqm status
 service adaptive_sqm doctor
+service adaptive_sqm health
 service adaptive_sqm metrics
 service adaptive_sqm prometheus
 service adaptive_sqm history
