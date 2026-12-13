@@ -90,7 +90,11 @@ def supervisor_status(state,now=None):
                 not 0<=age<=30 or type(pid) is not int or pid<=1):
             return None
         os.kill(pid,0)
-        return dict(phase=phase,age_seconds=round(age,1),
+        reason=row.get('wait_reason')
+        if reason not in ('interface_discovery','shaper_readiness','route_readiness','counter_readiness',
+                          'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4',
+                          'probe_route_mismatch','route_check_failed','wan_unverified'): reason=None
+        return dict(phase=phase,age_seconds=round(age,1),wait_reason=reason,
                     reconnect_wait=episode_projection(row.get('reconnect_wait')))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return None
@@ -140,6 +144,10 @@ def overview(state=STATE,range_name='recent'):
                 supervisor=supervisor_status(state),
                 history_available=True,history=[],history_range=range_name,
                 history_step_seconds=60 if range_name=='recent' else sqm.ARCHIVE_RANGES[range_name][1])
+    try:
+        result['availability_history']=sqm.availability_summary(state)
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        result['availability_history']=None
     try:
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
         result['history']=[project(row) for row in rows]
