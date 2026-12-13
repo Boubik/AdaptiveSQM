@@ -1,11 +1,11 @@
 # AdaptiveSQM for OPNsense
 
-**v1.0.0-rc4 — release candidate (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
+**v1.0.0 — first general release (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
 
 ## Safety and scope
 
 - Requires FreeBSD/OPNsense, Python 3.11+, IPv4, a single WAN, two dedicated FQ-CoDel schedulers, and local/independent console access for active tests.
-- v0.5 was exercised on OPNsense with PPPoE. v0.6 adds unverified FreeBSD runtime paths (route inspection, service, watchdog, journal and persistence). Offline tests do not prove appliance compatibility.
+- Native PPPoE service, upgrade, WAN discovery, diagnostics and a real upload reduction have been observed. Reboot, WAN reconnect, watchdog fault recovery, log rotation and long-duration loaded testing remain unverified. See [ROADMAP.md](ROADMAP.md). Offline tests do not certify appliance safety.
 - Fresh installations default to active service with autostart. Use `sh install.sh --dry-run` to install and run observe-only mode. Upgrades preserve the configured mode and running/stopped state. Review the shaper and ensure independent console access before installation. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
 - Not designed for multi-WAN, IPv6, shared pipes, nonzero delay/burst, VLAN-specific matching rules, or unrelated traffic using the managed queues. Rule matching is deliberately strict. If your output differs, stop and inspect rather than weakening checks.
 - ICMP sampling targets are Cloudflare, Google and Quad9 (1.1.1.1, 8.8.8.8, 9.9.9.9). Each is probed about once per second; no periodic bandwidth-consuming speedtests. Use only where such probing is permitted. RTT is round-trip and not a one-way congestion measurement. One-second sampling misses some microbursts. WAN RX/TX is not client goodput and cannot prove the physical line rate or distinguish all congestion sources.
@@ -18,58 +18,26 @@ Create one queue per pipe, no mask, e.g. weight 100, and set the queue descripti
 
 See [OPNsense traffic shaping](https://docs.opnsense.org/manual/shaping.html) and [shaper how-to](https://docs.opnsense.org/manual/how-tos/shaper.html).
 
-## Install and test
+## Install or update
 
-Download a versioned `.tar.gz` or `.zip` from [GitHub Releases](https://github.com/Boubik/AdaptiveSQM/releases) for a reproducible installation; both contain the full source, installer, service files, tests and license. A standalone `install.sh` is not sufficient. GitHub also provides automatic source archives.
+Prepare the shaper above and ensure Python 3.11+ is installed. Run as root with independent console access. Enter `sh` first if your shell is csh/tcsh.
 
-Download `SHA256SUMS` from the same release and compare the appropriate digest with `sha256 AdaptiveSQM-<version>.tar.gz` (FreeBSD) or `sha256sum -c SHA256SUMS` on Linux with both archives available. Extract the verified archive, review the code and README, and transfer the extracted directory to the firewall using SSH/SCP. As root, from the source directory:
-
-```sh
-sh install.sh --dry-run
-/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --version
-```
-
-The installer backs up existing project scripts and service configuration. It stops an existing managed service cleanly before updating, enables autostart via `/etc/rc.conf.d/adaptive_sqm`, and launches the supervisor in active mode on a fresh normal install (observe with `--dry-run`). It does not directly alter the shaper. Stop any foreground trial before installing. Use plain `sh install.sh` for a fresh active installation only with an independently accessible console; use `sh install.sh --install-only` to copy files without changing boot settings or starting a service (stop the service first). A normal upgrade preserves the configured mode, autostart, interface, rate bounds and prior running/stopped state. The installer prints installed and source versions, skips equal versions (unless `--force`), refuses downgrades, and records version, previous version, commit and time in `installed.json` in the installed script directory. Use `sh install.sh --check` to compare the installed version and current checkout without changing anything. Explicit `--dry-run` (legacy `--observe`) or `--active` changes mode even on the same version. Installer `--dry-run` still installs files, but the service never writes bandwidth; `--check` makes no changes. Foreground Python defaults to read-only, and accepts `--dry-run` explicitly. A blocked recovery journal must be resolved first. The installed files are under `/usr/local/opnsense/scripts/adaptive_sqm`, `/usr/local/etc/rc.d` and `/usr/local/etc/newsyslog.conf.d`. An unresolved recovery journal blocks installation.
-
-### Download directly on OPNsense
-
-Use FreeBSD's built-in `fetch` (no Git or wget installation required). Python 3.11+ and the prepared shaper described above are still required. Run these commands as root in a POSIX shell: enter `sh` first if using the default csh/tcsh shell.
-
-Choose a version explicitly (currently the first public prerelease):
-
-```sh
-version=1.0.0-rc4
-```
-
-Or, once a stable release is available, discover the latest stable version automatically:
+Download the [latest release](https://github.com/Boubik/AdaptiveSQM/releases/latest) directly on OPNsense using the built-in `fetch`; no Git, wget or API version lookup is required:
 
 ```sh
 set -eu
-work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
-fetch -o "$work/release.json" https://api.github.com/repos/Boubik/AdaptiveSQM/releases/latest
-version=$(/usr/local/bin/python3 -c 'import json,re,sys; r=json.load(open(sys.argv[1])); t=r["tag_name"]; assert not r["draft"] and not r["prerelease"] and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",t); print(t[1:])' "$work/release.json")
-```
-
-GitHub's latest-release endpoint excludes prereleases; it may return HTTP 404 until the first stable release. Do not silently fall back to a release candidate.
-
-After choosing the version, download, verify and extract the full release archive:
-
-```sh
-set -eu
-work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
-cd "$work"
-archive="AdaptiveSQM-$version.tar.gz"
-base="https://github.com/Boubik/AdaptiveSQM/releases/download/v$version"
-fetch -o "$archive" "$base/$archive"
-fetch -o SHA256SUMS "$base/SHA256SUMS"
-expected=$(awk -v name="$archive" '$2 == name {print $1}' SHA256SUMS)
-[ -n "$expected" ] && [ "$(sha256 -q "$archive")" = "$expected" ] || { echo 'SHA256 mismatch' >&2; exit 1; }
-tar -xzf "$archive"
-cd "AdaptiveSQM-$version"
+cd "$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)"
+fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM.tar.gz
+fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS
+expected=$(awk '$2 == "AdaptiveSQM.tar.gz" {print $1}' SHA256SUMS)
+test -n "$expected"
+test "$(sha256 -q AdaptiveSQM.tar.gz)" = "$expected"
+tar -xzf AdaptiveSQM.tar.gz
+cd AdaptiveSQM
 sh install.sh --check
 ```
 
-Review the extracted files before installing. With an independently accessible console, run:
+Review the extracted code, then install or update:
 
 ```sh
 sh install.sh
@@ -77,7 +45,19 @@ service adaptive_sqm status
 service adaptive_sqm doctor
 ```
 
-For a first observe-only installation use `sh install.sh --dry-run` instead. Normal upgrades preserve the previous mode. Use the same procedure to update an existing installation; there is no need to clone the repository. Do not run the installer from an unverified download.
+Fresh installs enable active regulation and autostart by default; for a new appliance, start with `sh install.sh --dry-run` to install an observe-only service. Normal updates preserve your mode, configuration and running/stopped state. Stop any foreground trial first. An unresolved recovery journal blocks installation. The installer backs up existing files, compares versions and refuses downgrades.
+
+| Option | Purpose |
+| --- | --- |
+| `--check` | Compare versions without installation |
+| `--dry-run` | Install or switch to observe-only service |
+| `--active` | Explicitly enable active service |
+| `--install-only` | Install files without changing boot settings or starting the service (stop the service first) |
+| `--force` | Reinstall the same version |
+
+For a pinned version or ZIP archive, use [Releases](https://github.com/Boubik/AdaptiveSQM/releases). Starting with 1.0.0, all releases contain the same asset names and top-level directory; the `latest` URL selects general releases, not prereleases. For reproducible deployments use a version-specific release URL. If a new release appears between the two downloads, the checksum may differ; stop and download both files again. SHA256 verifies integrity against the manifest from the same release.
+
+## Manual tests
 
 Check the running observe service with `service adaptive_sqm status` and `tail -n 20 /var/log/adaptive_sqm/service.jsonl`. Stop it before running a foreground trial. For a foreground test **without writes**:
 
@@ -120,7 +100,7 @@ To return to discovery, set the value to `auto`. Multi-WAN and policy routing re
 
 ### Planned shaper changes
 
-RC4 still stops on unexpected same-route shaper changes. Do not infer ownership from a rule name alone. Before applying a planned shaper change, stop AdaptiveSQM, verify the worker stopped and any recovery journal is resolved, apply the GUI shaper configuration, run doctor, then start the service. Automatic trusted reload integration remains future work; do not bypass an ownership failure.
+AdaptiveSQM stops on unexpected same-route shaper changes. Do not infer ownership from a rule name alone. Before applying a planned shaper change, stop AdaptiveSQM, verify the worker stopped and any recovery journal is resolved, apply the GUI shaper configuration, run doctor, then start the service. Automatic trusted reload integration remains future work; do not bypass an ownership failure.
 
 ## Latency profiles
 
@@ -163,7 +143,7 @@ sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_active=YES
 service adaptive_sqm start
 ```
 
-A separate supervisor monitors worker heartbeats (30-second timeout), requests termination, then kills a nonresponsive worker after another 20 seconds. On worker exit it attempts journal-based recovery if a journal remains. For a classified WAN interruption (route loss/change, counter reset or five consecutive missing probe quorums), the worker suspends writes and the supervisor retries with 5–60 second backoff. Each readiness attempt checks the shaper, counters, route and two consecutive probe quorums on a stable route. A fresh worker recalibrates. A suspended journal retains the initial fallback on the same verified route and allowed rates; on a changed route it archives the old journal and starts with the newly observed rates without replaying old rates. An unexpected same-route shaper change, uncertain write or watchdog fault still stops active operation and may require manual recovery. A stopped service while offline may retain a suspended journal; resolve it before upgrading. A running supervisor PID alone does not establish worker readiness. `service adaptive_sqm status` reports installed version, configured mode, autostart and last runtime status (`/var/db/adaptive_sqm/status.json`). The service scripts and `newsyslog` integration are supplied for testing, not yet verified on a running appliance. Check that your OPNsense `newsyslog.conf` includes `/usr/local/etc/newsyslog.conf.d/*.conf`. Rotation is size-based (2 MiB at newsyslog checks, three compressed archives); it is not a strict disk usage cap. Routine service samples are logged every 10 seconds by default (`adaptive_sqm_log_interval=1` for diagnostic per-second logs); decisions, events and samples exceeding the delay threshold remain immediate. Sampling and control remain once per second. Foreground trial logs are not covered by this rotation rule.
+A separate supervisor monitors worker heartbeats (30-second timeout), requests termination, then kills a nonresponsive worker after another 20 seconds. On worker exit it attempts journal-based recovery if a journal remains. For a classified WAN interruption (route loss/change, counter reset or five consecutive missing probe quorums), the worker suspends writes and the supervisor retries with 5–60 second backoff. Each readiness attempt checks the shaper, counters, route and two consecutive probe quorums on a stable route. A fresh worker recalibrates. A suspended journal retains the initial fallback on the same verified route and allowed rates; on a changed route it archives the old journal and starts with the newly observed rates without replaying old rates. An unexpected same-route shaper change, uncertain write or watchdog fault still stops active operation and may require manual recovery. A stopped service while offline may retain a suspended journal; resolve it before upgrading. A running supervisor PID alone does not establish worker readiness. `service adaptive_sqm status` reports installed version, configured mode, autostart and last runtime status (`/var/db/adaptive_sqm/status.json`). The service scripts have been exercised on PPPoE; actual log rotation and fault recovery remain unverified. Check that your OPNsense `newsyslog.conf` includes `/usr/local/etc/newsyslog.conf.d/*.conf`. Rotation is size-based (2 MiB at newsyslog checks, three compressed archives); it is not a strict disk usage cap. Routine service samples are logged every 10 seconds by default (`adaptive_sqm_log_interval=1` for diagnostic per-second logs); decisions, events and samples exceeding the delay threshold remain immediate. Sampling and control remain once per second. Foreground trial logs are not covered by this rotation rule.
 
 ```sh
 service adaptive_sqm stop
@@ -200,9 +180,9 @@ Recovery only writes if the recorded route, scheduler identity and expected rate
 
 ## Release process
 
-Maintainers update the controller version, matching changelog section and `RELEASE_VERSION` in the same release change. A push to main changing the marker triggers the [Publish release workflow](.github/workflows/release.yml). It requires all three Python test jobs to pass, builds ZIP and tar.gz from the committed tree, checks both archives, runs tests on extracted sources, calculates SHA-256 digests and creates a versioned GitHub Release. Release candidates are published as prereleases. Existing releases and tags are never overwritten by the workflow. A failed publish can be retried from Actions using the same commit/version. Ordinary development commits do not publish releases.
+Maintainers update the controller version, matching changelog section and `RELEASE_VERSION` in the same release change. A push to main changing the marker triggers the [Publish release workflow](.github/workflows/release.yml). It requires all three Python test jobs to pass, builds AdaptiveSQM.zip and AdaptiveSQM.tar.gz from the committed tree, checks both archives, runs tests on extracted sources, calculates SHA-256 digests and creates a versioned GitHub Release. Release candidates are published as prereleases. Existing releases and tags are never overwritten by the workflow. A failed publish can be retried from Actions using the same commit/version. Ordinary development commits do not publish releases.
 
-Build the same package locally on a Linux build machine with Git, Python, tar, unzip and sha256sum using `sh scripts/package_release.sh /absolute/output/directory`. No live firewall changes are performed by the packaging process. Stable releases remain subject to the safety gates in ROADMAP.md.
+Build the same package locally on a Linux build machine with Git, Python, tar, unzip and sha256sum using `sh scripts/package_release.sh /absolute/output/directory`. No live firewall changes are performed by the packaging process. See ROADMAP.md for outstanding production validation.
 
 ## Development
 
