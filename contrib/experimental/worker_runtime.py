@@ -1,0 +1,140 @@
+"""Bounded experimental controller process launcher; no native writer or CLI.
+
+Only trusted parent code supplies session configuration and source directory.
+The finite CPU/sample budget is deliberate for fixtures, not a daemon policy.
+"""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import platform
+import socket
+import subprocess
+import sys
+
+import broker_ipc
+import controller_channel as channel
+import controller_client
+from identity_system import read_fixed
+
+ROOT=Path(__file__).resolve().parents[2]
+MAX_SAMPLES=3600
+DEFAULT_THRESHOLDS=(20.,30.,50.)
+
+BOOT=r'''
+import hashlib, json, math, os, resource, socket, statistics, struct, sys
+from collections import deque
+uid,gid,fd,count,capsicum=map(int,sys.argv[1:6])
+rates,floors,caps,thresholds=json.loads(sys.argv[6])
+if (uid<=0 or gid<=0 or os.getresuid()!=(uid,uid,uid) or
+        os.getresgid()!=(gid,gid,gid) or set(os.getgroups())-{gid}):
+    raise RuntimeError("Worker identity mismatch")
+def ceiling(kind,maximum):
+    soft,hard=resource.getrlimit(kind)
+    limit=min([maximum]+[v for v in (soft,hard) if v!=resource.RLIM_INFINITY])
+    resource.setrlimit(kind,(limit,limit))
+for kind,limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
+                   (resource.RLIMIT_AS,512*1024*1024),(resource.RLIMIT_NOFILE,64),
+                   (resource.RLIMIT_CPU,5)):
+    ceiling(kind,limit)
+s=socket.socket(fileno=fd)
+s.settimeout(5)
+def exact(n):
+    data=bytearray()
+    while len(data)<n:
+        chunk=s.recv(n-len(data))
+        if not chunk: raise EOFError("Worker disconnected")
+        data.extend(chunk)
+    return bytes(data)
+def send(row):
+    data=json.dumps(row,separators=(",",":"),allow_nan=False).encode("ascii")
+    if not 1<=len(data)<=512: raise ValueError("Invalid frame")
+    s.sendall(struct.pack("!H",len(data))+data)
+'''
+
+LOOP=r'''
+if capsicum:
+    import ctypes
+    libc=ctypes.CDLL(None,use_errno=True)
+    mode=ctypes.c_uint()
+    if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
+        raise RuntimeError("Capsicum required")
+def receive():
+    size,=struct.unpack("!H",exact(2))
+    if not 1<=size<=512: raise ValueError("Invalid frame")
+    return decode(exact(size))
+engine=Engine(Controller(tuple(v/1000 for v in floors),
+                         tuple(v/1000 for v in caps),*thresholds),
+              rates,floors,caps)
+send({"schema":1,"ready":True,"capsicum":bool(capsicum)})
+for seq in range(1,count+1):
+    send(engine.step(receive()))
+    if engine.pending is not None:
+        send(engine.acknowledge(receive()))
+s.close()
+'''
+
+
+def settings(rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
+    if (not all(channel.pair(v) for v in (rates,floors,caps)) or
+            not all(lo<=v<=hi for lo,v,hi in zip(floors,rates,caps)) or
+            type(thresholds) not in (list,tuple) or len(thresholds)!=3 or
+            not all(channel.number(v,1,1000) for v in thresholds) or
+            not thresholds[0]<thresholds[1]<thresholds[2]):
+        raise ValueError('Invalid trusted worker settings')
+    return [list(rates),list(floors),list(caps),list(thresholds)]
+
+
+def child_source():
+    # Parent loads only fixed source files, never a worker-provided path.
+    # Checkout ancestors must be trusted; installed immutable source pinning
+    # is a separate deployment requirement.
+    return '\n'.join((BOOT,read_fixed(ROOT/'sqm_controller.py',256*1024).decode('utf-8'),
+        read_fixed(ROOT/'contrib/experimental/controller_channel.py',64*1024).decode('utf-8'),LOOP))
+
+
+def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
+    if (os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
+            not channel.integer(gid,1,2**32-2) or
+            not channel.integer(count,1,MAX_SAMPLES) or type(capsicum) is not bool or
+            (platform.system()=='FreeBSD' and not capsicum) or
+            (capsicum and platform.system()!='FreeBSD')):
+        raise ValueError('Invalid trusted worker launch')
+    config=settings(rates,floors,caps,thresholds)
+    return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
+        str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum)),
+        json.dumps(config,separators=(',',':'),allow_nan=False)],
+        user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
+        env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
+        pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+
+def ready(parent,capsicum):
+    if channel.decode(broker_ipc.read_frame(parent)) != {
+            'schema':1,'ready':True,'capsicum':capsicum}:
+        raise ValueError('Sandbox not ready')
+
+
+@contextmanager
+def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
+    """FreeBSD-only bounded worker lifecycle, no service account creation."""
+    if platform.system()!='FreeBSD':
+        raise ValueError('Native Capsicum required')
+    parent,child=socket.socketpair()
+    with parent,child:
+        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds)
+        child.close()
+        client=controller_client.Client(parent,rates,floors,caps)
+        try:
+            ready(parent,True)
+            def alive():
+                if proc.poll() is not None or client.closed:
+                    raise ValueError('Worker no longer available')
+            alive()
+            yield client,alive
+        finally:
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=3)
