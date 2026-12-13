@@ -34,6 +34,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
 - [x] Add cumulative state-based core upgrades, same-version file repair, exclusive backups, pending receipt and automatic verified rollback on installer retry (development; offline tests; native interruption validation pending).
 - [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
+- [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
@@ -59,6 +60,7 @@ See [security model and native acceptance matrix](docs/security.md).
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [x] Classify verified shaper changes (scheduler IDs, signatures or rates) without weakening ownership checks (development; offline tests).
+- [x] Add explicit stopped reload handoff for unchanged dedicated configuration: pin full config, UUID relationships, rates, route/quorum and live signatures; hold starts and mutations until verification (development; offline tests).
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; authenticate the reload origin and distinguish it from an external edit or uncertain write.
 - [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
 - [x] Add optional scheduler-local aggregate queue gauges and counter deltas from existing snapshots, and advisory sustained throughput decline detection (development; offline tests, native format and semantics pending).
