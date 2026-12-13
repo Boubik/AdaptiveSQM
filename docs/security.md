@@ -38,3 +38,22 @@ Run on a disposable OPNsense test appliance with console access, isolated from p
 | Supply chain | Review dependency/workflow permissions, pin actions, scan code and secrets, verify immutable release provenance and signed packages; document upgrade/rollback and vulnerability reporting. |
 
 Block production recommendation until native security and recovery acceptance pass. Treat any discovered authentication bypass, arbitrary command execution, unintended firewall change or cross-user privilege escalation as release-blocking. Maintain a private reporting path for vulnerabilities; avoid posting exploit details or private configuration in public issues.
+
+
+## Release gates (1.15.0+)
+
+All GitHub Actions references are pinned to full commit IDs. CI and release workflows run a Bandit high-severity scan of privileged Python sources and a regression contract for exact configd commands and pinned workflows. The scanner is version-pinned, not a fully hash-locked dependency environment; medium/low findings, PHP-specific security scanning, secret scanning and independent review remain open. A successful scan does not prove the absence of vulnerabilities.
+
+The main release publish job requires security and functional tests and generates GitHub artifact build provenance for both archives and SHA256SUMS before creating the release. Verify downloaded files on a trusted machine with a current GitHub CLI:
+
+```sh
+gh attestation verify AdaptiveSQM.tar.gz --repo Boubik/AdaptiveSQM
+gh attestation verify SHA256SUMS --repo Boubik/AdaptiveSQM
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+The provenance identifies the build repository and workflow, not a human code audit. Native FreeBSD signature-verification integration, package signing and secret scanning remain pending. Existing older releases are not retroactively attested.
+
+Fresh verified installations default to observe-only instead of active; existing normal upgrades preserve configured mode. Installer preflight checks fixed paths, file types, owner, write permissions, hardlinks and backup conflicts before managed stop. Native verification of the checks remains pending. A root-run source installer still requires a trusted checkout and does not defend against already-compromised root or malicious source.
+
+System-wide service registration is deliberately deferred until the native generic service-control authorization and return/error handling are verified; registering start/stop commands must not introduce an alternate path around Management ACL and recovery guards.
