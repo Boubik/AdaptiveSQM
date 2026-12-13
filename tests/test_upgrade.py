@@ -237,6 +237,22 @@ class UpgradeTests(unittest.TestCase):
         upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True)
         self.assertEqual(p.stat().st_mode&0o777,0o644)
 
+    def test_pending_activation_survives_idempotent_retry(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        path=self.root/upgrade.UI_ACTIVATION
+        manifest=(self.root/upgrade.UI_MANIFEST).read_bytes()
+        receipt=upgrade.ui.pending_activation(path,manifest)
+        self.assertIsNotNone(receipt)
+        self.assertEqual(upgrade.plan(self.root,self.source,with_ui=True),{})
+        upgrade.ui.finish_activation(path,receipt)
+        self.assertFalse(path.exists())
+        self.assertEqual(upgrade.plan(self.root,self.source,with_ui=True),{})
+        rel=next(iter(upgrade.ui.LEGACY))
+        (self.source/'contrib/opnsense'/rel).write_bytes(b'new UI change')
+        upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True)
+        self.assertIsNotNone(upgrade.ui.pending_activation(path,(self.root/upgrade.UI_MANIFEST).read_bytes()))
+
     def test_duplicate_receipt_fields_rejected(self):
         self.interrupted()
         original=self.receipt.read_text()
