@@ -28,7 +28,12 @@ rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
 # Repair only a provably interrupted core transaction; --check is read-only.
 if [ "$mode" != check ]; then "$python" upgrade.py recover; fi
-"$python" upgrade.py check
+upgrade_step() {
+    if [ "$ui" = YES ]; then "$python" upgrade.py "$@" --with-ui
+    else "$python" upgrade.py "$@"
+    fi
+}
+upgrade_step check
 candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
 installed=none
 if [ -f "$base/adaptive_sqm.py" ]; then
@@ -57,9 +62,11 @@ fi
 ui_deploy() {
     [ "$ui" = YES ] || return 0
     if [ "$ui_restart" = NO ] || [ "$mode" = install-only ]; then
-        "$python" deploy_ui.py --no-restart
+        "$python" deploy_ui.py --activate-only --no-restart
+    elif [ "$copy" = YES ]; then
+        "$python" deploy_ui.py --activate-only --reload
     else
-        "$python" deploy_ui.py
+        "$python" deploy_ui.py --activate-only
     fi
 }
 if [ "$ui" = YES ]; then "$python" deploy_ui.py --check; fi
@@ -67,7 +74,7 @@ copy=YES
 if [ "$comparison" = same ] && [ "$force" = NO ]; then
     # Repair interrupted/incomplete same-version installation instead of
     # assuming the version string proves that all components are present.
-    if "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan()))'; then copy=NO; fi
+    if "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui"; then copy=NO; fi
 fi
 if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
     ui_deploy
@@ -106,7 +113,7 @@ for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py s
     fi
 done
 if [ "$copy" = YES ]; then
-    if ! "$python" upgrade.py apply --stamp "$stamp"; then
+    if ! upgrade_step apply --stamp "$stamp"; then
         echo "Core upgrade failed. Check recovery/upgrade receipts and service status before restarting." >&2
         exit 1
     fi
@@ -146,8 +153,8 @@ elif [ "$was_running" = YES ]; then
     start=YES
 fi
 if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
-# Deploy only after restoring the previous service state. UI failure must not
-# prevent the existing controller from being started.
+# GUI files were already installed in the same transaction as the core.
+# Activate configd after restoring the previous service state.
 ui_deploy
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
