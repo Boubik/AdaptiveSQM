@@ -1,0 +1,120 @@
+import contextlib
+import fcntl
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import adaptive_sqm as sqm
+from test_setup import config, R1, R2, P1, Q1
+from test_selection import CUSTOM, SELECTED
+from test_inventory import QUEUES, SCHED
+
+def plan():
+    return sqm.setup_plan(sqm.persistent_shaper(config()),
+        sqm.inventory_from_text(CUSTOM,QUEUES,SCHED,'auto',('igc0',)*3,SELECTED),SELECTED)
+
+class BindingTests(unittest.TestCase):
+    def setUp(self):
+        for key in ('BINDING','BINDING_PATH','BINDING_TOKEN','IFACE'):
+            self.addCleanup(setattr,sqm,key,getattr(sqm,key))
+        sqm.BINDING=None
+        sqm.BINDING_PATH=None
+        sqm.BINDING_TOKEN='legacy'
+
+    def test_roundtrip_and_pin(self):
+        b=sqm.binding_from_plan(plan())
+        self.assertEqual(sqm.binding_rules(b),SELECTED)
+        self.assertNotIn('queue_id',json.dumps(b))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'binding.json'
+            sqm.atomic_json(p,b)
+            self.assertEqual(sqm.load_binding(p),b)
+            token=sqm.configure_binding(d)
+            self.assertEqual(token,sqm.binding_token(b))
+            p.unlink()
+            with self.assertRaisesRegex(RuntimeError,'changed'):
+                sqm.configure_binding(d,token)
+
+    def test_invalid_or_insecure_binding_never_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'binding.json'
+            sqm.atomic_json(p,{'schema':1,'pairs':[]})
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            sqm.atomic_json(p,sqm.binding_from_plan(plan()))
+            p.chmod(0o644)
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            p.unlink()
+            p.symlink_to(Path(d)/'missing')
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+
+    def test_verify_rejects_retargeted_uuid(self):
+        p=plan()
+        b=sqm.binding_from_plan(p)
+        p['bindings'][0]['pipe_uuid']='99999999-9999-4999-8999-999999999999'
+        with self.assertRaisesRegex(ValueError,'relationships changed'):
+            sqm.verify_binding(b,p)
+
+    def test_bound_snapshot_and_changed_file(self):
+        b=sqm.binding_from_plan(plan())
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'binding.json'
+            sqm.atomic_json(p,b)
+            sqm.configure_binding(d)
+            sqm.IFACE='igc0'
+            with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]),patch.object(sqm,'read_persistent',return_value=sqm.persistent_shaper(config())):
+                snap=sqm.snapshot()
+            self.assertEqual(snap[0],(10000,10001))
+            self.assertEqual(snap[2][0][-1],sqm.binding_token(b))
+            p.unlink()
+            with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]):
+                with self.assertRaisesRegex(RuntimeError,'binding changed'):
+                    sqm.snapshot()
+
+    def test_bound_snapshot_refuses_changed_persistent_mapping(self):
+        sqm.BINDING=sqm.binding_from_plan(plan())
+        sqm.BINDING_TOKEN=sqm.binding_token(sqm.BINDING)
+        sqm.IFACE='igc0'
+        p=sqm.persistent_shaper(config(transform=lambda s:s.replace(P1,'99999999-9999-4999-8999-999999999999')))
+        with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]),patch.object(sqm,'read_persistent',return_value=p):
+            with self.assertRaises(ValueError): sqm.snapshot()
+
+    def test_legacy_journal_cannot_be_replayed_for_bound_pair(self):
+        sqm.BINDING_TOKEN='bound'
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'recovery.json'
+            sqm.atomic_json(p,{'schema':1,'suspended':True,'route':'old','identity':[]})
+            with patch.object(sqm,'snapshot') as snap,patch.object(sqm,'write_rate') as write:
+                with self.assertRaisesRegex(RuntimeError,'binding identity'):
+                    sqm.restore_journal(p)
+                with self.assertRaisesRegex(RuntimeError,'binding identity'):
+                    sqm.begin_journal(p,'new',((1,2),(200,41),()),resume=True)
+                snap.assert_not_called()
+                write.assert_not_called()
+
+    def test_save_only_when_stopped_and_no_journal(self):
+        live=sqm.inventory_from_text(CUSTOM,QUEUES,SCHED,'auto',('igc0',)*3,SELECTED)
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_persistent',return_value=sqm.persistent_shaper(config())),patch.object(sqm,'collect_inventory',return_value=live),patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
+                with open(state/'supervisor.lock','a') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    with self.assertRaisesRegex(RuntimeError,'Stop AdaptiveSQM'):
+                        sqm.change_binding('auto',state,SELECTED)
+                (state/'recovery.json').touch()
+                with self.assertRaisesRegex(RuntimeError,'journal'):
+                    sqm.change_binding('auto',state,SELECTED)
+                (state/'recovery.json').unlink()
+                self.assertEqual(sqm.change_binding('auto',state,SELECTED),0)
+                self.assertEqual(json.loads((state/'binding.json').read_text()),sqm.binding_from_plan(plan()))
+                write.assert_not_called()
+
+    def test_clear_requires_explicit_action(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            b=sqm.binding_from_plan(plan())
+            sqm.atomic_json(state/'binding.json',b)
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'load_binding',return_value=b),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(sqm.change_binding('auto',state,clear=True),0)
+                self.assertFalse((state/'binding.json').exists())
