@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           version=$(cat RELEASE_VERSION)
           tag="v$version"
-          base="AdaptiveSQM-$version"
+          base="AdaptiveSQM"
           out="$RUNNER_TEMP/adaptive-sqm-release"
           # Never replace a published release or move an existing tag.
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then
@@ -92,5 +92,5 @@ jobs:
             fi
           fi
           flags=()
-          case "$version" in *-rc*) flags+=(--prerelease);; esac
+          case "$version" in *-rc*) flags+=(--prerelease);; *) flags+=(--latest);; esac
           gh release create "$tag" "$out/$base.tar.gz" "$out/$base.zip" "$out/SHA256SUMS" --target "$GITHUB_SHA" --title "AdaptiveSQM $tag" --notes-file "$out/release-notes.md" "${flags[@]}"
