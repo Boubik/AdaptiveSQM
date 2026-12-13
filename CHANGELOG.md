@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 — 2026-12-13
+- Add first-run creation preview with operator-supplied initial bandwidth, strict blank-shaper checks and a configuration-bound confirmation token.
+- Experimental native OPNsense model staging of six disabled dedicated objects, native model validation/config lock/save and private transaction receipt. No automatic activation, reload, rollback or service start.
+- Fresh installs without a verified shaper stay stopped with autostart disabled. Existing upgrades retain the current mode. Include PHP adapter and lint in CI/packages.
+- Native 1.2.0 named-pair upgrade, running worker, setup and doctor confirmed. UUID active path and native creation remain unverified; use a test VM for creation. Controller tuning unchanged.
+
 ## 1.2.0 — 2026-12-13
 - Optional persistent UUID binding for existing shaper pairs: explicit save/clear while stopped, verify persistent and runtime identities, pin supervisor/worker/recovery binding. Existing installations retain the legacy named-pair policy unless explicitly bound.
 - No automatic provisioning or GUI yet. Opt-in writer path requires native validation; production safety gates remain open.
