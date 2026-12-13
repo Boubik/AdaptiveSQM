@@ -125,6 +125,9 @@ def main():
         import time
         import adaptive_sqm as sqm
         import supervised_runtime
+        import worker_runtime
+        worker_runtime.PINNED_CONTROLLER=tuple(sources[name][1].decode('utf-8')
+            for name in ('sqm_controller','controller_channel'))
         if platform.system()!='FreeBSD' or os.getppid()!=parent_pid:
             raise ValueError('Native supervisor required')
         config=supervised_runtime.Config.decode(sys.argv[3])
