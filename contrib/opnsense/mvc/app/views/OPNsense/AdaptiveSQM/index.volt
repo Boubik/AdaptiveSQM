@@ -86,6 +86,10 @@
                 <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Worker CPU average"></svg>
             </div></div>
         </div>
+        <div class="row">
+            <div class="col-md-6"><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Rolling 120-cycle window</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history"></svg></div></div>
+            <div class="col-md-6"><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history"></svg></div></div>
+        </div>
         <p id="asqm-history-status" class="text-muted"></p>
         <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
@@ -218,6 +222,8 @@ $(function () {
         draw("asqm-chart",rows,[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
                               {color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}}]);
         draw("asqm-cpu-chart",rows,[{color:"#428bca",get:function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;}}]);
+        draw("asqm-loss-chart",rows,[{color:"#428bca",get:function(r){return r.probe_no_reply_pct;}}]);
+        draw("asqm-variation-chart",rows,[{color:"#428bca",get:function(r){return r.rtt_variation_ms;}}]);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
