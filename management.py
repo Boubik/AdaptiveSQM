@@ -241,7 +241,13 @@ def main():
             raise ValueError('Unexpected payload')
         state=STATE if args.action=='migration-plan' else sqm.private_dir(STATE)
         if args.action=='migration-plan':
-            result=migration_plan(read_rc(),sqm.config_bytes(),STATE)
+            data=read_rc()
+            config=sqm.config_bytes()
+            result=migration_plan(data,config,state)
+            if running(): result['blockers'].append('service_running')
+            if read_rc()!=data or sqm.config_bytes()!=config:
+                result['blockers'].append('configuration_changed')
+            if result['blockers']: result['state']='review_required'
         elif args.action=='get':
             data=read_rc()
             result=dict(status='ok',settings=settings(data),revision=revision(data),running=running(),
