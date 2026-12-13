@@ -15,13 +15,14 @@ import adaptive_sqm as sqm
 import install_guard
 from broker_evidence import snapshot_fields, fingerprint
 from broker_policy import DIRECTIONS, Intent, Policy
+from gain_guard import GainGuard
 
 STATE=Path('/var/db/adaptive_sqm')
 
 
 class Backend:
     """Trusted coordinator; the native factory below owns its lock lease."""
-    def __init__(self,policy,reader,path,guard,ops=sqm):
+    def __init__(self,policy,reader,path,guard,ops=sqm,*,high=30.):
         if not isinstance(policy,Policy) or not policy.active or policy.closed:
             raise ValueError('Active trusted policy required')
         self.policy,self.reader,self.path=policy,reader,Path(path)
@@ -29,6 +30,52 @@ class Backend:
         self.prepared=None
         self.last=None
         self.authorized=None
+        self.gain=GainGuard(policy,high)
+
+    def observe_gain(self,evidence,traffic,raw,delay,ready,quality):
+        """Trusted local collector only; not an IPC operation."""
+        try:
+            self.guard()
+            if self.prepared is not None:
+                raise ValueError('Write still pending')
+            self.gain.observe(evidence,traffic,raw,delay,ready,quality)
+        except BaseException:
+            self.policy.close()
+            raise
+
+    def confirm_gain(self):
+        """Clear the marker only after independent, current native evidence."""
+        p=self.policy
+        try:
+            if p.closed or p.pending is not None or self.prepared is not None or self.gain.probe is None:
+                raise ValueError('No verified gain probe')
+            intent=self.gain.probe[0]
+            if not self.gain.confirmed(intent):
+                return False
+            evidence=self.evidence()
+            live=self.snapshot(intent.desired)
+            j=self.journal(live)
+            i=DIRECTIONS.index(intent.direction)
+            marker=dict(direction=i,before=[v/1000 for v in intent.previous],
+                        after=[v/1000 for v in intent.desired])
+            if j['allowed']!=[marker['after']] or j.get('unconfirmed_increase')!=marker:
+                raise ValueError('Gain recovery marker changed')
+            self.ops.checked_route(p.route)
+            self.guard()
+            p.verify(evidence,intent.desired,p.clock())
+            if not self.gain.confirmed(intent):
+                return False
+            if self.ops.read_recovery(self.path)!=j:
+                raise ValueError('Gain recovery journal changed')
+            j.pop('unconfirmed_increase')
+            self.ops.atomic_json(self.path,j)
+            if self.ops.read_recovery(self.path)!=j:
+                raise ValueError('Gain confirmation not durable')
+            self.gain.reset()
+            return True
+        except BaseException:
+            p.close()
+            raise
 
     def evidence(self):
         self.guard()
@@ -68,17 +115,19 @@ class Backend:
         i=DIRECTIONS.index(intent.direction)
         after=[v/1000 for v in intent.desired]
         pending=j.get('unconfirmed_increase')
+        baseline=None
         if pending is not None:
             # No worker-provided reason or gain claim can clear this marker.
             if pending!={'direction':i,'before':after,'after':before}:
                 raise ValueError('Unconfirmed increase must be resolved')
         elif after[i]>before[i]:
+            baseline=self.gain.baseline(intent)
             j['unconfirmed_increase']={'direction':i,'before':before,'after':after}
         j['allowed']=[before,after]
         self.ops.atomic_json(self.path,j)
         if self.ops.read_recovery(self.path)!=j:
             raise ValueError('Native recovery prepare verification failed')
-        self.prepared=(intent,j,pending is not None)
+        self.prepared=(intent,j,pending is not None,baseline)
 
     def write(self,intent):
         p=self.policy
@@ -110,7 +159,7 @@ class Backend:
             raise ValueError('Native commit not verified')
         self.guard()
         p.verify(self.last,intent.desired,p.clock())
-        _,j,rollback=self.prepared
+        _,j,rollback,baseline=self.prepared
         if self.ops.read_recovery(self.path)!=j:
             raise ValueError('Native recovery receipt changed')
         j=dict(j,allowed=[[v/1000 for v in intent.desired]])
@@ -121,6 +170,10 @@ class Backend:
             raise ValueError('Native recovery commit verification failed')
         self.prepared=None
         self.authorized=None
+        if baseline is not None:
+            self.gain.begin(intent,baseline)
+        else:
+            self.gain.reset()
 
 
 @contextmanager
@@ -141,7 +194,7 @@ def lease(paths,opener=sqm.open_lock):
 
 
 @contextmanager
-def open_backend(policy,reader):
+def open_backend(policy,reader,*,high):
     """Acquire the existing service locks and create a fresh native journal.
 
     Intended only for a future trusted supervisor. No automatic restore,
@@ -170,7 +223,7 @@ def open_backend(policy,reader):
             if (sqm.BINDING is None or sqm.BINDING_PATH!=STATE/'binding.json' or
                     sqm.binding_token(sqm.load_binding(STATE/'binding.json'))!=sqm.BINDING_TOKEN):
                 raise ValueError('Explicit native broker binding required')
-        backend=Backend(policy,reader,STATE/'recovery.json',guard)
+        backend=Backend(policy,reader,STATE/'recovery.json',guard,high=high)
         try:
             install_guard.check()
             guard()
