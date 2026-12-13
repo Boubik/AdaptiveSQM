@@ -60,7 +60,7 @@ class SafetyTests(unittest.TestCase):
 
     def test_journal_refuses_changed_route(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'recovery.json'; sqm.atomic_json(p,{'schema':1,'route':'same'})
+            p=Path(d)/'recovery.json'; sqm.begin_journal(p,'same',((10000,10001),(200.,41.),('a','b')))
             with patch.object(sqm,'route_identity',return_value='other'),patch.object(sqm,'snapshot') as snap:
                 with self.assertRaises(RuntimeError): sqm.restore_journal(p)
                 snap.assert_not_called()
@@ -117,6 +117,7 @@ class SafetyTests(unittest.TestCase):
             p=Path(d)/'recovery.json';sqm.begin_journal(p,'old',live)
             j=sqm.read_json(p);j['suspended']=True;sqm.atomic_json(p,j)
             changed=(live[0],(190.,40.),live[2])
+            j['allowed']=[list(changed[1])];sqm.atomic_json(p,j)
             with patch.object(sqm,'write_rate') as write:
                 self.assertEqual(sqm.begin_journal(p,'new',changed,resume=True),[190.,40.])
                 write.assert_not_called()
