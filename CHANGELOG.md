@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-13
+- New diagnostics-only feature release; adaptive control and defaults remain unchanged. New inventory and setup commands are not yet validated on native OPNsense. Automatic provisioning, arbitrary-pair adoption and GUI remain planned. Existing production validation limitations still apply (ROADMAP.md).
 - Corroborate persistent shaper UUID relationships with runtime inventory; add read-only setup preview for existing or explicitly empty configurations. No automatic creation or adoption yet.
 - Return to the home directory after successful quick-install cleanup.
 - Add read-only live shaper inventory and `service adaptive_sqm inventory`: expose rule numbers, queue/scheduler mappings, UUID hints and setup readiness. No automatic provisioning or adoption of unmarked rules yet.
