@@ -98,3 +98,41 @@ class SafetyTests(unittest.TestCase):
             c.hist.append((t,(1,40),raw,5))
         found=c.classify(65,(200,41),True)
         self.assertEqual(found[0][:2],(1,'chronic_long'))
+
+    def test_suspended_journal_same_route_keeps_initial(self):
+        live=((10000,10001),(200.,41.),('a','b'))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'recovery.json'
+            sqm.begin_journal(p,'route',live)
+            j=sqm.read_json(p);j['suspended']=True;j['allowed']=[[202.,41.]];sqm.atomic_json(p,j)
+            changed=(live[0],(202.,41.),live[2])
+            with patch.object(sqm,'write_rate') as write:
+                self.assertEqual(sqm.begin_journal(p,'route',changed,resume=True),[200.,41.])
+                write.assert_not_called()
+            self.assertFalse(sqm.journal_suspended(p))
+
+    def test_suspended_journal_new_route_never_replays_old_rates(self):
+        live=((10000,10001),(200.,41.),('a','b'))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'recovery.json';sqm.begin_journal(p,'old',live)
+            j=sqm.read_json(p);j['suspended']=True;sqm.atomic_json(p,j)
+            changed=(live[0],(190.,40.),live[2])
+            with patch.object(sqm,'write_rate') as write:
+                self.assertEqual(sqm.begin_journal(p,'new',changed,resume=True),[190.,40.])
+                write.assert_not_called()
+            self.assertEqual(sqm.read_json(p.with_name('last-wan-recovery.json'))['route'],'old')
+
+    def test_suspended_journal_same_route_external_rate_refused(self):
+        live=((10000,10001),(200.,41.),('a','b'))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'recovery.json';sqm.begin_journal(p,'route',live)
+            j=sqm.read_json(p);j['suspended']=True;sqm.atomic_json(p,j)
+            with self.assertRaisesRegex(RuntimeError,'external bandwidth'):
+                sqm.begin_journal(p,'route',(live[0],(190.,40.),live[2]),resume=True)
+            self.assertTrue(sqm.journal_suspended(p))
+
+    def test_checked_route_classifies_loss_and_change(self):
+        with patch.object(sqm,'route_identity',side_effect=ValueError('no IPv4')):
+            with self.assertRaises(sqm.WANInterrupted): sqm.checked_route()
+        with patch.object(sqm,'route_identity',return_value='new'):
+            with self.assertRaises(sqm.WANInterrupted): sqm.checked_route('old')
