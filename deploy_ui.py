@@ -147,22 +147,31 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--no-restart',action='store_true')
+    parser.add_argument('--activate-only',action='store_true',help='verify installed GUI; do not copy files')
+    parser.add_argument('--reload',action='store_true',help='reload configd after transactional update')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on OPNsense')
     try:
-        plan(SOURCE,BASE,MANIFEST)
+        pending=Path('/var/db/adaptive_sqm/upgrade-pending.json')
+        if pending.exists() or pending.is_symlink():
+            raise RuntimeError('Incomplete upgrade; rerun install.sh')
+        changes,hashes=plan(SOURCE,BASE,MANIFEST)
         for rel in LEGACY:
             if rel.endswith('.php'):
                 subprocess.run(['/usr/local/bin/php','-l',str(SOURCE/rel)],check=True,stdout=subprocess.DEVNULL)
         if args.check:
             return 0
-        changed=deploy(SOURCE,BASE,MANIFEST)
+        if not args.activate_only:
+            raise RuntimeError('GUI deployment is part of install.sh; run the installer')
+        expected=(json.dumps(hashes,sort_keys=True)+'\n').encode()
+        if changes or existing(MANIFEST)!=expected:
+            raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
         invalidate_caches()
         if args.no_restart:
             print('AdaptiveSQM GUI installed; configd activation deferred.')
         else:
-            if ACTION in changed or not probe():
+            if args.reload or not probe():
                 subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
             if not probe():
                 raise RuntimeError('configd overview unavailable after installation')
