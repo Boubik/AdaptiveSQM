@@ -30,7 +30,7 @@ unzip -q "$out/$base.zip" -d "$tmp/zip"
 diff -r "$tmp/tar/$base" "$tmp/zip/$base"
 (
     cd "$tmp/tar/$base"
-    for f in install.sh deploy_ui.py adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
+    for f in install.sh install_guard.py deploy_ui.py adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
         test -f "$f"
     done
     python3 -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py
@@ -52,7 +52,7 @@ awk -v version="$version" '
 ' CHANGELOG.md > "$out/release-notes.md"
 {
     printf '\nSource commit: `%s`.\n\n' "$commit"
-    printf '%s\n' 'Download either complete archive and verify its SHA-256 against SHA256SUMS. Extract it and review README.md; use sh install.sh --dry-run for an observe-only service, or sh install.sh for the normal installation. Existing upgrades preserve the configured mode.'
+    printf '%s\n' 'Download either complete archive and verify its SHA-256 against SHA256SUMS. Extract it and review README.md; Fresh sh install.sh installs observe-only when setup is ready. Use explicit --active only after reviewing safety requirements. Existing normal upgrades preserve the configured mode.'
     printf '\n%s\n' 'Offline tests do not certify appliance safety. Use an independent console for active testing and review the documented limitations and ROADMAP.md.'
 } >> "$out/release-notes.md"
 printf 'Built and tested %s at %s\n' "$base-$version" "$commit"
