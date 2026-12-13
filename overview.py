@@ -38,6 +38,20 @@ def diagnostics(row):
                 writes_total=nonnegative(row.get('writes_total')))
 
 
+def aggregate(row):
+    data=row.get('aggregate')
+    if not isinstance(data,dict) or not nonnegative(data.get('samples')):
+        return None
+    return dict(samples=nonnegative(data.get('samples')),
+                delay_samples=nonnegative(data.get('delay_samples')),
+                traffic_mean_mbps=pair(data.get('traffic_mean_mbps')),
+                traffic_peak_mbps=pair(data.get('traffic_peak_mbps')),
+                limit_min_mbps=pair(data.get('limit_min_mbps')),
+                limit_max_mbps=pair(data.get('limit_max_mbps')),
+                excess_rtt_peak_ms=nonnegative(data.get('excess_rtt_peak_ms')),
+                raw_excess_rtt_peak_ms=nonnegative(data.get('raw_excess_rtt_peak_ms')))
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -45,6 +59,7 @@ def project(row):
     stats=row.get('probe_stats')
     stats=stats if isinstance(stats,dict) else {}
     return dict(updated_at=number(row.get('updated_at')),
+                aggregate=aggregate(row),
                 probe_attempts=nonnegative(stats.get('probe_attempts')),
                 probe_no_reply_pct=nonnegative(stats.get('probe_no_reply_pct')),
                 rtt_variation_ms=nonnegative(stats.get('rtt_variation_ms')),
