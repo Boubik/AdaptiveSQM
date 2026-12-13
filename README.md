@@ -1,191 +1,75 @@
 # AdaptiveSQM for OPNsense
 
-**v1.0.0 — first general release (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
+[![Release](https://img.shields.io/github/v/release/Boubik/AdaptiveSQM)](https://github.com/Boubik/AdaptiveSQM/releases/latest)
+[![Tests](https://github.com/Boubik/AdaptiveSQM/actions/workflows/ci.yml/badge.svg)](https://github.com/Boubik/AdaptiveSQM/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Safety and scope
+Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel download and upload limits to maximize throughput while reducing bufferbloat.
 
-- Requires FreeBSD/OPNsense, Python 3.11+, IPv4, a single WAN, two dedicated FQ-CoDel schedulers, and local/independent console access for active tests.
-- Native PPPoE service, upgrade, WAN discovery, diagnostics and a real upload reduction have been observed. Reboot, WAN reconnect, watchdog fault recovery, log rotation and long-duration loaded testing remain unverified. See [ROADMAP.md](ROADMAP.md). Offline tests do not certify appliance safety.
-- Fresh installations default to active service with autostart. Use `sh install.sh --dry-run` to install and run observe-only mode. Upgrades preserve the configured mode and running/stopped state. Review the shaper and ensure independent console access before installation. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
-- Not designed for multi-WAN, IPv6, shared pipes, nonzero delay/burst, VLAN-specific matching rules, or unrelated traffic using the managed queues. Rule matching is deliberately strict. If your output differs, stop and inspect rather than weakening checks.
-- ICMP sampling targets are Cloudflare, Google and Quad9 (1.1.1.1, 8.8.8.8, 9.9.9.9). Each is probed about once per second; no periodic bandwidth-consuming speedtests. Use only where such probing is permitted. RTT is round-trip and not a one-way congestion measurement. One-second sampling misses some microbursts. WAN RX/TX is not client goodput and cannot prove the physical line rate or distinguish all congestion sources.
+- Automatic WAN detection and per-direction rate adjustment
+- Automatic minimum bandwidth and four latency profiles
+- Background service, autostart, watchdog and WAN recovery logic
+- No external Python dependencies or periodic speedtests
 
-## Prepare the OPNsense shaper
+## Requirements
 
-In **Firewall → Shaper**, create one download and one upload pipe with a positive bandwidth, no mask, no added delay/burst, and scheduler **FlowQueue-CoDel**. Suggested FQ-CoDel defaults: target 5 ms, interval 100 ms, ECN enabled, quantum suitable for your WAN MTU (1492 for the tested PPPoE configuration). The separate CoDel option is not required for the FQ-CoDel scheduler.
+OPNsense/FreeBSD, Python 3.11+, single IPv4 WAN, and two dedicated FQ-CoDel pipes and queues. Name the queues `SQM_DOWN_QUEUE` and `SQM_UP_QUEUE`.
 
-Create one queue per pipe, no mask, e.g. weight 100, and set the queue descriptions **`SQM_DOWN_QUEUE`** and **`SQM_UP_QUEUE`**. Create two enabled IPv4 rules matching all traffic on the WAN interface, download `in`, upload `out`, targeting their respective queues. The active rule comment must end with the queue name. Check the actual `ipfw list`, `ipfw queue show`, `ipfw sched show` outputs. The controller resolves the active scheduler IDs, not hardcoded IDs, and refuses shared/unexpected schedulers. Start with bandwidth known to be safe for your link, below the observed bottleneck when possible. Automatic floors default to 20% of each verified starting shaper rate, rounded to Kbit/s (minimum 1 Kbit/s). Fixed floors are optional. These are policy bounds, not measurements of guaranteed physical capacity; choose a lower fixed floor if the WAN can fall below the automatic floor. Configure safe static fallback rates in the GUI; an appliance reload can restore them.
+Follow the [shaper setup guide](docs/setup.md) before installation.
 
-See [OPNsense traffic shaping](https://docs.opnsense.org/manual/shaping.html) and [shaper how-to](https://docs.opnsense.org/manual/how-tos/shaper.html).
+> Active mode is still experimental. Use independent console access. Native WAN reconnect, reboot, fault recovery and log rotation still need validation. This is not an official OPNsense plugin.
 
 ## Install or update
 
-Prepare the shaper above, ensure Python 3.11+ is installed, and use an independent console. Run as root. Enter `sh` first if using csh/tcsh:
+Run as root directly in the OPNsense shell. Review the [release](https://github.com/Boubik/AdaptiveSQM/releases/latest) and its source first.
 
 ```sh
-(
-    set -eu
-    work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
-    trap 'cd /; rm -rf "$work"' EXIT
-    cd "$work"
-    fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM.tar.gz
-    fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS
-    expected=$(awk '$2 == "AdaptiveSQM.tar.gz" {print $1}' SHA256SUMS)
-    test -n "$expected" && test "$(sha256 -q AdaptiveSQM.tar.gz)" = "$expected" || {
-        echo 'SHA256 mismatch; installation aborted' >&2; exit 1;
-    }
-    tar -xzf AdaptiveSQM.tar.gz
-    cd AdaptiveSQM
-    sh install.sh
-)
+cd /tmp && mkdir -m 700 adaptive-sqm-install && cd adaptive-sqm-install && \
+fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM.tar.gz && \
+fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS && \
+sha256sum -c SHA256SUMS --ignore-missing && \
+tar -xzf AdaptiveSQM.tar.gz && cd AdaptiveSQM && \
+sh install.sh && cd /tmp && rm -r adaptive-sqm-install
 ```
 
-This downloads the latest general release, verifies SHA256, installs or updates, and removes the temporary download directory even on failure. Review the release and source before running the command as root. No Git or wget is required. The ZIP alternative and pinned versions are available in [Releases](https://github.com/Boubik/AdaptiveSQM/releases).
+No Git, wget or shell change is needed. Downloads are verified and the temporary directory is removed after success. If a step fails, stop and inspect the staging directory before retrying. For older systems without `sha256sum`, see the [installation guide](docs/setup.md).
 
-Fresh installs enable active regulation and autostart by default. For an untested appliance, replace the installer line with `sh install.sh --dry-run` to start in observe-only mode. Updates preserve existing mode, configuration and running/stopped state. Stop any foreground trial first; an unresolved recovery journal blocks installation. Equal versions are skipped and downgrades refused.
+Fresh installs enable active regulation and autostart. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip the same version.
+
+## Usage
 
 ```sh
 service adaptive_sqm status
 service adaptive_sqm doctor
-```
-
-Other installer options: `--check` (compare versions only), `--active` (explicit active mode), `--install-only` (copy files without changing boot settings or starting; stop the service first), `--force` (reinstall same version). If the latest release changes between archive and checksum downloads, verification will fail; retry both downloads.
-
-## Manual tests
-
-Check the running observe service with `service adaptive_sqm status` and `tail -n 20 /var/log/adaptive_sqm/service.jsonl`. Stop it before running a foreground trial. For a foreground test **without writes**:
-
-```sh
-cd /usr/local/opnsense/scripts/adaptive_sqm
-python3 -u adaptive_sqm.py --interface pppoe0 --dry-run --duration 120
-```
-
-Check route support before an active test: `route -n get -inet 1.1.1.1`, and the equivalent for the other two targets, must show the configured WAN interface. If the actual platform syntax or rule layout differs, report the output. Do not bypass the route check.
-
-With independent console access only, run a bounded active trial (30–1800 seconds), after the previous trial has stopped:
-
-```sh
-python3 -u adaptive_sqm.py --interface pppoe0 --apply --persist --duration 1800 \
-  | tee /var/log/adaptive_sqm/active-v100rc1.jsonl
-```
-
-Wait until `baseline_ready:true` before stressing the connection. Monitor `applied`, `probe_result`, `decrease_result`, `restored`, `fatal` events and live `ipfw sched show`. A clean trial restores its initial rates. No fixed maximum is needed; a 2000 Mbps technical safety guard remains. Optional `--min-down`, `--min-up`, `--max-down`, `--max-up` use Mbps; optional `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` are excess RTT in milliseconds. Floors are hard policy bounds, not a guarantee that latency can be controlled when the actual line falls below them.
-
-## WAN discovery and diagnostics
-
-The default interface is now `auto`. Discovery requires exactly one dedicated download and upload rule, both referring to the same interface, and all three probe routes must use that interface. The subsequent shaper snapshot, address and counter checks still apply. Missing or ambiguous rules or split routing prevent startup. An explicit interface override is still supported, including existing rc settings.
-
-```sh
-service adaptive_sqm doctor
-# Or directly, independent of service configuration:
-python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --doctor --interface auto
-```
-
-Doctor reports the interface, scheduler IDs, live rates, effective bounds, profile, route and counter checks, and journal presence as JSON. It never sends pings, starts/stops the service, modifies state, or changes IPFW. Exit status 1 indicates a failed check; a passing result does not guarantee Internet connectivity. A recovery journal is expected while active. Do not delete it merely because doctor reports it.
-
-An auto-discovered interface is pinned for the supervisor lifetime. It is revalidated after an outage; no automatic migration to a second WAN. Explicitly configure an interface if required:
-
-```sh
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_interface=pppoe0
+service adaptive_sqm start
+service adaptive_sqm stop
 service adaptive_sqm restart
 ```
 
-To return to discovery, set the value to `auto`. Multi-WAN and policy routing remain unsupported; route agreement for the probes does not prove that all forwarded traffic follows that path.
+Logs: `/var/log/adaptive_sqm/service.jsonl`
 
-### Planned shaper changes
+## Profiles
 
-AdaptiveSQM stops on unexpected same-route shaper changes. Do not infer ownership from a rule name alone. Before applying a planned shaper change, stop AdaptiveSQM, verify the worker stopped and any recovery journal is resolved, apply the GUI shaper configuration, run doctor, then start the service. Automatic trusted reload integration remains future work; do not bypass an ownership failure.
-
-## Latency profiles
-
-All thresholds are excess RTT above the learned baseline, not absolute ping or a guaranteed ceiling. The normal reduction threshold is +30 ms by default, unchanged from RC2. Download's severe threshold remains 10 ms above upload's.
-
-| Profile | Increase target | Normal reduction | Severe down/up |
-| --- | ---: | ---: | ---: |
-| `low-latency` | +3 ms | +5 ms | +30/+20 ms |
-| `balanced` | +10 ms | +15 ms | +45/+35 ms |
-| `performance` (default) | +20 ms | +30 ms | +60/+50 ms |
-| `throughput` | +40 ms | +60 ms | +100/+90 ms |
-
-Change the service profile (with independent console access):
+| Profile | Excess RTT threshold |
+| --- | ---: |
+| `low-latency` | +5 ms |
+| `balanced` | +15 ms |
+| `performance` (default) | +30 ms |
+| `throughput` | +60 ms |
 
 ```sh
 sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_profile=balanced
 service adaptive_sqm restart
-service adaptive_sqm status
 ```
 
-For foreground runs use `--profile balanced`; the existing `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` flags override individual preset thresholds. Invalid or unordered thresholds are rejected. Profile changes do not alter FQ-CoDel settings, rate bounds, or the control algorithm. Restart restores the previous session fallback when safely possible; the new worker recalibrates and starts from the live shaper. See [ROADMAP.md](ROADMAP.md) for planned improvements and release gates.
+Thresholds are relative to idle RTT, not guaranteed maximum latency.
 
-## Continuous service (experimental)
+## Documentation
 
-Start in observe mode and inspect output before enabling active operation:
-
-```sh
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_enable=YES adaptive_sqm_active=NO
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_interface=pppoe0
-service adaptive_sqm start
-service adaptive_sqm status
-tail -f /var/log/adaptive_sqm/service.jsonl
-```
-
-Optional rc settings: `adaptive_sqm_interface` (default `auto`), `adaptive_sqm_profile` (default `performance`), `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Both minimum settings default to `auto`; numeric overrides remain supported. Effective floors and policy are logged at startup. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
-
-```sh
-service adaptive_sqm stop
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_active=YES
-service adaptive_sqm start
-```
-
-A separate supervisor monitors worker heartbeats (30-second timeout), requests termination, then kills a nonresponsive worker after another 20 seconds. On worker exit it attempts journal-based recovery if a journal remains. For a classified WAN interruption (route loss/change, counter reset or five consecutive missing probe quorums), the worker suspends writes and the supervisor retries with 5–60 second backoff. Each readiness attempt checks the shaper, counters, route and two consecutive probe quorums on a stable route. A fresh worker recalibrates. A suspended journal retains the initial fallback on the same verified route and allowed rates; on a changed route it archives the old journal and starts with the newly observed rates without replaying old rates. An unexpected same-route shaper change, uncertain write or watchdog fault still stops active operation and may require manual recovery. A stopped service while offline may retain a suspended journal; resolve it before upgrading. A running supervisor PID alone does not establish worker readiness. `service adaptive_sqm status` reports installed version, configured mode, autostart and last runtime status (`/var/db/adaptive_sqm/status.json`). The service scripts have been exercised on PPPoE; actual log rotation and fault recovery remain unverified. Check that your OPNsense `newsyslog.conf` includes `/usr/local/etc/newsyslog.conf.d/*.conf`. Rotation is size-based (2 MiB at newsyslog checks, three compressed archives); it is not a strict disk usage cap. Routine service samples are logged every 10 seconds by default (`adaptive_sqm_log_interval=1` for diagnostic per-second logs); decisions, events and samples exceeding the delay threshold remain immediate. Sampling and control remain once per second. Foreground trial logs are not covered by this rotation rule.
-
-```sh
-service adaptive_sqm stop
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_active=NO
-# disable startup entirely if desired
-sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_enable=NO
-```
-
-## Recovery
-
-When no active worker or supervisor is running, inspect `/var/db/adaptive_sqm/recovery.json` and the live shaper. With the same WAN and scheduler configuration:
-
-```sh
-python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --interface pppoe0 --recover
-```
-
-Recovery only writes if the recorded route, scheduler identity and expected rates still match. The journal records allowed before/after states before every write, including recovery writes. If recovery refuses, do **not** delete the journal blindly. Use the GUI or independent console to restore the known safe shaper configuration, inspect and archive the journal manually, then restart the service in observe mode. No exclusive lock can prevent an unrelated OPNsense GUI/IPFW process from racing an update; avoid manual changes while active. Do not assume the watchdog can undo every system-level failure.
-
-## Algorithm
-
-| Policy | Download | Upload |
-| --- | ---: | ---: |
-| Minimum (auto) | 20% of starting rate | 20% of starting rate |
-| User maximum | optional | optional |
-| Increase target / tolerance | +20 / +30 ms | +20 / +30 ms |
-| Severe threshold | +60 ms | +50 ms |
-| Increase evidence | 4/5 loaded samples at 90% | 4/5 at 85% |
-| Increase step ceiling | 5 Mbps | 0.5 Mbps |
-| Normal/severe decrease | 3% / 10% | 5% / 15% |
-
-- Per-target baseline (20th percentile during low demand) and cross-target consensus. A three-sample median rejects single spikes; repeated severe spikes and sustained or chronic elevated RTT with matching WAN activity can trigger reductions. 10/30/120-second diagnostic windows survive our own rate changes; control history resets at writes so stale events cannot immediately repeat a cut. Longer-window control checks recent evidence before acting. A 15-minute loaded-traffic P90 is advisory, not a hard capacity cap.
-- Increase probes verify a small real observed gain under continuing load; rollback if unconfirmed or congestion occurs. Failed-capacity retry intervals grow 5→10→20→30 minutes, separately per direction; successful probes reset backoff. No routine cut merely because traffic goes idle. Confirmed rates remain while running, but clean shutdown restores the initial safe rates. Reduction feedback looks for improved delay under comparable demand and pauses repeated ineffective cuts.
-- Persistent state under `/var/db/adaptive_sqm` is mode 0700. `state.json` records baseline samples, last observed stable-state limits, capacity estimate and retry timestamps once per minute and immediately after confirmed gain or delay improvement. Reuse requires matching route/scheduler identity, age ≤24 h, and five fresh idle samples per host agreeing within 5 ms. Cached retry timers only apply when live bandwidth matches. Cached bandwidth is **never automatically written**; after restart the current live shaper remains the starting point. Cache is observational, not proof of capacity. Route fingerprints are hashes; logs and state may still expose network configuration; do not publish raw logs.
-
-## Release process
-
-Maintainers update the controller version, matching changelog section and `RELEASE_VERSION` in the same release change. A push to main changing the marker triggers the [Publish release workflow](.github/workflows/release.yml). It requires all three Python test jobs to pass, builds AdaptiveSQM.zip and AdaptiveSQM.tar.gz from the committed tree, checks both archives, runs tests on extracted sources, calculates SHA-256 digests and creates a versioned GitHub Release. Release candidates are published as prereleases. Existing releases and tags are never overwritten by the workflow. A failed publish can be retried from Actions using the same commit/version. Ordinary development commits do not publish releases.
-
-Build the same package locally on a Linux build machine with Git, Python, tar, unzip and sha256sum using `sh scripts/package_release.sh /absolute/output/directory`. No live firewall changes are performed by the packaging process. See ROADMAP.md for outstanding production validation.
-
-## Development
-
-```sh
-python3 -m unittest discover -s tests -v
-python3 -m py_compile adaptive_sqm.py supervise.py
-sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm
-```
-
-Tests use synthetic traffic and mocked system commands; they never invoke live IPFW or networking. CI runs offline on Linux with Python 3.11–3.13. FreeBSD integration, prolonged real-life reduction tests and OPNsense GUI/configd packaging remain open work. Contributions should include reproducible sanitized fixtures and tests. See [SECURITY.md](SECURITY.md).
+- [Setup and installation](docs/setup.md)
+- [Configuration, service and recovery](docs/operations.md)
+- [Controller algorithm](docs/algorithm.md)
+- [Development and releases](docs/development.md)
+- [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 License: [MIT](LICENSE).
