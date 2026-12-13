@@ -18,6 +18,17 @@ class SecurityContractTests(unittest.TestCase):
         self.assertIn('needs: [test, security]',release)
         self.assertIn("if: github.ref == 'refs/heads/main'",release)
 
+    def test_secret_scan_is_redacted_and_release_gated(self):
+        for name in ('ci.yml', 'release.yml'):
+            workflow=(ROOT/'.github/workflows'/name).read_text()
+            security=workflow.split('  security:\n',1)[1].split('\n  package:',1)[0]
+            self.assertIn('fetch-depth: 0',security)
+            self.assertIn('go install github.com/zricethezav/gitleaks/v8@v8.24.3',security)
+            self.assertIn('GOSUMDB: sum.golang.org',security)
+            self.assertIn('git --redact=100 --no-banner --log-opts=--all .',security)
+            self.assertNotIn('continue-on-error',security)
+            self.assertNotIn('|| true',security)
+
     def test_configd_exact_commands(self):
         cfg=configparser.ConfigParser(interpolation=None)
         cfg.read(ROOT/'contrib/opnsense/service/conf/actions.d/actions_adaptivesqm.conf')

@@ -19,14 +19,17 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Native authentication, direct API authorization, least privilege, global read-only and session CSRF tests with separate test accounts.
 - [ ] Native injection/XSS, malformed requests, path/symlink and configuration integrity tests.
 - [ ] Native resource exhaustion, concurrent requests, log/archive retention and failure/recovery tests.
-- [ ] Compare firewall/NAT rules, routes, listeners and unrelated configuration before and after installation, setup, upgrade and recovery.
+- [x] Implement operator-only read-only native firewall integrity snapshot/diff tool and offline fixture tests (1.15.1; native output formats and capture still unverified).
+- [ ] Run native firewall/NAT, route, listener and unrelated configuration comparison before and after installation, setup, upgrade and recovery. Independently verify shaper ownership and PF tables.
 - [x] Full commit-pinned workflow actions, Bandit high-severity gate, configd command contract, and GitHub artifact provenance workflow (1.15.0; publication/verification must pass).
-- [ ] Secret scanning, PHP security analysis, hash-locked scanner dependencies, package signing, independent supply-chain review and private vulnerability disclosure workflow.
+- [x] Add version-pinned Gitleaks history scan to CI and release security jobs with redaction (1.15.1; CI and publication gates).
+- [ ] PHP security analysis, fully hash-locked scanner dependencies, package signing, independent supply-chain review and private vulnerability disclosure workflow.
 - [ ] Independent security review and fix all critical/high findings before production recommendation.
 
 ## P0 — Outstanding production validation after 1.0.0
 
 - [x] Implement short-outage two-cycle recovery gate, route-bracketed startup/recovery quorum, durable interrupted upward-probe recovery, and reject changed scheduler identity even after WAN route change (development; offline tests added).
+- [x] Harden recovery journal reads (bounded private files, duplicate keys and invalid numeric fields), reject unexpected live rates even after route change, and enforce configured bounds before interrupted-probe rollback (development; offline tests added).
 - [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates. Validate both legacy and explicit UUID bindings and fault paths.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
 - [x] Add cumulative state-based core upgrades, same-version file repair, exclusive backups, pending receipt and automatic verified rollback on installer retry (development; offline tests; native interruption validation pending).
