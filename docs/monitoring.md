@@ -73,3 +73,20 @@ The latest snapshot, new history samples, native overview and Prometheus export 
 Older history stores point-in-time measurements about once per minute; a short speed test can fall entirely between records. The supervised worker now accumulates each measured cycle, including traffic during missing probe quorum. At the existing history publication cadence it records an arithmetic mean and maximum of measured traffic, minimum and maximum verified limits (including successful rate writes), maximum filtered and raw excess RTT, and sample counts. The latest instantaneous values are retained separately for compatibility. Missing RTT is not treated as zero. A peak represents a measured cycle average, not a sub-second line-rate maximum.
 
 The history window begins at worker startup or the previous history publication and is reset after each publication attempt. The initial record may contain a single sample; subsequent windows are normally about a minute, but timing varies with publication cadence. Pending in-memory aggregates are lost on restart, suspension or sudden failure. No historical peaks can be reconstructed from old snapshots. No additional ping, IPFW calls, disk write frequency or control changes are introduced. Record size increases slightly; the existing 1 MiB history data bound remains. Native loaded verification is pending.
+
+
+## Multi-resolution history (1.13.0+)
+
+Short history remains unchanged (two 512 KiB segments, latest 120 windows in the GUI). New minute aggregates are also rolled into UTC-aligned 15-minute and hourly buckets. Each bucket uses the actual measurement count to weight the minute means, preserves maxima of traffic and raw/filtered excess RTT, and minima/maxima of verified limits. A minute window is assigned to the bucket containing its publication timestamp, not split across boundaries. CPU, probe non-response, RTT variation, rolling P90 and last limits are the latest observed snapshot in the bucket, not period averages or percentiles. Missing periods do not become zero values.
+
+The archive keeps up to 31 UTC daily files, each capped at 256 KiB (7.75 MiB of archive data, plus the existing 1 MiB short history). An atomic replacement temporarily needs one extra daily file. The current day document is updated approximately once per minute; no additional measurements or shaper commands are made. Expired recognized private files are pruned on publication, not by a separate background process. Duplicate or backward timestamps within a day are ignored. System clock jumps and downtime may reduce available retention. No archive is reconstructed from old snapshot history.
+
+Archive creation starts after upgrade; no prior month is invented. The new range actions expose bounded sanitized JSON:
+
+```sh
+configctl adaptivesqm overview_day
+configctl adaptivesqm overview_week
+configctl adaptivesqm overview_month
+```
+
+The day query uses 15-minute buckets; week and month use hourly buckets. An incomplete current bucket is visible and updated on subsequent publications. Archive I/O is best effort and errors do not change control decisions. Native disk and CPU impact remain to be measured.
