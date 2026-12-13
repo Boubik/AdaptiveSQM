@@ -1957,6 +1957,15 @@ def influx_metrics(sample):
         for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
             values=windows.get(key)
             if isinstance(values,(list,tuple)) and len(values)==2: fields[key]=values[i]
+        trend=windows.get('sustained_decline')
+        if isinstance(trend,list) and len(trend)==2 and type(trend[i]) is bool:
+            fields['sustained_decline']=int(trend[i])
+        queue=sample.get('queue_stats',{})
+        rows=queue.get('directions',[])
+        if len(rows)==2 and isinstance(rows[i],dict):
+            for key in ('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds'):
+                fields['queue_'+key]=rows[i].get(key)
+            fields['queue_age_seconds']=queue.get('age_seconds')
         emit_line('adaptive_sqm_direction',fields,',direction='+direction)
     for host in sample.get('probe_targets',[]):
         host=str(ipaddress.IPv4Address(host))
@@ -2005,6 +2014,19 @@ def prometheus_metrics(sample):
         if isinstance(values,(list,tuple)) and len(values)==2:
             for direction,value in zip(NAMES,values):
                 add(key,value,'{direction="'+direction+'"}')
+    trend=windows.get('sustained_decline')
+    if isinstance(trend,list) and len(trend)==2:
+        for direction,value in zip(NAMES,trend):
+            if type(value) is bool: add('sustained_decline',int(value),'{direction="'+direction+'"}')
+    queue=sample.get('queue_stats',{})
+    rows=queue.get('directions',[])
+    if len(rows)==2:
+        for direction,row in zip(NAMES,rows):
+            if isinstance(row,dict):
+                labels='{direction="'+direction+'"}'
+                for key in ('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds'):
+                    add('queue_'+key,row.get(key),labels)
+                add('queue_age_seconds',queue.get('age_seconds'),labels)
     return '\n'.join(lines)+'\n'
 
 
