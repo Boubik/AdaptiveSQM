@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixed-path automatic upgrade steps; no configuration shell evaluation."""
 import argparse
+from datetime import datetime,timezone
 import fcntl
 import hashlib
 import json
@@ -35,15 +36,16 @@ CORE_FILES={
 }
 UI_BASE='usr/local/opnsense'
 UI_MANIFEST=f'{BASE}/ui-manifest.json'
+INSTALL_METADATA=f'{BASE}/installed.json'
 LIMIT=2*1024*1024
 
 def target_modes():
     return {**{dst:mode for dst,(_,mode) in CORE_FILES.items()},
             **{f'{UI_BASE}/{rel}':0o644 for rel in ui.LEGACY},
-            UI_MANIFEST:0o600}
+            UI_MANIFEST:0o600,INSTALL_METADATA:0o600}
 
 def backup_name(dst,stamp):
-    if dst in CORE_FILES:
+    if dst in CORE_FILES or dst==INSTALL_METADATA:
         return Path(dst).name+'.'+stamp+'.bak'
     return 'ui-'+hashlib.sha256(dst.encode()).hexdigest()+'.'+stamp+'.bak'
 
@@ -155,7 +157,7 @@ def assert_stopped(root):
     if journal.exists() or journal.is_symlink():
         raise ValueError('Unresolved recovery journal')
 
-def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False):
+def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False,metadata=None):
     """Replace only fixed owned files, restore on ordinary write failure.
 
     A durable receipt blocks another upgrade after abrupt interruption.
@@ -175,6 +177,11 @@ def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert_stopped(root)
         changes=plan(root,source,with_ui)
+        if metadata is not None:
+            old=existing(check_destination(root,INSTALL_METADATA))
+            data=(json.dumps(metadata,sort_keys=True)+'\n').encode()
+            if len(data)>4096: raise ValueError('Invalid installed metadata')
+            if old!=(data,0o600): changes[INSTALL_METADATA]=(old,(data,0o600))
         if not changes:
             return []
         records=[]
@@ -304,6 +311,8 @@ def main():
     parser.add_argument('action',choices=('check','apply','recover'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
+    parser.add_argument('--previous-version')
+    parser.add_argument('--source-commit')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on FreeBSD')
@@ -314,7 +323,12 @@ def main():
         elif args.action=='recover':
             if recover(): print('Recovered interrupted core upgrade; retrying from restored version.')
         else:
-            print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui),settings='preserved')))
+            metadata=None
+            if args.previous_version is not None or args.source_commit is not None:
+                if not re.fullmatch(r'(?:none|[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?)',args.previous_version or '') or not re.fullmatch(r'(?:unknown|[0-9a-f]{40})',args.source_commit or ''):
+                    raise ValueError('Invalid installation version or source commit')
+                metadata=dict(version=sqm.VERSION,previous_version=args.previous_version,source_commit=args.source_commit,installed_at=datetime.now(timezone.utc).isoformat())
+            print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui,metadata=metadata),settings='preserved')))
         return 0
     except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError,TypeError,KeyError,RecursionError) as exc:
         print('AdaptiveSQM upgrade: '+str(exc),file=sys.stderr)
