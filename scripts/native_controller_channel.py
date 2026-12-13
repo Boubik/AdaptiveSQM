@@ -104,13 +104,13 @@ class VirtualBackend:
         self.commits+=1
 
 
-def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
+def run_case(uid,gid,rows,capsicum,drop=False,missing=(),lose_ack=False):
     with tempfile.TemporaryDirectory(prefix='adaptivesqm-channel-') as tmp:
         with broker_journal.Journal(tmp) as store:
-            return exchange_case(uid,gid,rows,capsicum,drop,missing,store)
+            return exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack)
 
 
-def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
+def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False):
     parent,child=socket.socketpair()
     with parent,child:
         proc=start(child,uid,gid,len(rows),capsicum)
@@ -165,7 +165,13 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
                             pass
                         else:
                             raise ValueError('Unresolved proposal accepted')
-                        return dict(match=(client.closed and rates==RATES and acks==0 and
+                        try:
+                            controller_bridge.commit_pending(client,policy,backend)
+                        except ValueError:
+                            pass
+                        else:
+                            raise ValueError('Closed controller authorized a write')
+                        return dict(match=(client.closed and policy.closed and rates==RATES and acks==0 and
                                            backend.commits==0 and store.load() is None),
                                     pending_worker_loss=True,virtual_rates_unchanged=rates==RATES,
                                     no_broker_write=backend.commits==0 and store.load() is None)
@@ -173,6 +179,34 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
                     # This is a virtual backend acknowledgement, not a live write.
                     ctl.applied(msg['at'],old,d)
                     begin=time.monotonic()
+                    if lose_ack:
+                        # Kill the actual sandbox only after the verified virtual
+                        # write and durable receipt completion, before the ACK.
+                        original_complete=backend.complete
+                        def complete_then_exit(intent):
+                            original_complete(intent)
+                            proc.kill()
+                            proc.wait(timeout=3)
+                        backend.complete=complete_then_exit
+                        try:
+                            controller_bridge.commit_pending(client,policy,backend)
+                        except (OSError,EOFError):
+                            pass
+                        else:
+                            raise ValueError('Lost acknowledgement accepted')
+                        if not (client.closed and policy.closed and backend.commits==1 and
+                                backend.rates==tuple(rates) and store.load() is None):
+                            raise ValueError('Uncertain acknowledgement state')
+                        try:
+                            controller_bridge.commit_pending(client,policy,backend)
+                        except ValueError:
+                            pass
+                        else:
+                            raise ValueError('Completed write replayed')
+                        return dict(match=(backend.commits==1 and backend.rates==tuple(rates) and
+                                           store.load() is None),ack_lost=True,
+                                    both_sides_closed=client.closed and policy.closed,
+                                    durable_virtual_commits=backend.commits,no_replay=True)
                     result=controller_bridge.commit_pending(client,policy,backend)
                     if tuple(rates)!=backend.rates or store.load() is not None:
                         raise ValueError('Virtual broker verification mismatch')
@@ -180,7 +214,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
                     if result['state']!=channel.digest(ctl):
                         raise ValueError('Acknowledgement parity mismatch')
                     acks+=1
-            if drop or backend.commits!=acks or store.load() is not None or proc.wait(timeout=3)!=0:
+            if drop or lose_ack or backend.commits!=acks or store.load() is not None or proc.wait(timeout=3)!=0:
                 raise ValueError('Unexpected fixture completion')
             return dict(match=True,samples=len(rows),decisions=decisions,acknowledgements=acks,
                         durable_virtual_commits=backend.commits,
@@ -200,10 +234,12 @@ def probe(uid,gid,capsicum):
     cases=list(replay.cases())
     cases.append(('quorum_recovery',[(195.,1.,.5,.5,True,True)]*12))
     cases.append(('pending_worker_loss',[(195.,1.,.5,.5,True,True)]*8))
+    cases.append(('completed_write_ack_loss',[(195.,1.,.5,.5,True,True)]*8))
     for name,rows in cases:
         try:
             results[name]=run_case(uid,gid,rows,capsicum,
-                drop=name=='pending_worker_loss',missing=(3,4) if name=='quorum_recovery' else ())
+                drop=name=='pending_worker_loss',missing=(3,4) if name=='quorum_recovery' else (),
+                lose_ack=name=='completed_write_ack_loss')
         except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
             results[name]=dict(match=False)
             break
