@@ -2,6 +2,8 @@
 """Fixed read-only configd entry point; never accepts request parameters."""
 import json
 import math
+import os
+import time
 import sys
 from pathlib import Path
 import adaptive_sqm as sqm
@@ -65,6 +67,35 @@ def queue_projection(value):
         for item in dirs])
 
 
+def episode_projection(value):
+    if not isinstance(value,dict):
+        return None
+    keys=('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds')
+    return {key:nonnegative(value.get(key)) for key in keys}
+
+
+def supervisor_status(state,now=None):
+    """Best effort live status even when the worker is unavailable."""
+    now=time.time() if now is None else now
+    try:
+        fd=sqm.history_file(Path(state)/'status.json',os.O_RDONLY)
+        with os.fdopen(fd,'rb') as stream:
+            data=stream.read(16385)
+        if len(data)>16384: return None
+        row=json.loads(data)
+        phase=row.get('phase')
+        age=now-row['updated_at']
+        pid=row['supervisor_pid']
+        if (row.get('version')!=sqm.VERSION or phase not in ('starting','waiting_wan','running') or
+                not 0<=age<=30 or type(pid) is not int or pid<=1):
+            return None
+        os.kill(pid,0)
+        return dict(phase=phase,age_seconds=round(age,1),
+                    reconnect_wait=episode_projection(row.get('reconnect_wait')))
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        return None
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -90,6 +121,8 @@ def project(row):
                 sustained_windows_15m=pair(windows.get('sustained_windows_15m')),
                 sustained_decline=[x if type(x) is bool else None for x in windows['sustained_decline']] if isinstance(windows.get('sustained_decline'),list) and len(windows['sustained_decline'])==2 else [None,None],
                 queue_stats=queue_projection(row.get('queue_stats')),
+                quorum_episodes=episode_projection(row.get('quorum_episodes')),
+                increase_scale=pair(windows.get('increase_scale')),
                 diagnostics=diagnostics(row),
                 baseline_ready=row.get('baseline_ready') is True,
                 probe_quorum=row.get('probe_quorum') is True,
@@ -104,6 +137,7 @@ def overview(state=STATE,range_name='recent'):
     sample=sqm.load_metrics(state)
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
+                supervisor=supervisor_status(state),
                 history_available=True,history=[],history_range=range_name,
                 history_step_seconds=60 if range_name=='recent' else sqm.ARCHIVE_RANGES[range_name][1])
     try:
