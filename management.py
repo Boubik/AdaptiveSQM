@@ -24,18 +24,25 @@ PREFIX='adaptive_sqm_'
 ASSIGN=re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=(?:"([A-Za-z0-9_.,/+-]*)"|([A-Za-z0-9_.,/+-]*))')
 
 def read_rc(path=RC):
-    info=path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022 or info.st_nlink!=1 or info.st_size>32768:
-        raise ValueError('Unsafe rc configuration file')
-    return path.read_bytes()
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022 or info.st_nlink!=1 or info.st_size>32768:
+            raise ValueError('Unsafe rc configuration file')
+        data=stream.read(32769)
+        if len(data)>32768:
+            raise ValueError('Oversized rc configuration file')
+        return data
 
 def parse_rc(data):
     values={}
-    for line in data.decode('utf-8').splitlines():
+    if any(b<32 and b not in (9,10) or b==127 for b in data):
+        raise ValueError('Unexpected control characters in rc configuration')
+    for line in data.decode('utf-8').split('\n'):
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         m=ASSIGN.fullmatch(line.strip())
-        if not m or m[1] in values:
+        if not m or not m[1].startswith(PREFIX) or m[1] in values:
             raise ValueError('Custom or duplicate rc assignments require CLI management')
         values[m[1]]=m[2] if m[2] is not None else m[3]
     return values
@@ -78,7 +85,7 @@ def render(data,values):
     validate(values)
     parse_rc(data)
     output=[]
-    for line in data.decode('utf-8').splitlines():
+    for line in data.decode('utf-8').split('\n'):
         m=ASSIGN.fullmatch(line.strip())
         if m and m[1].startswith(PREFIX) and m[1][len(PREFIX):] in DEFAULTS:
             continue
@@ -121,7 +128,7 @@ def save(payload,state,rc=RC):
     new=render(data,values)
     stopped_clean(state)
     # Prevent concurrent supervisor or foreground trial while changing settings.
-    with open(state/'supervisor.lock','a') as sl, open(sqm.WRITER_LOCK,'a') as wl:
+    with sqm.open_lock(state/'supervisor.lock') as sl, sqm.open_lock(sqm.WRITER_LOCK) as wl:
         fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         stopped_clean(state)
@@ -148,7 +155,17 @@ def stop(state):
 def decode(value):
     if not re.fullmatch(r'[A-Za-z0-9+/=]{1,4096}',value):
         raise ValueError('Invalid settings request')
-    return json.loads(base64.b64decode(value,validate=True))
+    def unique(pairs):
+        result={}
+        for key,item in pairs:
+            if key in result:
+                raise ValueError('Duplicate JSON request key')
+            result[key]=item
+        return result
+    def invalid_constant(value):
+        raise ValueError('Non-finite JSON request value')
+    return json.loads(base64.b64decode(value,validate=True),
+                      object_pairs_hook=unique,parse_constant=invalid_constant)
 
 def main():
     p=argparse.ArgumentParser()
@@ -164,7 +181,7 @@ def main():
             data=read_rc()
             result=dict(status='ok',settings=settings(data),revision=revision(data),running=running())
         else:
-            with open(state/'management.lock','a') as lock:
+            with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 if args.action=='save': result=save(decode(args.payload),state)
                 elif args.action=='stop': result=stop(state)
