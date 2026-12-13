@@ -281,6 +281,34 @@ class NativeBackendTests(unittest.TestCase):
         self.assertTrue(f.policy.closed)
 
 
+    def test_replayed_sample_closes_without_mutation(self):
+        f=self.f
+        f.sample()
+        with self.assertRaises(ValueError):
+            f.sample()
+        self.assertTrue(f.policy.closed)
+        self.assertEqual(f.writes,[])
+
+    def test_clustered_samples_do_not_authorize_increase(self):
+        f=self.f
+        for t in (9.6,9.7,9.8,9.9,10.):
+            f.now=t
+            f.sample()
+        with self.assertRaises(ValueError):
+            f.execute(203000)
+        self.assertEqual(f.writes,[])
+
+    def test_gap_after_increase_cannot_be_confirmed(self):
+        f=self.f
+        f.baseline()
+        f.execute(203000)
+        for t in (11.,14.,15.,16.):
+            f.now=t
+            f.sample((199.,1.))
+        self.assertFalse(f.confirm())
+        self.assertIn('unconfirmed_increase',self.journal())
+
+
 class NativeLeaseTests(unittest.TestCase):
     def test_existing_lock_contention_and_release(self):
         with tempfile.TemporaryDirectory() as tmp:
