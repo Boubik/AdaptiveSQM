@@ -42,7 +42,7 @@ Block production recommendation until native security and recovery acceptance pa
 
 ## Release gates (1.15.0+)
 
-All GitHub Actions references are pinned to full commit IDs. CI and release workflows run a Bandit high-severity scan of privileged Python sources and a regression contract for exact configd commands and pinned workflows. The scanner is version-pinned, not a fully hash-locked dependency environment; medium/low findings, PHP-specific security scanning, secret scanning and independent review remain open. A successful scan does not prove the absence of vulnerabilities.
+All GitHub Actions references are pinned to full commit IDs. CI and release workflows run a Bandit high-severity scan of privileged Python sources and a regression contract for exact configd commands and pinned workflows. The scanner is version-pinned, not a fully hash-locked dependency environment; medium/low findings, PHP-specific security scanning, secret scanning and independent review remain open. A successful scan does not prove the absence of vulnerabilities. The first scan identified legacy SHA-1 UI adoption hashes; these were replaced with SHA-256 of verified v1.7.0 source files rather than suppressed.
 
 The main release publish job requires security and functional tests and generates GitHub artifact build provenance for both archives and SHA256SUMS before creating the release. Verify downloaded files on a trusted machine with a current GitHub CLI:
 
