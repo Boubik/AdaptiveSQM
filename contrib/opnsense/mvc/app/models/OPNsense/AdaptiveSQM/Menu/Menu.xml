@@ -3,6 +3,8 @@
         <AdaptiveSQM cssClass="fa fa-tachometer fa-fw">
             <Overview order="10" url="/ui/adaptivesqm"/>
             <Settings order="20" url="/ui/adaptivesqm/index/settings"/>
+            <Diagnostics order="30" url="/ui/adaptivesqm/index/diagnostics"/>
+            <LogFile order="40" url="/ui/adaptivesqm/index/logs">Log File</LogFile>
         </AdaptiveSQM>
     </Services>
 </menu>
