@@ -6,7 +6,6 @@ are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import math
-import os
 from pathlib import Path
 import secrets
 import time
@@ -40,6 +39,7 @@ class Config:
                 not sqm.re.fullmatch(r'[A-Za-z0-9_]{1,15}',self.interface) or self.interface=='auto' or
                 not broker_policy.token(self.binding) or
                 type(self.targets) is not tuple or len(self.targets)!=3 or
+                any(type(v) is not str for v in self.targets) or
                 tuple(sqm.probe_targets(','.join(self.targets)))!=self.targets or
                 type(self.count) is not int or not 1<=self.count<=worker_runtime.MAX_SAMPLES):
             raise ValueError('Invalid trusted supervisor configuration')
@@ -56,8 +56,16 @@ class Config:
         values=tuple(v/1000 for v in rates)
         floors=tuple(round(v*1000) for v in sqm.resolve_floors(self.floor_specs,values))
         caps=tuple(round((sqm.TECH_MAX if v is None else v)*1000) for v in self.caps)
-        worker_runtime.settings(rates,floors,caps,self.thresholds)
+        worker_runtime.settings(list(rates),list(floors),list(caps),self.thresholds)
         return floors,caps
+
+
+def from_supervisor(args,binding,count):
+    """Freeze the effective, already parsed supervisor arguments."""
+    thresholds=sqm.profile_thresholds(args.profile,args.increase_rtt,args.decrease_rtt,args.severe_rtt)
+    return Config(args.resolved_interface,binding,tuple(args.probe_targets),
+                  (args.min_down,args.min_up),(args.max_down,args.max_up),
+                  thresholds,count).validate()
 
 
 def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
