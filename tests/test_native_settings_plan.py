@@ -17,6 +17,55 @@ class MigrationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.state=Path(self.tmp.name)
 
+    def native_xml(self,values):
+        root=ET.fromstring(XML)
+        node=ET.SubElement(root.find('OPNsense'),'AdaptiveSQM',version='1.0.0')
+        for key,value in values.items():
+            ET.SubElement(node,key).text=value
+        return ET.tostring(root)
+
+    def test_native_roundtrip_all_fields_and_no_source_switch(self):
+        data=BASE+b'adaptive_sqm_active=YES\nadaptive_sqm_min_down=12.345\nadaptive_sqm_max_down=100\nadaptive_sqm_startup_timeout=45\n'
+        proposed=mg.migration_plan(data,XML,self.state)['proposed']
+        native=self.native_xml(proposed)
+        self.assertEqual(mg.native_settings(native),mg.service_settings(data))
+        result=mg.native_roundtrip(data,native)
+        self.assertEqual(result['state'],'equivalent')
+        self.assertFalse(result['cutover'])
+        self.assertEqual(result['authoritative_source'],'rc.conf')
+        self.assertEqual(mg.native_roundtrip(data,XML)['state'],'absent')
+        result=mg.native_roundtrip(data,self.native_xml(dict(proposed,active='0',profile='throughput')))
+        self.assertEqual(result['differing_fields'],['active','profile'])
+        self.assertEqual(result['state'],'different')
+
+    def test_native_rejects_invalid_and_missing_fields(self):
+        values=mg.migration_plan(BASE,XML,self.state)['proposed']
+        for changes in (dict(enable='YES'),dict(interface='../../wan'),dict(profile='bad'),
+                        dict(probe_targets='1.1.1.1,1.1.1.1,9.9.9.9'),dict(min_down='100',max_down='20'),
+                        dict(startup_timeout='0'),dict(log_interval='030'),dict(extra='unknown')):
+            with self.subTest(changes=changes),self.assertRaises((ValueError,mg.argparse.ArgumentTypeError)):
+                mg.native_settings(self.native_xml(dict(values,**changes)))
+        native=self.native_xml(values)
+        for data in (native.replace(b'version="1.0.0"',b'version="2.0.0"'),
+                     native.replace(b'<active>0</active>',b''),
+                     native.replace(b'<active>0</active>',b'<active>0</active><active>1</active>'),
+                     native.replace(b'<active>0</active>',b'<active><x>0</x></active>'),
+                     native.replace(b'<AdaptiveSQM version=',b'<AdaptiveSQM unknown="1" version=')):
+            with self.assertRaises(ValueError): mg.native_settings(data)
+
+    def test_roundtrip_cannot_certify_custom_rc_options(self):
+        native=self.native_xml(mg.migration_plan(BASE,XML,self.state)['proposed'])
+        for extra in (b'adaptive_sqm_python=/tmp/python\n',b'adaptive_sqm_unknown=YES\n'):
+            with self.assertRaisesRegex(ValueError,'Custom rc'):
+                mg.native_roundtrip(BASE+extra,native)
+
+    def test_installer_pending_blocks_migration_plan(self):
+        for name in ('upgrade-pending.json','install-resume.json'):
+            path=self.state/name
+            path.touch()
+            self.assertIn('installer_pending',mg.migration_plan(BASE,XML,self.state)['blockers'])
+            path.unlink()
+
     def test_safe_defaults_and_preserve_explicit_active(self):
         self.assertEqual(mg.settings(b'')['active'],'NO')
         self.assertEqual(mg.settings(b'adaptive_sqm_active=YES\n')['active'],'YES')

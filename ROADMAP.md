@@ -35,12 +35,14 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Add cumulative state-based core upgrades, same-version file repair, exclusive backups, pending receipt and automatic verified rollback on installer retry (development; offline tests; native interruption validation pending).
 - [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
 - [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
-- [x] Add local worker readiness diagnostic and bounded post-install readiness report, separate from daemon start (RC2 development; offline tests).
+- [x] Add local worker readiness diagnostic and bounded post-install readiness report, separate from daemon start (RC2; native normal upgrade readiness report and standalone health passed on one PPPoE appliance).
+- [x] Serialize cooperating mutating installer invocations across lifecycle; preserve normal-upgrade restart intent in a private version/configuration-bound receipt and complete on verified retry or cancel explicitly while stopped (development; offline tests; native interruption and lock inheritance pending).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; Native 1.15.1 → 1.16.0-rc1 upgrade and configd activation also reported successful, with retained active settings and ready worker. Reboot and fault recovery remain open.
 - [x] Add opt-in backup preview and pruning, retain five newest recognized timestamp groups and all recent groups, block pending recovery and reject unsafe files (development; offline tests; native acceptance pending).
 - [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
+- [x] Add operator-only native smoke checks for service health, existing configd read actions, rc fingerprint readability and isolated actual shell lock inheritance (RC3 development; offline harness tests, appliance execution pending).
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
 
 ## P1 — Portability and control (next release candidates / 1.x)
@@ -55,7 +57,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
 - [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
 - [x] Reconcile interrupted staged enable/disable against exact model fingerprint, verified runtime and stable config without repeating native writes (development; offline tests).
-- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and uncertain creation receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
+- [x] Explicitly cancel an interrupted pending creation only if original config bytes, creation token and verified empty runtime are unchanged; no object deletion (development; offline tests).
+- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, uncertain creation with changed native objects, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
 - [x] Show receipt-only setup review and retained recovery journal in management GUI; stop success remains distinct from recovery completion (development; offline tests).
 - [x] Distinguish verified empty supported persistent/live setup from transient WAN/shaper readiness after timeout (development; offline tests, native validation pending).
@@ -83,7 +86,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [x] Add stopped verified file uninstall with backups, interrupted removal recovery, and preserved settings, history, binding and shaper objects through install.sh (development; offline tests; native configd acceptance pending).
-- [x] Add explicit read-only stable/RC update discovery with bounded TLS request, fixed GitHub API host, validated published assets and shared installer version ordering (development; offline tests; native TLS trust store test pending).
+- [x] Add explicit read-only stable/RC update discovery with bounded TLS request, fixed GitHub API host, validated published assets and shared installer version ordering (RC2; offline tests and native successful stable/candidate HTTPS discovery; native failure paths pending).
 - [ ] Optional scheduled update notification (opt-in; no background request by default), further CLI configuration/status commands and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
@@ -103,6 +106,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
 - [x] Compact default overview with three principal graphs, collapsible diagnostics and advanced graphs/table (1.14.0; native layout verification pending).
 - [x] Prepare non-deployed MVC settings schema/class and root-only read-only migration plan with source revisions and blockers (development; offline tests).
+- [x] Add strict twelve-field MVC reverse validation, round-trip equivalence check and lexical field masks; refuse custom local rc options and ambiguous XML (development; offline tests; no source cutover).
 - [ ] Native persistent MVC settings model and config backup integration; validate candidate model, implement automatic installer-driven transactional source cutover/rollback, restore-safe behavior and migration of binding/receipts without duplicate sources; no intermediate-version or manual migration requirement for standard upgrades.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).

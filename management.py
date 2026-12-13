@@ -129,21 +129,63 @@ def setup_state(state):
         return 'setup_review_required'
 
 
-def migration_plan(data,config,state):
-    """Root-only dry-run. No runtime configuration is read from the MVC model."""
+NATIVE_INTERVALS={'startup_timeout':('120',5,600),'log_interval':('10',1,300)}
+NATIVE_FIELDS=frozenset(DEFAULTS)|frozenset(NATIVE_INTERVALS)
+
+
+def service_settings(data):
+    """One validated representation for all supported service settings."""
     parsed=parse_rc(data)
     values=settings(data)
-    # Preserve all supported service arguments; never silently discard a
-    # custom executable or unknown option when proposing a new settings source.
-    supported=set(DEFAULTS)|{'startup_timeout','log_interval','python'}
-    custom=any(k[len(PREFIX):] not in supported for k in parsed)
-    python=parsed.get(PREFIX+'python','/usr/local/bin/python3')
     extras={}
-    for key,default,lo,hi in (('startup_timeout','120',5,600),('log_interval','10',1,300)):
+    for key,(default,lo,hi) in NATIVE_INTERVALS.items():
         value=parsed.get(PREFIX+key,default)
         if not re.fullmatch(r'[0-9]{1,3}',value) or not lo<=int(value)<=hi:
             raise ValueError('Unsupported service interval; review CLI configuration')
         extras[key]=str(int(value))
+    return dict(values,**extras)
+
+
+def native_values(values):
+    return {key:('1' if value=='YES' else '0') if key in ('enable','active') else value
+            for key,value in values.items()}
+
+
+def native_settings(config):
+    """Strict read-only decoder for the candidate MVC model; no defaults here."""
+    root=config_root(config)
+    models=root.findall('./OPNsense/AdaptiveSQM')
+    if not models:
+        if root.findall('.//AdaptiveSQM'):
+            raise ValueError('Unexpected native settings location')
+        return None
+    if len(models)!=1 or len(root.findall('.//AdaptiveSQM'))!=1:
+        raise ValueError('Ambiguous native settings model')
+    model=models[0]
+    if model.get('version')!='1.0.0' or set(model.attrib)-{'version','description'}:
+        raise ValueError('Unsupported native settings model version or attributes')
+    if (model.text or '').strip() or len(model)!=len(NATIVE_FIELDS) or {n.tag for n in model}!=NATIVE_FIELDS:
+        raise ValueError('Incomplete or duplicate native settings fields')
+    values={}
+    for node in model:
+        if len(node) or node.attrib or (node.tail or '').strip():
+            raise ValueError('Unexpected native settings structure')
+        value=node.text or ''
+        if node.tag in ('enable','active'):
+            if value not in ('0','1'): raise ValueError('Invalid native boolean')
+            value='YES' if value=='1' else 'NO'
+        values[node.tag]=value
+    # Reuse the exact worker/management field validation, including
+    # cross-field bounds and canonical IPv4 target checks.
+    validate({k:values[k] for k in DEFAULTS})
+    for key,(_,lo,hi) in NATIVE_INTERVALS.items():
+        value=values[key]
+        if not re.fullmatch(r'[0-9]{1,3}',value) or str(int(value))!=value or not lo<=int(value)<=hi:
+            raise ValueError('Invalid native service interval')
+    return values
+
+
+def config_root(config):
     if (len(config)>sqm.CONFIG_LIMIT or b'\x00' in config or
             re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',config,re.I)):
         raise ValueError('Unsupported native configuration XML')
@@ -153,11 +195,42 @@ def migration_plan(data,config,state):
         raise ValueError('Invalid native configuration XML') from exc
     if root.tag!='opnsense' or len(root.findall('./OPNsense'))>1:
         raise ValueError('Unexpected native configuration root')
+    return root
+
+
+def custom_rc_options(data):
+    parsed=parse_rc(data)
+    supported=NATIVE_FIELDS|{'python'}
+    return (any(k[len(PREFIX):] not in supported for k in parsed) or
+            parsed.get(PREFIX+'python','/usr/local/bin/python3')!='/usr/local/bin/python3')
+
+
+def native_roundtrip(data,config):
+    """Compare an existing model to legacy settings without selecting a source."""
+    if custom_rc_options(data):
+        raise ValueError('Custom rc options prevent equivalence verification')
+    values=service_settings(data)
+    native=native_settings(config)
+    return dict(schema=1,state='absent' if native is None else 'equivalent' if native==values else 'different',
+                differing_fields=[] if native is None else sorted(k for k in NATIVE_FIELDS if values[k]!=native[k]),
+                rc_revision=revision(data),config_revision=revision(config),
+                authoritative_source='rc.conf',cutover=False)
+
+
+def migration_plan(data,config,state):
+    """Root-only dry-run. No runtime configuration is read from the MVC model."""
+    # Preserve all supported service arguments; never silently discard a
+    # custom executable or unknown option when proposing a new settings source.
+    values=service_settings(data)
+    root=config_root(config)
     existing=root.findall('.//AdaptiveSQM')
     blockers=[]
     if existing: blockers.append('native_model_already_present')
-    if custom or python!='/usr/local/bin/python3': blockers.append('custom_rc_options')
+    if custom_rc_options(data): blockers.append('custom_rc_options')
     if recovery_pending(state): blockers.append('recovery_pending')
+    for name in ('upgrade-pending.json','install-resume.json'):
+        p=Path(state)/name
+        if p.exists() or p.is_symlink(): blockers.append('installer_pending'); break
     if sqm.reload_pending(state): blockers.append('reload_pending')
     if setup_state(state)!='no_pending_receipt': blockers.append('setup_review_required')
     # UUID binding and setup receipts remain separate state in this prototype.
@@ -166,9 +239,7 @@ def migration_plan(data,config,state):
         if p.exists() or p.is_symlink():
             blockers.append('binding_or_receipt_migration_required')
             break
-    proposed=dict(values,**extras)
-    for key in ('enable','active'):
-        proposed[key]='1' if values[key]=='YES' else '0'
+    proposed=native_values(values)
     return dict(schema=1,state='review_required' if blockers else 'preview_ready',
                 source='rc.conf',target='//OPNsense/AdaptiveSQM',model_version='1.0.0',
                 blockers=blockers,proposed=proposed,
@@ -178,6 +249,9 @@ def migration_plan(data,config,state):
 
 def stopped_clean(state):
     sqm.require_no_reload(state)
+    resume=Path(state)/'install-resume.json'
+    if resume.exists() or resume.is_symlink():
+        raise ValueError('Interrupted installation; rerun installer before changing settings or starting')
     pending=Path(state)/'upgrade-pending.json'
     if pending.exists() or pending.is_symlink():
         raise ValueError('Incomplete core upgrade; rerun installer')
@@ -237,15 +311,21 @@ def decode(value):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan'))
+    p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan','migration-verify'))
     p.add_argument('payload',nargs='?')
     args=p.parse_args()
     try:
         if os.geteuid()!=0: raise ValueError('Root backend required')
         if (args.action=='save') != (args.payload is not None):
             raise ValueError('Unexpected payload')
-        state=STATE if args.action=='migration-plan' else sqm.private_dir(STATE)
-        if args.action=='migration-plan':
+        state=STATE if args.action in ('migration-plan','migration-verify') else sqm.private_dir(STATE)
+        if args.action=='migration-verify':
+            data=read_rc()
+            config=sqm.config_bytes()
+            result=native_roundtrip(data,config)
+            if read_rc()!=data or sqm.config_bytes()!=config:
+                raise ValueError('Configuration changed during verification')
+        elif args.action=='migration-plan':
             data=read_rc()
             config=sqm.config_bytes()
             result=migration_plan(data,config,state)
