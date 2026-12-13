@@ -141,3 +141,18 @@ class OwnershipTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with i.IdentityStore(tmp):
                     pass
+
+    def test_unlocked_store_and_reentry_refused(self):
+        u,g=self.records()
+        with tempfile.TemporaryDirectory() as tmp:
+            store=i.IdentityStore(tmp)
+            with self.assertRaises(ValueError):
+                store.load()
+            with self.assertRaises(ValueError):
+                store.plan(u[:1],g[:1],987,988)
+            with store:
+                with self.assertRaises(ValueError):
+                    store.__enter__()
+                self.assertIsNone(store.load())
+            with self.assertRaises(ValueError):
+                store.confirm(u,g)
