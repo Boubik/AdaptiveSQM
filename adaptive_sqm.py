@@ -1706,7 +1706,8 @@ def influx_metrics(sample):
     ts=sample.get('updated_at')
     if type(ts) not in (int,float) or not math.isfinite(ts) or not 0<=ts<9223372036:
         raise ValueError('Invalid metrics timestamp')
-    timestamp=str(int(ts*1e9))
+    whole=int(ts)
+    timestamp=str(whole*1000000000+round((ts-whole)*1000000000))
     def emit_line(measurement,fields,tag=''):
         # All keys and tag names are fixed; address tags are canonical IPv4 only.
         values=[k+'='+str(float(v)) for k,v in fields.items()
