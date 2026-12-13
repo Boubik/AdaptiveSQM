@@ -23,7 +23,7 @@ def nonnegative(value):
 
 def ratio(a,b):
     a,b=nonnegative(a),nonnegative(b)
-    return a/b if a is not None and b is not None and b>0 else None
+    return nonnegative(a/b) if a is not None and b is not None and b>0 else None
 
 
 def diagnostics(row):
