@@ -13,11 +13,12 @@ import adaptive_sqm as sqm
 from adaptive_sqm import private_dir, emit
 
 
-def wait_for_shaper(args, stopping):
+def wait_for_shaper(args, stopping, progress=lambda: None):
     """Bounded read-only readiness check. Continuous service can retry it."""
     deadline = time.monotonic() + args.startup_timeout
     next_log = 0
     while not stopping():
+        progress()
         try:
             # Pin the first verified WAN for this supervisor lifetime. On a
             # later outage, do not migrate a writer to a different WAN.
@@ -41,13 +42,14 @@ def wait_for_shaper(args, stopping):
     return False
 
 
-def wait_online(args, stopping):
+def wait_online(args, stopping, progress=lambda: None):
     """Two consecutive quorums on a stable route; never modify the shaper."""
     deadline = time.monotonic() + args.startup_timeout
     previous = None
     streak = 0
     with ThreadPoolExecutor(max_workers=3) as pool:
         while not stopping():
+            progress()
             try:
                 route = sqm.route_identity()
                 replies = list(pool.map(sqm.ping, sqm.TARGETS))
@@ -115,16 +117,27 @@ def main():
             nonlocal stopping
             stopping=True
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
+        reconnects=sqm.QuorumEpisodes()
+        last_wait_status=-float('inf')
         def status(phase, **fields):
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,
                 binding_policy='uuid' if sqm.BINDING else 'legacy_names',
                 requested_interface=args.interface,interface=getattr(args,'resolved_interface',None),
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
-                supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
+                supervisor_pid=os.getpid(),updated_at=time.time(),
+                reconnect_wait=reconnects.summary(time.monotonic()),**fields))
+        def wait_progress():
+            nonlocal last_wait_status
+            now=time.monotonic()
+            if now-last_wait_status>=10:
+                status('waiting_wan')
+                last_wait_status=now
         def sleep_interruptible(seconds):
             end=time.monotonic()+seconds
-            while not stopping and time.monotonic()<end: time.sleep(min(1,max(0,end-time.monotonic())))
+            while not stopping and time.monotonic()<end:
+                wait_progress()
+                time.sleep(min(1,max(0,end-time.monotonic())))
         status('starting')
         continuous=args.duration==0
         if args.active and journal.exists() and not sqm.journal_suspended(journal):
@@ -136,11 +149,14 @@ def main():
         while not stopping:
             status('waiting_wan')
             try:
-                if not wait_for_shaper(args,lambda: stopping) or not wait_online(args,lambda: stopping): break
+                if not wait_for_shaper(args,lambda: stopping,wait_progress) or not wait_online(args,lambda: stopping,wait_progress): break
             except RuntimeError as exc:
                 if not continuous: raise
                 emit(event='wan_wait_retry',error=str(exc),retry_seconds=delay)
                 status('waiting_wan',reason=str(exc)); sleep_interruptible(delay); delay=min(60,delay*2); continue
+            if reconnects.started is not None:
+                reconnects.recovered(time.monotonic())
+                emit(event='wan_readiness_restored',duration_seconds=reconnects.last)
             heartbeat.touch(mode=0o600)
             child=subprocess.Popen(cmd+['--interface',args.resolved_interface],env=env)
             status('running',worker_pid=child.pid)
@@ -175,6 +191,7 @@ def main():
                 heartbeat.unlink(missing_ok=True)
             retry=can_retry(child.returncode,fault,stopping,continuous,journal)
             if retry:
+                reconnects.missing(time.monotonic())
                 if time.monotonic()-started>60: delay=5
                 emit(event='wan_reconnect_wait',retry_seconds=delay)
                 status('waiting_wan',reason='worker suspended for WAN interruption')
