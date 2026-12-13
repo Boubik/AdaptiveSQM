@@ -67,6 +67,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 ## Documentation
 
 - [Setup and installation](docs/setup.md)
+- [Planned first-run setup and GUI](docs/setup-wizard.md)
 - [Configuration, service and recovery](docs/operations.md)
 - [Controller algorithm](docs/algorithm.md)
 - [Development and releases](docs/development.md)
