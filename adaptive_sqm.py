@@ -383,6 +383,7 @@ class Controller:
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
         self.capacity_evidence = CapacityEvidence()
         self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
         self.blocked_until = [0.,0.]
         self.down_until = [0.,0.]
         self.probe = None
@@ -399,6 +400,7 @@ class Controller:
         for window in self.capacity: window.clear()
         self.capacity_evidence.reset()
         self.retry_delay = [300,300]
+        self.increase_scale = [1.,1.]
         self.probe = None
         self.feedback = None
         self.blocked_until = [0.,0.]
@@ -417,6 +419,10 @@ class Controller:
             self.retry_delay[i] = min(1800, retry*2)
         elif outcome == 'gain_observed':
             self.retry_delay[i] = 300
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies'):
+            self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
+        elif outcome=='gain_observed':
+            self.increase_scale[i]=min(1.,self.increase_scale[i]+.25)
         self.blocked_until[i]=now+retry
         after=statistics.median(p['samples']) if p['samples'] else None
         self.last_result={'direction':NAMES[i], 'outcome':outcome,
@@ -425,6 +431,7 @@ class Controller:
             'after_traffic_mbps':round(after,3) if after is not None else None,
             'valid_samples':len(p['samples']), 'retry_seconds':retry}
         self.reason=outcome
+        self.metrics['increase_scale']=list(self.increase_scale)
         if rollback:
             return i,p['old'],'rollback_probe_'+outcome
         return None
@@ -528,6 +535,7 @@ class Controller:
                                        raw<=self.low and delay is not None and delay<=self.low and
                                        self.probe is None and self.feedback is None)
         self.metrics.update(self.capacity_evidence.summary(now))
+        self.metrics['increase_scale']=list(self.increase_scale)
         self.metrics['window_samples']=self.metrics['samples_30s']
         self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
         self.assess_feedback(now,traffic,raw,rates)
@@ -587,7 +595,7 @@ class Controller:
                     and traffic[1-i]<.60*rates[1-i]): candidates.append(i)
         if len(candidates)!=1: return None
         i=candidates[0]
-        factor=.03 if all(x[2]<=self.low for x in recent) else .01
+        factor=(.03 if all(x[2]<=self.low for x in recent) else .01)*self.increase_scale[i]
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
         new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i]),rates[i])))
         if new<=rates[i]: return None
@@ -1569,6 +1577,34 @@ def read_cache(path, route, identity):
     except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
 
 
+class QuorumEpisodes:
+    """Worker-local missing-quorum episodes, measured by monotonic time."""
+    def __init__(self):
+        self.started=None
+        self.completed=0
+        self.total=0.
+        self.last=None
+        self.longest=None
+
+    def missing(self,now):
+        if self.started is None: self.started=now
+
+    def recovered(self,now):
+        if self.started is None: return
+        duration=max(0.,now-self.started)
+        self.completed+=1
+        self.total+=duration
+        self.last=duration
+        self.longest=max(self.longest or 0.,duration)
+        self.started=None
+
+    def summary(self,now):
+        return dict(completed=self.completed,completed_seconds=round(self.total,3),
+                    last_seconds=round(self.last,3) if self.last is not None else None,
+                    longest_seconds=round(self.longest,3) if self.longest is not None else None,
+                    ongoing_seconds=round(max(0.,now-self.started),3) if self.started is not None else None)
+
+
 class ProbeTelemetry:
     """Bounded probe telemetry and conservative increase eligibility; no network I/O."""
     def __init__(self):
@@ -1600,7 +1636,7 @@ class ProbeTelemetry:
                     increase_allowed=self.increase_allowed())
 
 
-def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None):
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None, quorum_episodes=None):
     times=os.times()
     with COMMAND_LOCK:
         commands=dict(COMMAND_COUNTS)
@@ -1614,7 +1650,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
-        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {})
+        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {},quorum_episodes=quorum_episodes or {})
 
 
 HISTORY_BYTES = 512 * 1024
@@ -2190,6 +2226,7 @@ def main():
     samples=writes=missed=0
     probe_telemetry=ProbeTelemetry()
     queue_telemetry=QueueTelemetry()
+    quorum_episodes=QuorumEpisodes()
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -2259,6 +2296,7 @@ def main():
                     if sum(v is not None for v in rtts.values())<2:
                         missed+=1
                         if publisher is not None: publisher.aggregate.add(traffic,rates)
+                        quorum_episodes.missing(now)
                         failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
                         ctl.feedback=None
                         ctl.capacity_evidence.interrupt()
@@ -2269,7 +2307,7 @@ def main():
                         if continuous and args.persist and (failures==1 or now-last_metrics>=10):
                             last_metrics=now
                             try:
-                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary())
+                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),quorum_episodes=quorum_episodes.summary(now))
                                 failed.update(reason='probe_quorum_missing',latency_windows={})
                                 publisher.publish(failed,now)
                             except (OSError,ValueError,TypeError) as exc:
@@ -2281,7 +2319,9 @@ def main():
                         if recovery_streak<2:
                             if publisher is not None: publisher.aggregate.add(traffic,rates)
                             continue  # two consecutive valid cycles before any decision
-                        emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
+                        quorum_episodes.recovered(now)
+                        emit(event='probe_quorum_restored', mode=mode, missed_samples=failures,
+                             duration_seconds=quorum_episodes.last)
                         last_metrics=-math.inf
                         failures=0; recovery_streak=0
                     idle=all(t<(.05*r if spec is None else .10*min(r,f)) for t,r,f,spec in zip(traffic,rates,floors,floor_specs))
@@ -2358,7 +2398,7 @@ def main():
                         last_metrics=now
                         try:
                             publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),
-                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2)),now)
+                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2),quorum_episodes.summary(now)),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
