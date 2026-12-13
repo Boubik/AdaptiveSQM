@@ -12,7 +12,7 @@ BASE=Path('/usr/local/opnsense/scripts/adaptive_sqm')
 ENTRY=BASE/'contrib/experimental/supervised_entry.py'
 STATE=Path('/var/db/adaptive_sqm')
 CORE=('adaptive_sqm.py','sqm_controller.py','upgrade.py','install_guard.py',
-      'release_check.py','deploy_ui.py')
+      'release_check.py','deploy_ui.py','management.py')
 MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'controller_channel.py','controller_client.py','controller_bridge.py',
          'gain_guard.py','identity_system.py','service_identity.py',
