@@ -11,6 +11,18 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Four latency profiles with a backward-compatible default (RC3).
 - [x] Automated, test-gated release packaging with ZIP/tar.gz and SHA-256 manifest.
 
+## P0 — Security acceptance (required before production recommendation)
+
+See [security model and native acceptance matrix](docs/security.md).
+
+- [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
+- [ ] Native authentication, direct API authorization, least privilege, global read-only and session CSRF tests with separate test accounts.
+- [ ] Native injection/XSS, malformed requests, path/symlink and configuration integrity tests.
+- [ ] Native resource exhaustion, concurrent requests, log/archive retention and failure/recovery tests.
+- [ ] Compare firewall/NAT rules, routes, listeners and unrelated configuration before and after installation, setup, upgrade and recovery.
+- [ ] Supply-chain review, pinned actions, automated security/secret scans, signed releases and package provenance; private vulnerability disclosure workflow.
+- [ ] Independent security review and fix all critical/high findings before production recommendation.
+
 ## P0 — Outstanding production validation after 1.0.0
 
 - [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
@@ -60,6 +72,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
 - [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
+- [x] Compact default overview with three principal graphs, collapsible diagnostics and advanced graphs/table (1.14.0; native layout verification pending).
 - [ ] Native persistent MVC settings model and config backup integration; migrate the existing rc settings without duplicate sources.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
