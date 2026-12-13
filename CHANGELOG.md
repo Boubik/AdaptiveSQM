@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 — 2026-12-13
+- Add experimental opt-in native read-only OPNsense overview (live bandwidth, RTT, quorum and recent history with latency graph), fixed configd action, GET API, scoped ACL and menu.
+- Standard installer includes the local overview backend but does not install UI files or restart configd. Separate UI installer refuses differing existing files. No service control or configuration writes from the UI.
+- Native 1.6.0 history and stable low-load operation observed. GUI rendering, configd execution and ACL enforcement need native verification. Adaptive control unchanged.
+
 ## 1.6.0 — 2026-12-13
 - Add bounded local measurement history, approximately one record per minute in two private 512 KiB segments. Read recent history via service command or bounded CLI query; history failures do not disable the controller.
 - Add example Grafana dashboard for existing Prometheus metrics; requires separately configured collection and datasource.
