@@ -27,3 +27,27 @@ class ServiceTests(unittest.TestCase):
         with patch.object(supervise.sqm, 'snapshot') as snapshot:
             self.assertFalse(supervise.wait_for_shaper(self.args(), lambda: True))
             snapshot.assert_not_called()
+
+    def test_online_requires_two_matching_routes(self):
+        with patch.object(supervise.sqm, 'route_identity', side_effect=['a','b','b']), patch.object(supervise.sqm,'ping', return_value=8), patch.object(supervise.time,'sleep') as sleep:
+            self.assertTrue(supervise.wait_online(self.args(),lambda:False))
+            self.assertEqual(sleep.call_count,2)
+
+    def test_online_timeout_no_quorum(self):
+        with patch.object(supervise.sqm,'route_identity',return_value='a'),patch.object(supervise.sqm,'ping',return_value=None):
+            with self.assertRaisesRegex(RuntimeError,'quorum timeout'):
+                supervise.wait_online(self.args(0),lambda:False)
+
+    def test_only_known_wan_failure_retries(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            j=Path(d)/'recovery.json'
+            self.assertTrue(supervise.can_retry(75,False,False,True,j))
+            self.assertFalse(supervise.can_retry(1,False,False,True,j))
+            self.assertFalse(supervise.can_retry(75,True,False,True,j))
+            self.assertFalse(supervise.can_retry(75,False,True,True,j))
+            supervise.sqm.atomic_json(j,{'schema':1,'suspended':False})
+            self.assertFalse(supervise.can_retry(75,False,False,True,j))
+            supervise.sqm.atomic_json(j,{'schema':1,'suspended':True})
+            self.assertTrue(supervise.can_retry(75,False,False,True,j))
