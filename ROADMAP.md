@@ -37,9 +37,12 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Native d916c9a: sixteen identity unit tests, twenty-two alternate database checks and live read-only installer identity check passed; service identity absent on the tested appliance.
 - [x] Experimental opt-in native account provisioning adapter with installer lock, fixed commands, local/NSS/configuration checks and allocation preview (native command fixture and stronger preflight pending; do not activate on production yet).
 - [x] Native 98aa240: all 23 identity unit tests and 26 alternate database checks passed, including fixed native command arguments; real account files unchanged. Stronger live identity preflight failed closed at account_sources_and_allocation.
-- [ ] Diagnose and resolve native identity source validation failure before enabling real provisioning; fixed redacted error codes added for the next native check.
+- [x] Diagnose and resolve native identity source validation failure: native af92b1b confirmed documented wwwonly:wheel mode 0640 and successful read-only allocation (1998 on this appliance).
 - [x] Native 57c43a8: nine identity-system tests passed; redacted live preflight isolated refusal to config_read:owner_mismatch.
 - [x] Scoped config.xml ownership compatibility for root:wheel or locally and NSS-corroborated wwwonly:wheel, preserving other file guards; native retest pending.
+- [x] Native af92b1b: eleven identity system tests passed; config owner wwwonly UID 789, wheel GID 0, mode 0640; preflight absent with candidate UID/GID 1998. No live mutation.
+- [x] Experimental native backend shares existing lifecycle locks, verified writer and recovery.json; conservative pending-increase handling and fault/lease fixtures (native retest pending; no production entrypoint).
+- [x] RC4 candidate preparation: release identity CLI is read-only, explicit live provisioning refused before locks; isolated backend remains uninstalled. Native candidate upgrade/integrity acceptance pending.
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
