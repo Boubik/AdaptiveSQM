@@ -1,0 +1,99 @@
+import sys
+from pathlib import Path
+import unittest
+from unittest.mock import Mock
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+sys.path.insert(0,str(ROOT/'scripts'))
+import sqm_controller as sqm
+import controller_channel as c
+import controller_client as client
+import native_controller_channel as native
+
+
+class ChannelTests(unittest.TestCase):
+    def engine(self):
+        return c.Engine(sqm.Controller((40.,8.),(300.,60.)),
+                        native.RATES,native.FLOORS,native.CAPS)
+
+    def sample(self,seq,quorum=True):
+        return native.sample(seq,native.RATES,(195.,1.,.5,.5,True,True),quorum)
+
+    def pending(self):
+        e=self.engine()
+        for seq in range(1,6):
+            p=e.step(self.sample(seq))
+        self.assertIsNotNone(p['decision'])
+        self.assertIsNone(e.ctl.probe)
+        return e,p
+
+    def test_no_probe_until_verified_acknowledgement(self):
+        e,p=self.pending()
+        d=p['decision']
+        rates=list(native.RATES)
+        rates[d[0]]=d[1]
+        result=e.acknowledge(dict(schema=1,kind='applied',sequence=5,rates=rates))
+        self.assertEqual(result['kind'],'acknowledged')
+        self.assertEqual(e.rates,rates)
+        self.assertIsNone(e.pending)
+        self.assertIsNotNone(e.ctl.probe)
+
+    def test_wrong_ack_or_new_sample_closes_pending_session(self):
+        for action in ('wrong_rates','wrong_sequence','next_sample'):
+            e,p=self.pending()
+            with self.assertRaises(ValueError):
+                if action=='next_sample': e.step(self.sample(6))
+                else:
+                    rates=list(native.RATES)
+                    if action=='wrong_sequence': rates[p['decision'][0]]=p['decision'][1]
+                    e.acknowledge(dict(schema=1,kind='applied',sequence=4 if action=='wrong_sequence' else 5,rates=rates))
+            self.assertTrue(e.closed)
+            self.assertIsNone(e.ctl.probe)
+
+    def test_missing_quorum_recovery_and_long_gap(self):
+        e=self.engine()
+        for seq in range(1,5):
+            self.assertIsNone(e.step(self.sample(seq,False))['decision'])
+        self.assertIsNone(e.step(self.sample(5))['decision'])
+        self.assertEqual(len(e.ctl.hist),0)
+        self.assertIsNone(e.step(self.sample(6))['decision'])
+        self.assertEqual(len(e.ctl.hist),1)
+        with self.assertRaises(ValueError): e.step(dict(self.sample(7),at=13.))
+        self.assertTrue(e.closed)
+        e=self.engine()
+        for seq in range(1,5): e.step(self.sample(seq,False))
+        with self.assertRaises(ValueError): e.step(self.sample(5,False))
+
+    def test_reject_untrusted_proposal_shapes_and_reason_direction(self):
+        for decision in ([True,205000,'increase_down'],[0,300001,'increase_down'],
+                         [0,205000,'increase_up'],[0,205000,'rollback_probe_congestion'],
+                         [0,200000,'increase_down'],[1,39000,'exec']):
+            row=dict(schema=1,kind='proposal',sequence=1,decision=decision,state='a'*64)
+            with self.assertRaises(ValueError):
+                c.proposal(row,1,native.RATES,native.FLOORS,native.CAPS)
+
+    def test_client_refuses_proposal_without_quorum(self):
+        s=Mock()
+        cl=client.Client(s,native.RATES,native.FLOORS,native.CAPS)
+        cl.exchange=Mock(return_value=dict(schema=1,kind='proposal',sequence=1,
+                        decision=[0,205000,'increase_down'],state='a'*64))
+        with self.assertRaises(ValueError): cl.step(self.sample(1,False))
+        self.assertTrue(cl.closed)
+        s.close.assert_called_once()
+
+    def test_client_disconnect_after_verified_write_does_not_retry(self):
+        s=Mock()
+        cl=client.Client(s,native.RATES,native.FLOORS,native.CAPS)
+        cl.exchange=Mock(side_effect=[dict(schema=1,kind='proposal',sequence=1,
+                            decision=[0,205000,'increase_down'],state='a'*64),EOFError()])
+        cl.step(self.sample(1))
+        with self.assertRaises(EOFError): cl.acknowledge_verified([205000,41000])
+        self.assertTrue(cl.closed)
+        self.assertEqual(cl.pending,(0,205000,'increase_down'))
+        with self.assertRaises(ValueError): cl.acknowledge_verified([205000,41000])
+        self.assertEqual(cl.exchange.call_count,2)
+
+    def test_strict_frame_and_bootstrap(self):
+        for value in (b'{"schema":1,"schema":1}',b'x'*513):
+            with self.assertRaises(ValueError): c.decode(value)
+        compile(native.child_source(),'<channel-child>','exec')
