@@ -12,7 +12,6 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adaptive_sqm as sqm
-import management as mg
 import upgrade
 
 SERVICE=('/usr/sbin/service','adaptive_sqm')
