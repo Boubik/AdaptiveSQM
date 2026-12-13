@@ -478,7 +478,7 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces, selec
     """Describe live objects without assigning ownership or modifying IPFW.
 
     Candidate rules use the current controller's narrow IPv4 shape. Names
-    other than the managed names can be selected for preview, never for writes.
+    other than the managed names require an explicit, independently verified UUID binding.
     """
     all_rules = []
     for line in rules.splitlines():
@@ -933,6 +933,8 @@ def restore_journal(path):
     path = Path(path)
     if not path.exists(): return None
     j = read_json(path)
+    if j.get('binding_token','legacy')!=BINDING_TOKEN:
+        raise RuntimeError('Recovery refused: saved binding identity changed')
     if j.get('schema') != 1 or route_identity() != j['route']:
         raise RuntimeError('Recovery refused: route identity changed')
     state = snapshot()
@@ -986,6 +988,8 @@ def begin_journal(path, route, live, resume=False):
         if not resume or not journal_suspended(path):
             raise RuntimeError('Unresolved recovery journal; inspect or run --recover')
         old = read_json(path)
+        if old.get('binding_token','legacy')!=BINDING_TOKEN:
+            raise RuntimeError('Recovery refused: saved binding identity changed')
         if old['route'] == route and old['identity'] == identity:
             if any(same_rates(live[1], r) for r in old['allowed']):
                 initial = old['initial']
@@ -994,7 +998,7 @@ def begin_journal(path, route, live, resume=False):
         elif old['route'] == route:
             raise RuntimeError('Recovery refused: external shaper change on same WAN')
         atomic_json(path.with_name('last-wan-recovery.json'), old)
-    atomic_json(path, {'schema':1,'route':route,'identity':identity,
+    atomic_json(path, {'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
         'initial':initial,'allowed':[list(live[1])]})
     return initial
 
