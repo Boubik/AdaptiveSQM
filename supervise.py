@@ -95,10 +95,11 @@ def main():
     state=private_dir(args.state_dir)
     with open(state/'supervisor.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        token=sqm.configure_binding(state)
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
-        common=[sys.executable,'-u',str(script),'--state-dir',str(state)]
+        common=[sys.executable,'-u',str(script),'--state-dir',str(state),'--binding-token',token]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
@@ -113,6 +114,7 @@ def main():
         def status(phase, **fields):
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,
+                binding_policy='uuid' if sqm.BINDING else 'legacy_names',
                 requested_interface=args.interface,interface=getattr(args,'resolved_interface',None),
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
                 supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
