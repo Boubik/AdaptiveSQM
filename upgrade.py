@@ -235,7 +235,7 @@ def resume_intent(root=ROOT):
     if (not isinstance(row,dict) or set(row)!={'schema','previous','target','rc_hashes'} or
             type(row['schema']) is not int or row['schema']!=1):
         raise ValueError('Invalid installer resume receipt')
-    if release_check.compare(row['previous'],row['target'])=='older':
+    if row['previous']=='none' or release_check.compare(row['previous'],row['target'])=='older':
         raise ValueError('Invalid installer resume versions')
     hashes=row['rc_hashes']
     if (not isinstance(hashes,dict) or set(hashes)!={RC,'etc/rc.conf','etc/rc.conf.local'} or
@@ -269,6 +269,30 @@ def validate_resume(installed,candidate,root=ROOT):
             release_check.compare(row['target'],candidate)=='older' or
             release_check.compare(installed,candidate)=='older'):
         raise ValueError('Interrupted upgrade requires matching or newer source')
+    return True
+
+
+def start_resume(root=ROOT):
+    root=Path(root)
+    row=resume_intent(root)
+    if row is None:
+        raise ValueError('Missing installer resume receipt')
+    state=root/STATE
+    sqm.require_no_reload(state)
+    if (state/RECEIPT).exists() or (state/RECEIPT).is_symlink():
+        raise ValueError('Incomplete file transaction')
+    installed=metadata_version(root)
+    if installed is None or release_check.compare(row['target'],installed)=='older':
+        raise ValueError('Installed version does not satisfy resume target')
+    if mg.running():
+        return False
+    assert_stopped(root)
+    # A confirmed stopped service may be started, not an uncertain status.
+    p=mg.run_service('onestart')
+    if p.returncode!=0:
+        raise RuntimeError('Service restart failed; resume retained')
+    if not mg.running():
+        raise RuntimeError('Service start not confirmed; resume retained')
     return True
 
 
@@ -564,7 +588,7 @@ def prune_backups(root=ROOT,now=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups','lock-prepare','resume-prepare','resume-check','resume-complete','resume-cancel'))
+    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups','lock-prepare','resume-prepare','resume-check','resume-start','resume-complete','resume-cancel'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     parser.add_argument('--previous-version')
@@ -580,6 +604,8 @@ def main():
             prepare_resume(args.previous_version,args.target_version)
         elif args.action=='resume-check':
             print('YES' if validate_resume(args.previous_version,args.target_version) else 'NO')
+        elif args.action=='resume-start':
+            start_resume()
         elif args.action=='resume-complete':
             complete_resume()
         elif args.action=='resume-cancel':
