@@ -5,6 +5,7 @@ import http.client
 import json
 import re
 import ssl
+import signal
 import sys
 
 from adaptive_sqm import VERSION
@@ -86,7 +87,10 @@ def release_version(row,channel):
     if channel=='stable' and row['prerelease']:
         return None
     assets=row.get('assets')
-    if not isinstance(assets,list) or not ASSETS.issubset({a.get('name') for a in assets if isinstance(a,dict) and isinstance(a.get('name'),str)}):
+    if not isinstance(assets,list) or not ASSETS.issubset({
+        a['name'] for a in assets if isinstance(a,dict) and isinstance(a.get('name'),str)
+        and a.get('state')=='uploaded' and type(a.get('size')) is int and a['size']>0
+    }):
         return None
     return key,v
 
@@ -132,7 +136,17 @@ def main():
         version_key(args.installed)
     except ValueError as exc:
         parser.error(str(exc))
-    result=check(args.installed,args.channel)
+    # This CLI owns its process; bound the complete request, including
+    # DNS, TLS and a slowly streamed response, not just socket inactivity.
+    def deadline(_signal,_frame):
+        raise TimeoutError('Release check deadline exceeded')
+    previous=signal.signal(signal.SIGALRM,deadline)
+    try:
+        signal.alarm(15)
+        result=check(args.installed,args.channel)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM,previous)
     print(json.dumps(result,indent=2))
     return 0 if result['available'] else 1
 
