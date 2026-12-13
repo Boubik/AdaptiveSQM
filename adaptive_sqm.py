@@ -903,6 +903,13 @@ def read_setup_receipt(state):
     return r
 
 
+def require_setup_finalized(state):
+    receipt=read_setup_receipt(state)
+    if receipt is not None:
+        if receipt['state']!='finalized' or load_binding(Path(state)/'binding.json')!=validate_binding(receipt['binding']):
+            raise RuntimeError('Setup not finalized; inspect --setup-status before active use')
+
+
 def activation_preview(receipt,data,live):
     if not receipt or receipt.get('state')!='staged':
         raise ValueError('A completed staging receipt is required')
@@ -1427,6 +1434,8 @@ def main():
     state_dir=private_dir(args.state_dir) if args.apply or args.persist or args.recover else None
     journal=state_dir/'recovery.json' if state_dir else None
     configure_binding(args.state_dir,args.binding_token)
+    if args.apply:
+        require_setup_finalized(args.state_dir)
     try:
         IFACE=select_interface(args.interface)
     except (ValueError,OSError,subprocess.SubprocessError) as exc:
