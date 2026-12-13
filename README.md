@@ -78,6 +78,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 - [Configuration, service and recovery](docs/operations.md)
 - [Controller algorithm](docs/algorithm.md)
 - [Monitoring and measurement tuning](docs/monitoring.md)
+- [Experimental native read-only GUI](docs/native-ui.md)
 - [Development and releases](docs/development.md)
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
