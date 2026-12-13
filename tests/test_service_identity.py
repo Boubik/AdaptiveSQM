@@ -170,3 +170,70 @@ class OwnershipTests(unittest.TestCase):
             with i.IdentityStore(tmp) as store:
                 self.assertEqual(store.load(),row)
                 self.assertEqual(store.confirm(users,groups)['phase'],'owned')
+
+
+class ProvisionTests(unittest.TestCase):
+    def backend(self):
+        users=[('root',0,0,'/bin/sh','/root','*','root')]
+        groups=[('wheel',0,['root'])]
+        calls=[]
+        def records():
+            return list(users),list(groups),None
+        def group(row):
+            calls.append('group')
+            groups.append((i.NAME,row['gid'],[]))
+        def user(row):
+            calls.append('user')
+            users.append((i.NAME,row['uid'],row['gid'],i.SHELL,i.HOME,'*',i.marker(row)))
+        return records,group,user,calls
+
+    def test_provision_and_idempotent_restart(self):
+        records,group,user,calls=self.backend()
+        with tempfile.TemporaryDirectory() as tmp:
+            with i.IdentityStore(tmp) as store:
+                row=i.provision(store,records,group,user,987,988)
+                self.assertEqual(row['phase'],'owned')
+                self.assertEqual(calls,['group','user'])
+            with i.IdentityStore(tmp) as store:
+                self.assertEqual(i.provision(store,records,group,user),row)
+                with self.assertRaises(ValueError):
+                    i.provision(store,records,group,user,999,988)
+                self.assertEqual(calls,['group','user'])
+
+    def test_group_only_restart_is_blocked(self):
+        records,group,user,calls=self.backend()
+        def interrupted(row):
+            group(row)
+            raise OSError('fixture interrupted')
+        with tempfile.TemporaryDirectory() as tmp:
+            with i.IdentityStore(tmp) as store:
+                with self.assertRaises(OSError):
+                    i.provision(store,records,interrupted,user,987,988)
+            with i.IdentityStore(tmp) as store:
+                with self.assertRaises(ValueError):
+                    i.provision(store,records,group,user)
+                self.assertEqual(store.load()['phase'],'planned')
+                self.assertEqual(calls,['group'])
+
+    def test_complete_account_recovery_without_repeating_commands(self):
+        records,group,user,calls=self.backend()
+        def interrupted(row):
+            user(row)
+            raise OSError('fixture interrupted')
+        with tempfile.TemporaryDirectory() as tmp:
+            with i.IdentityStore(tmp) as store:
+                with self.assertRaises(OSError):
+                    i.provision(store,records,group,interrupted,987,988)
+            with i.IdentityStore(tmp) as store:
+                self.assertEqual(i.provision(store,records,group,user)['phase'],'owned')
+                self.assertEqual(calls,['group','user'])
+
+    def test_unverified_group_or_user_never_promotes(self):
+        for bad_group in (True,False):
+            records,group,user,calls=self.backend()
+            with tempfile.TemporaryDirectory() as tmp, i.IdentityStore(tmp) as store:
+                with self.assertRaises(ValueError):
+                    i.provision(store,records,(lambda row: None) if bad_group else group,
+                                user if bad_group else (lambda row: None),987,988)
+                self.assertEqual(store.load()['phase'],'planned')
+                self.assertEqual(calls,[] if bad_group else ['group'])
