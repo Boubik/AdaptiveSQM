@@ -248,6 +248,51 @@ def write_rate(expected, i, rate):
     return after
 
 
+class CapacityEvidence:
+    """Passive sustained delivered-throughput evidence, not physical line capacity.
+
+    Nonoverlapping five-cycle medians avoid treating individual bursts as
+    capacity. No new system calls, and no rate decision depends on this class.
+    """
+    def __init__(self):
+        self.pending=[[],[]]
+        self.blocks=[deque(maxlen=180),deque(maxlen=180)]
+
+    def interrupt(self):
+        for row in self.pending: row.clear()
+
+    def reset(self):
+        self.interrupt()
+        for row in self.blocks: row.clear()
+
+    def observe(self, now, rates, traffic, eligible):
+        for i in range(2):
+            window=self.pending[i]
+            if (not eligible or traffic[i] < (.90,.85)[i]*rates[i] or
+                    traffic[1-i] >= .60*rates[1-i] or
+                    not all(math.isfinite(v) and v>=0 for v in traffic)):
+                window.clear()
+                continue
+            if window and (not 0 < now-window[-1][0] <= 2.5 or
+                           not same_rates(rates,window[-1][1])):
+                window.clear()
+            window.append((now,tuple(rates),traffic[i]))
+            if len(window)==5:
+                self.blocks[i].append((now,statistics.median(v for _,_,v in window)))
+                window.clear()
+
+    def summary(self,now):
+        latest=[]; peak=[]; age=[]; counts=[]
+        for blocks in self.blocks:
+            while blocks and now-blocks[0][0]>900: blocks.popleft()
+            latest.append(round(blocks[-1][1],3) if blocks else None)
+            peak.append(round(max(v for _,v in blocks),3) if blocks else None)
+            age.append(round(now-blocks[-1][0],1) if blocks else None)
+            counts.append(len(blocks))
+        return dict(sustained_latest_mbps=latest,sustained_peak_15m_mbps=peak,
+                    sustained_age_seconds=age,sustained_windows_15m=counts)
+
+
 class Controller:
     """One write at a time; independent retry timers and time-window evidence.
 
@@ -261,6 +306,7 @@ class Controller:
         self.hist = deque(maxlen=120)
         self.telemetry = deque(maxlen=1800)
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
+        self.capacity_evidence = CapacityEvidence()
         self.retry_delay = [300,300]
         self.blocked_until = [0.,0.]
         self.down_until = [0.,0.]
@@ -276,6 +322,7 @@ class Controller:
         self.hist.clear()
         self.telemetry.clear()
         for window in self.capacity: window.clear()
+        self.capacity_evidence.reset()
         self.retry_delay = [300,300]
         self.probe = None
         self.feedback = None
@@ -350,7 +397,12 @@ class Controller:
         p=self.feedback
         if p is None: return
         i=p['i']
-        if now-p['start']>=.9 and traffic[i]>=.70*min(p['traffic'],rates[i]) and traffic[1-i]<.60*rates[1-i]:
+        # Compare demand in both directions; otherwise falling opposite-side
+        # traffic can masquerade as a successful reduction in this direction.
+        other=p['other_traffic']
+        comparable=abs(traffic[1-i]-other)<=.15*rates[1-i]
+        if (now-p['start']>=.9 and comparable and
+                traffic[i]>=.70*min(p['traffic'],rates[i])):
             p['delays'].append(raw)
         if now-p['start']<6: return
         self.feedback=None
@@ -358,6 +410,8 @@ class Controller:
         improved=after is not None and (after<self.high or after<=.80*p['delay'])
         if after is None:
             outcome='inconclusive'
+            if p['mixed']:
+                self.down_until[i]=max(self.down_until[i],now+15)
         elif improved:
             outcome='delay_improved'; self.no_response[i]=0
         else:
@@ -367,13 +421,14 @@ class Controller:
                 self.no_response[i]=0
         self.feedback_result={'direction':NAMES[i], 'outcome':outcome,
             'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
-            'valid_samples':len(p['delays'])}
+            'valid_samples':len(p['delays']), 'mixed_load':p['mixed']}
 
     def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
         raw=delay if raw is None else raw
         if raw is None:
+            self.capacity_evidence.interrupt()
             self.reason='learning_or_probe_failure'; self.hist.clear()
             if self.probe and now-self.probe['start']>=8:
                 return self.finish_probe(now,'missing_rtt',30)
@@ -394,6 +449,10 @@ class Controller:
             values=sorted(x[2] for x in self.telemetry if now-x[0]<=seconds)
             self.metrics.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
                 f'spikes_{seconds}s':sum(x>=self.high for x in values), f'samples_{seconds}s':len(values)})
+        self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
+                                       raw<=self.low and delay is not None and delay<=self.low and
+                                       self.probe is None and self.feedback is None)
+        self.metrics.update(self.capacity_evidence.summary(now))
         self.metrics['window_samples']=self.metrics['samples_30s']
         self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
         self.assess_feedback(now,traffic,raw,rates)
@@ -468,11 +527,14 @@ class Controller:
         elif reason.startswith('decrease_'):
             rows=[x for x in self.window(now,5) if x[2]>=self.high and self.loaded(x,i,old)]
             if rows:
+                other=statistics.median(x[1][1-i] for x in rows)
                 self.feedback={'i':i,'start':now,'delay':statistics.median(x[2] for x in rows),
-                               'traffic':statistics.median(x[1][i] for x in rows),'delays':[]}
+                               'traffic':statistics.median(x[1][i] for x in rows),'delays':[],
+                               'other_traffic':other,'mixed':other>=.30*old[1-i]}
         # Never attribute pre-write traffic to a new rate. Main retains its
         # independent RTT filter; controller evidence starts fresh.
         self.hist.clear()
+        self.capacity_evidence.interrupt()
 
 
 def discover_interface():
@@ -1817,6 +1879,9 @@ def influx_metrics(sample):
     for i,direction in enumerate(NAMES):
         fields={key:(sample.get(key) or [None,None])[i] for key in ('limit_mbps','traffic_mbps')}
         fields['observed_capacity_p90_mbps']=(windows.get('observed_capacity_p90_15m') or [None,None])[i]
+        for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
+            values=windows.get(key)
+            if isinstance(values,(list,tuple)) and len(values)==2: fields[key]=values[i]
         emit_line('adaptive_sqm_direction',fields,',direction='+direction)
     for host in sample.get('probe_targets',[]):
         host=str(ipaddress.IPv4Address(host))
@@ -1860,6 +1925,11 @@ def prometheus_metrics(sample):
         add('excess_rtt_p90_ms',windows.get(f'rtt_p90_{seconds}s'),'{window="'+str(seconds)+'s"}')
     for direction,value in zip(NAMES,windows.get('observed_capacity_p90_15m') or []):
         add('observed_capacity_p90_mbps',value,'{direction="'+direction+'"}')
+    for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
+        values=windows.get(key)
+        if isinstance(values,(list,tuple)) and len(values)==2:
+            for direction,value in zip(NAMES,values):
+                add(key,value,'{direction="'+direction+'"}')
     return '\n'.join(lines)+'\n'
 
 
@@ -2091,6 +2161,7 @@ def main():
                         if publisher is not None: publisher.aggregate.add(traffic,rates)
                         failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
                         ctl.feedback=None
+                        ctl.capacity_evidence.interrupt()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
                             raise WANInterrupted('Probe quorum lost')
