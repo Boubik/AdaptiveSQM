@@ -73,3 +73,18 @@ class MonitoringTests(unittest.TestCase):
             sqm.run('/sbin/ipfw','queue','show')
             sqm.run('/sbin/ping','-n')
             self.assertEqual(sqm.COMMAND_COUNTS,{'ipfw':2,'ping':1})
+
+    def test_influx_local_export(self):
+        sample=dict(updated_at=1700000000.25,limit_mbps=[200,41],traffic_mbps=[180,35],
+            probe_targets=sqm.DEFAULT_TARGETS,rtt_ms={'1.1.1.1':8,'8.8.8.8':None},
+            baseline_ms={},baseline_ready=True,probe_quorum=True,
+            worker_cpu_seconds=1.5,probe_stats={'probe_no_reply_pct':0,'rtt_variation_ms':.2},
+            latency_windows={'observed_capacity_p90_15m':[180,None]},
+            subprocess_calls_total={'ipfw':12},secret='never exported')
+        out=sqm.influx_metrics(sample)
+        self.assertTrue(out.startswith('adaptive_sqm_health up=1i\n'))
+        self.assertIn('adaptive_sqm_direction,direction=down limit_mbps=200.0,traffic_mbps=180.0,observed_capacity_p90_mbps=180.0 1700000000250000000',out)
+        self.assertIn('adaptive_sqm_probe,target=1.1.1.1 rtt_ms=8.0',out)
+        self.assertNotIn('8.8.8.8',out)
+        self.assertNotIn('secret',out)
+        self.assertEqual(sqm.influx_metrics(None),'adaptive_sqm_health up=0i\n')
