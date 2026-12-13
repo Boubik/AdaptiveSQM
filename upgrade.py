@@ -81,6 +81,7 @@ def plan(root=ROOT,source=SOURCE,with_ui=False):
     root=Path(root)
     source=Path(source)
     install_guard.check(root)
+    sqm.require_no_reload(root/STATE)
     rc=existing(root/RC)
     pending=existing(root/STATE/RECEIPT)
     if pending is not None:
@@ -163,6 +164,7 @@ def save(path,value):
         sync_directory(directory.parent)
 
 def assert_stopped(root):
+    sqm.require_no_reload(root/STATE)
     if root==ROOT and (root/'usr/local/etc/rc.d/adaptive_sqm').exists() and mg.running():
         raise ValueError('Stop service before core upgrade')
     journal=root/STATE/'recovery.json'
