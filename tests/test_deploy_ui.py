@@ -16,7 +16,7 @@ class DeployTests(unittest.TestCase):
         self.rel='mvc/test.txt'
         self.rel2='service/test.conf'
         self.legacy=b'legacy version'
-        patcher=patch.object(ui,'LEGACY',{self.rel:ui.blob(self.legacy),self.rel2:ui.blob(self.legacy)})
+        patcher=patch.object(ui,'LEGACY',{self.rel:ui.digest(self.legacy),self.rel2:ui.digest(self.legacy)})
         patcher.start()
         self.addCleanup(patcher.stop)
         for rel in ui.LEGACY:
