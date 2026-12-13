@@ -1,0 +1,188 @@
+"""Experimental FreeBSD local identity adapter for explicit provisioning.
+
+No usermod, userdel, groupmod or groupdel. The caller owns the installer
+and identity locks. Configuration and account readers are not atomic
+against unrelated privileged writers.
+"""
+import os
+import stat
+import subprocess
+import xml.etree.ElementTree as ET
+
+import service_identity as identity
+
+MIN_ID=1500
+MAX_ID=1999
+CLASS='default'
+LIMIT=32*1024*1024
+CONFIG='/conf/config.xml'
+MASTER='/etc/master.passwd'
+GROUP='/etc/group'
+
+
+def read_fixed(path,limit=LIMIT,private=False):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        st=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or
+                st.st_mode&0o022 or (private and st.st_mode&0o077) or st.st_nlink!=1 or
+                st.st_size>limit):
+            raise ValueError('Unsafe identity source')
+        data=stream.read(limit+1)
+        after=os.fstat(stream.fileno())
+        if (len(data)>limit or len(data)!=st.st_size or
+                (st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
+            raise ValueError('Identity source changed')
+    return data
+
+
+def configured_ids(data):
+    # No DTD or entity expansion, and no config contents in diagnostics.
+    if b'\x00' in data or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
+        raise ValueError('Unsupported account configuration XML')
+    root=ET.fromstring(data)
+    system=root.find('system')
+    if root.tag!='opnsense' or system is None or len(root.findall('system'))!=1:
+        raise ValueError('Missing system account configuration')
+    used=set()
+    for tag,key in (('user','uid'),('group','gid')):
+        for item in system.findall(tag):
+            name=item.findtext('name')
+            value=item.findtext(key)
+            if name is None or not name.strip():
+                raise ValueError('Invalid configured account name')
+            if name.strip()==identity.NAME:
+                raise ValueError('Service name reserved by OPNsense configuration')
+            if value is None or not value.strip().isascii() or not value.strip().isdigit():
+                raise ValueError('Invalid configured account ID')
+            number=int(value.strip())
+            if not 0<=number<2**32-1:
+                raise ValueError('Invalid configured account ID')
+            used.add(number)
+    return used
+
+
+def local_records(master,group):
+    text=master.decode('utf-8')
+    users,groups=identity.parse_fixture(text,group.decode('utf-8'))
+    for line in text.splitlines():
+        if not line or line.startswith('#'):
+            continue
+        fields=line.split(':')
+        if fields[0]==identity.NAME and (fields[4] not in ('',CLASS) or
+                fields[5]!='0' or fields[6]!='0'):
+            raise ValueError('Service login class or expiry changed')
+    return users,groups
+
+
+def reconcile(local,nss):
+    """Check exact target rows in local files and NSS; union IDs for allocation."""
+    lu,lg=local
+    nu,ng,extra=nss
+    for left,right in ((lu,nu),(lg,ng)):
+        if [x for x in left if x[0]==identity.NAME]!=[x for x in right if x[0]==identity.NAME]:
+            raise ValueError('Local and NSS service identity differ')
+    # Use NSS records for the normal lifecycle, but reject hidden local
+    # aliases and memberships by including every distinct local record.
+    return (nu+[x for x in lu if x not in nu],
+            ng+[x for x in lg if x not in ng],extra)
+
+
+def used_ids(users,groups,configured):
+    return set(configured)|{u[1] for u in users}|{u[2] for u in users}|{g[1] for g in groups}
+
+
+def direct_free(number):
+    import pwd
+    import grp
+    for getter in (pwd.getpwuid,grp.getgrgid):
+        try:
+            getter(number)
+        except KeyError:
+            continue
+        return False
+    return True
+
+
+def allocate(users,groups,configured,available=direct_free):
+    used=used_ids(users,groups,configured)
+    for number in range(MAX_ID,MIN_ID-1,-1):
+        if number not in used and available(number):
+            return number
+    raise ValueError('No free service ID in experimental range')
+
+
+def valid_allocation(row,configured):
+    identity.valid_record(row)
+    if (row['uid']!=row['gid'] or not MIN_ID<=row['uid']<=MAX_ID or
+            row['uid'] in configured):
+        raise ValueError('Service allocation outside approved range or configured conflict')
+
+
+def commands(row,alternate=None):
+    valid_allocation(row,set())
+    base=('/usr/sbin/pw',) if alternate is None else ('/usr/sbin/pw','-V',str(alternate))
+    # Explicit class, expiry, group and disabled password. Ignore host
+    # pw.conf defaults (including additional group or NIS configuration).
+    return (base+('groupadd','-C','/dev/null','-n',identity.NAME,'-g',str(row['gid'])),
+            base+('useradd','-C','/dev/null','-n',identity.NAME,'-u',str(row['uid']),
+                  '-g',identity.NAME,'-G','','-L',CLASS,'-e','0','-p','0','-d',identity.HOME,
+                  '-s',identity.SHELL,'-w','no','-c',identity.marker(row)))
+
+
+def run_command(args):
+    subprocess.run(args,check=True,timeout=15,stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                   env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'},close_fds=True)
+
+
+class System:
+    """Fixed real source adapter, no account mutation unless explicitly called."""
+    def __init__(self):
+        self.config=None
+        self.configured=set()
+
+    def records(self):
+        before=read_fixed(CONFIG)
+        configured=configured_ids(before)
+        if self.config is not None and self.config!=before:
+            raise ValueError('OPNsense configuration changed during identity operation')
+        master=read_fixed(MASTER,private=True)
+        group=read_fixed(GROUP)
+        result=reconcile(local_records(master,group),identity.system_records())
+        if (read_fixed(MASTER,private=True)!=master or read_fixed(GROUP)!=group or
+                read_fixed(CONFIG)!=before):
+            raise ValueError('Account sources changed during identity operation')
+        self.config=before
+        self.configured=configured
+        return result
+
+    def verify_row(self,row):
+        valid_allocation(row,self.configured)
+
+    def select(self):
+        users,groups,_=self.records()
+        return allocate(users,groups,self.configured)
+
+    def create_group(self,row):
+        users,groups,extra=self.records()
+        self.verify_row(row)
+        if (identity.lifecycle(users,groups,row,extra)!='planned_absent' or
+                row['uid'] in used_ids(users,groups,self.configured) or not direct_free(row['uid'])):
+            raise ValueError('Identity allocation no longer free')
+        run_command(commands(row)[0])
+
+    def create_user(self,row):
+        users,groups,extra=self.records()
+        self.verify_row(row)
+        if identity.lifecycle(users,groups,row,extra)!='partial_group_blocked':
+            raise ValueError('Identity group no longer verified')
+        import pwd
+        try:
+            pwd.getpwuid(row['uid'])
+        except KeyError:
+            pass
+        else:
+            raise ValueError('Service UID no longer free')
+        run_command(commands(row)[1])
