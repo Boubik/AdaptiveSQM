@@ -100,14 +100,19 @@ def plan(root=ROOT,source=SOURCE,with_ui=False):
     if with_ui:
         base=root/UI_BASE
         manifest=root/UI_MANIFEST
+        manifest_before=existing(check_destination(root,UI_MANIFEST))
         ui_changes,hashes=ui.plan(source/'contrib/opnsense',base,manifest)
         for rel,(previous,data) in ui_changes.items():
             dst=f'{UI_BASE}/{rel}'
             old=existing(check_destination(root,dst))
             if (old[0] if old is not None else None)!=previous:
                 raise ValueError('UI changed during preflight')
+            if not data or len(data)>LIMIT:
+                raise ValueError('Invalid candidate UI file')
             changes[dst]=(old,(data,0o644))
         old=existing(check_destination(root,UI_MANIFEST))
+        if old!=manifest_before:
+            raise ValueError('UI ownership manifest changed during preflight')
         new=((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
         if old!=new:
             changes[UI_MANIFEST]=(old,new)
@@ -125,8 +130,16 @@ def remove(path):
 
 
 def save(path,value):
+    # Newly created directories also need durable directory entries.
+    missing=[]
+    parent=path.parent
+    while not parent.exists():
+        missing.append(parent)
+        parent=parent.parent
     ui.replace_file(path,value[0],value[1])
     sync_directory(path.parent)
+    for directory in missing:
+        sync_directory(directory.parent)
 
 def assert_stopped(root):
     if root==ROOT and (root/'usr/local/etc/rc.d/adaptive_sqm').exists() and mg.running():
@@ -290,7 +303,7 @@ def main():
     try:
         if args.action=='check':
             changes=plan(with_ui=args.with_ui)
-            print(json.dumps(dict(steps=CORE_STEPS,changed_files=len(changes),settings='preserved')))
+            print(json.dumps(dict(steps=CORE_STEPS+('ui-atomic-replacement-v1',) if args.with_ui else CORE_STEPS,changed_files=len(changes),settings='preserved')))
         elif args.action=='recover':
             if recover(): print('Recovered interrupted core upgrade; retrying from restored version.')
         else:
