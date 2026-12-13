@@ -595,9 +595,9 @@ class Controller:
                     and traffic[1-i]<.60*rates[1-i]): candidates.append(i)
         if len(candidates)!=1: return None
         i=candidates[0]
-        factor=(.03 if all(x[2]<=self.low for x in recent) else .01)*self.increase_scale[i]
+        factor=.03 if all(x[2]<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
-        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i]),rates[i])))
+        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i])*self.increase_scale[i],rates[i])))
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
