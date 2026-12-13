@@ -26,7 +26,8 @@ See [security model and native acceptance matrix](docs/security.md).
 
 ## P0 — Outstanding production validation after 1.0.0
 
-- [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
+- [x] Implement short-outage two-cycle recovery gate, route-bracketed startup/recovery quorum, durable interrupted upward-probe recovery, and reject changed scheduler identity even after WAN route change (development; offline tests added).
+- [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates. Validate both legacy and explicit UUID bindings and fault paths.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
