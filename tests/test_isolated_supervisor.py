@@ -1,0 +1,103 @@
+"""Reserved monitor lifecycle using a fake child and disposable state."""
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+
+import adaptive_sqm as sqm
+import supervise
+
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state=Path(tmp.name)
+        self.args=SimpleNamespace(state_dir=str(self.state))
+        self.now=0.
+        self.stop=False
+        self.child=Mock(pid=101,returncode=None)
+        self.child.poll.side_effect=lambda:self.child.returncode
+        self.child.wait.side_effect=lambda **kw:self.child.returncode
+        self.child.terminate.side_effect=lambda:setattr(self.child,'returncode',0)
+        self.child.kill.side_effect=lambda:setattr(self.child,'returncode',-9)
+        self.status=Mock()
+
+    def advance(self,seconds):
+        self.now+=seconds
+
+    def run_monitor(self,sleep=None):
+        with patch.object(supervise,'spawn_isolated_child',return_value=self.child) as launch:
+            result=supervise.run_isolated_child(self.args,'a'*64,32,Mock(),self.status,
+                lambda:self.stop,clock=lambda:self.now,sleep=sleep or self.advance)
+            launch.assert_called_once()
+        return result
+
+    def test_clean_budget_exit_selects_session_and_never_restarts(self):
+        def sleep(seconds):
+            self.advance(seconds)
+            self.child.returncode=0
+        self.assertEqual(self.run_monitor(sleep),0)
+        first=self.status.call_args_list[0]
+        self.assertEqual(first.args,('running',))
+        self.assertEqual(first.kwargs['runtime'],'isolated')
+        self.assertEqual(first.kwargs['worker_pid'],101)
+        self.assertEqual(len(first.kwargs['runtime_session']),64)
+        self.assertEqual(self.status.call_args.args,('stopped',))
+        self.child.terminate.assert_not_called()
+
+    def test_user_stop_waits_for_child(self):
+        def sleep(seconds):
+            self.advance(seconds)
+            self.stop=True
+        self.assertEqual(self.run_monitor(sleep),0)
+        self.child.terminate.assert_called_once()
+        self.child.wait.assert_called_once_with(timeout=20)
+
+    def test_watchdog_fault_with_no_matching_heartbeat(self):
+        self.assertEqual(self.run_monitor(),1)
+        self.assertGreater(self.now,30)
+        self.child.terminate.assert_called_once()
+        self.assertEqual(self.status.call_args.args,('fault',))
+
+    def test_success_exit_with_journal_is_fault_and_preserves_journal(self):
+        path=self.state/'recovery.json'
+        def sleep(seconds):
+            self.advance(seconds)
+            path.write_bytes(b'pending')
+            self.child.returncode=0
+        self.assertEqual(self.run_monitor(sleep),1)
+        self.assertEqual(path.read_bytes(),b'pending')
+
+    def test_existing_recovery_blocks_spawn(self):
+        (self.state/'recovery.json').touch()
+        with patch.object(supervise,'spawn_isolated_child') as spawn:
+            with self.assertRaises(ValueError):
+                supervise.run_isolated_child(self.args,'a'*64,32,Mock(),self.status,lambda:False)
+            spawn.assert_not_called()
+
+    def test_heartbeat_requires_exact_private_session_and_pid(self):
+        path=self.state/'heartbeat'
+        session='a'*64
+        sqm.atomic_json(path,dict(schema=1,session=session,broker_pid=101))
+        self.assertIsNotNone(supervise.isolated_heartbeat(self.state,session,101))
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,'b'*64,101))
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,session,102))
+        path.chmod(0o644)
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,session,101))
+
+    def test_unresponsive_stop_forces_kill_and_reports_fault(self):
+        self.child.terminate.side_effect=None
+        def wait(timeout):
+            if timeout==20:
+                raise subprocess.TimeoutExpired('fixture',timeout)
+            return self.child.returncode
+        self.child.wait.side_effect=wait
+        def sleep(seconds):
+            self.advance(seconds)
+            self.stop=True
+        self.assertEqual(self.run_monitor(sleep),1)
+        self.child.kill.assert_called_once()
+        self.assertEqual(self.status.call_args.args,('fault',))
