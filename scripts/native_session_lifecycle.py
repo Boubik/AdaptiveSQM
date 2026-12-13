@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native isolated worker and inherited flock lifecycle fixture; virtual rates."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -53,6 +54,35 @@ def scenario(uid,gid,tmp,kind):
                     samples=progress,journal_retained=False,virtual_writes=len(v.writes))
 
 
+def rotation(uid,gid,tmp):
+    v=Virtual(tmp)
+    starts=[]
+    rows=[]
+    @contextmanager
+    def worker(rates,holds,budget):
+        starts.append((v.now,list(rates),tuple(holds),v.journal(),v.policy.sequence))
+        with worker_runtime.session(uid,gid,budget,rates,list(FLOORS),list(CAPS),
+                                    THRESHOLDS,holds=holds) as pair:
+            yield pair
+    def wait():
+        v.advance((.5,.5) if v.now<16 else
+                  ((202.,1.) if v.live[1][0]>200 else (195.,1.)))
+    result=session_lifecycle.run_rotating(v.policy,v.backend,v.collector,worker,
+        count=64,stopping=lambda:False,wait=wait,publish=rows.append,
+        progress=lambda:None,worker_budget=32,rotate_at=20)
+    ok=(result['restored'] and result['rotations']==2 and result['samples']==64 and
+        result['commits']==1 and result['gain_confirmations']==1 and
+        v.writes==[(0,205.),(0,200.)] and not v.path.exists() and
+        v.policy.sequence==1 and [r['sequence'] for r in rows]==list(range(1,65)) and
+        all(r['baseline_ready'] for r in rows[16:]) and
+        all(rates==[205000,40000] and holds[0]>=1800. and
+            journal['initial']==[200.,40.] and journal['allowed']==[[205.,40.]] and
+            'unconfirmed_increase' not in journal and seq==1
+            for _,rates,holds,journal,seq in starts[1:]))
+    return dict(match=ok,samples=result['samples'],rotations=result['rotations'],
+                virtual_writes=len(v.writes),journal_retained=v.path.exists())
+
+
 def inherited(tmp):
     path=Path(tmp)/'supervisor.lock'
     code=("import sys; from pathlib import Path; "
@@ -86,9 +116,10 @@ def main():
                 user.pw_gid<=0 or user.pw_shell not in
                 ('/usr/sbin/nologin','/sbin/nologin','/bin/false','/usr/bin/false')):
             raise ValueError('Native non-root fixture required')
-        for kind in ('budget','stop','fault','inherited_lock'):
+        for kind in ('budget','stop','fault','inherited_lock','rotation'):
             with tempfile.TemporaryDirectory(prefix='asqm-lifecycle-') as tmp:
                 report['cases'][kind]=(inherited(tmp) if kind=='inherited_lock' else
+                    rotation(user.pw_uid,user.pw_gid,tmp) if kind=='rotation' else
                     scenario(user.pw_uid,user.pw_gid,tmp,kind))
         report['ok']=all(row['match'] for row in report['cases'].values())
     except (OSError,ValueError,KeyError,RuntimeError,EOFError,subprocess.SubprocessError):
