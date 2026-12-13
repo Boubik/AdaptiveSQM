@@ -124,6 +124,21 @@ class LifecycleTests(unittest.TestCase):
                 write.assert_not_called()
                 self.assertFalse((state/'binding.json').exists())
 
+    def test_partial_finalization_still_requires_original_live_rates(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            r=receipt('enabled_pending_apply')
+            p=state/'setup-receipt.json'
+            sqm.atomic_json(p,r)
+            sqm.atomic_json(state/'binding.json',BINDING)
+            altered=json.loads(json.dumps(LIVE))
+            altered['bindings'][0]['limit_mbps']=180
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=r),patch.object(sqm,'load_binding',return_value=BINDING),patch.object(sqm,'config_bytes',return_value=ENABLED),patch.object(sqm,'collect_inventory',return_value=altered),patch.object(sqm,'write_rate') as write:
+                with self.assertRaisesRegex(ValueError,'Live rates'):
+                    sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','finalize')
+                write.assert_not_called()
+            self.assertEqual(json.loads(p.read_text()),r)
+
     def test_finalize_rejects_unexpected_live_rates(self):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
