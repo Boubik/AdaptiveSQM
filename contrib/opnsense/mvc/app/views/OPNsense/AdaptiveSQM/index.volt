@@ -45,7 +45,7 @@
         </div>
         <details id="asqm-runtime" style="margin-bottom:16px"><summary>Runtime diagnostics</summary>
         <div class="row" style="margin-top:12px">
-            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div></div></div>
+            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div><div id="asqm-probe-quality">—</div></div></div>
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
         </div>
 
@@ -212,6 +212,7 @@ $(function () {
         var d=sample && sample.diagnostics || {};
         $("#asqm-no-reply").text(sample && numeric(sample.probe_no_reply_pct) ? fmt(sample.probe_no_reply_pct)+"%" : "—");
         $("#asqm-attempts").text(sample && numeric(sample.probe_attempts) ? sample.probe_attempts+" probe attempts in window" : "No window data");
+        $("#asqm-probe-quality").text(!sample || typeof sample.probe_increase_allowed !== "boolean" ? "Increase guard: unavailable" : (sample.probe_increase_allowed ? "Increase guard: eligible" : "Increase guard: holding"));
         $("#asqm-variation").text(sample && numeric(sample.rtt_variation_ms) ? fmt(sample.rtt_variation_ms)+" ms" : "—");
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
