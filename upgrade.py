@@ -26,10 +26,11 @@ RECEIPT='upgrade-pending.json'
 # defaults to NO. Do not shadow /etc/rc.conf or shell-derived settings.
 MIGRATIONS=('core-atomic-replacement-v1','ui-sha256-ownership-v1')
 CORE_FILES={
+    # Install the receipt-aware rc guard before touching worker files.
+    'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
     **{f'{BASE}/{name}':(name,0o750) for name in (
         'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
         'stage_shaper.php','activate_shaper.php')},
-    'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
 LIMIT=2*1024*1024
@@ -153,9 +154,75 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
         receipt.unlink()
         return list(changes)
 
+def recover(root=ROOT):
+    """Automatically roll back a provably interrupted core copy; fail closed."""
+    root=Path(root)
+    state=root/STATE
+    receipt=state/RECEIPT
+    install_guard.check(root)
+    if existing(receipt) is None:
+        return False
+    with sqm.open_lock(state/'management.lock') as ml, sqm.open_lock(state/'supervisor.lock') as sl, \
+            sqm.open_lock(root/'var/run/adaptive_sqm_trial.lock') as wl:
+        for lock in (ml,sl,wl):
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert_stopped(root)
+        raw=existing(receipt)
+        if raw is None:
+            return False
+        doc=json.loads(raw[0])
+        if (not isinstance(doc,dict) or set(doc)!={'schema','stamp','files'} or
+                type(doc['schema']) is not int or doc['schema']!=1 or
+                not isinstance(doc['stamp'],str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]+',doc['stamp']) or
+                not isinstance(doc['files'],list) or not 1<=len(doc['files'])<=len(CORE_FILES)):
+            raise ValueError('Invalid upgrade receipt')
+        changes={}
+        def valid_hash(v):
+            return isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v)
+        for rec in doc['files']:
+            if not isinstance(rec,dict) or set(rec)!={'path','backup','before_sha256','after_sha256','before_mode','after_mode'}:
+                raise ValueError('Invalid upgrade record')
+            dst=rec['path']
+            if (not isinstance(dst,str) or dst not in CORE_FILES or dst in changes or
+                    not valid_hash(rec['after_sha256']) or rec['after_mode']!=CORE_FILES[dst][1]):
+                raise ValueError('Unknown upgrade target')
+            old=None
+            if rec['before_sha256'] is not None:
+                expected=Path(dst).name+'.'+doc['stamp']+'.bak'
+                mode=rec['before_mode']
+                if (rec['backup']!=expected or not valid_hash(rec['before_sha256']) or
+                        type(mode) is not int or not 0<=mode<=0o777 or mode&0o022):
+                    raise ValueError('Invalid upgrade backup reference')
+                backup=existing(root/BASE/expected)
+                if backup is None or digest(backup)!=rec['before_sha256']:
+                    raise ValueError('Upgrade backup missing or changed')
+                old=(backup[0],mode)
+            elif rec['backup'] is not None or rec['before_mode'] is not None:
+                raise ValueError('Unexpected upgrade backup')
+            current=existing(root/dst)
+            if current!=old and (current is None or digest(current)!=rec['after_sha256'] or current[1]!=rec['after_mode']):
+                raise ValueError('Core changed after interrupted upgrade; review required')
+            changes[dst]=(old,current)
+        # Verify all targets/backups before touching any destination.
+        for dst in reversed(list(CORE_FILES)):
+            if dst not in changes:
+                continue
+            old,current=changes[dst]
+            path=root/dst
+            if existing(path)!=current:
+                raise ValueError('Core changed during rollback')
+            if current!=old:
+                if old is None: path.unlink()
+                else: save(path,old)
+            if existing(path)!=old:
+                raise RuntimeError('Core rollback verification failed')
+        receipt.unlink()
+        return True
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply'))
+    parser.add_argument('action',choices=('check','apply','recover'))
     parser.add_argument('--stamp')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
@@ -164,10 +231,12 @@ def main():
         if args.action=='check':
             changes=plan()
             print(json.dumps(dict(steps=MIGRATIONS,changed_files=len(changes),settings='preserved')))
+        elif args.action=='recover':
+            if recover(): print('Recovered interrupted core upgrade; retrying from restored version.')
         else:
             print(json.dumps(dict(changed=apply(stamp=args.stamp),settings='preserved')))
         return 0
-    except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError) as exc:
+    except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError,TypeError,KeyError,RecursionError) as exc:
         print('AdaptiveSQM upgrade: '+str(exc),file=sys.stderr)
         return 1
 
