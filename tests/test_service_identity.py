@@ -237,3 +237,40 @@ class ProvisionTests(unittest.TestCase):
                                 user if bad_group else (lambda row: None),987,988)
                 self.assertEqual(store.load()['phase'],'planned')
                 self.assertEqual(calls,[] if bad_group else ['group'])
+
+
+class PreviewTests(unittest.TestCase):
+    def test_missing_directory_and_existing_directory_are_read_only(self):
+        u,g=IdentityTests.records(self)
+        records=lambda: (u[:1],g[:1],None)
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)/'state'
+            self.assertEqual(i.preview(state,records),'absent')
+            self.assertFalse(state.exists())
+            state.mkdir(mode=0o700)
+            self.assertEqual(i.preview(state,records),'absent')
+            self.assertEqual(list(state.iterdir()),[])
+            with i.IdentityStore(state) as store:
+                row=store.plan(u[:1],g[:1],987,988)
+            before={p.name:p.read_bytes() for p in state.iterdir()}
+            self.assertEqual(i.preview(state,records),'planned_absent')
+            self.assertEqual({p.name:p.read_bytes() for p in state.iterdir()},before)
+            marked=[u[0],u[1][:-1]+(i.marker(row),)]
+            self.assertEqual(i.preview(state,lambda:(marked,g,[988])),'recoverable_complete')
+            self.assertEqual(i.preview(state,lambda:(u,g,[988])),'conflict')
+            self.assertEqual({p.name:p.read_bytes() for p in state.iterdir()},before)
+
+    def test_unsafe_preview_and_orphan_membership(self):
+        u,g=IdentityTests.records(self)
+        records=lambda:(u[:1],g[:1],None)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(i.preview(tmp,lambda:(u[:1],[('wheel',0,['root',i.NAME])],None)),
+                             'conflict')
+            p=Path(tmp)/i.RECEIPT
+            p.symlink_to(Path(tmp)/'missing')
+            with self.assertRaises(OSError):
+                i.preview(tmp,records)
+            p.unlink()
+            os.chmod(tmp,0o755)
+            with self.assertRaises(ValueError):
+                i.preview(tmp,records)
