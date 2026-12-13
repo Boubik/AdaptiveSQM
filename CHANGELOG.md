@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc1 — 2026-12-13 (release candidate)
+- Retry classified WAN interruptions without blind writes; require stable probe quorum on reconnect and recalibrate.
+- Preserve service mode, boot configuration and running state on version-aware upgrades; skip equal versions and refuse downgrades. Record installation metadata.
+- Report configured and runtime service status; throttle routine service samples to 10 seconds while retaining immediate events.
+- Native reconnect, watchdog, rotation and reboot tests remain outstanding; not a stable 1.0 release.
+
 ## 0.6.1 — 2026-12-13 (experimental)
 - Install enables boot startup and launches supervised observe mode by default; explicit `--active` and `--install-only` modes.
 - Clean managed-service stop before upgrade, configuration backup and service-specific rc.conf.d registration.
