@@ -7,11 +7,23 @@ import sys
 
 DIRECTORIES=('/usr/local/opnsense/scripts/adaptive_sqm','/usr/local/etc/rc.d',
              '/usr/local/etc/newsyslog.conf.d','/etc/rc.conf.d',
-             '/var/db/adaptive_sqm','/var/log/adaptive_sqm')
+             '/var/db/adaptive_sqm','/var/log/adaptive_sqm',
+             '/usr/local/opnsense/scripts/adaptive_sqm/contrib/experimental')
 FILES=('/etc/rc.conf.d/adaptive_sqm','/usr/local/etc/rc.d/adaptive_sqm',
        '/usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf')
 CORE=('sqm_controller.py','adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
       'stage_shaper.php','activate_shaper.php','release_check.py','installed.json','ui-manifest.json','ui-activation-pending.json')
+
+BUNDLE_CORE=('adaptive_sqm.py','sqm_controller.py','upgrade.py','install_guard.py',
+             'release_check.py','deploy_ui.py','management.py')
+BUNDLE_MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
+    'controller_channel.py','controller_client.py','controller_bridge.py',
+    'gain_guard.py','identity_system.py','service_identity.py','launch_identity.py',
+    'native_backend.py','regulation_cycle.py','session_lifecycle.py',
+    'supervised_runtime.py','trusted_measurements.py','worker_runtime.py','supervised_entry.py')
+BUNDLE_PATHS=BUNDLE_CORE+tuple('contrib/experimental/'+name for name in BUNDLE_MODULES)
+BUNDLE_MANIFEST='isolated-bundle.json'
+
 
 def inspect(path, directory, uid):
     try:
@@ -26,7 +38,8 @@ def check(root=Path('/'),uid=None):
     uid=os.geteuid() if uid is None else uid
     root=Path(root)
     paths=[(p,True) for p in DIRECTORIES]+[(p,False) for p in FILES]
-    paths.extend((DIRECTORIES[0]+'/'+name,False) for name in CORE)
+    paths.extend((DIRECTORIES[0]+'/'+name,False) for name in
+                 set(CORE+BUNDLE_PATHS+(BUNDLE_MANIFEST,)))
     for relative,directory in paths:
         path=root/relative.lstrip('/')
         for parent in reversed(path.relative_to(root).parents):
@@ -37,7 +50,7 @@ def check(root=Path('/'),uid=None):
     if base.exists():
         for p in base.glob('*.bak'):
             inspect(p,False,uid)
-    for name in ('recovery.json','supervisor.lock','management.lock','upgrade-pending.json','reload-pending.json','installer.lock','install-resume.json','service-identity.json','service-identity.lock'):
+    for name in ('recovery.json','supervisor.lock','management.lock','upgrade-pending.json','reload-pending.json','installer.lock','install-resume.json','service-identity.json','service-identity.lock','isolated-metrics.json'):
         inspect(root/'var/db/adaptive_sqm'/name,False,uid)
 
 if __name__=='__main__':
