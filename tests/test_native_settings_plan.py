@@ -53,6 +53,12 @@ class MigrationTests(unittest.TestCase):
                      native.replace(b'<AdaptiveSQM version=',b'<AdaptiveSQM unknown="1" version=')):
             with self.assertRaises(ValueError): mg.native_settings(data)
 
+    def test_roundtrip_cannot_certify_custom_rc_options(self):
+        native=self.native_xml(mg.migration_plan(BASE,XML,self.state)['proposed'])
+        for extra in (b'adaptive_sqm_python=/tmp/python\n',b'adaptive_sqm_unknown=YES\n'):
+            with self.assertRaisesRegex(ValueError,'Custom rc'):
+                mg.native_roundtrip(BASE+extra,native)
+
     def test_installer_pending_blocks_migration_plan(self):
         for name in ('upgrade-pending.json','install-resume.json'):
             path=self.state/name
