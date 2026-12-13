@@ -96,3 +96,7 @@ Operator reported 98aa240: 23/23 identity unit tests and 26/26 alternate databas
 ## Native configuration ownership refusal and compatibility fix
 
 Operator reported 57c43a8: nine identity-system tests passed and live preflight returned `config_read:owner_mismatch`. The scoped upstream-compatible root/wwwonly:wheel policy and regression tests were added; native recheck remains pending. No real account or shaper mutation is requested.
+
+## RC4 candidate preparation
+
+Operator reported af92b1b passed eleven identity-system tests and read-only native preflight, after confirming documented config owner/mode; candidate allocation 1998 on the test appliance. The experimental native backend tests exercise the existing session journal, virtual writer and disposable lock files; native acceptance pending. RC4 must not enable real provisioning or broker launch. Before upgrade: native unit suite, native controller channel and identity fixtures, installer check, independent console and backup, baseline integrity capture. After controlled RC3-to-RC4 upgrade: native smoke/health, unchanged user settings and mode, integrity comparison, observe recovery and normal service behavior; do not treat snapshot equality as proof of no transient changes. No release approval or tag implied by version marker on feature branch.
