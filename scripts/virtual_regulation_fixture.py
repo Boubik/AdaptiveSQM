@@ -6,6 +6,7 @@ the fixture caller. This module cannot invoke ipfw or native shaper commands.
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -46,6 +47,7 @@ class Virtual:
         # Deliberately no native command function in this namespace.
         ops=SimpleNamespace(snapshot=self.snapshot,write_rate=self.write,
             checked_route=self.checked_route,normalized=sqm.normalized,
+            restore_journal=self.restore,
             read_recovery=sqm.read_recovery,atomic_json=sqm.atomic_json,
             BINDING_TOKEN=sqm.BINDING_TOKEN,TARGETS=sqm.TARGETS,
             DEFAULT_TARGETS=sqm.DEFAULT_TARGETS)
@@ -73,6 +75,16 @@ class Virtual:
         rates[i]=rate
         self.live=(live[0],tuple(rates),live[2])
         return self.live
+
+    def restore(self,path,**kwargs):
+        # Execute the actual recovery implementation, but replace every
+        # native operation with this fixture's in-memory equivalents.
+        with patch.object(sqm,'snapshot',self.snapshot), \
+                patch.object(sqm,'route_identity',lambda:self.route), \
+                patch.object(sqm,'verify_online',self.online), \
+                patch.object(sqm,'checked_route',self.checked_route), \
+                patch.object(sqm,'write_rate',self.write):
+            return sqm.restore_journal(path,**kwargs)
 
     def advance(self,traffic,rtts=(10.,12.,14.)):
         self.now+=1
