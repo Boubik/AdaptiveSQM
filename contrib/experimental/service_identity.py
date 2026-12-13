@@ -312,13 +312,16 @@ def read_record(directory_fd):
     return valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique))
 
 
-def preview(directory,records):
+def preview(directory,records,validate=None):
     """Advisory read-only snapshot. Not authorization to provision or launch."""
     try:
         fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     except FileNotFoundError:
         users,groups,extra=records()
-        return lifecycle(users,groups,None,extra)
+        status=lifecycle(users,groups,None,extra)
+        if validate is not None:
+            validate(None,users,groups,status)
+        return status
     try:
         info=os.fstat(fd)
         if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
@@ -327,7 +330,10 @@ def preview(directory,records):
         users,groups,extra=records()
         if read_record(fd)!=row:
             raise ValueError('Identity record changed during preview')
-        return lifecycle(users,groups,row,extra)
+        status=lifecycle(users,groups,row,extra)
+        if validate is not None:
+            validate(row,users,groups,status)
+        return status
     finally:
         os.close(fd)
 
