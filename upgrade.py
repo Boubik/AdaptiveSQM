@@ -43,7 +43,7 @@ def existing(path):
     with os.fdopen(fd,'rb') as stream:
         st=os.fstat(stream.fileno())
         if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or
-                st.st_mode&0o022 or st.st_nlink!=1 or st.st_size>LIMIT):
+                st.st_mode&0o7022 or st.st_nlink!=1 or st.st_size>LIMIT):
             raise ValueError('Unsafe upgrade file: '+str(path))
         data=stream.read(LIMIT+1)
         if len(data)>LIMIT:
@@ -77,8 +77,20 @@ def plan(root=ROOT,source=SOURCE):
             changes[dst]=(old,new)
     return changes
 
+def sync_directory(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def remove(path):
+    path.unlink()
+    sync_directory(path.parent)
+
+
 def save(path,value):
     ui.replace_file(path,value[0],value[1])
+    sync_directory(path.parent)
 
 def assert_stopped(root):
     if root==ROOT and (root/'usr/local/etc/rc.d/adaptive_sqm').exists() and mg.running():
@@ -99,6 +111,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
     base=root/BASE
     if not isinstance(stamp,str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]+',stamp):
         raise ValueError('Invalid backup stamp')
+    sqm.private_dir(state)
     with sqm.open_lock(state/'management.lock') as ml, sqm.open_lock(state/'supervisor.lock') as sl, \
             sqm.open_lock(root/'var/run/adaptive_sqm_trial.lock') as wl:
         for lock in (ml,sl,wl):
@@ -122,6 +135,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
                 fd=os.open(backup,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
                 with os.fdopen(fd,'wb') as stream:
                     stream.write(old[0]); stream.flush(); os.fsync(stream.fileno())
+        sync_directory(base)
         receipt=state/RECEIPT
         sqm.atomic_json(receipt,dict(schema=1,stamp=stamp,files=records))
         applied=[]
@@ -144,14 +158,14 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
                 if current!=new:
                     raise RuntimeError('Uncertain core replacement; retain upgrade receipt')
                 if old is None:
-                    path.unlink()
+                    remove(path)
                 else:
                     save(path,old)
                 if existing(path)!=old:
                     raise RuntimeError('Core rollback verification failed')
-            receipt.unlink()
+            remove(receipt)
             raise
-        receipt.unlink()
+        remove(receipt)
         return list(changes)
 
 def recover(root=ROOT):
@@ -162,6 +176,7 @@ def recover(root=ROOT):
     install_guard.check(root)
     if existing(receipt) is None:
         return False
+    sqm.private_dir(state)
     with sqm.open_lock(state/'management.lock') as ml, sqm.open_lock(state/'supervisor.lock') as sl, \
             sqm.open_lock(root/'var/run/adaptive_sqm_trial.lock') as wl:
         for lock in (ml,sl,wl):
@@ -212,11 +227,11 @@ def recover(root=ROOT):
             if existing(path)!=current:
                 raise ValueError('Core changed during rollback')
             if current!=old:
-                if old is None: path.unlink()
+                if old is None: remove(path)
                 else: save(path,old)
             if existing(path)!=old:
                 raise RuntimeError('Core rollback verification failed')
-        receipt.unlink()
+        remove(receipt)
         return True
 
 
