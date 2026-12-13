@@ -73,6 +73,49 @@ def existing(path):
             raise ValueError('Oversized upgrade file')
         return data,stat.S_IMODE(st.st_mode)
 
+VERSION_RE=re.compile(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?')
+
+
+def metadata_version(root=ROOT):
+    record=existing(check_destination(Path(root),INSTALL_METADATA))
+    if record is None:
+        return None
+    if len(record[0])>4096:
+        raise ValueError('Oversized installed metadata')
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('Duplicate installed metadata field')
+            result[key]=value
+        return result
+    data=json.loads(record[0],object_pairs_hook=unique)
+    if (not isinstance(data,dict) or not isinstance(data.get('version'),str) or
+            not VERSION_RE.fullmatch(data['version'])):
+        raise ValueError('Invalid installed version metadata')
+    return data['version']
+
+
+def missing_controller_version(root=ROOT):
+    """Do not treat a damaged existing installation as a new installation."""
+    root=Path(root)
+    install_guard.check(root)
+    version=metadata_version(root)
+    if version is not None:
+        return version
+    if any(existing(check_destination(root,dst)) is not None for dst in target_modes()):
+        raise ValueError('Existing installation without version evidence; review before repair')
+    if existing(root/RC) is not None:
+        raise ValueError('Existing rc settings without version evidence; review before repair')
+    return 'none'
+
+
+def metadata_matches(version,root=ROOT):
+    try:
+        return metadata_version(root)==version
+    except (OSError,ValueError,TypeError,RecursionError):
+        return False
+
+
 def digest(value):
     return None if value is None else hashlib.sha256(value[0]).hexdigest()
 
@@ -322,7 +365,7 @@ def recover(root=ROOT):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply','recover'))
+    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     parser.add_argument('--previous-version')
@@ -331,7 +374,9 @@ def main():
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on FreeBSD')
     try:
-        if args.action=='check':
+        if args.action=='detect-missing-controller':
+            print(missing_controller_version())
+        elif args.action=='check':
             changes=plan(with_ui=args.with_ui)
             print(json.dumps(dict(steps=CORE_STEPS+('ui-atomic-replacement-v1',) if args.with_ui else CORE_STEPS,changed_files=len(changes),settings='preserved')))
         elif args.action=='recover':
