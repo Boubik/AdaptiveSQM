@@ -59,3 +59,10 @@ Import [contrib/grafana/adaptive-sqm.json](../contrib/grafana/adaptive-sqm.json)
 ## Native measurement, 1.5.0
 
 A first matched 11-sample idle comparison on native PPPoE reported 36 versus 12 IPFW commands (1 s versus 3 s). Total instrumented commands fell from 93 to 69. Worker/child CPU seconds were 0.516 versus 0.617 over approximately 11 seconds. This confirms the command reduction, not CPU savings. Both had full quorum and no rate writes. Longer steady-state and loaded comparisons remain necessary.
+
+
+## Probe health (1.11.0+)
+
+The worker observes up to the latest 120 completed probe cycles (normally approximately two minutes, three requests per cycle). `probe_attempts` is the count of attempted probes in that window. `probe_no_reply_pct` is the percentage with no usable RTT result, not an end-to-end data packet loss measurement: ICMP filtering, rate limiting, timeout and local probe errors can contribute. `rtt_variation_ms` is the median absolute difference between adjacent successful RTT measurements of the same target; no delta is constructed across a missing reply. It is not the RFC IP packet delay variation metric or the Speedtest jitter algorithm. Until a valid pair exists, variation is null.
+
+The latest snapshot, new history samples, native overview and Prometheus export include these metrics. Old records remain readable with gaps. Counter windows reset on worker restart; no historical measurements are invented. This is instrumentation only, with no effect on rate decisions. Native measurement validation is pending.
