@@ -61,3 +61,51 @@ class HistoryTests(unittest.TestCase):
     def test_limits(self):
         for limit in (0,1441,True):
             with self.assertRaises(ValueError): sqm.read_history('/unused',limit)
+
+    def test_short_burst_survives_idle_publication(self):
+        import overview
+        with tempfile.TemporaryDirectory() as d:
+            p=sqm.MetricsPublisher(d)
+            p.aggregate.add([0.1,0.1],[200,41])
+            p.publish(sample(0),0)
+            for i in range(1,61):
+                traffic=[188.88,6.9] if 5<=i<=14 else ([1,40] if 15<=i<=24 else [0,0])
+                rates=[205,41] if 9<=i<=14 else ([200,38.9] if i>=20 else [200,41])
+                p.aggregate.add(traffic,rates,16 if 5<=i<=14 else None,55 if i==15 else None)
+                if i==20: p.aggregate.limits([200,38.9])
+                if i%10==0: p.publish(dict(sample(i),traffic_mbps=traffic,limit_mbps=rates),i)
+            row=sqm.read_history(d,10)[-1]
+            a=row['aggregate']
+            self.assertEqual(a['samples'],60)
+            self.assertEqual(a['traffic_peak_mbps'],[188.88,40])
+            self.assertEqual(a['traffic_mean_mbps'],[31.647,7.817])
+            self.assertEqual(a['limit_min_mbps'],[200,38.9])
+            self.assertEqual(a['limit_max_mbps'],[205,41])
+            self.assertEqual(a['excess_rtt_peak_ms'],16)
+            self.assertEqual(a['raw_excess_rtt_peak_ms'],55)
+            self.assertEqual(a['delay_samples'],10)
+            self.assertEqual(row['traffic_mbps'],[0,0])
+            self.assertEqual(overview.project(row)['aggregate'],a)
+            self.assertNotIn('aggregate',json.loads((Path(d)/'metrics.json').read_text()))
+            self.assertEqual(p.aggregate.count,0)
+
+    def test_missing_latency_is_not_zero(self):
+        import overview
+        a=sqm.HistoryAggregate()
+        a.add([0,0],[200,41])
+        self.assertIsNone(a.summary()['raw_excess_rtt_peak_ms'])
+        self.assertIsNone(a.summary()['excess_rtt_peak_ms'])
+        self.assertEqual(a.summary()['delay_samples'],0)
+        self.assertIsNone(overview.project(sample())['aggregate'])
+        self.assertIsNone(overview.project(dict(sample(),aggregate={'samples':0}))['aggregate'])
+
+    def test_limit_write_preserved_without_extra_traffic_sample(self):
+        a=sqm.HistoryAggregate()
+        a.add([180,2],[200,41],20,22)
+        a.limits([205,41])
+        a.limits([200,38.9])
+        result=a.summary()
+        self.assertEqual(result['samples'],1)
+        self.assertEqual(result['traffic_mean_mbps'],[180,2])
+        self.assertEqual(result['limit_max_mbps'],[205,41])
+        self.assertEqual(result['limit_min_mbps'],[200,38.9])
