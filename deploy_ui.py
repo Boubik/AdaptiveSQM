@@ -127,7 +127,7 @@ def main():
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--no-restart',action='store_true')
     args=parser.parse_args()
-    if os.geteuid()!=0 or sys.platform!='freebsd':
+    if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on OPNsense')
     try:
         plan(SOURCE,BASE,MANIFEST)
