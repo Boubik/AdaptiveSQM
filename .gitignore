@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.jsonl
+*.log
+*.bak
+state.json
+recovery.json
+heartbeat
+*.lock
+.DS_Store

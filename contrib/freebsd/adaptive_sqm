@@ -1,0 +1,31 @@
+#!/bin/sh
+# PROVIDE: adaptive_sqm
+# REQUIRE: NETWORKING DAEMON
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=adaptive_sqm
+rcvar=adaptive_sqm_enable
+load_rc_config "$name"
+: ${adaptive_sqm_enable:=NO}
+: ${adaptive_sqm_active:=NO}
+: ${adaptive_sqm_interface:=pppoe0}
+: ${adaptive_sqm_min_down:=100}
+: ${adaptive_sqm_min_up:=15}
+: ${adaptive_sqm_python:=/usr/local/bin/python3}
+pidfile=/var/run/adaptive_sqm.pid
+command=/usr/sbin/daemon
+start_cmd=adaptive_sqm_start
+adaptive_sqm_start() {
+    if [ -e "$pidfile" ] && check_pidfile "$pidfile" "$command" >/dev/null 2>&1; then
+        echo "AdaptiveSQM is already running"; return 1
+    fi
+    /usr/bin/install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm || return 1
+    set -- --interface "$adaptive_sqm_interface" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up"
+    if checkyesno adaptive_sqm_active; then set -- "$@" --active; fi
+    if [ -n "${adaptive_sqm_max_down:-}" ]; then set -- "$@" --max-down "$adaptive_sqm_max_down"; fi
+    if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
+    umask 077
+    "$command" -P "$pidfile" -H -o /var/log/adaptive_sqm/service.jsonl \
+        "$adaptive_sqm_python" -u /usr/local/opnsense/scripts/adaptive_sqm/supervise.py "$@"
+}
+run_rc_command "$1"

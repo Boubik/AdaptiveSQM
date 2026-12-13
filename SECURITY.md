@@ -1,0 +1,3 @@
+# Security policy
+
+AdaptiveSQM is experimental firewall software. The current preview is the only maintained version. Do not run unreviewed changes on an appliance with no independent console. Report security issues privately using GitHub private vulnerability reporting if enabled, or contact the repository owner without publishing exploit details. Include version, sanitized reproduction, expected and actual behaviour. Do not attach credentials, real WAN addresses, complete firewall configuration or unsanitized JSONL logs. No runtime downloads, external dependencies or automatic updates are required by the controller.
