@@ -81,3 +81,18 @@ for (const name of ["diagnostics","logs"]) {
     new vm.Script(template.match(/<script>([\s\S]*?)<\/script>/)[1]);
 }
 console.log("Diagnostics and logs script syntax passed");
+
+const archive=harness({"adaptivesqm.range":"43200","adaptivesqm.interval":"15"});
+assert.match(archive.requests[0].options.url,/range=month$/);
+archive.finish(0);
+assert.equal([...archive.timers.values()][0].ms,60000);
+archive.event("auto","change",{checked:false});
+archive.event("range","change",{value:"1440"});
+assert.match(archive.requests[1].options.url,/range=day$/);
+archive.event("range","change",{value:"10080"});
+assert.equal(archive.requests.length,2);
+archive.finish(1);
+assert.match(archive.requests[2].options.url,/range=week$/);
+archive.finish(2);
+assert.equal(archive.timers.size,0);
+console.log("Archive range and refresh tests passed");
