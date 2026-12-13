@@ -431,14 +431,16 @@ def backup_candidates(root=ROOT,now=None):
     base=root/BASE
     groups={}
     names={backup_name(dst,'STAMP').removesuffix('.STAMP.bak') for dst in target_modes()}|{'rc.conf'}
-    for path in base.glob('*.bak'):
+    for index,path in enumerate(base.glob('*.bak')):
+        if index>=4096:
+            raise ValueError('Too many backup files; review manually')
         m=re.fullmatch(r'(.+)\.([0-9]{8}-[0-9]{6}-[0-9]+)\.bak',path.name)
         if not m or m[1] not in names:
             continue
         old=existing(path)
         if old is None: continue
         info=path.lstat()
-        groups.setdefault(m[2],[]).append((path,old,info.st_mtime_ns,info.st_ino))
+        groups.setdefault(m[2],[]).append((path,(digest(old),old[1]),info.st_mtime_ns,info.st_ino))
     # Sort by newest actual modification time per group, not a user-set name.
     ordered=sorted(groups.values(),key=lambda rows:max(row[2] for row in rows),reverse=True)
     return [row for group in ordered[5:] if all(0<=row[2]/1e9<now-30*86400 for row in group) for row in group]
@@ -457,11 +459,13 @@ def prune_backups(root=ROOT,now=None):
         rows=backup_candidates(root,now)
         for path,old,mtime,ino in rows:
             info=path.lstat()
-            if existing(path)!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
+            current=existing(path)
+            if current is None or (digest(current),current[1])!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
                 raise ValueError('Backup changed during pruning')
         for path,old,mtime,ino in rows:
             info=path.lstat()
-            if existing(path)!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
+            current=existing(path)
+            if current is None or (digest(current),current[1])!=old or (info.st_mtime_ns,info.st_ino)!=(mtime,ino):
                 raise ValueError('Backup changed during pruning')
             remove(path)
         return [p.name for p,*_ in rows]
@@ -486,12 +490,13 @@ def main():
             removed=apply(stamp=args.stamp,uninstall=True)
             # Retry also when removal is already committed. Never restart
             # configd if another installation has recreated the action file.
-            with sqm.open_lock(Path('/')/STATE/'management.lock') as lock:
+            with sqm.open_lock(ROOT/STATE/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 if existing(ROOT/f'{UI_BASE}/{ui.ACTION}') is not None:
                     raise ValueError('GUI reinstalled during removal; inspect state')
-                ui.invalidate_caches()
-                subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+                if removed or metadata_version() is not None:
+                    ui.invalidate_caches()
+                    subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
             print(json.dumps(dict(removed=removed,settings='preserved')))
         elif args.action=='backup-check':
             print(json.dumps(dict(eligible=[p.name for p,*_ in backup_candidates()],retain_groups=5,minimum_age_days=30)))
