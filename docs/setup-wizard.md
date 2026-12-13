@@ -26,6 +26,16 @@ Reads the local `/conf/config.xml` TrafficShaper model without writing it or exp
 
 A creation preview is possible only if both the explicit persistent model and live inventory are empty. It reports the proposed counts (two of each object) and required safe initial rates; it does not provision anything. Missing/unrecognized model, partial or conflicting state requires review. No config or service changes are made. Non-ready returns exit status 1. Native testing is still pending.
 
+## Explicit rule selection (development, not in 1.1.0)
+
+The setup preview lists enabled persistent rules with their UUID, direction, logical interface and description as candidates, not compatibility verdicts. The operator can preview an arbitrary pair without requiring the dedicated queue names:
+
+```sh
+python3 adaptive_sqm.py --setup-plan --down-rule-uuid DOWN_UUID --up-rule-uuid UP_UUID
+```
+
+Replace both placeholders with actual rule UUIDs. The preview validates runtime mapping and persistent relationships and rejects overlapping or unclassifiable live shaper rules on the selected WAN. It does not save the selection, change the service, or authorize the writer to use the pair. The existing default named-pair controller remains unchanged except for stricter exclusive scheduler-child verification. Native PPPoE inventory and the default persistent setup preview have passed on 1.1.0; arbitrary-pair selection remains offline-tested.
+
 ## Setup workflow (planned)
 
 1. Inspect persistent TrafficShaper model and current live IPFW inventory. Distinguish disabled, missing, partially configured, conflicting and ready states.
