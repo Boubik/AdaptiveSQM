@@ -47,14 +47,17 @@ class ReloadTests(unittest.TestCase):
                 ('collect_inventory',self.live),('route_identity','route'),
                 ('snapshot',self.snap),('verify_online',None)):
                 stack.enter_context(patch.object(sqm,name,return_value=value))
-            stack.enter_context(patch.object(sqm.os,'geteuid',return_value=0))
             stack.enter_context(patch.object(sqm,'WRITER_LOCK',str(self.state/'writer.lock')))
             stack.enter_context(patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             yield stack.enter_context(patch.object(sqm,'write_rate'))
 
     def action(self,name):
-        return sqm.reload_lifecycle('auto','/var/db/adaptive_sqm',name)
+        uid=sqm.os.geteuid()
+        # Only the CLI root gate is mocked; private-file checks must use
+        # the real fixture owner on unprivileged Linux CI.
+        with patch.object(sqm.os,'geteuid',side_effect=[0]+[uid]*100):
+            return sqm.reload_lifecycle('auto','/var/db/adaptive_sqm',name)
 
     def test_handoff_and_management_guard(self):
         with self.mocked() as write:
