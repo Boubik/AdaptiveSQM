@@ -126,3 +126,5 @@ Post-RC4 native 2682f03: all 12 lifecycle and 20 backend unit tests passed; nati
 Post-RC4 native 8ab9d6e: all 36 selected unit tests passed, identity preflight absent and RC4 ready. Added dormant bundle deployment with deterministic manifest, pinned source imports, rollback/symlink tests and isolated telemetry projection tests. Intermediate test import indentation error fixed; CI and native acceptance of the final revision required. No live install or activation yet.
 
 Post-RC4 e89d6d3 offline CI passed; native tests deferred. Added session-selected isolated telemetry/health/overview/export and archive integration, isolated pinned bundle import, reserved watchdog/stop tests. Intermediate CI caught missing optional Prometheus fields; fixed. Final CI and native acceptance tracked separately; no live changes or activation.
+
+Post-RC4 97401ed offline CI completed successfully. Added migration plan/commit tests and bounded residual numeric ownership review; native preflight remains read-only. Native acceptance deferred; no new release or live changes.
