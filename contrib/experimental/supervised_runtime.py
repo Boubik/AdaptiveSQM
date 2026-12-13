@@ -16,7 +16,6 @@ import broker_evidence
 import broker_policy
 import launch_identity
 import native_backend
-import regulation_cycle
 import session_lifecycle
 import trusted_measurements
 import worker_runtime
@@ -42,7 +41,7 @@ class Config:
                 type(self.targets) is not tuple or len(self.targets)!=3 or
                 any(type(v) is not str for v in self.targets) or
                 tuple(sqm.probe_targets(','.join(self.targets)))!=self.targets or
-                type(self.count) is not int or not 1<=self.count<=worker_runtime.MAX_SAMPLES):
+                type(self.count) is not int or not 1<=self.count<=86400):
             raise ValueError('Invalid trusted supervisor configuration')
         for pair in (self.floor_specs,self.caps):
             if (type(pair) is not tuple or len(pair)!=2 or
@@ -144,8 +143,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
                     lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors)
                 identity_check()
-                with worker_runtime.session(uid,gid,config.count,list(policy.rates),
-                        list(floors),list(caps),config.thresholds) as (client,alive):
-                    cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
-                    return session_lifecycle.run(cycle,count=config.count,stopping=stopping,
-                        wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
+                def worker(rates,holds,budget):
+                    identity_check()
+                    return worker_runtime.session(uid,gid,budget,rates,
+                        list(floors),list(caps),config.thresholds,holds=holds)
+                return session_lifecycle.run_rotating(policy,backend,collector,worker,
+                    count=config.count,stopping=stopping,
+                    wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
