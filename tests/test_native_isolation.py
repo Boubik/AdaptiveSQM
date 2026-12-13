@@ -9,6 +9,17 @@ import native_isolation as isolation
 
 
 class IsolationTests(unittest.TestCase):
+    def test_supervisor_children_do_not_inherit_python_or_loader_environment(self):
+        import supervise
+        with patch.dict(os.environ,{'PYTHONPATH':'/tmp/untrusted','PYTHONHOME':'/tmp/untrusted',
+                                   'LD_PRELOAD':'/tmp/untrusted','HOME':'/tmp/untrusted',
+                                   'ADAPTIVE_SQM_HEARTBEAT':'/tmp/untrusted'},clear=True):
+            env=supervise.child_environment(123,Path('/var/db/adaptive_sqm/heartbeat'))
+            self.assertEqual(set(env),{'PATH','LC_ALL','ADAPTIVE_SQM_SUPERVISED','ADAPTIVE_SQM_HEARTBEAT'})
+            self.assertEqual(env['ADAPTIVE_SQM_SUPERVISED'],'123')
+            self.assertEqual(env['ADAPTIVE_SQM_HEARTBEAT'],'/var/db/adaptive_sqm/heartbeat')
+            self.assertEqual(set(supervise.child_environment()),{'PATH','LC_ALL'})
+
     def test_child_code_compiles(self):
         compile(isolation.CHILD,'<isolation-fixture>','exec')
 
