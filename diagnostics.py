@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Read-only, bounded diagnostics. Do not expose raw logs or configuration."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import adaptive_sqm as sqm
+
+LOG=Path('/var/log/adaptive_sqm/service.jsonl')
+MAX_BYTES=512*1024
+MAX_EVENTS=200
+EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_finished',
+    'supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
+    'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored',
+    'baseline_cache','applied','probe_result','decrease_result','external_change',
+    'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
+    'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error'))
+LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
+STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
+
+def num(x):
+    return x if type(x) in (int,float) and math.isfinite(x) else None
+
+def project_event(row):
+    if not isinstance(row,dict) or row.get('event') not in EVENTS:
+        return None
+    ts=row.get('ts')
+    if not isinstance(ts,str) or not STAMP.fullmatch(ts):
+        return None
+    out=dict(ts=ts,event=row['event'])
+    for key in ('reason','outcome','direction'):
+        value=row.get(key)
+        if isinstance(value,str) and LABEL.fullmatch(value):
+            out[key]=value
+    for key in ('retry_seconds','consecutive','missed_samples','before_mbps','after_mbps','valid_samples'):
+        value=num(row.get(key))
+        if value is not None: out[key]=value
+    for key in ('limit_mbps','expected_mbps','observed_mbps','initial_mbps'):
+        value=row.get(key)
+        if isinstance(value,list) and len(value)==2 and all(num(v) is not None for v in value):
+            out[key]=value
+    if type(row.get('accepted')) is bool: out['accepted']=row['accepted']
+    return out
+
+def read_events(path=LOG):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022 or info.st_nlink!=1:
+            raise ValueError('Unsafe log file')
+        offset=max(0,info.st_size-MAX_BYTES)
+        stream.seek(offset)
+        data=stream.read(MAX_BYTES)
+    lines=data.splitlines(keepends=True)
+    if offset: lines=lines[1:]
+    rows=[]
+    for line in lines:
+        if not line.endswith(b'\n') or len(line)>16384: continue
+        try:
+            item=project_event(json.loads(line))
+            if item is not None: rows.append(item)
+        except (ValueError,TypeError,OverflowError): continue
+    return dict(schema=1,available=True,tail_bytes=len(data),tail_truncated=offset>0,
+                events=rows[-MAX_EVENTS:])
+
+def check(name):
+    if name not in ('doctor','setup'): raise ValueError('Unknown diagnostic')
+    p=subprocess.run(['/usr/sbin/service','adaptive_sqm',name],capture_output=True,text=True,timeout=25)
+    if len(p.stdout)>262144: raise ValueError('Unexpected diagnostic output')
+    row=json.loads(p.stdout)
+    if not isinstance(row,dict): raise ValueError('Invalid diagnostic output')
+    if name=='doctor':
+        checks=row.get('checks',{})
+        result={key: checks.get(key,{}).get('ok') is True for key in ('interface','route','shaper','counters','bounds')}
+        return dict(schema=1,available=True,ok=p.returncode==0 and row.get('ok') is True,checks=result,
+                    recovery_journal_present=row.get('recovery_journal_present') is True)
+    return dict(schema=1,available=True,ready=p.returncode==0 and row.get('ready') is True,
+                state=row.get('state') if row.get('state') in ('ready','review_required','setup_required','unavailable') else 'unknown',
+                proposed_action=row.get('proposed_action') if row.get('proposed_action') in ('reuse_existing_pair','create_dedicated_pair') else None)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('action',choices=('events','doctor','setup'))
+    a=p.parse_args()
+    try:
+        result=read_events() if a.action=='events' else check(a.action)
+    except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
+        result=dict(schema=1,available=False)
+    print(json.dumps(result,allow_nan=False))
+    return 0
+
+if __name__=='__main__':
+    raise SystemExit(main())
