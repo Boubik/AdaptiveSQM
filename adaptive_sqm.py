@@ -1162,7 +1162,8 @@ def reload_lifecycle(requested,state_dir,action):
             saved=bounded_private_json(path,16384)
         else:
             raise ValueError('Unknown reload operation')
-        binding=load_binding(state/'binding.json')
+        configure_binding(state)
+        binding=BINDING
         selected=binding_rules(binding) if binding else None
         data=config_bytes()
         live=collect_inventory(requested,selected)
@@ -1171,11 +1172,18 @@ def reload_lifecycle(requested,state_dir,action):
             raise ValueError('Cannot verify live WAN/shaper before reload handoff')
         route=route_identity()
         evidence=reload_evidence(data,live,binding,route)
+        first=snapshot()
+        if not same_rates(first[1],evidence['rates_mbps']):
+            raise ValueError('Live snapshot differs from configured rates')
+        evidence['live_identity']=normalized((first[0],first[2]))
         # Recheck route, live pair and full persistent bytes before the receipt
         # changes. No live rate is written or cached for replay.
         verify_online(route)
         confirmed=reload_evidence(config_bytes(),collect_inventory(requested,selected),binding,route_identity())
-        if evidence!=confirmed or load_binding(state/'binding.json')!=binding:
+        second=snapshot()
+        confirmed['live_identity']=normalized((second[0],second[2]))
+        if (evidence!=confirmed or not same_rates(second[1],evidence['rates_mbps']) or
+                config_bytes()!=data or route_identity()!=route or load_binding(state/'binding.json')!=binding):
             raise ValueError('Shaper, binding or WAN changed during reload verification')
         if action=='begin':
             atomic_json(path,evidence)
