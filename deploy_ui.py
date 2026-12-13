@@ -119,7 +119,10 @@ def deploy(source,base,manifest):
 def probe():
     try:
         p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','overview'],capture_output=True,text=True,timeout=15)
-        return p.returncode==0 and json.loads(p.stdout).get('schema')==1
+        if p.returncode!=0 or json.loads(p.stdout).get('schema')!=1:
+            return False
+        p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','settings_get'],capture_output=True,text=True,timeout=15)
+        return p.returncode==0 and json.loads(p.stdout).get('status') in ('ok','failed')
     except (OSError,ValueError,AttributeError,subprocess.SubprocessError):
         return False
 
