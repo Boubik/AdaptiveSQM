@@ -40,3 +40,22 @@ service adaptive_sqm metrics
 ```
 
 Compare changes in IPFW subprocess attempts per elapsed second and CPU seconds per elapsed second. A 3-second passive interval can theoretically reduce the passive IPFW reads from 3 to about 1 per second, excluding startup, writes and other checks. This is not a measured CPU reduction. Compare throughput, loss and loaded RTT as well. Restore interval 1 if behavior degrades. Metrics expose observed loaded throughput, not a guaranteed physical link capacity.
+
+## Local history (1.6.0+)
+
+The supervised worker stores a compact measurement approximately once per minute, independent of the JSONL service log. Two private rotating segments of 512 KiB each limit total history data to 1 MiB. Actual time retention depends on record size and restarts. No database dependency is required. History is best effort, not a durable audit trail; abrupt shutdowns, outages, concurrent rotation and restarts may cause gaps. No raw configuration, journal, or target addresses are included. Files remain readable after service stop; historical values are not live health indicators.
+
+```sh
+service adaptive_sqm history
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --history 1440
+```
+
+The service command returns up to 120 recent rows. The direct command accepts 1–1440 rows. Timestamps are Unix seconds; counters reset per worker. Do not interpolate missing measurements as zero. This API is intended for a future native GUI.
+
+## Grafana
+
+Import [contrib/grafana/adaptive-sqm.json](../contrib/grafana/adaptive-sqm.json) into Grafana and select your Prometheus datasource. The dashboard is an example, not an installed service. Configure a local textfile collector and scrape first (see above). It plots traffic and limits, excess RTT, individual probes, worker CPU, command rates, service/quorum health, writes and observed throughput. Counter panels use a five-minute rate window; use a scrape and collector interval suitable for that window. Select one firewall in the Grafana datasource or add a label filter when monitoring several instances. Missing values remain gaps. Grafana import has not yet been tested against a live server.
+
+## Native measurement, 1.5.0
+
+A first matched 11-sample idle comparison on native PPPoE reported 36 versus 12 IPFW commands (1 s versus 3 s). Total instrumented commands fell from 93 to 69. Worker/child CPU seconds were 0.516 versus 0.617 over approximately 11 seconds. This confirms the command reduction, not CPU savings. Both had full quorum and no rate writes. Longer steady-state and loaded comparisons remain necessary.
