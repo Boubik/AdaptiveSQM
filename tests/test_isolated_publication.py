@@ -1,0 +1,108 @@
+"""Broker publication, history and reader integration without native mutation."""
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import adaptive_sqm as sqm
+import isolated_telemetry as telemetry
+import overview
+
+SESSION='a'*64
+
+
+def sample(sequence=1,**changes):
+    row=dict(sequence=sequence,observed_rates_kbit=[200000,40000],
+        verified_rates_kbit=[200000,40000],traffic_mbps=[195.,1.],
+        raw_excess_ms=5.,excess_ms=4.,baseline_ready=True,probe_quality=True,
+        committed=False,gain_confirmed=False)
+    row.update(changes)
+    return row
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state=Path(tmp.name)
+        self.now=time.time()
+        self.clock=0.
+        self.status=dict(version=sqm.VERSION,phase='running',runtime='isolated',
+            runtime_session=SESSION,worker_pid=101,supervisor_pid=100,
+            updated_at=self.now,profile='performance')
+        sqm.atomic_json(self.state/'status.json',self.status)
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                                            clock=lambda:self.clock)
+        self.patcher=patch.object(sqm.os,'kill',return_value=None)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def publish(self,row=None):
+        self.publisher.publish(row or sample(),now=self.now)
+        self.publisher.progress()
+
+    def test_health_overview_and_exports_use_selected_session(self):
+        self.publish()
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['limit_mbps'],[200.,40.])
+        self.assertTrue(sqm.runtime_health(self.state,self.now+1)['ready'])
+        self.assertTrue(overview.overview(self.state)['available'])
+        self.assertNotIn(SESSION,str(overview.project(row)))
+        self.assertIn('adaptive_sqm_health up=1i',sqm.influx_metrics(row))
+        self.assertIn('adaptive_sqm_up 1',sqm.prometheus_metrics(row))
+
+    def test_history_uses_actual_interval_and_verified_end_rate(self):
+        self.publish(sample(verified_rates_kbit=[205000,40000],committed=True))
+        history=sqm.read_history(self.state,10)
+        self.assertEqual(len(history),1)
+        row=history[0]
+        self.assertEqual(row['aggregate']['limit_min_mbps'],[200.,40.])
+        self.assertEqual(row['aggregate']['limit_max_mbps'],[205.,40.])
+        self.assertIsNone(row['worker_cpu_seconds'])
+        self.assertIsNone(row['probe_replies'])
+        archive=sqm.read_archive(self.state,'day',now=self.now+1)
+        self.assertEqual(archive[0]['aggregate'],row['aggregate'])
+
+    def test_session_mismatch_refuses_legacy_fallback(self):
+        self.publish()
+        legacy=dict(schema=1,version=sqm.VERSION,updated_at=self.now,
+                    worker_pid=101,supervisor_pid=100,baseline_ready=True,probe_quorum=True)
+        sqm.atomic_json(self.state/'metrics.json',legacy)
+        self.status['runtime_session']='b'*64
+        sqm.atomic_json(self.state/'status.json',self.status)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        self.assertFalse(sqm.runtime_health(self.state,self.now+1)['ready'])
+        self.status.pop('runtime')
+        self.status.pop('runtime_session')
+        sqm.atomic_json(self.state/'status.json',self.status)
+        self.assertEqual(sqm.load_metrics(self.state,self.now+1),legacy)
+
+    def test_heartbeat_identity_and_stale_sample_refused(self):
+        self.publish()
+        sqm.atomic_json(self.state/'heartbeat',dict(schema=1,session='b'*64,broker_pid=101))
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        self.publisher.progress()
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+26))
+
+    def test_publication_refused_after_supervisor_deselects(self):
+        self.status['runtime']='legacy'
+        sqm.atomic_json(self.state/'status.json',self.status)
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertFalse((self.state/'isolated-metrics.json').exists())
+        self.assertFalse((self.state/'history.jsonl').exists())
+
+    def test_unknown_runtime_and_forged_metrics_refused(self):
+        self.publish()
+        envelope=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)
+        envelope['metrics']['reason']='forged'
+        sqm.atomic_json(self.state/'isolated-metrics.json',envelope)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        self.status['runtime']='other'
+        sqm.atomic_json(self.state/'status.json',self.status)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
