@@ -30,14 +30,14 @@ unzip -q "$out/$base.zip" -d "$tmp/zip"
 diff -r "$tmp/tar/$base" "$tmp/zip/$base"
 (
     cd "$tmp/tar/$base"
-    for f in install.sh adaptive_sqm.py supervise.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
+    for f in install.sh install-ui.sh adaptive_sqm.py supervise.py overview.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
         test -f "$f"
     done
-    python3 -m py_compile adaptive_sqm.py supervise.py
+    python3 -m py_compile adaptive_sqm.py supervise.py overview.py
     python3 -m unittest discover -s tests -v
     sh -n install.sh
     sh -n contrib/freebsd/adaptive_sqm
-    php -l stage_shaper.php && php -l activate_shaper.php
+    php -l stage_shaper.php && php -l activate_shaper.php && sh -n install-ui.sh && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php
 )
 # Extract only the matching release section; require release notes.
 awk -v version="$version" '
