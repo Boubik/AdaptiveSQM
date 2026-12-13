@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
+import stat
+import time
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -31,8 +34,16 @@ def digest(value):
 
 
 def bounded_read(path):
-    with path.open("rb") as stream:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+            raise ValueError("unsafe or oversized audit input")
         data = stream.read(MAX_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("audit input changed during read")
     if len(data) > MAX_BYTES:
         raise ValueError("input exceeds audit limit")
     return data
@@ -82,13 +93,48 @@ def listener_fingerprint(data):
     return digest("\n".join(sorted(records)).encode("utf-8"))
 
 
+def bounded_command(args, limit=MAX_BYTES, timeout=15):
+    """Bound stdout while reading, not after an unbounded capture."""
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL,
+                          env={"PATH": "/sbin:/bin:/usr/sbin:/usr/bin", "LC_ALL": "C"}) as proc:
+        try:
+            chunks = bytearray()
+            fd = proc.stdout.fileno()
+            os.set_blocking(fd, False)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                try:
+                    chunk = os.read(fd, min(65536, limit + 1 - len(chunks)))
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > limit:
+                    raise ValueError("native audit output exceeds limit")
+            if proc.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+                raise ValueError("native audit command failed")
+            return bytes(chunks)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def run_command(args):
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
-                            timeout=15, check=False,
-                            env={"PATH": "/sbin:/bin:/usr/sbin:/usr/bin", "LC_ALL": "C"})
-    if result.returncode or len(result.stdout) > MAX_BYTES:
-        raise ValueError("native audit command failed or exceeded limit")
-    return result.stdout
+    if args not in COMMANDS.values():
+        raise ValueError("unknown native audit command")
+    return bounded_command(args)
+
+
+class AuditCheckError(ValueError):
+    def __init__(self, section):
+        self.section = section
+        super().__init__("native audit check failed")
 
 
 def collect(read_config=None, run=None):
@@ -97,8 +143,13 @@ def collect(read_config=None, run=None):
     before = read_config()
     values = config_fingerprints(before)
     for key, command in COMMANDS.items():
-        data = run(command)
-        values[key] = listener_fingerprint(data) if key == "listeners" else digest(data)
+        try:
+            data = run(command)
+            if len(data) > MAX_BYTES:
+                raise ValueError("native audit output exceeds limit")
+            values[key] = listener_fingerprint(data) if key == "listeners" else digest(data)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise AuditCheckError(key) from exc
     if read_config() != before:
         raise ValueError("configuration changed during capture; retry while quiescent")
     return {"schema": SCHEMA, "fingerprints": values}
@@ -157,6 +208,9 @@ def main():
         changes = compare(load_snapshot(args.before), load_snapshot(args.after))
         print(json.dumps(changes, sort_keys=True, indent=2))
         return 1 if any(changes.values()) else 0
+    except AuditCheckError as exc:
+        print("Integrity audit failed in fixed section: " + exc.section, file=sys.stderr)
+        return 2
     except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError, RecursionError):
         print("Integrity audit failed; no successful result. Inspect locally.", file=sys.stderr)
         return 2
