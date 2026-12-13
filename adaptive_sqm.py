@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 0.6.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 0.6.1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,7 @@ import time
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
 LIMITS = ((100., None), (15., None))
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
