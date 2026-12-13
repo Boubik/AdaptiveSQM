@@ -20,8 +20,7 @@ import time
 
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
-LIMITS = ((100., None), (15., None))
-VERSION = "1.0.0-rc1"
+VERSION = "1.0.0-rc2"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -92,6 +91,26 @@ TECH_MAX = 2000.0  # implementation safety guard, not a configured WAN cap
 NAMES = ('down', 'up')
 
 
+def parse_floor(value):
+    if value == 'auto': return None
+    try: rate = float(value)
+    except ValueError: raise argparse.ArgumentTypeError('minimum must be auto or Mbps')
+    if not math.isfinite(rate) or not .001 <= rate <= TECH_MAX or abs(rate*1000-round(rate*1000))>1e-6:
+        raise argparse.ArgumentTypeError('minimum must be positive Mbps at Kbit/s resolution')
+    return rate
+
+
+def resolve_floors(specs, rates):
+    """Auto floor is 20% of the verified session's starting shaper rate."""
+    return tuple(f if f is not None else min(r, max(.001, round(.20*r,3))) for f,r in zip(specs,rates))
+
+
+def round_rate(value, reference):
+    # Retain the existing 100 Kbit/s granularity on normal links; slow links
+    # require finer steps. The underlying write unit is 1 Kbit/s.
+    return round(value, 1 if reference>=10 else 2 if reference>=1 else 3)
+
+
 def emit(**fields):
     print(json.dumps({'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                       **fields}, separators=(',', ':'), allow_nan=False), flush=True)
@@ -124,7 +143,7 @@ def snapshot():
 
 
 def same_rates(a, b):
-    return len(a)==len(b) and all(abs(x-y) < .002 for x,y in zip(a,b))
+    return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
 
 
 def write_rate(expected, i, rate):
@@ -203,7 +222,7 @@ class Controller:
     def loaded(self, row, i, rates):
         # Allow evidence below the configured shaper when physical capacity falls.
         # Low traffic by itself is never congestion evidence.
-        return row[1][i] >= min(.60*rates[i], .50*self.floors[i])
+        return row[1][i] >= max(.05*rates[i], min(.60*rates[i], .50*self.floors[i]))
 
     def classify(self, now, rates, ready):
         """Attribute elevated RTT only to contemporaneous loaded directions."""
@@ -301,7 +320,7 @@ class Controller:
                 if traffic[i]>=.85*p['old'] and traffic[1-i]<.60*rates[1-i] and delay is not None:
                     p['samples'].append(traffic[i]); p['delays'].append(max(raw,delay)); p['low_load']=0
                 else: p['low_load']+=1
-            needed=max((.5,.20)[i],(p['new']-p['old'])*.40)
+            needed=max(min((.5,.20)[i],max(.001,.005*p['old'])),(p['new']-p['old'])*.40)
             n=len(p['samples']); gain=statistics.median(p['samples'])-p['before'] if n else 0
             if (n>=3 and elapsed>=3 and gain>=needed and
                     sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
@@ -322,7 +341,7 @@ class Controller:
             if now<self.down_until[i] or self.feedback is not None: self.reason='decrease_cooldown'; return None
             if rates[i]<=self.floors[i]: self.reason='at_minimum'; return None
             fraction=((.10,.15) if kind=='severe' else (.03,.05))[i]
-            new=max(self.floors[i],round(rates[i]*(1-fraction),1))
+            new=max(self.floors[i],min(round_rate(rates[i]*(1-fraction),rates[i]),round(rates[i]-.001,3)))
             if new<rates[i]:
                 self.down_until[i]=now+6
                 self.blocked_until[i]=now+120
@@ -344,7 +363,7 @@ class Controller:
         i=candidates[0]
         factor=.03 if all(x[2]<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
-        new=min(cap,round(rates[i]+min(rates[i]*factor,(5.,.5)[i]),1))
+        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i]),rates[i])))
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
@@ -503,14 +522,16 @@ def main():
     parser.add_argument('--version',action='version',version='AdaptiveSQM '+VERSION)
     parser.add_argument('--duration',type=float,default=600)
     parser.add_argument('--log-interval',type=int,default=1,help='sample log interval in seconds; events always logged')
-    parser.add_argument('--min-down',type=float,default=100)
-    parser.add_argument('--min-up',type=float,default=15)
+    parser.add_argument('--min-down',type=parse_floor,default='auto',help='auto or minimum Mbps')
+    parser.add_argument('--min-up',type=parse_floor,default='auto',help='auto or minimum Mbps')
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     parser.add_argument('--increase-rtt',type=float,default=20)
     parser.add_argument('--decrease-rtt',type=float,default=30)
     parser.add_argument('--severe-rtt',type=float,default=50)
-    parser.add_argument('--apply',action='store_true',help='explicit temporary active trial; restores initial rates on clean exit if ownership can be verified')
+    run_mode=parser.add_mutually_exclusive_group()
+    run_mode.add_argument('--apply',action='store_true',help='explicit temporary active trial; restores initial rates on clean exit if ownership can be verified')
+    run_mode.add_argument('--dry-run',action='store_true',help='read-only shaper monitoring (foreground default)')
     parser.add_argument('--interface',default='pppoe0')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm',help='private directory for cache and recovery journal')
     parser.add_argument('--persist',action='store_true',help='persist validated baseline and observed stable limits')
@@ -521,10 +542,9 @@ def main():
     global IFACE
     if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
     IFACE=args.interface
-    floors=(args.min_down,args.min_up); caps=(args.max_down,args.max_up)
-    for floor,cap in zip(floors,caps):
-        if not math.isfinite(floor) or not 0<floor<=TECH_MAX or (cap is not None and
-                (not math.isfinite(cap) or not floor<=cap<=TECH_MAX)):
+    floor_specs=(args.min_down,args.min_up); caps=(args.max_down,args.max_up)
+    for floor,cap in zip(floor_specs,caps):
+        if cap is not None and (not math.isfinite(cap) or not .001<=cap<=TECH_MAX or (floor is not None and floor>cap)):
             parser.error('invalid rate bounds')
         if any(abs(v*1000-round(v*1000))>1e-6 for v in (floor,cap) if v is not None):
             parser.error('rate bounds must have at most 3 decimal places (Kbit/s resolution)')
@@ -549,6 +569,7 @@ def main():
         raise RuntimeError('Previous recovery journal exists; run --recover or inspect manually')
     route=checked_route()
     initial=snapshot(); current=initial
+    floors=resolve_floors(floor_specs,initial[1])
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
     identity=normalized((initial[0],initial[2]))
@@ -573,7 +594,7 @@ def main():
     signal.signal(signal.SIGTERM,stop_handler)
     signal.signal(signal.SIGINT,stop_handler)
     emit(event='startup',version=VERSION,mode=mode,ids=current[0],limit_mbps=current[1],
-         bounds_mbps=list(zip(floors,caps)),thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
+         bounds_mbps=list(zip(floors,caps)),minimum_policy=['auto' if f is None else 'fixed' for f in floor_specs],thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
          severe_by_direction_ms=ctl.severe, sample_interval_seconds=1)
     start=time.monotonic()
     try:
@@ -604,6 +625,7 @@ def main():
                             raise RuntimeError('External shaper change; ending active trial')
                         ctl.reset(); recent.clear(); cache=None
                         current=observed
+                        floors=resolve_floors(floor_specs,current[1]); ctl.floors=floors
                     rates=current[1]
                     counters=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     now=time.monotonic()
@@ -621,7 +643,7 @@ def main():
                         continue  # no decisions, including probe rollback, without quorum
                     if failures: emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
                     failures=0
-                    idle=all(t<.10*min(r,f) for t,r,f in zip(traffic,rates,floors))
+                    idle=all(t<(.05*r if spec is None else .10*min(r,f)) for t,r,f,spec in zip(traffic,rates,floors,floor_specs))
                     if idle:
                         for h,v in rtts.items():
                             if v is not None and (len(baseline[h])<5 or v<=percentile20(baseline[h])+15):
