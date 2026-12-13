@@ -19,4 +19,14 @@
             <pattern>api/adaptivesqm/management/restart</pattern>
         </patterns>
     </page-services-adaptivesqm-management>
+    <page-services-adaptivesqm-diagnostics>
+        <name>Services: AdaptiveSQM Diagnostics</name>
+        <patterns>
+            <pattern>ui/adaptivesqm/index/diagnostics</pattern>
+            <pattern>ui/adaptivesqm/index/logs</pattern>
+            <pattern>api/adaptivesqm/diagnostics/doctor</pattern>
+            <pattern>api/adaptivesqm/diagnostics/setup</pattern>
+            <pattern>api/adaptivesqm/diagnostics/events</pattern>
+        </patterns>
+    </page-services-adaptivesqm-diagnostics>
 </acl>
