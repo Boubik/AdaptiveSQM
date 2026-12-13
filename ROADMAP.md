@@ -51,7 +51,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Distinct setup-required service status and GUI integration.
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
-- [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
+- [x] Classify verified shaper changes (scheduler IDs, signatures or rates) without weakening ownership checks (development; offline tests).
+- [ ] Safely rediscover after a legitimate OPNsense shaper reload; authenticate the reload origin and distinguish it from an external edit or uncertain write.
 - [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
 - [x] Add optional scheduler-local aggregate queue gauges and counter deltas from existing snapshots, and advisory sustained throughput decline detection (development; offline tests, native format and semantics pending).
 - [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
@@ -77,7 +78,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Optional local InfluxDB line protocol export and Telegraf exec example (1.13.0; offline format tests, actual ingestion pending).
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
 - [x] Add worker quorum episode durations and supervisor reconnect wait statistics with fresh read-only waiting status (development; session-local, native validation pending).
-- [ ] Persist bounded availability evidence across service restarts with explicit unknown periods; distinguish physical WAN state from remote probe failure. Longer sanitized reproducible CPU and loaded benchmarks.
+- [x] Persist seven-day sampled availability evidence across supervisor restarts with unknown gaps and scope reset, plus fixed WAN/readiness diagnostic reasons (development; offline tests, native validation pending).
+- [ ] Distinguish physical WAN state from remote probe failure; longer sanitized reproducible CPU and loaded benchmarks.
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
