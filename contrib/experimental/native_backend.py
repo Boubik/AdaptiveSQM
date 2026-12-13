@@ -31,6 +31,7 @@ class Backend:
         self.last=None
         self.authorized=None
         self.gain=GainGuard(policy,high)
+        self.dispatch_check=None
 
     def observe_gain(self,evidence,traffic,raw,delay,ready,quality):
         """Trusted local collector only; not an IPC operation."""
@@ -144,6 +145,8 @@ class Backend:
         self.guard()
         p.verify(self.authorized,intent.previous,p.clock())
         p.verify(evidence,intent.previous,p.clock())
+        if self.dispatch_check is not None:
+            self.dispatch_check()
         i=DIRECTIONS.index(intent.direction)
         result=self.ops.write_rate(live,i,intent.desired[i]/1000)
         signature,observed=snapshot_fields(result)
