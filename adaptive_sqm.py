@@ -1984,7 +1984,7 @@ def availability_record(state,scope,now,code):
     """Supervisor-only writer. Gaps are unknown, never extrapolated."""
     if (not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope) or
             type(now) not in (float,int) or not math.isfinite(now) or not 0<=now<60*10**10 or
-            code not in AVAILABILITY_CODES):
+            not isinstance(code,str) or code not in AVAILABILITY_CODES):
         raise ValueError('Invalid availability observation')
     minute=int(now//60)
     row=availability_document(state)
