@@ -1453,7 +1453,7 @@ def load_binding(path):
         return validate_binding(bounded_private_json(path,16384))
     except FileNotFoundError:
         return None
-    except (TypeError,KeyError,UnicodeError,RecursionError) as exc:
+    except (OSError,TypeError,KeyError,UnicodeError,RecursionError) as exc:
         raise ValueError('Invalid saved binding') from exc
 
 
