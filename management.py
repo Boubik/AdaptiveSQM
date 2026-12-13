@@ -198,8 +198,17 @@ def config_root(config):
     return root
 
 
+def custom_rc_options(data):
+    parsed=parse_rc(data)
+    supported=NATIVE_FIELDS|{'python'}
+    return (any(k[len(PREFIX):] not in supported for k in parsed) or
+            parsed.get(PREFIX+'python','/usr/local/bin/python3')!='/usr/local/bin/python3')
+
+
 def native_roundtrip(data,config):
     """Compare an existing model to legacy settings without selecting a source."""
+    if custom_rc_options(data):
+        raise ValueError('Custom rc options prevent equivalence verification')
     values=service_settings(data)
     native=native_settings(config)
     return dict(schema=1,state='absent' if native is None else 'equivalent' if native==values else 'different',
@@ -210,19 +219,14 @@ def native_roundtrip(data,config):
 
 def migration_plan(data,config,state):
     """Root-only dry-run. No runtime configuration is read from the MVC model."""
-    parsed=parse_rc(data)
-    values=settings(data)
     # Preserve all supported service arguments; never silently discard a
     # custom executable or unknown option when proposing a new settings source.
-    supported=set(DEFAULTS)|{'startup_timeout','log_interval','python'}
-    custom=any(k[len(PREFIX):] not in supported for k in parsed)
-    python=parsed.get(PREFIX+'python','/usr/local/bin/python3')
     values=service_settings(data)
     root=config_root(config)
     existing=root.findall('.//AdaptiveSQM')
     blockers=[]
     if existing: blockers.append('native_model_already_present')
-    if custom or python!='/usr/local/bin/python3': blockers.append('custom_rc_options')
+    if custom_rc_options(data): blockers.append('custom_rc_options')
     if recovery_pending(state): blockers.append('recovery_pending')
     for name in ('upgrade-pending.json','install-resume.json'):
         p=Path(state)/name
