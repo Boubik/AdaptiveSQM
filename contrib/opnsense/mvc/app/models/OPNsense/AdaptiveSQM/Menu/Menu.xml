@@ -2,6 +2,7 @@
     <Services>
         <AdaptiveSQM cssClass="fa fa-tachometer fa-fw">
             <Overview order="10" url="/ui/adaptivesqm"/>
+            <Settings order="20" url="/ui/adaptivesqm/index/settings"/>
         </AdaptiveSQM>
     </Services>
 </menu>
