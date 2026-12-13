@@ -8,7 +8,7 @@ rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
 : ${adaptive_sqm_active:=YES}
-: ${adaptive_sqm_interface:=pppoe0}
+: ${adaptive_sqm_interface:=auto}
 : ${adaptive_sqm_min_down:=auto}
 : ${adaptive_sqm_min_up:=auto}
 : ${adaptive_sqm_python:=/usr/local/bin/python3}
@@ -19,6 +19,14 @@ pidfile=/var/run/adaptive_sqm.pid
 command=/usr/sbin/daemon
 start_cmd=adaptive_sqm_start
 status_cmd=adaptive_sqm_status
+extra_commands="doctor"
+doctor_cmd=adaptive_sqm_doctor
+adaptive_sqm_doctor() {
+    set -- --doctor --interface "$adaptive_sqm_interface" --profile "$adaptive_sqm_profile" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up"
+    if [ -n "${adaptive_sqm_max_down:-}" ]; then set -- "$@" --max-down "$adaptive_sqm_max_down"; fi
+    if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
+    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py "$@"
+}
 adaptive_sqm_status() {
     base=/usr/local/opnsense/scripts/adaptive_sqm
     if [ -r "$base/adaptive_sqm.py" ]; then
@@ -30,6 +38,7 @@ adaptive_sqm_status() {
     if checkyesno adaptive_sqm_enable; then boot=enabled; fi
     echo "Configured mode: $configured; autostart: $boot"
     echo "Configured profile: $adaptive_sqm_profile"
+    echo "WAN interface policy: $adaptive_sqm_interface"
     echo "Minimum policy (down/up Mbps): $adaptive_sqm_min_down / $adaptive_sqm_min_up"
     pid=$(check_pidfile "$pidfile" "$command")
     if [ -z "$pid" ]; then
