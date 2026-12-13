@@ -66,6 +66,18 @@ class Fixture:
             raise OSError('Fixture uncertain write')
         return self.live
 
+    def sample(self,traffic=(195.,1.),raw=.5,delay=.5,ready=True,quality=True):
+        self.backend.observe_gain(self.reader.collect(),traffic,raw,delay,ready,quality)
+
+    def baseline(self):
+        for t in range(6,11):
+            self.now=float(t)
+            self.sample()
+
+    def confirm(self):
+        with patch.object(sqm,'snapshot',self.snapshot),patch.object(sqm,'checked_route',self.checked_route):
+            return self.backend.confirm_gain()
+
     def request(self,rate=195000,sequence=1,direction='down'):
         return json.dumps(dict(schema=1,session=SESSION,sequence=sequence,
             operation='set_rate',direction=direction,rate_kbit=rate)).encode()
@@ -97,6 +109,7 @@ class NativeBackendTests(unittest.TestCase):
 
     def test_increase_marker_and_exact_rollback(self):
         f=self.f
+        f.baseline()
         f.execute(203000)
         self.assertEqual(self.journal()['unconfirmed_increase'],
                          dict(direction=0,before=[200.,40.],after=[203.,40.]))
@@ -108,6 +121,7 @@ class NativeBackendTests(unittest.TestCase):
 
     def test_unconfirmed_increase_blocks_unrelated_write(self):
         f=self.f
+        f.baseline()
         f.execute(203000)
         f.now+=2
         with self.assertRaises(ValueError):
@@ -199,6 +213,72 @@ class NativeBackendTests(unittest.TestCase):
             f.execute()
         self.assertEqual(self.journal(),j)
         self.assertEqual(f.writes,[])
+
+
+    def test_increase_without_independent_demand_never_prepares(self):
+        f=self.f
+        with self.assertRaises(ValueError):
+            f.execute(203000)
+        self.assertEqual(f.writes,[])
+        self.assertEqual(self.journal()['allowed'],[[200.,40.]])
+        self.assertNotIn('unconfirmed_increase',self.journal())
+        self.assertTrue(f.policy.closed)
+
+    def test_independent_gain_clears_marker_and_allows_other_write(self):
+        f=self.f
+        f.baseline()
+        f.execute(203000)
+        self.assertFalse(f.confirm())
+        for t in (11.,12.,13.):
+            f.now=t
+            f.sample((199.,1.))
+        self.assertTrue(f.confirm())
+        self.assertNotIn('unconfirmed_increase',self.journal())
+        self.assertEqual(self.journal()['initial'],[200.,40.])
+        f.now=14.
+        f.execute(39000,2,'up')
+        self.assertEqual(f.writes,[(0,203.),(1,39.)])
+
+    def test_low_gain_or_bad_quality_cannot_clear_marker(self):
+        for traffic,quality in (((195.,1.),True),((199.,1.),False),((199.,30.),True)):
+            with self.subTest(traffic=traffic,quality=quality),tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(Path(tmp)/'recovery.json')
+                f.baseline()
+                f.execute(203000)
+                for t in (11.,12.,13.):
+                    f.now=t
+                    f.sample(traffic,quality=quality)
+                self.assertFalse(f.confirm())
+                self.assertIn('unconfirmed_increase',sqm.read_recovery(f.path))
+                f.now=14.
+                f.execute(200000,2)
+                self.assertNotIn('unconfirmed_increase',sqm.read_recovery(f.path))
+
+    def test_expired_confirmation_retains_marker(self):
+        f=self.f
+        f.baseline()
+        f.execute(203000)
+        for t in (11.,12.,13.):
+            f.now=t
+            f.sample((199.,1.))
+        f.now=19.
+        self.assertFalse(f.confirm())
+        self.assertIn('unconfirmed_increase',self.journal())
+
+    def test_changed_marker_cannot_be_confirmed(self):
+        f=self.f
+        f.baseline()
+        f.execute(203000)
+        for t in (11.,12.,13.):
+            f.now=t
+            f.sample((199.,1.))
+        j=self.journal()
+        j['unconfirmed_increase']['before']=[199.,40.]
+        sqm.atomic_json(f.path,j)
+        with self.assertRaises(ValueError):
+            f.confirm()
+        self.assertEqual(self.journal(),j)
+        self.assertTrue(f.policy.closed)
 
 
 class NativeLeaseTests(unittest.TestCase):
