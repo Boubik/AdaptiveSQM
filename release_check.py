@@ -113,7 +113,7 @@ def check(installed,channel):
     try:
         version_key(installed)
         return evaluate(installed,channel,fetch_releases(channel))
-    except (OSError,ValueError,TypeError,OverflowError,RecursionError,http.client.HTTPException) as exc:
+    except (OSError,ValueError,TypeError,OverflowError,RecursionError,http.client.HTTPException):
         # Never echo arbitrary remote response bodies, URLs or exceptions.
         return dict(schema=1,available=False,installed_version=installed,channel=channel,
                     update_available=None,error='Release check unavailable; retry later')
