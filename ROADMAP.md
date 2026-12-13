@@ -22,6 +22,13 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 
 ## P1 — Portability and control (next release candidates / 1.x)
 
+- [x] Read-only live shaper inventory: report rules, queue/scheduler mappings, rule UUID hints, readiness and missing/ambiguous setup (development implementation; appliance validation pending).
+- [ ] Discover persistent pipe/queue/rule UUID relationships from the OPNsense TrafficShaper model and validate their mapping to live IPFW objects. Keep numeric IDs ephemeral.
+- [ ] Allow explicit selection of a compatible existing pair with arbitrary descriptions; reject shared or conflicting targets and ambiguous mappings.
+- [ ] First-run setup planner: detect absent, partial, compatible or conflicting persistent shaper configuration; preview changes and require confirmation and safe initial rates from the operator.
+- [ ] Idempotent provisioning using OPNsense model/API validation: create two dedicated FQ-CoDel pipes, queues and rules only after conflict checks; track UUID ownership, backup, apply, verify and rollback only owned changes. Never auto-create from missing runtime objects alone.
+- [ ] Integrate setup readiness with installer and service status; missing configuration must not result in active writes or blind provisioning. Preserve current installs and explicit dry-run.
+
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
@@ -36,7 +43,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [ ] Local metrics snapshot and optional Prometheus/InfluxDB export; no unauthenticated WAN listener. Record counters, percentiles, profile, limits, capacity and recovery state.
 - [ ] Grafana example dashboard and sanitized reproducible benchmarks.
 - [ ] OPNsense configd actions and service management, with validated settings and access controls.
-- [ ] Native GUI: overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable.
+- [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
 - [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
 
 ## P3 — Broader network support
