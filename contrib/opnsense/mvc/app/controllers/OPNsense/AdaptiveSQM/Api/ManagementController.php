@@ -31,18 +31,15 @@ class ManagementController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status'=>'failed'];
         }
-        if (strlen($this->request->getRawBody()) > 4096) {
-            return ['status'=>'failed','message'=>'Request too large'];
+        $raw = $this->request->getRawBody();
+        if (!is_string($raw) || strlen($raw) > 3072) {
+            return ['status'=>'failed','message'=>'Invalid or oversized request'];
         }
-        $body = $this->request->getJsonRawBody(true);
-        if (!is_array($body)) {
+        if (!is_array(json_decode($raw, true, 8))) {
             return ['status'=>'failed','message'=>'Invalid JSON request'];
         }
-        $json = json_encode($body);
-        if ($json === false) {
-            return ['status'=>'failed','message'=>'Invalid JSON request'];
-        }
-        $encoded = base64_encode($json);
+        // Preserve raw JSON for strict duplicate-key validation in the backend.
+        $encoded = base64_encode($raw);
         if (strlen($encoded) > 4096) {
             return ['status'=>'failed','message'=>'Request too large'];
         }
