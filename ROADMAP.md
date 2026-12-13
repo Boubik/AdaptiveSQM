@@ -52,7 +52,8 @@ See [security model and native acceptance matrix](docs/security.md).
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
-- [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
+- [x] Add passive sustained delivered-throughput evidence with latest/best five-cycle median, age and sample-block count, separated from configured rates (development; advisory, native validation pending).
+- [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
@@ -60,6 +61,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Implement conservative five-cycle probe-quality gate for increases and rollback of unstable upward probes after quorum returns (development branch; native validation pending).
 - [ ] Broader probe policy, validated data-loss attribution and loss-aware reductions; native loaded validation of the quality gate.
 - [x] Add deterministic offline controller comparison for healthy, single/rotating probe failure, quorum outage, upload congestion, mixed congestion and low-speed scenarios (development branch).
+- [x] Compare both directions' demand during reduction feedback and pause repeated cuts after inconclusive mixed-load feedback (development; offline tests added).
 - [ ] Better mixed-direction congestion attribution, packet loss evidence, and native low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
