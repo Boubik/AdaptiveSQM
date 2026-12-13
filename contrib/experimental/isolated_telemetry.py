@@ -1,5 +1,7 @@
 """Broker-only projection to existing overview field names, not live GUI wiring."""
 import math
+from pathlib import Path
+import re
 import time
 
 import adaptive_sqm as sqm
@@ -55,3 +57,68 @@ class Projection:
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
                     samples_total=self.sequence,writes_total=self.writes,
                     independently_confirmed_gains=self.gains)
+
+
+class Publisher:
+    """Single broker publisher under the existing supervisor/writer leases.
+
+    Current samples use a distinct session envelope. Existing bounded history
+    and archive formats are reused; unavailable counters remain null.
+    """
+    def __init__(self,state,session,broker_pid,supervisor_pid,profile,*,clock=time.monotonic):
+        if (type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session) or
+                any(type(v) is not int or v<=1 for v in (broker_pid,supervisor_pid)) or
+                broker_pid==supervisor_pid or profile not in sqm.PROFILES):
+            raise ValueError('Invalid broker publication identity')
+        self.state=Path(state)
+        self.session=session
+        self.broker_pid=broker_pid
+        self.supervisor_pid=supervisor_pid
+        self.profile=profile
+        self.clock=clock
+        self.projector=Projection()
+        self.aggregate=sqm.HistoryAggregate()
+        self.last_history=-math.inf
+
+    def selected(self,now=None):
+        now=time.time() if now is None else now
+        status=sqm.bounded_private_json(self.state/'status.json',16384)
+        if (status.get('runtime')!='isolated' or status.get('runtime_session')!=self.session or
+                status.get('phase')!='running' or status.get('version')!=sqm.VERSION or
+                status.get('worker_pid')!=self.broker_pid or
+                status.get('supervisor_pid')!=self.supervisor_pid or
+                status.get('profile')!=self.profile or
+                not 0<=now-status['updated_at']<=30):
+            raise ValueError('Broker session not selected')
+        return True
+
+    def publish(self,row,now=None):
+        self.selected(now)
+        metrics=self.projector.project(row,now=now)
+        sqm.atomic_json(self.state/'isolated-metrics.json',dict(schema=1,
+            session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
+            metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
+            probe_quality=row['probe_quality']))
+        # Account for the actual measured interval, not just its end rate.
+        self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
+                           row['excess_ms'],row['raw_excess_ms'])
+        self.aggregate.limits(metrics['limit_mbps'])
+        at=self.clock()
+        if at-self.last_history>=sqm.HISTORY_PERIOD:
+            history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
+                profile=self.profile,snapshot_interval_seconds=None,probe_replies=None,
+                missed_quorum_total=None,worker_cpu_seconds=None,worker_elapsed_seconds=None,
+                subprocess_calls_total={},aggregate=self.aggregate.summary())
+            self.last_history=at
+            try:
+                sqm.append_history(self.state,history)
+                sqm.append_archive(self.state,history)
+            except (OSError,ValueError,TypeError,KeyError,OverflowError):
+                sqm.emit(event='history_error',error='isolated history publication failed')
+            finally:
+                self.aggregate=sqm.HistoryAggregate()
+
+    def progress(self):
+        self.selected()
+        sqm.atomic_json(self.state/'heartbeat',dict(schema=1,session=self.session,
+                                                    broker_pid=self.broker_pid))
