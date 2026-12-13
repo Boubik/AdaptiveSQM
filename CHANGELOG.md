@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.1 — 2026-12-13
+- Add operator-only, read-only firewall integrity snapshot and comparison utility, with fixture tests. Native output format, completeness and before/after acceptance remain unverified.
+- Gate CI and releases on redacted Gitleaks history scans in addition to existing checks.
+- Align missing active-mode settings with observe-only in both the rc service and management backend. Explicitly configured active/autostart values remain unchanged.
+- No controller algorithm changes, new API or firewall policy. Experimental release; native validation remains pending.
+
 ## 1.15.0 — 2026-12-13
 - Pin workflow actions to full commit IDs. Gate packaging on Bandit high-severity scanning and exact configd command / workflow contract tests. Add GitHub artifact build provenance for tar.gz, ZIP and checksum manifest before publication.
 - Replace legacy UI adoption SHA-1 identifiers with SHA-256 derived from the exact v1.7.0 source blobs. The initial Bandit high-severity finding is addressed, without suppressing the check.
