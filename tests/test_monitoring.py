@@ -54,6 +54,50 @@ class MonitoringTests(unittest.TestCase):
                 kill.side_effect=ProcessLookupError()
                 self.assertIsNone(sqm.load_metrics(p,now))
 
+    def test_health_distinguishes_daemon_start_from_ready_worker(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            now=time.time()
+            row=dict(version=sqm.VERSION,updated_at=now,supervisor_pid=123,worker_pid=456,phase='waiting_wan',wait_reason='interface_discovery')
+            sqm.atomic_json(state/'status.json',row)
+            with patch.object(sqm.os,'kill'),patch.object(sqm,'load_metrics',return_value=None) as load:
+                self.assertEqual(sqm.runtime_health(state,now)['state'],'waiting_wan')
+                self.assertFalse(sqm.runtime_health(state,now)['ready'])
+                load.assert_not_called()
+                sqm.atomic_json(state/'status.json',dict(row,phase='running'))
+                self.assertEqual(sqm.runtime_health(state,now)['state'],'waiting_metrics')
+                for quorum,baseline,expected in ((False,False,'no_quorum'),(True,False,'calibrating'),(True,True,'ready')):
+                    load.return_value=dict(supervisor_pid=123,worker_pid=456,probe_quorum=quorum,baseline_ready=baseline)
+                    health=sqm.runtime_health(state,now)
+                    self.assertEqual(health['state'],expected)
+                    self.assertEqual(health['ready'],expected=='ready')
+                load.return_value['worker_pid']=999
+                self.assertEqual(sqm.runtime_health(state,now)['state'],'waiting_metrics')
+
+    def test_health_rejects_stale_invalid_dead_or_held_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            now=time.time()
+            row=dict(version=sqm.VERSION,updated_at=now,supervisor_pid=123,phase='waiting_wan',wait_reason='private raw error')
+            sqm.atomic_json(state/'status.json',row)
+            with patch.object(sqm.os,'kill') as kill:
+                self.assertIsNone(sqm.runtime_health(state,now)['wait_reason'])
+                self.assertEqual(sqm.runtime_health(state,now+31)['state'],'unknown')
+                kill.side_effect=ProcessLookupError()
+                self.assertEqual(sqm.runtime_health(state,now)['state'],'unknown')
+            sqm.atomic_json(state/'status.json',dict(row,phase='fault'))
+            self.assertEqual(sqm.runtime_health(state,now)['state'],'reported_fault')
+            (state/'upgrade-pending.json').symlink_to(state/'missing')
+            self.assertEqual(sqm.runtime_health(state,now)['state'],'upgrade_pending')
+
+    def test_health_wait_is_bounded_and_returns_on_ready(self):
+        with patch.object(sqm,'runtime_health',side_effect=[dict(state='waiting_wan',ready=False),dict(state='ready',ready=True)]),patch.object(sqm.time,'monotonic',side_effect=[0,0,1]),patch.object(sqm.time,'sleep') as sleep:
+            self.assertTrue(sqm.wait_runtime_health('/unused',5)['ready'])
+            sleep.assert_called_once_with(1)
+        with patch.object(sqm,'runtime_health',return_value=dict(state='waiting_wan',ready=False)),patch.object(sqm.time,'monotonic',side_effect=[0,15]),patch.object(sqm.time,'sleep') as sleep:
+            self.assertFalse(sqm.wait_runtime_health('/unused',15)['ready'])
+            sleep.assert_not_called()
+
     def test_prometheus_no_fake_values(self):
         sample=dict(limit_mbps=[200,41],traffic_mbps=[0.2,1],probe_targets=sqm.DEFAULT_TARGETS,
             rtt_ms={'1.1.1.1':8,'8.8.8.8':None,'9.9.9.9':22},baseline_ms={},

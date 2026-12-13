@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.16.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.16.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.16.0-rc1"
+VERSION = "1.16.0-rc2"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -2280,6 +2280,63 @@ def load_metrics(state_dir, now=None):
         return None
 
 
+HEALTH_WAIT_REASONS=frozenset(('setup_required','interface_discovery','shaper_readiness',
+    'route_readiness','counter_readiness','probe_quorum_pending','probe_quorum_lost',
+    'route_changed','wan_no_ipv4','probe_route_mismatch','route_check_failed','wan_unverified'))
+
+
+def runtime_health(state_dir,now=None):
+    """Read only local state. No live probe, shaper mutation or health promise."""
+    state=Path(state_dir)
+    now=time.time() if now is None else now
+    result=dict(schema=1,version=VERSION,state='unknown',ready=False,
+                phase=None,wait_reason=None,probe_quorum=None,baseline_ready=None)
+    for name,label in (('upgrade-pending.json','upgrade_pending'),('reload-pending.json','reload_pending')):
+        path=state/name
+        if path.exists() or path.is_symlink():
+            return dict(result,state=label)
+    try:
+        row=bounded_private_json(state/'status.json',16384)
+        phase=row.get('phase')
+        updated=row.get('updated_at')
+        if (row.get('version')!=VERSION or type(updated) not in (int,float) or
+                not 0<=now-updated<=30 or phase not in ('starting','waiting_wan','running','fault','stopped')):
+            return result
+        if phase in ('fault','stopped'):
+            # A recent terminal report is not proof of current process state.
+            return dict(result,state='reported_'+phase,phase=phase)
+        pid=row.get('supervisor_pid')
+        if type(pid) is not int or pid<=1:
+            return result
+        os.kill(pid,0)
+        result['phase']=phase
+        if phase!='running':
+            reason=row.get('wait_reason')
+            return dict(result,state=phase,wait_reason=reason if isinstance(reason,str) and reason in HEALTH_WAIT_REASONS else None)
+        sample=load_metrics(state,now)
+        if (sample is None or sample.get('supervisor_pid')!=pid or
+                sample.get('worker_pid')!=row.get('worker_pid')):
+            return dict(result,state='waiting_metrics')
+        quorum=sample.get('probe_quorum')
+        baseline=sample.get('baseline_ready')
+        if type(quorum) is not bool or type(baseline) is not bool:
+            return dict(result,state='waiting_metrics')
+        status='no_quorum' if not quorum else 'calibrating' if not baseline else 'ready'
+        return dict(result,state=status,ready=status=='ready',probe_quorum=quorum,baseline_ready=baseline)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        return result
+
+
+def wait_runtime_health(state,seconds):
+    end=time.monotonic()+seconds
+    while True:
+        health=runtime_health(state)
+        remaining=end-time.monotonic()
+        if health['ready'] or health['state'] in ('reported_fault','upgrade_pending','reload_pending') or remaining<=0:
+            return health
+        time.sleep(min(1,remaining))
+
+
 def influx_metrics(sample):
     """Local Influx line protocol export. No networking or stored credentials."""
     lines=['adaptive_sqm_health up='+str(int(sample is not None))+'i']
@@ -2421,6 +2478,8 @@ def main():
     diagnostics=parser.add_mutually_exclusive_group()
     diagnostics.add_argument('--history',type=int,metavar='ROWS',help='read up to 1440 historical samples; no live health claim')
     diagnostics.add_argument('--metrics',choices=('json','prometheus','influx'),help='read fresh local service metrics; no network listener')
+    diagnostics.add_argument('--health',action='store_true',help='read supervisor and worker readiness; no live probes')
+    parser.add_argument('--health-wait',type=int,default=0,help='wait up to 30 seconds for --health readiness')
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
@@ -2471,6 +2530,14 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    if not 0<=args.health_wait<=30 or (args.health_wait and not args.health):
+        parser.error('--health-wait requires --health and 0–30 seconds')
+    if args.health:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run:
+            parser.error('health is a separate read-only operation')
+        health=wait_runtime_health(args.state_dir,args.health_wait)
+        print(json.dumps(health,allow_nan=False))
+        return 0 if health['ready'] else 1
     if args.history is not None:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or not 1<=args.history<=HISTORY_MAX_ROWS:
             parser.error('history requires 1–1440 rows and a separate read-only operation')

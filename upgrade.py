@@ -17,6 +17,7 @@ import adaptive_sqm as sqm
 import install_guard
 import management as mg
 import deploy_ui as ui
+import release_check
 
 ROOT=Path('/')
 SOURCE=Path(__file__).resolve().parent
@@ -32,7 +33,7 @@ CORE_FILES={
     # Install the receipt-aware rc guard before touching worker files.
     'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
     **{f'{BASE}/{name}':(name,0o750) for name in (
-        'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
+        'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py','release_check.py',
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
@@ -75,7 +76,7 @@ def existing(path):
             raise ValueError('Oversized upgrade file')
         return data,stat.S_IMODE(st.st_mode)
 
-VERSION_RE=re.compile(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?')
+VERSION_RE=release_check.VERSION_RE
 
 
 def metadata_version(root=ROOT):
@@ -510,7 +511,7 @@ def main():
         else:
             metadata=None
             if args.previous_version is not None or args.source_commit is not None:
-                if not re.fullmatch(r'(?:none|[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?)',args.previous_version or '') or not re.fullmatch(r'(?:unknown|[0-9a-f]{40})',args.source_commit or ''):
+                if (args.previous_version!='none' and not VERSION_RE.fullmatch(args.previous_version or '')) or not re.fullmatch(r'(?:unknown|[0-9a-f]{40})',args.source_commit or ''):
                     raise ValueError('Invalid installation version or source commit')
                 metadata=dict(version=sqm.VERSION,previous_version=args.previous_version,source_commit=args.source_commit,installed_at=datetime.now(timezone.utc).isoformat())
             print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui,metadata=metadata),settings='preserved')))

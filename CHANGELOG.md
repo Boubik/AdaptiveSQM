@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.0-rc2 — 2026-12-13
+- Add explicit stable and release-candidate update checks via service and install.sh. Fixed HTTPS endpoint, verified TLS, bounded response/deadline, strict version ordering shared with the installer. No automatic fetch of archives, installation or scheduled network traffic.
+- Add read-only service health command and bounded post-install readiness report. Distinguish daemon startup, WAN wait, missing fresh metrics, calibration, quorum loss and ready state. No additional shaper writes or service restart.
+- Record initial operator-reported RC1 native PPPoE upgrade, idle measurements and parsed queue counters; native loaded, outage, crash and security validation remain pending.
+- No change to controller regulation strategy or default settings. Experimental prerelease; stable remains 1.15.1.
+
 ## 1.16.0-rc1 — 2026-12-13
 - Experimental prerelease for controlled native validation; retain stable 1.15.1 for users not participating in testing.
 - Responsive per-direction control: probe-quality gating, adaptive upward steps, mixed-load feedback checks, passive sustained throughput evidence and optional queue statistics. No daily or global slowdown.
