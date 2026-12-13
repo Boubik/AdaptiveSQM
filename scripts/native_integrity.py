@@ -137,6 +137,81 @@ class AuditCheckError(ValueError):
         super().__init__("native audit check failed")
 
 
+def failure_kind(exc):
+    if isinstance(exc, FileNotFoundError):
+        return "missing_file_or_command"
+    if isinstance(exc, PermissionError):
+        return "permission_denied"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "timeout"
+    if isinstance(exc, ET.ParseError):
+        return "invalid_xml"
+    if isinstance(exc, UnicodeError):
+        return "invalid_encoding"
+    if isinstance(exc, OSError):
+        return "os_error"
+    if isinstance(exc, RecursionError):
+        return "nesting_limit"
+    return "invalid_or_unsupported_output"
+
+
+def diagnose(read_config=None, run=None):
+    """Return fixed check names and error categories only, never hashes or data."""
+    read_config = read_config or (lambda: bounded_read(CONFIG))
+    run = run or run_command
+    checks = {}
+    values = {}
+    before = None
+    errors = (OSError, ValueError, ET.ParseError, subprocess.SubprocessError, RecursionError)
+    try:
+        before = read_config()
+        checks["config_read"] = "ok"
+    except errors as exc:
+        checks["config_read"] = failure_kind(exc)
+    if before is not None:
+        try:
+            values.update(config_fingerprints(before))
+            checks["config_parse"] = "ok"
+        except errors as exc:
+            checks["config_parse"] = failure_kind(exc)
+    else:
+        checks["config_parse"] = "not_checked"
+    for key, command in COMMANDS.items():
+        try:
+            data = run(command)
+            if len(data) > MAX_BYTES:
+                raise ValueError("oversized output")
+            checks[key + "_command"] = "ok"
+        except errors as exc:
+            checks[key + "_command"] = failure_kind(exc)
+            if key == "listeners":
+                checks["listeners_parse"] = "not_checked"
+            continue
+        if key == "listeners":
+            try:
+                values[key] = listener_fingerprint(data)
+                checks["listeners_parse"] = "ok"
+            except errors as exc:
+                checks["listeners_parse"] = failure_kind(exc)
+        else:
+            values[key] = digest(data)
+    try:
+        checks["config_stable"] = ("not_checked" if before is None else
+                                  "ok" if read_config() == before else "changed")
+    except errors as exc:
+        checks["config_stable"] = failure_kind(exc)
+    if all(v == "ok" for v in checks.values()):
+        try:
+            validate({"schema": SCHEMA, "fingerprints": values})
+            checks["snapshot_schema"] = "ok"
+        except errors as exc:
+            checks["snapshot_schema"] = failure_kind(exc)
+    else:
+        checks["snapshot_schema"] = "not_checked"
+    return {"schema": SCHEMA, "ok": all(v == "ok" for v in checks.values()),
+            "checks": checks}
+
+
 def collect(read_config=None, run=None):
     read_config = read_config or (lambda: bounded_read(CONFIG))
     run = run or run_command
@@ -195,14 +270,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("snapshot")
+    sub.add_parser("diagnose", help="report sanitized per-check status without fingerprints")
     diff = sub.add_parser("compare")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     args = parser.parse_args()
     try:
-        if args.action == "snapshot":
+        if args.action in ("snapshot", "diagnose"):
             if platform.system() != "FreeBSD" or os.geteuid() != 0:
-                raise ValueError("snapshot requires root on FreeBSD")
+                raise ValueError("native audit requires root on FreeBSD")
+            if args.action == "diagnose":
+                report = diagnose()
+                print(json.dumps(report, sort_keys=True, indent=2))
+                return 0 if report["ok"] else 2
             print(json.dumps(validate(collect()), sort_keys=True, indent=2))
             return 0
         changes = compare(load_snapshot(args.before), load_snapshot(args.after))
