@@ -102,3 +102,37 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(c['settings_save']['parameters'],'%s')
         for action in ('settings_get','service_start','service_stop','service_restart'):
             self.assertEqual(c[action]['parameters'],'')
+
+    def test_reject_unsafe_rc_and_json(self):
+        for data in (BASE+b'PATH=/tmp\n',BASE+b'# comment\x00\n',
+                     BASE+b'adaptive_sqm_profile=performance\r\n',
+                     BASE+b'adaptive_sqm_profile=performance\v\n'):
+            with self.subTest(data=data),self.assertRaises(ValueError):
+                mg.parse_rc(data)
+        for raw in (b'{"settings":{"profile":"a","profile":"b"}}',b'{"x":NaN}',b'{"x":Infinity}'):
+            with self.assertRaises(ValueError):
+                mg.decode(base64.b64encode(raw).decode())
+
+    def test_no_follow_rc_and_lock(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target=root/'protected'
+            target.write_bytes(BASE)
+            p=root/'rc'
+            p.symlink_to(target)
+            with self.assertRaises(OSError): mg.read_rc(p)
+            with self.assertRaises(OSError): mg.sqm.open_lock(p)
+            p.unlink()
+            os.link(target,p)
+            with self.assertRaises(ValueError): mg.read_rc(p)
+            with self.assertRaises(ValueError): mg.sqm.open_lock(p)
+            p.unlink()
+            p.touch(mode=0o600)
+            p.chmod(0o666)
+            with self.assertRaises(ValueError): mg.read_rc(p)
+            with self.assertRaises(ValueError): mg.sqm.open_lock(p)
+            p.unlink()
+            with mg.sqm.open_lock(p) as f:
+                self.assertEqual(p.stat().st_mode&0o777,0o600)
+            self.assertEqual(target.read_bytes(),BASE)
