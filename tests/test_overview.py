@@ -69,3 +69,19 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual([p for p in patterns if p.startswith('api/')],['api/adaptivesqm/overview/get'])
         self.assertTrue(all('*' not in p for p in patterns))
         ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml')
+
+    def test_diagnostics_and_history_projection(self):
+        row=dict(worker_elapsed_seconds=100,worker_cpu_seconds=3,
+            subprocess_calls_total={'ipfw':75,'secret':1},samples_total=99,
+            missed_quorum_total=2,writes_total=1,raw_excess_rtt_ms=.4,
+            latency_windows={'rtt_p90_10s':.1,'rtt_p90_120s':.5,
+                'observed_capacity_p90_15m':[180,None]})
+        r=overview.project(row)
+        self.assertEqual(r['diagnostics']['cpu_core_fraction'],.03)
+        self.assertEqual(r['diagnostics']['ipfw_calls_per_second'],.75)
+        self.assertEqual(r['latency_p90_ms'],[.1,None,.5])
+        self.assertEqual(r['observed_capacity_mbps'],[180,None])
+        self.assertEqual(r['raw_excess_rtt_ms'],.4)
+        self.assertNotIn('secret',json.dumps(r))
+        self.assertIsNone(overview.diagnostics({'worker_elapsed_seconds':0,'worker_cpu_seconds':1})['cpu_core_fraction'])
+        self.assertIsNone(overview.diagnostics({'worker_elapsed_seconds':1e-320,'worker_cpu_seconds':1e308})['cpu_core_fraction'])
