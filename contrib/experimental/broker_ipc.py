@@ -53,12 +53,16 @@ def send_frame(sock, frame, timeout=2):
     sock.sendall(struct.pack('!H', len(frame)) + frame)
 
 
-def execute(policy, backend, frame):
+def execute(policy, backend, frame, live_check=None):
     """Trusted transaction path, shared by IPC and the controller bridge."""
     try:
         policy.precheck(frame)
+        if live_check is not None:
+            live_check()
         evidence = backend.evidence()
         intent = policy.authorize(frame, evidence)
+        if live_check is not None:
+            live_check()
         backend.prepare(intent)
         # A slow durable prepare must not turn fresh authorization into a
         # stale write. This rechecks age, not the native state itself; the
@@ -66,6 +70,8 @@ def execute(policy, backend, frame):
         if policy.closed or policy.pending != intent:
             raise ValueError('Broker authorization lost before write')
         policy.verify(evidence, intent.previous, policy.clock())
+        if live_check is not None:
+            live_check()
         backend.write(intent)
         verified = backend.evidence()
         policy.commit(verified)
