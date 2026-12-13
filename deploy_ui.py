@@ -122,6 +122,17 @@ def probe():
         return False
 
 
+CACHE_DIRS = (Path('/var/lib/php/tmp'), Path('/tmp'))
+CACHE_NAMES = ('opnsense_menu_cache.xml', 'opnsense_acl_cache.json')
+
+
+def invalidate_caches(directories=CACHE_DIRS):
+    """Current MVC tempDir plus legacy location; never remove other cache files."""
+    for directory in directories:
+        for name in CACHE_NAMES:
+            (directory/name).unlink(missing_ok=True)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
@@ -137,8 +148,7 @@ def main():
         if args.check:
             return 0
         changed=deploy(SOURCE,BASE,MANIFEST)
-        for name in ('/tmp/opnsense_menu_cache.xml','/tmp/opnsense_acl_cache.json'):
-            Path(name).unlink(missing_ok=True)
+        invalidate_caches()
         if args.no_restart:
             print('AdaptiveSQM GUI installed; configd activation deferred.')
         else:
