@@ -921,6 +921,22 @@ def activation_preview(receipt,data,live):
                 note='Enable staged persistent objects; apply separately in OPNsense GUI. No service start.')
 
 
+def rollback_preview(receipt,data,live):
+    if not receipt or receipt.get('state')!='enabled_pending_apply':
+        raise ValueError('Only unfinalized enabled setup may be disabled here')
+    binding=validate_binding(receipt['binding'])
+    if staged_identity(data,binding,True)!=receipt.get('model_sha256'):
+        raise ValueError('Enabled model changed; refusing rollback')
+    if live.get('interface')!=receipt['spec']['runtime_interface']:
+        raise ValueError('WAN changed; review manually')
+    if not live.get('empty_verified'):
+        verify_binding(binding,setup_plan(persistent_shaper(data),live,binding_rules(binding)))
+    spec=dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),binding=binding,action='disable')
+    return dict(state='rollback_preview',spec=spec,
+        confirmation_token=hashlib.sha256(json.dumps(spec,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+        note='Disable only the unfinalized staged objects; manually apply and verify. No deletion or service start.')
+
+
 def native_toggle(spec):
     helper=Path(__file__).resolve().with_name('activate_shaper.php')
     p=subprocess.run(['/usr/local/bin/php',str(helper)],input=json.dumps(spec),
@@ -936,8 +952,11 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
         print(json.dumps(dict(state=r['state'] if r else 'not_staged',
             binding=r.get('binding') if r else None, note='Receipt only; not proof of live state'),indent=2))
         return 0
-    if action=='preview':
-        print(json.dumps(activation_preview(read_setup_receipt(state),config_bytes(),collect_inventory(requested)),indent=2))
+    if action in ('preview','rollback_preview'):
+        r=read_setup_receipt(state)
+        selected=binding_rules(validate_binding(r['binding'])) if r and action=='rollback_preview' and 'binding' in r else None
+        fn=activation_preview if action=='preview' else rollback_preview
+        print(json.dumps(fn(r,config_bytes(),collect_inventory(requested,selected)),indent=2))
         return 0
     if os.geteuid()!=0 or state!=Path('/var/db/adaptive_sqm'):
         raise ValueError('Setup changes require root and default state directory')
@@ -969,6 +988,19 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
                 raise RuntimeError('Enabled model differs from staged identity; inspect receipt')
             atomic_json(path,dict(receipt,state='enabled_pending_apply'))
             emit(event='setup_enabled',applied=False,service_started=False)
+            return 0
+        if action=='disable':
+            if old is not None:
+                raise ValueError('Binding already exists; review manually')
+            preview=rollback_preview(receipt,config_bytes(),collect_inventory(requested,binding_rules(binding)))
+            if confirm!=preview['confirmation_token']:
+                raise ValueError('Stale or missing rollback confirmation')
+            atomic_json(path,dict(receipt,state='rollback_required'))
+            native_toggle(preview['spec'])
+            if staged_identity(config_bytes(),binding,False)!=receipt['model_sha256']:
+                raise RuntimeError('Disabled model differs from staged identity')
+            atomic_json(path,dict(receipt,state='rolled_back'))
+            emit(event='setup_disabled',applied=False,service_started=False)
             return 0
         if action=='finalize':
             if receipt['state'] not in ('enabled_pending_apply','finalized'):
@@ -1308,6 +1340,8 @@ def main():
     diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
     diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
     diagnostics.add_argument('--enable-staged',action='store_true',help='enable staged persistent objects, no reload')
+    diagnostics.add_argument('--rollback-plan',action='store_true',help='preview disabling unfinalized staged objects')
+    diagnostics.add_argument('--disable-staged',action='store_true',help='disable unfinalized staged objects, no reload')
     diagnostics.add_argument('--finalize-setup',action='store_true',help='verify manually applied setup and save binding')
     diagnostics.add_argument('--bind-existing',action='store_true',help='save a verified explicit UUID pair while stopped')
     diagnostics.add_argument('--clear-binding',action='store_true',help='remove saved UUID pair while stopped; return to named rules')
@@ -1340,12 +1374,12 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
-    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize')] if flag),None)
+    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
             parser.error('setup lifecycle must be a separate operation')
-        if lifecycle!='enable' and args.confirm_plan is not None:
-            parser.error('confirmation applies only to enable')
+        if lifecycle not in ('enable','disable') and args.confirm_plan is not None:
+            parser.error('confirmation applies only to enable or disable')
         return setup_lifecycle(args.interface,args.state_dir,lifecycle,args.confirm_plan)
     creating=args.create_plan or args.stage_shaper
     if creating:
