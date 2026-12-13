@@ -21,6 +21,7 @@ def wait_for_shaper(args, stopping, progress=lambda: None):
     while not stopping():
         progress()
         try:
+            args.wait_reason='interface_discovery'
             # Pin the first verified WAN for this supervisor lifetime. On a
             # later outage, do not migrate a writer to a different WAN.
             iface = getattr(args, 'resolved_interface', None) or sqm.select_interface(args.interface)
