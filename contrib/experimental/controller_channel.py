@@ -1,0 +1,194 @@
+"""Experimental bidirectional controller channel, without native I/O.
+
+The trusted parent supplies measurements and confirms only verified writes.
+The sandbox cannot mark its own proposals applied. A failed or ambiguous
+acknowledgement terminates the session rather than replaying a mutation.
+"""
+import hashlib
+import json
+import math
+
+MAX_SEQUENCE = 2**31-1
+MAX_RATE = 2_000_000
+NAMES = ('down','up')
+REASONS = frozenset(
+    ['increase_'+d for d in NAMES] +
+    ['decrease_'+d+'_'+k for d in NAMES for k in
+     ('severe','repeated_spikes','sustained','chronic','chronic_long')] +
+    ['rollback_probe_'+k for k in
+     ('missing_rtt','congestion','unstable_probe_replies','no_confirmed_gain',
+      'load_ended','insufficient_or_unstable_gain')])
+
+
+def unique(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:
+            raise ValueError('Duplicate channel field')
+        result[k]=v
+    return result
+
+
+def decode(data):
+    if type(data) is not bytes or not 1<=len(data)<=512:
+        raise ValueError('Invalid channel frame')
+    return json.loads(data.decode('ascii'),object_pairs_hook=unique)
+
+
+def encode(row):
+    data=json.dumps(row,separators=(',',':'),allow_nan=False).encode('ascii')
+    if not 1<=len(data)<=512:
+        raise ValueError('Invalid channel frame')
+    return data
+
+
+def integer(v,lo,hi):
+    return type(v) is int and lo<=v<=hi
+
+
+def number(v,lo,hi):
+    return type(v) in (int,float) and math.isfinite(v) and lo<=v<=hi
+
+
+def pair(v):
+    return type(v) is list and len(v)==2 and all(integer(x,1,MAX_RATE) for x in v)
+
+
+def header(row,kind,sequence,fields):
+    if (type(row) is not dict or set(row)!=set(fields)|{'schema','kind','sequence'} or
+            type(row['schema']) is not int or row['schema']!=1 or row['kind']!=kind or
+            not integer(row['sequence'],1,MAX_SEQUENCE) or row['sequence']!=sequence):
+        raise ValueError('Invalid channel message')
+
+
+def sample(row,sequence):
+    header(row,'sample',sequence,('at','rates','traffic','delay','raw','ready','quality','quorum'))
+    if (not number(row['at'],0,10**9) or not pair(row['rates']) or
+            type(row['traffic']) is not list or len(row['traffic'])!=2 or
+            not all(number(v,0,100000) for v in row['traffic']) or
+            not all(type(row[k]) is bool for k in ('ready','quality','quorum')) or
+            any(row[k] is not None and not number(row[k],0,60000) for k in ('delay','raw')) or
+            (row['delay'] is not None and row['raw'] is None)):
+        raise ValueError('Invalid measurement')
+    if not row['quorum'] and (row['ready'] or row['quality'] or row['raw'] is not None):
+        raise ValueError('Invalid missing quorum sample')
+    return row
+
+
+def proposal(row,sequence,rates,floors,caps):
+    header(row,'proposal',sequence,('decision','state'))
+    if (type(row['state']) is not str or len(row['state'])!=64 or
+            any(x not in '0123456789abcdef' for x in row['state'])):
+        raise ValueError('Invalid controller state digest')
+    d=row['decision']
+    if d is None:
+        return None
+    if (type(d) is not list or len(d)!=3 or not integer(d[0],0,1) or
+            not integer(d[1],floors[d[0]],caps[d[0]]) or d[1]==rates[d[0]] or
+            type(d[2]) is not str or d[2] not in REASONS):
+        raise ValueError('Invalid controller proposal')
+    if d[2].startswith('increase_'):
+        valid=d[1]>rates[d[0]] and d[2]=='increase_'+NAMES[d[0]]
+    elif d[2].startswith('decrease_'):
+        valid=d[1]<rates[d[0]] and d[2].startswith('decrease_'+NAMES[d[0]]+'_')
+    else:
+        valid=d[1]<rates[d[0]]
+    if not valid:
+        raise ValueError('Inconsistent controller proposal')
+    return tuple(d)
+
+
+def digest(ctl):
+    # Bounded histories and explicit controller state; never authorization.
+    data=json.dumps([ctl.metrics,ctl.last_result,ctl.feedback_result,ctl.probe,
+        ctl.feedback,ctl.retry_delay,ctl.increase_scale,ctl.blocked_until,
+        ctl.down_until,ctl.no_response,list(ctl.hist),list(ctl.telemetry),
+        [list(w) for w in ctl.capacity],ctl.capacity_evidence.pending,
+        [list(w) for w in ctl.capacity_evidence.blocks]],
+        sort_keys=True,separators=(',',':'),allow_nan=False)
+    return hashlib.sha256(data.encode('ascii')).hexdigest()
+
+
+class Engine:
+    """Pure worker state machine. The parent alone owns write authority."""
+    def __init__(self,ctl,rates,floors,caps):
+        if not all(pair(v) for v in (rates,floors,caps)) or not all(
+                lo<=v<=hi for lo,v,hi in zip(floors,rates,caps)):
+            raise ValueError('Invalid controller session bounds')
+        self.ctl=ctl
+        self.rates=list(rates)
+        self.floors=list(floors)
+        self.caps=list(caps)
+        self.sequence=0
+        self.last_at=-1
+        self.pending=None
+        self.closed=False
+        self.missing=0
+        self.recovery=0
+
+    def close(self):
+        self.closed=True
+
+    def step(self,row):
+        if self.closed:
+            raise ValueError('Controller session closed')
+        try:
+            if self.pending is not None:
+                raise ValueError('Verified acknowledgement required')
+            sample(row,self.sequence+1)
+            if row['rates']!=self.rates or row['at']<=self.last_at:
+                raise ValueError('Changed rates or nonmonotonic sample')
+            # Unknown long measurement gaps require a new trusted session.
+            if self.sequence and row['at']-self.last_at>5:
+                raise ValueError('Controller measurement gap')
+            self.sequence+=1
+            self.last_at=row['at']
+            d=None
+            if not row['quorum']:
+                self.missing+=1
+                self.recovery=0
+                self.ctl.hist.clear()
+                self.ctl.feedback=None
+                self.ctl.capacity_evidence.interrupt()
+                if self.missing>=5:
+                    raise ValueError('Controller quorum lost')
+            else:
+                if self.missing:
+                    self.recovery+=1
+                    if self.recovery>=2:
+                        self.missing=self.recovery=0
+                if not self.missing:
+                    d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
+                        tuple(row['traffic']),row['delay'],row['ready'],
+                        row['raw'],row['quality'])
+            decision=None if d is None else [d[0],round(d[1]*1000),d[2]]
+            response=dict(schema=1,kind='proposal',sequence=self.sequence,
+                          decision=decision,state=digest(self.ctl))
+            proposal(response,self.sequence,self.rates,self.floors,self.caps)
+            if d is not None:
+                self.pending=(tuple(decision),d,row['at'])
+            return response
+        except Exception:
+            self.close()
+            raise
+
+    def acknowledge(self,row):
+        if self.closed:
+            raise ValueError('Controller session closed')
+        try:
+            header(row,'applied',self.sequence,('rates',))
+            if self.pending is None or not pair(row['rates']):
+                raise ValueError('No matching pending proposal')
+            decision,original,at=self.pending
+            desired=list(self.rates)
+            desired[decision[0]]=decision[1]
+            if desired!=row['rates']:
+                raise ValueError('Unverified applied rate')
+            self.ctl.applied(at,tuple(v/1000 for v in self.rates),original)
+            self.rates=desired
+            self.pending=None
+            return dict(schema=1,kind='acknowledged',sequence=self.sequence,
+                        state=digest(self.ctl))
+        except Exception:
+            self.close()
+            raise
