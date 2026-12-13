@@ -44,14 +44,15 @@ def parse_counters(text, iface=None):
     raise ValueError('Missing AF_LINK counters')
 
 
-def parse_shaper(rules, queues, schedulers, iface=None):
+def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
     iface = iface or IFACE
     # Resolve the actual active queue -> scheduler mapping, not a fixed ID.
     ids = []
-    for direction, name in [('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')]:
-        matches = re.findall(r'^\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//[^\n]*\b'+name+r'\s*$', rules, re.M)
+    for i, (direction, name) in enumerate([('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')]):
+        comment = (re.escape(selected[i])+r'\s+[^\n]+') if selected else (r'[^\n]*\b'+name)
+        matches = re.findall(r'^\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*$', rules, re.M)
         if len(matches) != 1:
-            raise ValueError('Expected exactly one matching '+name+' rule')
+            raise ValueError('Expected exactly one matching '+(selected[i] if selected else name)+' rule')
         q = matches[0]
         m = re.search(r'^q'+q+r'\s+[^\n]*\bsched\s+(\d+)\b', queues, re.M)
         if not m:
@@ -151,10 +152,10 @@ def snapshot():
     return snapshot_from_text(rules, queues, sched, IFACE)
 
 
-def snapshot_from_text(rules, queues, sched, iface):
-    ids, rates = parse_shaper(rules, queues, sched, iface)
+def snapshot_from_text(rules, queues, sched, iface, selected=None):
+    ids, rates = parse_shaper(rules, queues, sched, iface, selected)
     signatures = []
-    for sid in ids:
+    for i, sid in enumerate(ids):
         block = next(b for b in re.split(r'(?m)(?=^\d+:\s)', sched)
                      if b.startswith(str(sid)+':'))
         param = re.search(r'(?m)^\s*FQ_CODEL (.+)$', block)
@@ -168,6 +169,14 @@ def snapshot_from_text(rules, queues, sched, iface):
                     if re.match(r'^\d+\s+(?:queue\s+'+q+r'|pipe\s+'+str(sid)+r')\b', line)]
         if not queue_line or len(matching) != 1 or 'queue '+q+' ' not in matching[0]:
             raise ValueError('Shared or unexpected shaper rule')
+        # Verify that the exclusive child is the exact rule selected for this
+        # direction, not merely another child sharing the same scheduler.
+        direction, name = [('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')][i]
+        comment = (re.escape(selected[i])+r'\s+[^\n]+') if selected else (r'[^\n]*\b'+name)
+        if not re.fullmatch(r'\d+\s+queue\s+'+q+r'\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*',matching[0]):
+            raise ValueError('Scheduler child does not match the selected rule')
+        if not re.search(r'\bsched\s+'+str(sid)+r'\b',queue_line[0]):
+            raise ValueError('Scheduler child has inconsistent queue mapping')
         if not re.match(r'^\d+:\s+[\d.]+\s+[KMG]bit/s\s+0 ms burst 0\s*$', block.splitlines()[0]):
             raise ValueError('Unexpected pipe delay or burst')
         signatures.append((param[1].strip(), q, matching[0], re.sub(r'\d+ flows', '<dynamic> flows', queue_line[0].strip())))
@@ -446,11 +455,11 @@ def select_interface(requested):
     return requested
 
 
-def inventory_from_text(rules, queues, sched, requested, probe_interfaces):
+def inventory_from_text(rules, queues, sched, requested, probe_interfaces, selected=None):
     """Describe live objects without assigning ownership or modifying IPFW.
 
     Candidate rules use the current controller's narrow IPv4 shape. Names
-    other than the managed names are suggestions only, not selectable writers.
+    other than the managed names can be selected for preview, never for writes.
     """
     all_rules = []
     for line in rules.splitlines():
@@ -492,8 +501,15 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces):
     if not all_rules and not queue_rows and not sched_rows:
         result.update(state='setup_required', reason='No live shaper objects discovered')
         return result
+    if selected:
+        # Until full rule-order analysis exists, refuse potentially overlapping
+        # traffic-shaper rules. Explicit unrelated interfaces are allowed.
+        if any(row.get('rule_uuid_hint') not in selected and
+               (not row.get('interface') or row['interface']==iface) for row in all_rules):
+            result['reason']='Other live shaping rules may overlap the selected WAN'
+            return result
     try:
-        ids, rates, signatures = snapshot_from_text(rules, queues, sched, iface)
+        ids, rates, signatures = snapshot_from_text(rules, queues, sched, iface, selected)
     except (ValueError, IndexError, StopIteration) as exc:
         result['reason']=str(exc)
         return result
@@ -508,11 +524,11 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces):
         result['bindings'].append(dict(direction=NAMES[i], rule_number=row['rule_number'],
             rule_uuid_hint=row['rule_uuid_hint'], queue_id=q, scheduler_id=ids[i],
             limit_mbps=rates[i]))
-    result.update(state='ready',ready=True,reason='Existing named shaper passed runtime checks')
+    result.update(state='ready',ready=True,reason='Selected UUID pair passed runtime checks' if selected else 'Existing named shaper passed runtime checks')
     return result
 
 
-def collect_inventory(requested):
+def collect_inventory(requested, selected=None):
     """Read-only live inventory for setup/GUI; never creates a shaper."""
     try:
         rules=run('/sbin/ipfw','list')
@@ -526,7 +542,7 @@ def collect_inventory(requested):
                 routes.append(found[0] if len(found)==1 else None)
             except (ValueError,OSError,subprocess.SubprocessError):
                 routes.append(None)
-        result=inventory_from_text(rules,queues,sched,requested,routes)
+        result=inventory_from_text(rules,queues,sched,requested,routes,selected)
     except (ValueError,OSError,subprocess.SubprocessError) as exc:
         result=dict(schema=1,ready=False,state='unavailable',reason=str(exc))
     result['version']=VERSION
@@ -608,13 +624,20 @@ def persistent_shaper(data):
     return result
 
 
-def setup_plan(persistent, live):
+def setup_plan(persistent, live, selected=None):
     """Preview only. No ownership, writes, service changes or guessed rates."""
     result=dict(schema=1,version=VERSION,state='review_required',ready=False,
                 interface=live.get('interface'),persistent_counts={k:len(persistent[k]) for k in ('pipes','queues','rules')},
                 bindings=[],proposed_action='none')
+    # Provide the GUI with selectable persistent rule UUIDs only; these
+    # suggestions are not a compatibility verdict or an ownership claim.
+    result['candidates']=[dict(rule_uuid=r['uuid'],direction=r['direction'],
+        logical_interface=r['interface'],description=r['description'])
+        for r in persistent['rules'] if r['enabled'] and r['direction'] in ('in','out')]
+    if selected:
+        result['selection']={'down_rule_uuid':selected[0],'up_rule_uuid':selected[1]}
     if not any(result['persistent_counts'].values()):
-        if live.get('state')=='setup_required' and not persistent['external_target_references']:
+        if not selected and live.get('state')=='setup_required' and not persistent['external_target_references']:
             result.update(state='setup_required',proposed_action='create_dedicated_pair',
                           required_inputs=['safe_initial_download_mbps','safe_initial_upload_mbps'],
                           proposed_counts={'pipes':2,'queues':2,'rules':2},
@@ -640,6 +663,8 @@ def setup_plan(persistent, live):
         if len(found)!=1:
             return reject('Ambiguous live direction')
         b=found[0]
+        if selected and b.get('rule_uuid_hint')!=selected[0 if direction=='down' else 1]:
+            return reject('Verified runtime UUID differs from the explicit selection')
         rule=rules.get(b.get('rule_uuid_hint'))
         queue=queues.get(rule['target']) if rule else None
         pipe=pipes.get(queue['pipe']) if queue else None
@@ -677,11 +702,12 @@ def setup_plan(persistent, live):
     return result
 
 
-def setup_preview(requested, config_path='/conf/config.xml'):
+def setup_preview(requested, config_path='/conf/config.xml', selected=None):
     try:
         with open(config_path,'rb') as stream:
             persistent=persistent_shaper(stream.read(CONFIG_LIMIT+1))
-        result=setup_plan(persistent,collect_inventory(requested))
+        live=collect_inventory(requested,selected) if selected else collect_inventory(requested)
+        result=setup_plan(persistent,live,selected)
     except (OSError,ValueError) as exc:
         # Avoid dumping config content or unrelated private fields on errors.
         result=dict(schema=1,version=VERSION,state='unavailable',ready=False,
@@ -878,6 +904,8 @@ def main():
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
+    parser.add_argument('--down-rule-uuid',help='explicit download rule UUID for setup preview only')
+    parser.add_argument('--up-rule-uuid',help='explicit upload rule UUID for setup preview only')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm',help='private directory for cache and recovery journal')
     parser.add_argument('--persist',action='store_true',help='persist validated baseline and observed stable limits')
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
@@ -904,10 +932,16 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    selected=None
+    if args.down_rule_uuid is not None or args.up_rule_uuid is not None:
+        if not args.setup_plan or not all(x and UUID_RE.fullmatch(x) for x in (args.down_rule_uuid,args.up_rule_uuid)):
+            parser.error('both rule UUIDs are required and only supported with --setup-plan')
+        selected=(args.down_rule_uuid.lower(),args.up_rule_uuid.lower())
+        if selected[0]==selected[1]: parser.error('rule UUIDs must be distinct')
     if args.setup_plan:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--setup-plan cannot be combined with apply, recover, persist or service')
-        return setup_preview(args.interface)
+        return setup_preview(args.interface,selected=selected)
     if args.inventory:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--inventory cannot be combined with apply, recover, persist or service')
