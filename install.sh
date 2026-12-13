@@ -121,9 +121,7 @@ if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     if [ "$resume" = YES ]; then
         # Reuse the normal start path only when the receipt and rc hashes
         # remain valid. Never restart an already running daemon.
-        if ! "$python" -c 'import management as m,sys; sys.exit(not m.running())' 9>&-; then
-            service adaptive_sqm onestart 9>&-
-        fi
+        "$python" upgrade.py resume-start 9>&-
         ui_deploy
         "$python" upgrade.py resume-complete
         report_health
@@ -206,7 +204,11 @@ fi
 if [ "$resume" = YES ]; then
     [ "$("$python" upgrade.py resume-check --previous-version "$candidate" --target-version "$candidate")" = YES ]
 fi
-if [ "$start" = YES ]; then service adaptive_sqm onestart 9>&-; fi
+if [ "$start" = YES ]; then
+    if [ "$resume" = YES ]; then "$python" upgrade.py resume-start 9>&-
+    else service adaptive_sqm onestart 9>&-
+    fi
+fi
 # GUI files were already installed in the same transaction as the core.
 # Activate configd after restoring the previous service state.
 ui_deploy
