@@ -17,6 +17,7 @@ def wait_for_shaper(args, stopping, progress=lambda: None):
     """Bounded read-only readiness check. Continuous service can retry it."""
     deadline = time.monotonic() + args.startup_timeout
     next_log = 0
+    args.wait_reason='interface_discovery'
     while not stopping():
         progress()
         try:
@@ -24,10 +25,14 @@ def wait_for_shaper(args, stopping, progress=lambda: None):
             # later outage, do not migrate a writer to a different WAN.
             iface = getattr(args, 'resolved_interface', None) or sqm.select_interface(args.interface)
             sqm.IFACE = iface
+            args.wait_reason='shaper_readiness'
             initial = sqm.snapshot()
+            args.wait_reason='route_readiness'
             sqm.route_identity()
+            args.wait_reason='counter_readiness'
             sqm.parse_counters(sqm.run('/usr/bin/netstat', '-ibn', '-I', iface))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            if isinstance(exc,sqm.RouteUnavailable): args.wait_reason=exc.reason
             now = time.monotonic()
             if now >= deadline:
                 raise RuntimeError('Shaper/WAN readiness timeout: ' + str(exc)) from exc
@@ -47,15 +52,22 @@ def wait_online(args, stopping, progress=lambda: None):
     deadline = time.monotonic() + args.startup_timeout
     previous = None
     streak = 0
+    args.wait_reason='probe_quorum_pending'
     with ThreadPoolExecutor(max_workers=3) as pool:
         while not stopping():
             progress()
             try:
                 route = sqm.route_identity()
                 replies = list(pool.map(sqm.ping, sqm.TARGETS))
-                valid = sum(x is not None for x in replies) >= 2 and sqm.route_identity() == route
-            except (ValueError, OSError, subprocess.SubprocessError):
+                if sum(x is not None for x in replies)<2:
+                    valid=False
+                    args.wait_reason='probe_quorum_lost'
+                else:
+                    valid=sqm.route_identity()==route
+                    args.wait_reason='probe_quorum_pending' if valid else 'route_changed'
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 route, valid = None, False
+                args.wait_reason=getattr(exc,'reason','route_check_failed')
             streak = streak + 1 if valid and route == previous else int(valid)
             previous = route if valid else None
             if streak >= 2:
@@ -119,7 +131,11 @@ def main():
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
         reconnects=sqm.QuorumEpisodes()
         last_wait_status=-float('inf')
+        availability_minute=None
+        scope=sqm.hashlib.sha256(sqm.json.dumps([args.interface,list(sqm.TARGETS),token]).encode()).hexdigest()
         def status(phase, **fields):
+            nonlocal availability_minute
+            if phase=='waiting_wan': fields['wait_reason']=getattr(args,'wait_reason','wan_unverified')
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,
                 binding_policy='uuid' if sqm.BINDING else 'legacy_names',
@@ -127,6 +143,17 @@ def main():
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
                 supervisor_pid=os.getpid(),updated_at=time.time(),
                 reconnect_wait=reconnects.summary(time.monotonic()),**fields))
+            if phase in ('running','waiting_wan'):
+                now=time.time()
+                minute=int(now//60)
+                if minute!=availability_minute:
+                    availability_minute=minute
+                    try:
+                        sample=sqm.load_metrics(state,now) if phase=='running' else None
+                        code='W' if phase=='waiting_wan' else ('Q' if sample and sample.get('probe_quorum') is True else 'M' if sample and sample.get('probe_quorum') is False else '?')
+                        sqm.availability_record(state,scope,now,code)
+                    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+                        emit(event='availability_error',error=str(exc))
         def wait_progress():
             nonlocal last_wait_status
             now=time.monotonic()
@@ -147,6 +174,7 @@ def main():
         delay=5
         result_code=0
         while not stopping:
+            args.wait_reason='interface_discovery'
             status('waiting_wan')
             try:
                 if not wait_for_shaper(args,lambda: stopping,wait_progress) or not wait_online(args,lambda: stopping,wait_progress): break
@@ -194,6 +222,7 @@ def main():
                 reconnects.missing(time.monotonic())
                 if time.monotonic()-started>60: delay=5
                 emit(event='wan_reconnect_wait',retry_seconds=delay)
+                args.wait_reason='wan_unverified'
                 status('waiting_wan',reason='worker suspended for WAN interruption')
                 sleep_interruptible(delay); delay=min(60,delay*2); continue
             # A cleanly suspended journal is retained if stopped offline. Other
