@@ -97,7 +97,7 @@ class BindingTests(unittest.TestCase):
         live=sqm.inventory_from_text(CUSTOM,QUEUES,SCHED,'auto',('igc0',)*3,SELECTED)
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_persistent',return_value=sqm.persistent_shaper(config())),patch.object(sqm,'collect_inventory',return_value=live),patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_persistent',return_value=sqm.persistent_shaper(config())),patch.object(sqm,'collect_inventory',return_value=live),patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
                 with open(state/'supervisor.lock','a') as lock:
                     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                     with self.assertRaisesRegex(RuntimeError,'Stop AdaptiveSQM'):
@@ -115,6 +115,6 @@ class BindingTests(unittest.TestCase):
             state=Path(d)
             b=sqm.binding_from_plan(plan())
             sqm.atomic_json(state/'binding.json',b)
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'load_binding',return_value=b),contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'load_binding',return_value=b),contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(sqm.change_binding('auto',state,clear=True),0)
                 self.assertFalse((state/'binding.json').exists())
