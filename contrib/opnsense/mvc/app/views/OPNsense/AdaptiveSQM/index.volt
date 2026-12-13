@@ -43,12 +43,12 @@
                 <div>ICMP targets</div>
             </div></div>
         </div>
-        <div class="row">
+        <details id="asqm-runtime" style="margin-bottom:16px"><summary>Runtime diagnostics</summary>
+        <div class="row" style="margin-top:12px">
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div></div></div>
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
         </div>
-        <details style="margin-bottom:16px">
-            <summary>Runtime diagnostics</summary>
+
             <div class="table-responsive"><table class="table table-condensed">
                 <tbody>
                     <tr><th>Worker + child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
@@ -60,7 +60,7 @@
             </table></div>
             <p class="text-muted">Counters reset on worker restart. Missed quorum is not a packet loss percentage. Observed throughput is not physical line capacity.</p>
         </details>
-        <h3>Recent history</h3>
+        <h3>Connection history</h3>
         <div class="form-inline">
             <label for="asqm-range">Time range</label>
             <select id="asqm-range" class="selectpicker" data-width="160px" data-style="btn-default">
@@ -70,17 +70,21 @@
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived 15-minute or hourly summaries. Archive starts with 1.13.0. Empty periods are not reconstructed.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span> · <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span></p>
+                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span></p>
                 <svg class="asqm-graph" id="asqm-down-chart" viewBox="0 0 720 210" role="img" aria-label="Download traffic and limit"></svg>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span> · <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span></p>
+                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span></p>
                 <svg class="asqm-graph" id="asqm-up-chart" viewBox="0 0 720 210" role="img" aria-label="Upload traffic and limit"></svg>
             </div></div>
-            <div class="col-md-6"><div class="asqm-card">
-                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Last filtered</span> · <span style="color:#dc963c">■ P90 (120 s)</span> · <span style="color:#d16b80">■ Raw excess peak</span></p>
+            <div class="col-xs-12"><div class="asqm-card">
+                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span> · <span style="color:#d16b80">■ Raw peak</span></p>
                 <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Excess RTT and P90"></svg>
             </div></div>
+        </div>
+        <details id="asqm-advanced" style="margin-bottom:16px"><summary>Advanced graphs and history</summary>
+        <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
+        <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Worker CPU (% of one core)</h4><p>Average since worker startup</p>
                 <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Worker CPU average"></svg>
@@ -97,6 +101,7 @@
                 <tbody id="asqm-history"></tbody>
             </table>
         </div>
+        </details>
         <p class="text-muted">Live measurements are read-only. Settings and service actions are on the Settings page.</p>
     </div>
 </div>
@@ -186,12 +191,14 @@ $(function () {
         svg.appendChild(svgElement("text",{x:698,y:200,fill:"currentColor","font-size":11,"text-anchor":"end"},at(end)));
     }
     function item(row,key,i) { return Array.isArray(row[key]) ? row[key][i] : null; }
+    function advancedOpen(){return document.getElementById("asqm-advanced").open===true;}
     function rateChart(id,rows,i) {
-        draw(id,rows,[{color:"#428bca",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
+        var series=[{color:"#428bca",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
                       {color:"#38a89d",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
-                      {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}},
-                      {color:"#a78bfa",get:function(r){return r.aggregate && item(r.aggregate,"limit_max_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_max_mbps",i) : null;}},
-                      {color:"#d16b80",get:function(r){return r.aggregate && item(r.aggregate,"limit_min_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_min_mbps",i) : null;}}]);
+                      {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}}];
+        if(advancedOpen()){series.push({color:"#a78bfa",get:function(r){return r.aggregate && item(r.aggregate,"limit_max_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_max_mbps",i) : null;}},
+                      {color:"#d16b80",get:function(r){return r.aggregate && item(r.aggregate,"limit_min_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_min_mbps",i) : null;}});}
+        draw(id,rows,series);
     }
     function live(sample) {
         $("#asqm-down-limit").text(val(sample,"limit_mbps",0));
@@ -225,9 +232,11 @@ $(function () {
         $("#asqm-history-status").text(available ? rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution (latest 12 shown)" : "History unavailable");
         rateChart("asqm-down-chart",rows,0);
         rateChart("asqm-up-chart",rows,1);
-        draw("asqm-chart",rows,[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
-                              {color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}},
-                              {color:"#d16b80",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}]);
+        var latency=[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
+                     {color:"#d16b80",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}];
+        if(advancedOpen()){latency.push({color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}});}
+        draw("asqm-chart",rows,latency);
+        if(!advancedOpen()){return;}
         draw("asqm-cpu-chart",rows,[{color:"#428bca",get:function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;}}]);
         draw("asqm-loss-chart",rows,[{color:"#428bca",get:function(r){return r.probe_no_reply_pct;}}]);
         draw("asqm-variation-chart",rows,[{color:"#428bca",get:function(r){return r.rtt_variation_ms;}}]);
@@ -270,6 +279,7 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
+    $("#asqm-advanced").on("toggle",function(){history(lastRows,historyAvailable);});
     $("#asqm-refresh").on("click",refresh);
     $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     $(window).on("pageshow",function(e){if(e.originalEvent && e.originalEvent.persisted){disposed=false;refresh();}});
