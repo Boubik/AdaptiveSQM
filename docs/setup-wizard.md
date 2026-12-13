@@ -10,6 +10,22 @@ service adaptive_sqm inventory
 
 The JSON schema exposes live rule numbers, queue IDs, scheduler IDs, rates, matching rule comments and rule UUID hints. State is `ready`, `setup_required`, `review_required` or `unavailable`. A ready result means the existing named pair passed runtime snapshot and probe-route interface checks, not that a persistent configuration is owned or that Internet connectivity is established. Non-ready returns exit status 1. A missing live shaper can be temporary, so never infer an empty persistent configuration from this result.
 
+## Persistent setup preview (development, not in 1.0.0)
+
+```sh
+service adaptive_sqm setup
+```
+
+Or from the development checkout, without updating the installed service:
+
+```sh
+python3 adaptive_sqm.py --setup-plan
+```
+
+Reads the local `/conf/config.xml` TrafficShaper model without writing it or exporting the complete configuration. Corroborates the rule UUID and logical interface comment against the live inventory, resolves rule target → queue UUID → pipe UUID, and checks numeric IDs, enabled state, scheduler, mask, restrictions and extra references. The verified live pair must still use the existing dedicated queue names. This is a diagnostic snapshot, not persistent ownership, a lock against concurrent GUI edits, or proof of all possible PF/IPFW consumers.
+
+A creation preview is possible only if both the explicit persistent model and live inventory are empty. It reports the proposed counts (two of each object) and required safe initial rates; it does not provision anything. Missing/unrecognized model, partial or conflicting state requires review. No config or service changes are made. Non-ready returns exit status 1. Native testing is still pending.
+
 ## Setup workflow (planned)
 
 1. Inspect persistent TrafficShaper model and current live IPFW inventory. Distinguish disabled, missing, partially configured, conflicting and ready states.
