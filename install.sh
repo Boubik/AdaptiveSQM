@@ -26,6 +26,9 @@ base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
+# Repair only a provably interrupted core transaction; --check is read-only.
+if [ "$mode" != check ]; then "$python" upgrade.py recover; fi
+"$python" upgrade.py check
 candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
 installed=none
 if [ -f "$base/adaptive_sqm.py" ]; then
@@ -61,7 +64,11 @@ ui_deploy() {
 }
 if [ "$ui" = YES ]; then "$python" deploy_ui.py --check; fi
 copy=YES
-if [ "$comparison" = same ] && [ "$force" = NO ]; then copy=NO; fi
+if [ "$comparison" = same ] && [ "$force" = NO ]; then
+    # Repair interrupted/incomplete same-version installation instead of
+    # assuming the version string proves that all components are present.
+    if "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan()))'; then copy=NO; fi
+fi
 if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
     ui_deploy
     echo 'Already up to date; configuration and running service unchanged.'
@@ -71,7 +78,7 @@ if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py
+"$python" -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
@@ -91,7 +98,7 @@ if [ -e /var/db/adaptive_sqm/recovery.json ] || [ -L /var/db/adaptive_sqm/recove
 fi
 install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /etc/rc.conf.d
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
-stamp=$(date +%Y%m%d-%H%M%S)-$
+stamp=$(date +%Y%m%d-%H%M%S)-$$
 # Refuse backup collisions before copying (including dangling links).
 for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json adaptive_sqm adaptive_sqm.conf rc.conf; do
     if [ -e "$base/$f.$stamp.bak" ] || [ -L "$base/$f.$stamp.bak" ]; then
@@ -99,21 +106,8 @@ for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py s
     fi
 done
 if [ "$copy" = YES ]; then
-    for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json; do
-        if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
-    done
-    for f in "$rcfile" /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
-        if [ -f "$f" ]; then cp -p "$f" "$base/$(basename "$f").$stamp.bak"; fi
-    done
-    install -o root -g wheel -m 0750 adaptive_sqm.py "$base/adaptive_sqm.py"
-    install -o root -g wheel -m 0750 supervise.py "$base/supervise.py"
-    install -o root -g wheel -m 0750 overview.py "$base/overview.py"
-    install -o root -g wheel -m 0750 management.py "$base/management.py"
-    install -o root -g wheel -m 0750 diagnostics.py "$base/diagnostics.py"
-    install -o root -g wheel -m 0750 stage_shaper.php "$base/stage_shaper.php"
-    install -o root -g wheel -m 0750 activate_shaper.php "$base/activate_shaper.php"
-    install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm "$rcfile"
-    install -o root -g wheel -m 0644 contrib/freebsd/newsyslog.conf /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf
+    "$python" upgrade.py apply --stamp "$stamp"
+    if [ -f "$base/installed.json" ]; then cp -p "$base/installed.json" "$base/installed.json.$stamp.bak"; fi
     commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
     "$python" - "$base" "$candidate" "$installed" "$commit" <<'PY'
 from datetime import datetime,timezone
@@ -124,7 +118,10 @@ base,new,old,commit=sys.argv[1:]
 atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,source_commit=commit,installed_at=datetime.now(timezone.utc).isoformat()))
 PY
 fi
-if [ "$mode" = install-only ]; then ui_deploy; echo "Installed $candidate; boot settings unchanged."; exit 0; fi
+if [ "$mode" = install-only ]; then
+    if [ ! -f "$rcconf" ]; then sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO; fi
+    ui_deploy; echo "Installed $candidate; existing boot settings unchanged."; exit 0
+fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
 # Fresh verified installations default to observe; only explicit --active enables writes.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
