@@ -35,9 +35,10 @@ upgrade_step() {
 }
 upgrade_step check
 candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
-installed=none
 if [ -f "$base/adaptive_sqm.py" ]; then
     installed=$("$python" "$base/adaptive_sqm.py" --version | sed 's/^AdaptiveSQM //')
+else
+    installed=$("$python" upgrade.py detect-missing-controller)
 fi
 printf 'Installed version: %s\nSource version:    %s\n' "$installed" "$candidate"
 # Strict version precedence: 1.0.0-rc1 < 1.0.0; legacy 0.5/0.6 supported.
@@ -74,7 +75,7 @@ copy=YES
 if [ "$comparison" = same ] && [ "$force" = NO ]; then
     # Repair interrupted/incomplete same-version installation instead of
     # assuming the version string proves that all components are present.
-    if [ -f "$base/installed.json" ] && "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui"; then copy=NO; fi
+    if "$python" -c 'import upgrade,sys; sys.exit(not upgrade.metadata_matches(sys.argv[2]) or bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui" "$candidate"; then copy=NO; fi
 fi
 if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     ui_deploy
