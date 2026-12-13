@@ -50,12 +50,12 @@ def validate_sample(row, sequence):
     return row
 
 
-def advance(ctl, row):
-    now = float(row['sequence'])
+def advance(ctl, row, now=None, apply=True):
+    now = float(row['sequence']) if now is None else now
     rates = tuple(row['rates'])
     decision = ctl.step(now, rates, tuple(row['traffic']), row['delay'],
                         row['ready'], row['raw'], row['quality'])
-    if decision is not None:
+    if decision is not None and apply:
         ctl.applied(now, rates, decision)
     # Hash all observable controller evidence rather than exposing telemetry.
     state = json.dumps([ctl.metrics, ctl.last_result, ctl.feedback_result,
@@ -65,3 +65,21 @@ def advance(ctl, row):
     import hashlib
     return dict(schema=1, sequence=row['sequence'], decision=list(decision) if decision else None,
                 reason=ctl.reason, state=hashlib.sha256(state.encode('ascii')).hexdigest())
+
+
+def advance_shadow(ctl, row, sequence):
+    """Read-only shadow: never tell the controller a proposal was applied."""
+    if type(row) is not dict or set(row) != {'sample','at','reset'}:
+        raise ValueError('Invalid shadow envelope')
+    if (type(row['at']) not in (int,float) or not math.isfinite(row['at']) or
+            not 0 <= row['at'] <= 90 or type(row['reset']) is not bool):
+        raise ValueError('Invalid shadow timing')
+    sample = validate_sample(row['sample'], sequence)
+    if row['reset']:
+        ctl.reset()
+    result = advance(ctl, sample, now=row['at'], apply=False)
+    if result['decision'] is not None:
+        # A discarded proposal is not an applied probe or cut. Start a
+        # fresh evidence epoch rather than simulating an imaginary write.
+        ctl.reset()
+    return result
