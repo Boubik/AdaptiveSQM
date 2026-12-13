@@ -265,3 +265,41 @@ class IdentityStore:
         if self.load()!=owned:
             raise ValueError('Identity completion verification failed')
         return owned
+
+
+def provision(store,records,create_group,create_user,uid=None,gid=None):
+    """Trusted provisioning coordinator; no live command implementation.
+
+    records returns (users, groups, extra_groups). Callbacks are trusted
+    local operations, not worker requests. A failed command is never
+    retried within this call. A group-only restart remains blocked.
+    """
+    row=store.load()
+    users,groups,extra=records()
+    status=lifecycle(users,groups,row,extra)
+    if row is not None and ((uid is not None and uid!=row['uid']) or
+                            (gid is not None and gid!=row['gid'])):
+        raise ValueError('Identity allocation changed')
+    if status=='owned':
+        return row
+    if status=='recoverable_complete':
+        return store.confirm(users,groups,extra)
+    if status=='absent':
+        if uid is None or gid is None:
+            raise ValueError('Explicit trusted identity allocation required')
+        row=store.plan(users,groups,uid,gid)
+        users,groups,extra=records()
+        status=lifecycle(users,groups,row,extra)
+    if status!='planned_absent':
+        raise ValueError('Identity provisioning blocked')
+    if (uid is not None and uid!=row['uid']) or (gid is not None and gid!=row['gid']):
+        raise ValueError('Identity allocation changed')
+    create_group(row)
+    users,groups,extra=records()
+    if lifecycle(users,groups,row,extra)!='partial_group_blocked':
+        raise ValueError('Group creation verification failed')
+    # Only a successful group creation in this invocation permits the
+    # user command; a group found on entry is never adopted.
+    create_user(row)
+    users,groups,extra=records()
+    return store.confirm(users,groups,extra)
