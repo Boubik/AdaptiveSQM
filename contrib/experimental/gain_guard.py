@@ -70,6 +70,7 @@ class GainGuard:
         rows=list(self.before)
         now=self.policy.clock()
         if (len(rows)!=5 or not 0<=now-rows[-1][0]<=2 or now-rows[0][0]>5.5 or
+                rows[-1][0]-rows[0][0]<3 or
                 rows[-1][2][i]<threshold or rows[-1][2][1-i]>=.60*other or
                 any(r[1]!=intent.previous for r in rows)):
             raise ValueError('Insufficient trusted pre-increase evidence')
@@ -88,7 +89,8 @@ class GainGuard:
             return False
         _,start,baseline=self.probe
         now=self.policy.clock()
-        if not 3<=now-start<=8 or not 0<=now-self.last<=2 or len(self.after)<3:
+        if (not 3<=now-start<=8 or not 0<=now-self.last<=2 or len(self.after)<3 or
+                self.after[-1][0]-self.after[0][0]<2):
             return False
         i=DIRECTIONS.index(intent.direction)
         old=intent.previous[i]/1000
