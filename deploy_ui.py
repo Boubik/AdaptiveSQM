@@ -128,7 +128,10 @@ def probe():
         if p.returncode!=0 or json.loads(p.stdout).get('status') not in ('ok','failed'):
             return False
         p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','diagnostics_events'],capture_output=True,text=True,timeout=15)
-        return p.returncode==0 and json.loads(p.stdout).get('schema')==1
+        if p.returncode!=0 or json.loads(p.stdout).get('schema')!=1:
+            return False
+        p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','overview_day'],capture_output=True,text=True,timeout=15)
+        return p.returncode==0 and json.loads(p.stdout).get('history_range')=='day'
     except (OSError,ValueError,AttributeError,subprocess.SubprocessError):
         return False
 
