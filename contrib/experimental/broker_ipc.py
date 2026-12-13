@@ -57,8 +57,15 @@ def execute(policy, backend, frame):
     """Trusted transaction path, shared by IPC and the controller bridge."""
     try:
         policy.precheck(frame)
-        intent = policy.authorize(frame, backend.evidence())
+        evidence = backend.evidence()
+        intent = policy.authorize(frame, evidence)
         backend.prepare(intent)
+        # A slow durable prepare must not turn fresh authorization into a
+        # stale write. This rechecks age, not the native state itself; the
+        # real backend still needs its own writer lock and binding checks.
+        if policy.closed or policy.pending != intent:
+            raise ValueError('Broker authorization lost before write')
+        policy.verify(evidence, intent.previous, policy.clock())
         backend.write(intent)
         verified = backend.evidence()
         policy.commit(verified)
