@@ -106,7 +106,40 @@ class CycleTests(unittest.TestCase):
         self.assertNotIn('decision',result)
         self.assertFalse(result['committed'])
 
-    def test_unprimed_or_long_counter_interval_refused(self):
+    def test_stale_original_sample_after_prepare_blocks_write(self):
+        self.cycle.start()
+        for i in range(1,21):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            self.cycle.step()
+        original=self.v.backend.prepare
+        def prepare(intent):
+            original(intent)
+            self.v.now+=2.001
+        self.v.backend.prepare=prepare
+        self.v.advance((195.,1.))
+        with self.assertRaises(ValueError):
+            self.cycle.step()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.v.journal()['allowed']),2)
+
+    def test_commit_discards_mixed_counter_interval(self):
+        self.cycle.start()
+        for i in range(1,21):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            self.cycle.step()
+        original=self.v.backend.ops.write_rate
+        def write(live,i,rate):
+            result=original(live,i,rate)
+            self.v.counts=(self.v.counts[0]+10**8,self.v.counts[1])
+            return result
+        self.v.backend.ops.write_rate=write
+        self.v.advance((195.,1.))
+        self.assertTrue(self.cycle.step()['committed'])
+        self.v.advance((202.,1.))
+        self.assertEqual(self.cycle.step()['traffic_mbps'],[202.,1.])
+
+    def test_unprimed_cycle_refused(self):
         with self.assertRaises(ValueError):
             self.cycle.step()
         self.assertTrue(self.v.policy.closed)
