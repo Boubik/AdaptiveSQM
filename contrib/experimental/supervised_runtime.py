@@ -100,7 +100,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
         sleep(min(.1,remaining))
 
 
-def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None):
+def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,rotate_workers=False):
     """Run one bounded native session while the parent retains its lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -108,6 +108,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     No retry or legacy fallback after failure.
     """
     config.validate()
+    if type(rotate_workers) is not bool:
+        raise ValueError('Invalid trusted rotation mode')
     selection_check()
     native_backend.native_preflight()
     parent=native_backend.inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
