@@ -47,3 +47,7 @@ The operator reported a successful file transaction and healthy RC3 worker, but 
 ### Native RC3 same-version resume completion
 
 The operator subsequently ran the exact RC3 installer preflight, which reported zero changed files and matching installed/source versions. A normal retry completed configd activation and reported successful interrupted-upgrade completion; no service stop or new file transaction was reported. The post-install and standalone health checks both returned ready. This confirms the normal same-version, no-copy resume path after the observed start-command timeout on one appliance. It does not confirm recovery after power loss or during file replacement, nor the detached-stdio fix for the original timeout. No raw configuration, fingerprints or private operational details retained.
+
+## Native privilege-drop fixture acceptance (2026-12-13)
+
+Operator reported all 12 checks passed with the fixture in checkout 262f8d9: permanent UID/GID drop, no additional groups, denied root regain, protected fixture file and directory, private inherited IPC, Capsicum entry and pathname-open denial. Observations: no read access to config.xml, no write access to installed program directory, write permission on configd socket. No connection to configd or privilege escalation attempted. RC3 production runtime unchanged. Extended synthetic broker and named Unix socket isolation checks require native retest.
