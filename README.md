@@ -1,6 +1,6 @@
 # AdaptiveSQM for OPNsense
 
-**v1.0.0-rc2 — release candidate (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
+**v1.0.0-rc3 — release candidate (experimental active mode).** A dependency-free Python controller for an existing IPFW/dummynet FQ-CoDel WAN shaper. It adjusts bandwidth from measured aggregate traffic and corroborated ICMP excess RTT, aiming for high throughput without persistent bufferbloat. It is not an official OPNsense plugin and does not edit `config.xml`.
 
 ## Safety and scope
 
@@ -47,6 +47,27 @@ python3 -u adaptive_sqm.py --interface pppoe0 --apply --persist --duration 1800 
 
 Wait until `baseline_ready:true` before stressing the connection. Monitor `applied`, `probe_result`, `decrease_result`, `restored`, `fatal` events and live `ipfw sched show`. A clean trial restores its initial rates. No fixed maximum is needed; a 2000 Mbps technical safety guard remains. Optional `--min-down`, `--min-up`, `--max-down`, `--max-up` use Mbps; optional `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` are excess RTT in milliseconds. Floors are hard policy bounds, not a guarantee that latency can be controlled when the actual line falls below them.
 
+## Latency profiles
+
+All thresholds are excess RTT above the learned baseline, not absolute ping or a guaranteed ceiling. The normal reduction threshold is +30 ms by default, unchanged from RC2. Download's severe threshold remains 10 ms above upload's.
+
+| Profile | Increase target | Normal reduction | Severe down/up |
+| --- | ---: | ---: | ---: |
+| `low-latency` | +3 ms | +5 ms | +30/+20 ms |
+| `balanced` | +10 ms | +15 ms | +45/+35 ms |
+| `performance` (default) | +20 ms | +30 ms | +60/+50 ms |
+| `throughput` | +40 ms | +60 ms | +100/+90 ms |
+
+Change the service profile (with independent console access):
+
+```sh
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_profile=balanced
+service adaptive_sqm restart
+service adaptive_sqm status
+```
+
+For foreground runs use `--profile balanced`; the existing `--increase-rtt`, `--decrease-rtt`, `--severe-rtt` flags override individual preset thresholds. Invalid or unordered thresholds are rejected. Profile changes do not alter FQ-CoDel settings, rate bounds, or the control algorithm. Restart restores the previous session fallback when safely possible; the new worker recalibrates and starts from the live shaper. See [ROADMAP.md](ROADMAP.md) for planned improvements and release gates.
+
 ## Continuous service (experimental)
 
 Start in observe mode and inspect output before enabling active operation:
@@ -59,7 +80,7 @@ service adaptive_sqm status
 tail -f /var/log/adaptive_sqm/service.jsonl
 ```
 
-Optional rc settings: `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Both minimum settings default to `auto`; numeric overrides remain supported. Effective floors and policy are logged at startup. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
+Optional rc settings: `adaptive_sqm_profile` (default `performance`), `adaptive_sqm_min_down`, `adaptive_sqm_min_up`, `adaptive_sqm_max_down`, `adaptive_sqm_max_up`, `adaptive_sqm_python`, `adaptive_sqm_startup_timeout` (default 120 seconds). Both minimum settings default to `auto`; numeric overrides remain supported. Effective floors and policy are logged at startup. When observe and bounded active trials have been validated locally, explicitly enable continuous writes:
 
 ```sh
 service adaptive_sqm stop
