@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Corroborate persistent shaper UUID relationships with runtime inventory; add read-only setup preview for existing or explicitly empty configurations. No automatic creation or adoption yet.
+- Return to the home directory after successful quick-install cleanup.
 - Add read-only live shaper inventory and `service adaptive_sqm inventory`: expose rule numbers, queue/scheduler mappings, UUID hints and setup readiness. No automatic provisioning or adoption of unmarked rules yet.
 - Document the planned persistent UUID binding, first-run wizard and GUI-first setup architecture.
 
