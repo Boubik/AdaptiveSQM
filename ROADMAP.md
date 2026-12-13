@@ -35,7 +35,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Add cumulative state-based core upgrades, same-version file repair, exclusive backups, pending receipt and automatic verified rollback on installer retry (development; offline tests; native interruption validation pending).
 - [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
 - [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
-- [x] Add local worker readiness diagnostic and bounded post-install readiness report, separate from daemon start (RC2 development; offline tests).
+- [x] Add local worker readiness diagnostic and bounded post-install readiness report, separate from daemon start (RC2; native normal upgrade readiness report and standalone health passed on one PPPoE appliance).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; Native 1.15.1 → 1.16.0-rc1 upgrade and configd activation also reported successful, with retained active settings and ready worker. Reboot and fault recovery remain open.
 - [x] Add opt-in backup preview and pruning, retain five newest recognized timestamp groups and all recent groups, block pending recovery and reject unsafe files (development; offline tests; native acceptance pending).
 - [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
@@ -83,7 +83,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [x] Add stopped verified file uninstall with backups, interrupted removal recovery, and preserved settings, history, binding and shaper objects through install.sh (development; offline tests; native configd acceptance pending).
-- [x] Add explicit read-only stable/RC update discovery with bounded TLS request, fixed GitHub API host, validated published assets and shared installer version ordering (development; offline tests; native TLS trust store test pending).
+- [x] Add explicit read-only stable/RC update discovery with bounded TLS request, fixed GitHub API host, validated published assets and shared installer version ordering (RC2; offline tests and native successful stable/candidate HTTPS discovery; native failure paths pending).
 - [ ] Optional scheduled update notification (opt-in; no background request by default), further CLI configuration/status commands and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
