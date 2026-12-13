@@ -35,3 +35,7 @@ From the matching source checkout on a running test appliance, run `/usr/local/b
 ## Native RC3 smoke fixture result (2026-12-13)
 
 On the same operator-reported PPPoE appliance with RC2 still running, the RC3 candidate checkout e75c8af passed all eight smoke checks: health, doctor, overview, settings, events, daily history, inherited shell installer lock and restart-intent rc readability. This confirms actual shell descriptor inheritance and lock release for the isolated fixture on one FreeBSD appliance, not simultaneous production upgrades, interrupted installation recovery or the RC3 service startup path. No raw configuration or private fingerprints retained.
+
+## Native integrity capture compatibility (2026-12-13)
+
+Operator-reported FreeBSD capture initially failed because the sockstat output was not accepted by the strict listener parser. The updated helper at 70a7986 passed all eleven diagnostic checks, including listener parsing, PF filter/NAT and anchor commands, IPv4/IPv6 routes, stable configuration and snapshot schema. A subsequent pre-upgrade snapshot exited 0. This validates the capture path on one appliance; the exact originally rejected row shape was not independently collected. Before/after integrity comparison, transient changes, PF table contents and full lifecycle/security acceptance remain open. Only the sanitized diagnostic result and exit status were recorded.
