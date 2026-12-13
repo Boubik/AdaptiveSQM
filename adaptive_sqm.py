@@ -1339,8 +1339,9 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             preview=pending_creation_cancel_plan(receipt,data,live,old)
             if not confirm or confirm!=preview['confirmation_token']:
                 raise ValueError('Stale or missing cancellation confirmation')
-            if (config_bytes()!=data or read_setup_receipt(state)!=receipt or
-                    pending_creation_cancel_plan(receipt,data,collect_inventory(requested),load_binding(state/'binding.json'))!=preview):
+            second_live=collect_inventory(requested)
+            if (pending_creation_cancel_plan(receipt,data,second_live,load_binding(state/'binding.json'))!=preview or
+                    config_bytes()!=data or read_setup_receipt(state)!=receipt):
                 raise ValueError('Setup changed during cancellation')
             path.unlink()
             fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
