@@ -1,14 +1,15 @@
 <script>
 $(function () {
     "use strict";
-    var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null;
+    var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null;
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
-    function unknown(){revision=null;running=null;$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){revision=null;running=null;recovery=null;setup=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     function buttons(){
-        $("#asqm-save").prop("disabled",busy || running!==false || !revision);
-        $("#asqm-start").prop("disabled",busy || running!==false);
-        $("#asqm-stop,#asqm-restart").prop("disabled",busy || running!==true);
+        $("#asqm-save").prop("disabled",busy || running!==false || !revision || recovery!==false);
+        $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || setup!=="no_pending_receipt");
+        $("#asqm-stop").prop("disabled",busy || running!==true);
+        $("#asqm-restart").prop("disabled",busy || running!==true || setup!=="no_pending_receipt");
         $("#asqm-load").prop("disabled",busy);
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || running!==false);});
         $(".selectpicker").selectpicker("refresh");
@@ -20,6 +21,11 @@ $(function () {
         .done(function(r){
             if(r.status!=="ok"){unknown();message(r.message||"Settings unavailable");return;}
             revision=r.revision;running=r.running;
+            recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
+            setup=r.setup_state;
+            var state=setup==="no_pending_receipt" ? "No pending setup receipt (live shaper not verified)" : setup==="setup_review_required" ? "Setup review required; start blocked" : "Unknown";
+            if(recovery===true){state+=running ? " · Recovery journal present (normal during active operation)" : " · Recovery journal retained; resolve before save/start";}
+            $("#asqm-setup-state").text(state);
             fields.forEach(function(k){$("#asqm-setting-"+k).val(r.settings[k]);});
             $("#asqm-service-state").text(running?"Service running":"Service stopped").removeClass("label-success label-danger").addClass("label "+(running?"label-success":"label-danger"));
         }).fail(function(){unknown();message("Settings unavailable");})
@@ -36,7 +42,7 @@ $(function () {
         });
     }
     $("#asqm-save").on("click",function(){
-        if(running!==false || !revision){return;}
+        if(running!==false || !revision || recovery!==false){return;}
         var values={};
         fields.forEach(function(k){values[k]=String($("#asqm-setting-"+k).val());});
         action("save",{revision:revision,settings:values});
@@ -63,6 +69,7 @@ $(function () {
             <tbody>
                 <tr><td>Service status</td><td><span id="asqm-service-state">Unknown</span>
                     <button id="asqm-load" class="btn btn-default btn-sm"><i class="fa fa-refresh"></i> Refresh</button></td></tr>
+                <tr><td>Setup / recovery</td><td id="asqm-setup-state">Unknown</td></tr>
                 <tr><td>Service actions</td><td>
                     <span id="asqm-service-actions" class="btn-group">
                         <button id="asqm-start" class="btn btn-sm btn-default" title="Start" aria-label="Start" disabled><i class="fa fa-play fa-fw"></i></button>
