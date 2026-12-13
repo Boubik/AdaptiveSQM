@@ -51,8 +51,10 @@ def config_fingerprints(data):
             for child in node:
                 sections.setdefault("config/OPNsense/" + child.tag, []).append(child)
             # Preserve attributes, text, and any empty container independently.
-            sections.setdefault("config/OPNsense/container", []).append(
-                ET.Element(node.tag, node.attrib))
+            container = ET.Element(node.tag, node.attrib)
+            container.text = node.text
+            container.tail = node.tail
+            sections.setdefault("config/OPNsense/@container", []).append(container)
         else:
             sections.setdefault("config/" + node.tag, []).append(node)
     for key, nodes in sections.items():
@@ -122,7 +124,7 @@ def validate(snapshot):
             or "config/full" not in values or len(values) > 2048):
         raise ValueError("incomplete snapshot")
     for key, value in values.items():
-        if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,200}", key)
+        if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:/@-]{1,200}", key)
                 or (key not in COMMANDS and not key.startswith("config/"))
                 or not isinstance(value, str) or not DIGEST.fullmatch(value)):
             raise ValueError("invalid snapshot field")
