@@ -179,6 +179,8 @@ class IdentityStore:
         self.fd=self.lock=None
 
     def __enter__(self):
+        if self.fd is not None or self.lock is not None:
+            raise ValueError('Identity store already open')
         self.fd=os.open(self.directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
             info=os.fstat(self.fd)
@@ -208,7 +210,12 @@ class IdentityStore:
                 info.st_size>LIMIT):
             raise ValueError('Unsafe identity record')
 
+    def _require_lock(self):
+        if self.fd is None or self.lock is None:
+            raise ValueError('Identity store not locked')
+
     def load(self):
+        self._require_lock()
         try:
             fd=os.open(RECEIPT,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
         except FileNotFoundError:
@@ -221,6 +228,7 @@ class IdentityStore:
         return valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique))
 
     def _write_new(self,name,row):
+        self._require_lock()
         data=json.dumps(valid_record(row),sort_keys=True,separators=(',',':')).encode('ascii')
         fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=self.fd)
         with os.fdopen(fd,'wb') as stream:
