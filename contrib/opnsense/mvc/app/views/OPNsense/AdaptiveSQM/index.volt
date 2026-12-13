@@ -173,13 +173,13 @@ $(function () {
             points.forEach(function (r) {
                 var v=line.get(r);
                 if (!numeric(v) || v<0 || r.updated_at<start || r.updated_at>end) { prev=null; return; }
-                if (prev && r.updated_at>prev.t && r.updated_at-prev.t<=rangeStep()*2) {
+                if (prev && r.updated_at>prev.t && (range>120 ? numeric(r.bucket_start) && r.bucket_start-prev.bucket===rangeStep() : r.updated_at-prev.t<=120)) {
                     svg.appendChild(svgElement("line",{x1:x(prev.t),y1:y(prev.v),x2:x(r.updated_at),y2:y(v),stroke:line.color,"stroke-width":2}));
                 }
                 var dot=svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color});
                 dot.appendChild(svgElement("title",{},at(r.updated_at)+": "+fmt(v)));
                 svg.appendChild(dot);
-                prev={t:r.updated_at,v:v};
+                prev={t:r.updated_at,v:v,bucket:r.bucket_start};
             });
         });
         svg.appendChild(svgElement("text",{x:58,y:200,fill:"currentColor","font-size":11},at(start)));
