@@ -13,6 +13,15 @@ import adaptive_sqm as sqm
 from adaptive_sqm import private_dir, emit
 
 
+def child_environment(supervisor_pid=None, heartbeat=None):
+    """Never pass arbitrary inherited environment to privileged children."""
+    env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C'}
+    if supervisor_pid is not None and heartbeat is not None:
+        env.update(ADAPTIVE_SQM_SUPERVISED=str(supervisor_pid),
+                   ADAPTIVE_SQM_HEARTBEAT=str(heartbeat))
+    return env
+
+
 def verified_setup_missing(requested):
     """Diagnostic only; no empty runtime alone can authorize creation."""
     if sqm.BINDING is not None:
@@ -141,7 +150,7 @@ def main():
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
-        common=[sys.executable,'-u',str(script),'--state-dir',str(state),'--binding-token',token,'--probe-targets',','.join(sqm.TARGETS),'--snapshot-interval',str(args.snapshot_interval)]
+        common=[sys.executable,'-E','-s','-u',str(script),'--state-dir',str(state),'--binding-token',token,'--probe-targets',','.join(sqm.TARGETS),'--snapshot-interval',str(args.snapshot_interval)]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
@@ -194,7 +203,7 @@ def main():
         if args.active and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
             status('fault',reason='unresolved recovery journal')
             raise RuntimeError('Unresolved recovery journal; run adaptive_sqm.py --recover')
-        env=dict(os.environ,ADAPTIVE_SQM_SUPERVISED=str(os.getpid()),ADAPTIVE_SQM_HEARTBEAT=str(heartbeat))
+        env=child_environment(os.getpid(),heartbeat)
         delay=5
         result_code=0
         while not stopping:
@@ -253,7 +262,7 @@ def main():
             # journals require guarded recovery; unexpected faults never retry.
             if args.active and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
                 try:
-                    recovery=subprocess.run(common+['--interface',args.resolved_interface,'--recover'],timeout=45,check=False)
+                    recovery=subprocess.run(common+['--interface',args.resolved_interface,'--recover'],timeout=45,check=False,env=child_environment())
                     fault=fault or recovery.returncode!=0
                 except subprocess.TimeoutExpired:
                     emit(event='watchdog_recovery_timeout'); fault=True
