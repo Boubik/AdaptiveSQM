@@ -1,0 +1,181 @@
+"""Trusted lifecycle integration with disposable journal and virtual I/O."""
+from pathlib import Path
+import fcntl
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+from virtual_regulation_fixture import Virtual,LocalClient
+import adaptive_sqm as sqm
+import native_backend
+import session_lifecycle
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.v=Virtual(tmp.name)
+        self.client=LocalClient()
+        self.cycle=self.v.cycle(self.client,lambda:None)
+        self.rows=[]
+        self.progress=0
+        self.stop=False
+
+    def wait(self):
+        traffic=(.5,.5) if self.v.now<16 else (
+            (202.,1.) if self.v.live[1][0]>200 else (195.,1.))
+        self.v.advance(traffic)
+
+    def publish(self,row):
+        self.rows.append(row)
+
+    def tick(self):
+        self.progress+=1
+
+    def run_cycle(self,count=32,wait=None,publish=None):
+        return session_lifecycle.run(self.cycle,count=count,stopping=lambda:self.stop,
+                wait=wait or self.wait,publish=publish or self.publish,progress=self.tick)
+
+    def test_budget_restores_initial_and_removes_journal(self):
+        result=self.run_cycle()
+        self.assertEqual(result,dict(schema=1,ok=True,reason='budget',samples=32,
+                    commits=1,gain_confirmations=1,restored=True))
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.path.exists())
+        self.assertTrue(self.v.policy.closed and self.client.closed)
+        self.assertEqual(self.progress,32)
+
+    def test_stop_after_pending_increase_restores_initial(self):
+        def publish(row):
+            self.publish(row)
+            if row['committed']:
+                self.stop=True
+        result=self.run_cycle(publish=publish)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertEqual(result['commits'],1)
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.path.exists())
+
+    def test_stop_during_wait_never_sends_sample(self):
+        def wait():
+            self.wait()
+            self.stop=True
+        result=self.run_cycle(wait=wait)
+        self.assertEqual(result['samples'],0)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_fault_retains_pending_marker_no_restart(self):
+        def wait():
+            self.wait()
+            if self.v.writes:
+                self.v.rtts=(None,None,14.)
+        with self.assertRaises(ValueError):
+            self.run_cycle(wait=wait)
+        self.assertTrue(self.v.policy.closed and self.client.closed)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_stop_after_prepare_prevents_dispatch_and_keeps_journal(self):
+        original=self.v.backend.prepare
+        def prepare(intent):
+            original(intent)
+            self.stop=True
+        self.v.backend.prepare=prepare
+        with self.assertRaises(ValueError):
+            self.run_cycle()
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.v.journal()['allowed']),2)
+        self.assertTrue(self.v.policy.closed)
+
+    def test_failed_publication_retains_journal(self):
+        def publish(row):
+            if row['committed']:
+                raise OSError('Fixture publication failed')
+        with self.assertRaises(OSError):
+            self.run_cycle(publish=publish)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
+    def test_external_rate_change_before_restore_refused(self):
+        def publish(row):
+            if row['committed']:
+                self.stop=True
+                self.v.live=(self.v.live[0],(207.,40.),self.v.live[2])
+        with self.assertRaises(ValueError):
+            self.run_cycle(publish=publish)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertTrue(self.v.path.exists())
+
+    def test_changed_initial_before_restore_refused(self):
+        def publish(row):
+            if row['committed']:
+                self.stop=True
+                j=self.v.journal()
+                j['initial']=[199.,40.]
+                sqm.atomic_json(self.v.path,j)
+        with self.assertRaises(ValueError):
+            self.run_cycle(publish=publish)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertTrue(self.v.path.exists())
+
+    def test_lease_loss_during_restore_prepare_retains_receipt(self):
+        original=self.v.online
+        original_restore=self.v.backend.ops.restore_journal
+        def restore(path,**kwargs):
+            def online(route):
+                original(route)
+                self.v.source='d'*64
+            self.v.online=online
+            return original_restore(path,**kwargs)
+        self.v.backend.ops.restore_journal=restore
+        def publish(row):
+            if row['committed']:
+                self.stop=True
+        with self.assertRaises(ValueError):
+            self.run_cycle(publish=publish)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertEqual(self.v.journal()['allowed'],[[205.,40.],[200.,40.]])
+
+
+class InheritedLeaseTests(unittest.TestCase):
+    def test_held_descriptor_and_parent_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'supervisor.lock'
+            with sqm.open_lock(path) as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                verify=native_backend.inherited_supervisor(lock.fileno(),os.getppid(),path)
+                verify()
+                self.assertFalse(os.get_inheritable(lock.fileno()))
+                with patch.object(native_backend.os,'getppid',return_value=1):
+                    with self.assertRaises(ValueError):
+                        verify()
+
+    def test_unlocked_or_unrelated_descriptor_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'supervisor.lock'
+            with sqm.open_lock(path) as lock:
+                with self.assertRaises(ValueError):
+                    native_backend.inherited_supervisor(lock.fileno(),os.getppid(),path)
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with sqm.open_lock(path) as other:
+                    with self.assertRaises(BlockingIOError):
+                        native_backend.inherited_supervisor(other.fileno(),os.getppid(),path)
+
+    def test_replaced_supervisor_inode_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'supervisor.lock'
+            with sqm.open_lock(path) as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                verify=native_backend.inherited_supervisor(lock.fileno(),os.getppid(),path)
+                path.rename(Path(tmp)/'old.lock')
+                with sqm.open_lock(path):
+                    pass
+                with self.assertRaises(ValueError):
+                    verify()
