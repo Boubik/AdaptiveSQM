@@ -22,7 +22,7 @@ import broker_policy
 # This code runs as the selected unprivileged account, not as root.
 # Use isolated Python, no user imports, and a single inherited IPC descriptor.
 CHILD = r'''
-import json, os, socket, struct, sys
+import json, os, resource, socket, struct, sys
 uid, gid, fd, capsicum, sentinel_fd, sentinel_dev, sentinel_ino = map(int, sys.argv[1:])
 def denied(call):
     try:
@@ -57,6 +57,26 @@ except OSError:
     report["unpassed_descriptor_closed"] = True
 else:
     report["unpassed_descriptor_closed"] = (sentinel.st_dev, sentinel.st_ino) != (sentinel_dev, sentinel_ino)
+# Limit only this disposable non-root process, not the shared fixture
+# account or the running service. Never raise an inherited lower limit.
+def restrict(kind, ceiling):
+    soft, hard = resource.getrlimit(kind)
+    values = [ceiling] + [v for v in (soft, hard) if v != resource.RLIM_INFINITY]
+    limit = min(values)
+    resource.setrlimit(kind, (limit, limit))
+    return resource.getrlimit(kind) == (limit, limit)
+
+report["core_dumps_disabled"] = restrict(resource.RLIMIT_CORE, 0)
+report["regular_file_growth_disabled"] = restrict(resource.RLIMIT_FSIZE, 0)
+report["cpu_limit_set"] = restrict(resource.RLIMIT_CPU, 5)
+report["address_space_limit_set"] = restrict(resource.RLIMIT_AS, 512*1024*1024)
+report["descriptor_limit_set"] = restrict(resource.RLIMIT_NOFILE, 64)
+try:
+    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+except (OSError, ValueError):
+    report["hard_limit_raise_denied"] = resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+else:
+    report["hard_limit_raise_denied"] = False
 s = socket.socket(fileno=fd)
 s.settimeout(2)
 if capsicum:
@@ -113,6 +133,8 @@ EXPECTED = {
     "uid_dropped", "gid_dropped", "no_extra_groups", "root_uid_denied",
     "root_gid_denied", "trusted_state_read_denied", "trusted_state_write_denied",
     "trusted_directory_write_denied", "private_ipc", "unpassed_descriptor_closed", "broker_ipc_roundtrip",
+    "core_dumps_disabled", "regular_file_growth_disabled", "cpu_limit_set",
+    "address_space_limit_set", "descriptor_limit_set", "hard_limit_raise_denied",
 }
 
 
@@ -212,11 +234,11 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
             broker_ipc.Session(parent, policy, backend).step(timeout=3)
             data = bytearray()
             while True:
-                chunk = parent.recv(1025 - len(data))
+                chunk = parent.recv(2049 - len(data))
                 if not chunk:
                     break
                 data.extend(chunk)
-                if len(data) > 1024:
+                if len(data) > 2048:
                     raise ValueError("Oversized fixture response")
             if proc.wait(timeout=3):
                 raise ValueError("Fixture child failed")
