@@ -8,4 +8,15 @@
             <pattern>api/adaptivesqm/overview/get</pattern>
         </patterns>
     </page-firewall-adaptivesqm-overview>
+    <page-services-adaptivesqm-management>
+        <name>Services: AdaptiveSQM Management</name>
+        <patterns>
+            <pattern>ui/adaptivesqm/index/settings</pattern>
+            <pattern>api/adaptivesqm/management/get</pattern>
+            <pattern>api/adaptivesqm/management/save</pattern>
+            <pattern>api/adaptivesqm/management/start</pattern>
+            <pattern>api/adaptivesqm/management/stop</pattern>
+            <pattern>api/adaptivesqm/management/restart</pattern>
+        </patterns>
+    </page-services-adaptivesqm-management>
 </acl>
