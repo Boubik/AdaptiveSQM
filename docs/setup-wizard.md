@@ -1,6 +1,6 @@
 # First-run setup and native GUI design
 
-This is a design for future provisioning, not an implemented write path. The development inventory command is read-only.
+This is a design for future provisioning, not an implemented write path. The inventory and setup commands introduced in 1.1.0 are read-only.
 
 ## Inventory
 
@@ -10,13 +10,13 @@ service adaptive_sqm inventory
 
 The JSON schema exposes live rule numbers, queue IDs, scheduler IDs, rates, matching rule comments and rule UUID hints. State is `ready`, `setup_required`, `review_required` or `unavailable`. A ready result means the existing named pair passed runtime snapshot and probe-route interface checks, not that a persistent configuration is owned or that Internet connectivity is established. Non-ready returns exit status 1. A missing live shaper can be temporary, so never infer an empty persistent configuration from this result.
 
-## Persistent setup preview (development, not in 1.0.0)
+## Persistent setup preview (1.1.0+)
 
 ```sh
 service adaptive_sqm setup
 ```
 
-Or from the development checkout, without updating the installed service:
+Or from a 1.1.0+ source checkout, without updating the installed service:
 
 ```sh
 python3 adaptive_sqm.py --setup-plan
