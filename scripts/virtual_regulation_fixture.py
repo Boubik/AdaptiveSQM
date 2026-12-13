@@ -100,13 +100,15 @@ class Virtual:
 
 class LocalClient(controller_client.Client):
     """In-process transport for unit tests; same client/worker protocol."""
-    def __init__(self):
+    def __init__(self,rates=RATES,holds=(0.,0.)):
         class Socket:
             def close(self):
                 pass
-        super().__init__(Socket(),list(RATES),list(FLOORS),list(CAPS))
-        self.engine=controller_channel.Engine(sqm.Controller((40.,8.),(300.,60.),*THRESHOLDS),
-                    list(RATES),list(FLOORS),list(CAPS))
+        super().__init__(Socket(),list(rates),list(FLOORS),list(CAPS))
+        ctl=sqm.Controller((40.,8.),(300.,60.),*THRESHOLDS)
+        ctl.blocked_until=[holds[0]]*2
+        ctl.down_until=[holds[1]]*2
+        self.engine=controller_channel.Engine(ctl,list(rates),list(FLOORS),list(CAPS))
 
     def exchange(self,row):
         return self.engine.step(row) if row['kind']=='sample' else self.engine.acknowledge(row)
