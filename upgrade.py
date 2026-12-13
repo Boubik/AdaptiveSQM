@@ -17,6 +17,7 @@ import adaptive_sqm as sqm
 import install_guard
 import management as mg
 import deploy_ui as ui
+import release_check
 
 ROOT=Path('/')
 SOURCE=Path(__file__).resolve().parent
@@ -32,7 +33,7 @@ CORE_FILES={
     # Install the receipt-aware rc guard before touching worker files.
     'usr/local/etc/rc.d/adaptive_sqm':('contrib/freebsd/adaptive_sqm',0o555),
     **{f'{BASE}/{name}':(name,0o750) for name in (
-        'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
+        'adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py','release_check.py',
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
@@ -75,7 +76,7 @@ def existing(path):
             raise ValueError('Oversized upgrade file')
         return data,stat.S_IMODE(st.st_mode)
 
-VERSION_RE=re.compile(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-rc[0-9]+)?')
+VERSION_RE=release_check.VERSION_RE
 
 
 def metadata_version(root=ROOT):
