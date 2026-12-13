@@ -72,3 +72,7 @@ Operator reported all seven cases matched at 8c50f9b: 83 samples, eight decision
 ## Native pure controller replay and sparse live telemetry (2026-12-13)
 
 Operator reported checkout f809399 passed all seven replay cases (83 samples, eight proposals, max observed roundtrip 0.382 ms) and five of five live telemetry parity samples (five resets, zero proposals, max observed roundtrip 0.527 ms). Sparse publication gaps prevented continuous evidence, so no proof of active controller decision parity under load. The new full-cycle two-phase controller/broker fixture and alternate account database fixture require separate native acceptance. No live service changes.
+
+## Native full-cycle controller channel and alternate account database (2026-12-13)
+
+Operator reported ad5b2f1 passed all nine cases, including pending worker loss, with 95 samples across the eight completed traces, nine durable virtual commits and a maximum observed exchange/virtual commit of 4.126 ms. Eight alternate account-database checks passed without modifying real account files. Additional actual-child acknowledgement-loss and synthetic expiry-after-fsync tests are implemented but native acceptance is pending. No live shaper writes, production isolation or account migration verified.
