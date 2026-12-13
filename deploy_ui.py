@@ -175,6 +175,18 @@ def finish_activation(path,receipt):
     finally: os.close(fd)
 
 
+def activate_configd(path,receipt,reload=False,defer=False):
+    invalidate_caches()
+    if defer:
+        return False
+    if receipt is not None or reload or not probe():
+        subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+    if not probe():
+        raise RuntimeError('configd overview unavailable after installation')
+    finish_activation(path,receipt)
+    return True
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
@@ -205,16 +217,10 @@ def main():
             if changes or existing(MANIFEST)!=expected:
                 raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
             receipt=pending_activation(ACTIVATION,expected)
-            invalidate_caches()
-            if args.no_restart:
-                print('AdaptiveSQM GUI installed; configd activation deferred.')
-            else:
-                if receipt is not None or args.reload or not probe():
-                    subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
-                if not probe():
-                    raise RuntimeError('configd overview unavailable after installation')
-                finish_activation(ACTIVATION,receipt)
+            if activate_configd(ACTIVATION,receipt,args.reload,args.no_restart):
                 print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
+            else:
+                print('AdaptiveSQM GUI installed; configd activation deferred.')
         return 0
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         print('AdaptiveSQM GUI: '+str(exc),file=sys.stderr)
