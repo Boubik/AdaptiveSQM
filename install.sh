@@ -33,7 +33,7 @@ case "$mode" in
     *)
         lockpath=$("$python" upgrade.py lock-prepare)
         exec 9<>"$lockpath"
-        /usr/bin/lockf -t 0 9 || { echo 'Another AdaptiveSQM installer is running.' >&2; exit 1; }
+        "$python" upgrade.py lock-acquire || { echo 'Installer lock unavailable; inspect concurrent installation.' >&2; exit 1; }
         "$python" install_guard.py ;;
 esac
 case "$mode" in
