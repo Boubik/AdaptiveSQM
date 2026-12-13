@@ -1,6 +1,6 @@
 # Privilege separation — proposed P0 architecture
 
-Status: design only; RC3 runtime still runs as root. Do not manually change the running service UID or ownership of existing recovery state.
+Status: experimental broker policy and disposable isolation fixture implemented; RC3 runtime still runs as root. Do not manually change the running service UID or ownership of existing recovery state.
 
 ## Threat boundary
 The present rc service starts a Python supervisor and worker as root. They execute fixed commands for ICMP, routes, counters and IPFW inventory and bandwidth changes. Root also reads native configuration and owns the recovery journal, binding, locks and installer receipts. Moving the entire worker to an ordinary UID without refactoring these dependencies is not safe. OPNsense UI ACLs do not restrict Unix process privileges.
@@ -22,3 +22,12 @@ The present rc service starts a Python supervisor and worker as root. They execu
 5. Enable separated runtime only after passing native integration and independent review; retain explicit safe recovery rather than silent root fallback.
 
 References: FreeBSD priv.h (PRIV_NETINET_IPFW, PRIV_NETINET_DUMMYNET), capsicum(4), daemon(8), getpeereid(3), and OPNsense development architecture/configd documentation.
+
+
+## Implemented development foundation
+
+- `contrib/experimental/broker_policy.py` implements a strict bounded JSON request decoder and session state machine with fixed operation and direction, integer Kbit/s, single-session ordered sequence, trusted fresh route/identity/rates/quorum, configured bounds, experimental step/cooldown ceilings and no further authorization after failed verification or disconnect. An intent is not a native write; commit requires trusted post-write evidence. The prototype has no IPC server, native writer or durable journal implementation, is not installed, and must not be enabled as a production broker. Its ceilings are deliberately provisional, not an alteration to current control behavior. Worker input never supplies IDs, paths, commands or trusted evidence.
+- `scripts/native_isolation.py --fixture-user nobody` runs only a disposable root-owned temporary fixture using an existing non-login account. It never creates or changes an account or touches the actual service state. It uses a new child with non-root real/effective/saved UID/GID, cleared supplementary groups, isolated Python, minimal environment and only a private inherited socketpair. On FreeBSD it also attempts cap_enter and checks capability mode, denial of reopening a normally readable fixture file by path, and continued IPC. Tests do not modify firewall rules or send commands to configd. The three access observations use os.access only, not actual authorization or successful connections; true configd socket access requires further investigation and is not treated as a passing isolation assertion. A passing fixture does not prove the runtime is sandboxed.
+- Existing rc Python commands use -E -s and supervisor worker/recovery subprocesses receive fixed environments and ignore Python environment/user-site configuration. This is defense in depth for the existing root service, not a privilege drop or a complete import sandbox. It does not constrain a compromised privileged worker or root-owned global Python modules.
+
+Capsicum restricts global namespaces, rather than granting Dummynet rights; a future pure computation worker could enter capability mode after receiving only the required descriptors. Native ipfw/ping commands and configuration reads currently require separate handling. Do not give the sandboxed worker unrestricted access to configd or pre-open a privileged kernel control socket for it. The actual native writer/journal and state migration remain unimplemented in the prototype.
