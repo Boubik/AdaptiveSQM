@@ -20,42 +20,36 @@ See [OPNsense traffic shaping](https://docs.opnsense.org/manual/shaping.html) an
 
 ## Install or update
 
-Prepare the shaper above and ensure Python 3.11+ is installed. Run as root with independent console access. Enter `sh` first if your shell is csh/tcsh.
-
-Download the [latest release](https://github.com/Boubik/AdaptiveSQM/releases/latest) directly on OPNsense using the built-in `fetch`; no Git, wget or API version lookup is required:
+Prepare the shaper above, ensure Python 3.11+ is installed, and use an independent console. Run as root. Enter `sh` first if using csh/tcsh:
 
 ```sh
-set -eu
-cd "$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)"
-fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM.tar.gz
-fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS
-expected=$(awk '$2 == "AdaptiveSQM.tar.gz" {print $1}' SHA256SUMS)
-test -n "$expected"
-test "$(sha256 -q AdaptiveSQM.tar.gz)" = "$expected"
-tar -xzf AdaptiveSQM.tar.gz
-cd AdaptiveSQM
-sh install.sh --check
+(
+    set -eu
+    work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
+    trap 'cd /; rm -rf "$work"' EXIT
+    cd "$work"
+    fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/AdaptiveSQM.tar.gz
+    fetch https://github.com/Boubik/AdaptiveSQM/releases/latest/download/SHA256SUMS
+    expected=$(awk '$2 == "AdaptiveSQM.tar.gz" {print $1}' SHA256SUMS)
+    test -n "$expected" && test "$(sha256 -q AdaptiveSQM.tar.gz)" = "$expected" || {
+        echo 'SHA256 mismatch; installation aborted' >&2; exit 1;
+    }
+    tar -xzf AdaptiveSQM.tar.gz
+    cd AdaptiveSQM
+    sh install.sh
+)
 ```
 
-Review the extracted code, then install or update:
+This downloads the latest general release, verifies SHA256, installs or updates, and removes the temporary download directory even on failure. Review the release and source before running the command as root. No Git or wget is required. The ZIP alternative and pinned versions are available in [Releases](https://github.com/Boubik/AdaptiveSQM/releases).
+
+Fresh installs enable active regulation and autostart by default. For an untested appliance, replace the installer line with `sh install.sh --dry-run` to start in observe-only mode. Updates preserve existing mode, configuration and running/stopped state. Stop any foreground trial first; an unresolved recovery journal blocks installation. Equal versions are skipped and downgrades refused.
 
 ```sh
-sh install.sh
 service adaptive_sqm status
 service adaptive_sqm doctor
 ```
 
-Fresh installs enable active regulation and autostart by default; for a new appliance, start with `sh install.sh --dry-run` to install an observe-only service. Normal updates preserve your mode, configuration and running/stopped state. Stop any foreground trial first. An unresolved recovery journal blocks installation. The installer backs up existing files, compares versions and refuses downgrades.
-
-| Option | Purpose |
-| --- | --- |
-| `--check` | Compare versions without installation |
-| `--dry-run` | Install or switch to observe-only service |
-| `--active` | Explicitly enable active service |
-| `--install-only` | Install files without changing boot settings or starting the service (stop the service first) |
-| `--force` | Reinstall the same version |
-
-For a pinned version or ZIP archive, use [Releases](https://github.com/Boubik/AdaptiveSQM/releases). Starting with 1.0.0, all releases contain the same asset names and top-level directory; the `latest` URL selects general releases, not prereleases. For reproducible deployments use a version-specific release URL. If a new release appears between the two downloads, the checksum may differ; stop and download both files again. SHA256 verifies integrity against the manifest from the same release.
+Other installer options: `--check` (compare versions only), `--active` (explicit active mode), `--install-only` (copy files without changing boot settings or starting; stop the service first), `--force` (reinstall same version). If the latest release changes between archive and checksum downloads, verification will fail; retry both downloads.
 
 ## Manual tests
 
