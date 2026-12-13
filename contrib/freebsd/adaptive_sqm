@@ -7,10 +7,10 @@ name=adaptive_sqm
 rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
-: ${adaptive_sqm_active:=NO}
+: ${adaptive_sqm_active:=YES}
 : ${adaptive_sqm_interface:=pppoe0}
-: ${adaptive_sqm_min_down:=100}
-: ${adaptive_sqm_min_up:=15}
+: ${adaptive_sqm_min_down:=auto}
+: ${adaptive_sqm_min_up:=auto}
 : ${adaptive_sqm_python:=/usr/local/bin/python3}
 : ${adaptive_sqm_startup_timeout:=120}
 : ${adaptive_sqm_log_interval:=10}
@@ -28,6 +28,7 @@ adaptive_sqm_status() {
     boot=disabled
     if checkyesno adaptive_sqm_enable; then boot=enabled; fi
     echo "Configured mode: $configured; autostart: $boot"
+    echo "Minimum policy (down/up Mbps): $adaptive_sqm_min_down / $adaptive_sqm_min_up"
     pid=$(check_pidfile "$pidfile" "$command")
     if [ -z "$pid" ]; then
         echo 'AdaptiveSQM is stopped'; return 1
