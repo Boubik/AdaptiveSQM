@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Add read-only live shaper inventory and `service adaptive_sqm inventory`: expose rule numbers, queue/scheduler mappings, UUID hints and setup readiness. No automatic provisioning or adoption of unmarked rules yet.
+- Document the planned persistent UUID binding, first-run wizard and GUI-first setup architecture.
+
 ## 1.0.0 — 2026-12-13
 - First general release, based on RC4. The regulation algorithm and default Performance profile (+30 ms excess RTT) are unchanged.
 - Fixed release asset names: AdaptiveSQM.tar.gz, AdaptiveSQM.zip and SHA256SUMS. Download the latest release directly without Git or API version discovery.
