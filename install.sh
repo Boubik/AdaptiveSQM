@@ -7,14 +7,15 @@ ui=YES
 ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
-        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--check-identity|--provision-identity|--cancel-resume)
+        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--check-identity|--cancel-resume)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
+        --provision-identity) echo 'Experimental identity provisioning is not enabled in this candidate.' >&2; exit 2 ;;
         --force) force=YES ;;
         --no-ui) ui=NO ;;
         --defer-configd) ui_restart=NO ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--check-identity|--provision-identity|--cancel-resume] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--check-identity|--cancel-resume] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -25,13 +26,10 @@ python=/usr/local/bin/python3
 base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
-case "$mode" in
-    check-identity|provision-identity)
-        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible identity options' >&2; exit 2; }
-        if [ "$mode" = check-identity ]; then
-            exec "$python" -I -B scripts/identity_preflight.py
-        fi ;;
-esac
+if [ "$mode" = check-identity ]; then
+    [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible identity options' >&2; exit 2; }
+    exec "$python" -I -B scripts/identity_preflight.py
+fi
 "$python" install_guard.py
 # Read-only operations never create a lock file. Mutating commands hold
 # one inherited BSD flock through preflight, stop, copy, start and UI.
@@ -44,8 +42,6 @@ case "$mode" in
         "$python" install_guard.py ;;
 esac
 case "$mode" in
-    provision-identity)
-        exec "$python" -I -B scripts/identity_preflight.py --provision ;;
     cancel-resume)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible resume options' >&2; exit 2; }
         "$python" upgrade.py recover
