@@ -134,6 +134,7 @@ def main():
         pending=state/'upgrade-pending.json'
         if pending.exists() or pending.is_symlink():
             raise RuntimeError('Incomplete core upgrade; rerun installer')
+        sqm.require_no_reload(state)
         token=sqm.configure_binding(state)
         if args.active:
             sqm.require_setup_finalized(state)
