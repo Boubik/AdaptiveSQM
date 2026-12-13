@@ -44,14 +44,17 @@ def source_step(stage,operation,*args,**kwargs):
         raise IdentitySourceError(stage+':invalid_or_inconsistent') from exc
 
 
-def read_fixed(path,limit=LIMIT,private=False):
+def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
         st=os.fstat(stream.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise IdentitySourceError('not_regular')
-        if st.st_uid!=os.geteuid():
-            raise IdentitySourceError('owner_mismatch')
+        if owner_check is None:
+            if st.st_uid!=os.geteuid():
+                raise IdentitySourceError('owner_mismatch')
+        else:
+            owner_check(st)
         if st.st_mode&0o022 or (private and st.st_mode&0o077):
             raise IdentitySourceError('unsafe_mode')
         if st.st_nlink!=1:
@@ -61,10 +64,44 @@ def read_fixed(path,limit=LIMIT,private=False):
         data=stream.read(limit+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
-                (st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=
-                (after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
+                (st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_uid,st.st_gid,st.st_mode,st.st_nlink)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_uid,after.st_gid,after.st_mode,after.st_nlink)):
             raise IdentitySourceError('source_changed')
     return data
+
+
+def check_config_owner(st,users,groups):
+    """Only OPNsense's documented root/wwwonly:wheel configuration owners.
+
+    The exception applies exclusively to config.xml, never the account DB,
+    installer receipt, executable, or other root-owned state.
+    """
+    import pwd
+    import grp
+    wheel=[g for g in groups if g[0]=='wheel']
+    if (len(wheel)!=1 or wheel[0][1]!=0 or st.st_gid!=0 or
+            grp.getgrnam('wheel').gr_gid!=0 or grp.getgrgid(0).gr_name!='wheel'):
+        raise IdentitySourceError('config_group_mismatch')
+    if st.st_uid==0:
+        return
+    matches=[u for u in users if u[0]=='wwwonly']
+    if (len(matches)!=1 or matches[0][1]!=st.st_uid or
+            not identity.identifier(st.st_uid) or
+            sum(u[1]==st.st_uid for u in users)!=1):
+        raise IdentitySourceError('owner_mismatch')
+    try:
+        by_name=pwd.getpwnam('wwwonly')
+        by_uid=pwd.getpwuid(st.st_uid)
+    except KeyError as exc:
+        raise IdentitySourceError('config_owner_nss_mismatch') from exc
+    if (by_name.pw_name!='wwwonly' or by_name.pw_uid!=st.st_uid or
+            by_uid.pw_name!='wwwonly' or by_uid.pw_uid!=st.st_uid):
+        raise IdentitySourceError('config_owner_nss_mismatch')
+
+
+def read_config(local):
+    users,groups=local
+    return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups))
 
 
 def configured_ids(data):
@@ -188,18 +225,18 @@ class System:
     def records(self):
         if os.path.lexists(identity.HOME):
             raise IdentitySourceError('service_home_exists')
-        before=source_step('config_read',read_fixed,CONFIG)
-        configured=source_step('config_parse',configured_ids,before)
-        if self.config is not None and self.config!=before:
-            raise IdentitySourceError('config_changed')
         master=source_step('master_read',read_fixed,MASTER,private=True)
         group=source_step('group_read',read_fixed,GROUP)
         local=source_step('local_parse',local_records,master,group)
+        before=source_step('config_read',read_config,local)
+        configured=source_step('config_parse',configured_ids,before)
+        if self.config is not None and self.config!=before:
+            raise IdentitySourceError('config_changed')
         nss=source_step('nss_lookup',identity.system_records)
         result=source_step('local_nss_reconcile',reconcile,local,nss)
         if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
                 source_step('group_recheck',read_fixed,GROUP)!=group or
-                source_step('config_recheck',read_fixed,CONFIG)!=before):
+                source_step('config_recheck',read_config,local)!=before):
             raise IdentitySourceError('account_sources_changed')
         self.config=before
         self.configured=configured
