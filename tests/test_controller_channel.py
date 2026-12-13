@@ -93,6 +93,57 @@ class ChannelTests(unittest.TestCase):
         with self.assertRaises(ValueError): cl.acknowledge_verified([205000,41000])
         self.assertEqual(cl.exchange.call_count,2)
 
+    def test_broker_commit_precedes_ack_and_ack_failure_never_replays(self):
+        import tempfile
+        import broker_journal
+        import broker_policy
+        import controller_bridge
+        for fail in (False,True):
+            with tempfile.TemporaryDirectory() as tmp, broker_journal.Journal(tmp) as store:
+                p=broker_policy.Policy('a'*64,'b'*64,'c'*64,tuple(native.RATES),
+                    tuple(native.FLOORS),tuple(native.CAPS),active=True,clock=lambda:10.)
+                backend=native.VirtualBackend(store,p)
+                backend.now=10.
+                cl=client.Client(Mock(),native.RATES,native.FLOORS,native.CAPS)
+                cl.pending=(0,205000,'increase_down')
+                def ack(rates):
+                    self.assertEqual(backend.commits,1)
+                    self.assertIsNone(store.load())
+                    self.assertEqual(rates,[205000,41000])
+                    if fail: raise EOFError('ack lost')
+                    return {'ok':True}
+                cl.acknowledge_verified=Mock(side_effect=ack)
+                if fail:
+                    with self.assertRaises(EOFError):
+                        controller_bridge.commit_pending(cl,p,backend)
+                    self.assertTrue(cl.closed and p.closed)
+                    with self.assertRaises(ValueError):
+                        controller_bridge.commit_pending(cl,p,backend)
+                else:
+                    self.assertEqual(controller_bridge.commit_pending(cl,p,backend),{'ok':True})
+                self.assertEqual(backend.rates,(205000,41000))
+                self.assertEqual(backend.commits,1)
+                cl.acknowledge_verified.assert_called_once()
+
+    def test_bridge_refuses_stale_evidence_without_ack_or_journal(self):
+        import tempfile
+        import broker_journal
+        import broker_policy
+        import controller_bridge
+        with tempfile.TemporaryDirectory() as tmp, broker_journal.Journal(tmp) as store:
+            p=broker_policy.Policy('a'*64,'b'*64,'c'*64,tuple(native.RATES),
+                tuple(native.FLOORS),tuple(native.CAPS),active=True,clock=lambda:10.)
+            backend=native.VirtualBackend(store,p)
+            backend.now=1.
+            cl=client.Client(Mock(),native.RATES,native.FLOORS,native.CAPS)
+            cl.pending=(0,205000,'increase_down')
+            cl.acknowledge_verified=Mock()
+            with self.assertRaises(ValueError): controller_bridge.commit_pending(cl,p,backend)
+            self.assertTrue(cl.closed and p.closed)
+            self.assertEqual(backend.rates,tuple(native.RATES))
+            self.assertIsNone(store.load())
+            cl.acknowledge_verified.assert_not_called()
+
     def test_strict_frame_and_bootstrap(self):
         for value in (b'{"schema":1,"schema":1}',b'x'*513):
             with self.assertRaises(ValueError): c.decode(value)
