@@ -31,6 +31,54 @@ sh install.sh --dry-run
 
 The installer backs up existing project scripts and service configuration. It stops an existing managed service cleanly before updating, enables autostart via `/etc/rc.conf.d/adaptive_sqm`, and launches the supervisor in active mode on a fresh normal install (observe with `--dry-run`). It does not directly alter the shaper. Stop any foreground trial before installing. Use plain `sh install.sh` for a fresh active installation only with an independently accessible console; use `sh install.sh --install-only` to copy files without changing boot settings or starting a service (stop the service first). A normal upgrade preserves the configured mode, autostart, interface, rate bounds and prior running/stopped state. The installer prints installed and source versions, skips equal versions (unless `--force`), refuses downgrades, and records version, previous version, commit and time in `installed.json` in the installed script directory. Use `sh install.sh --check` to compare the installed version and current checkout without changing anything. Explicit `--dry-run` (legacy `--observe`) or `--active` changes mode even on the same version. Installer `--dry-run` still installs files, but the service never writes bandwidth; `--check` makes no changes. Foreground Python defaults to read-only, and accepts `--dry-run` explicitly. A blocked recovery journal must be resolved first. The installed files are under `/usr/local/opnsense/scripts/adaptive_sqm`, `/usr/local/etc/rc.d` and `/usr/local/etc/newsyslog.conf.d`. An unresolved recovery journal blocks installation.
 
+### Download directly on OPNsense
+
+Use FreeBSD's built-in `fetch` (no Git or wget installation required). Python 3.11+ and the prepared shaper described above are still required. Run these commands as root in a POSIX shell: enter `sh` first if using the default csh/tcsh shell.
+
+Choose a version explicitly (currently the first public prerelease):
+
+```sh
+version=1.0.0-rc4
+```
+
+Or, once a stable release is available, discover the latest stable version automatically:
+
+```sh
+set -eu
+work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
+fetch -o "$work/release.json" https://api.github.com/repos/Boubik/AdaptiveSQM/releases/latest
+version=$(/usr/local/bin/python3 -c 'import json,re,sys; r=json.load(open(sys.argv[1])); t=r["tag_name"]; assert not r["draft"] and not r["prerelease"] and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",t); print(t[1:])' "$work/release.json")
+```
+
+GitHub's latest-release endpoint excludes prereleases; it may return HTTP 404 until the first stable release. Do not silently fall back to a release candidate.
+
+After choosing the version, download, verify and extract the full release archive:
+
+```sh
+set -eu
+work=$(mktemp -d /tmp/adaptive-sqm.XXXXXXXX)
+cd "$work"
+archive="AdaptiveSQM-$version.tar.gz"
+base="https://github.com/Boubik/AdaptiveSQM/releases/download/v$version"
+fetch -o "$archive" "$base/$archive"
+fetch -o SHA256SUMS "$base/SHA256SUMS"
+expected=$(awk -v name="$archive" '$2 == name {print $1}' SHA256SUMS)
+[ -n "$expected" ] && [ "$(sha256 -q "$archive")" = "$expected" ] || { echo 'SHA256 mismatch' >&2; exit 1; }
+tar -xzf "$archive"
+cd "AdaptiveSQM-$version"
+sh install.sh --check
+```
+
+Review the extracted files before installing. With an independently accessible console, run:
+
+```sh
+sh install.sh
+service adaptive_sqm status
+service adaptive_sqm doctor
+```
+
+For a first observe-only installation use `sh install.sh --dry-run` instead. Normal upgrades preserve the previous mode. Use the same procedure to update an existing installation; there is no need to clone the repository. Do not run the installer from an unverified download.
+
 Check the running observe service with `service adaptive_sqm status` and `tail -n 20 /var/log/adaptive_sqm/service.jsonl`. Stop it before running a foreground trial. For a foreground test **without writes**:
 
 ```sh
