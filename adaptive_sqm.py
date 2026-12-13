@@ -2011,6 +2011,8 @@ def isolated_metrics(state,status,now):
                         'observed_rates_kbit','probe_quality'} or
             type(envelope['schema']) is not int or envelope['schema']!=1 or
             envelope['session']!=session or
+            type(heartbeat) is not dict or type(heartbeat.get('schema')) is not int or
+            type(heartbeat.get('broker_pid')) is not int or
             heartbeat!=dict(schema=1,session=session,broker_pid=envelope['broker_pid']) or
             not 0<=now-(state/'heartbeat').lstat().st_mtime<=30):
         return None
