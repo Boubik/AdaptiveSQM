@@ -25,7 +25,7 @@ class MonitoringTests(unittest.TestCase):
     def test_target_change_blocks_journal(self):
         with tempfile.TemporaryDirectory() as d, patch.object(sqm,'TARGETS',('1.0.0.1','8.8.4.4','149.112.112.112')):
             p=Path(d)/'recovery.json'
-            sqm.atomic_json(p,dict(schema=1,suspended=True,route='old',identity=[]))
+            sqm.atomic_json(p,dict(schema=1,suspended=True,route='old',identity=[[1,2],[]],initial=[200.,41.],allowed=[[200.,41.]]))
             with patch.object(sqm,'snapshot') as snap,patch.object(sqm,'write_rate') as write:
                 with self.assertRaisesRegex(RuntimeError,'probe targets changed'): sqm.restore_journal(p)
                 with self.assertRaisesRegex(RuntimeError,'probe targets changed'): sqm.begin_journal(p,'new',((1,2),(200,41),()),resume=True)
