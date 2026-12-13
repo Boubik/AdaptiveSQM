@@ -24,51 +24,51 @@ status_cmd=adaptive_sqm_status
 extra_commands="doctor inventory setup metrics prometheus history influx updates updates_rc health"
 health_cmd=adaptive_sqm_health
 adaptive_sqm_health() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --health
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --health
 }
 updates_cmd=adaptive_sqm_updates
 updates_rc_cmd=adaptive_sqm_updates_rc
 adaptive_sqm_updates() {
-    /usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel stable
+    /usr/local/bin/python3 -E -s /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel stable
 }
 adaptive_sqm_updates_rc() {
-    /usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel candidate
+    /usr/local/bin/python3 -E -s /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel candidate
 }
 influx_cmd=adaptive_sqm_influx
 adaptive_sqm_influx() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics influx
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics influx
 }
 history_cmd=adaptive_sqm_history
 adaptive_sqm_history() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --history 120
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --history 120
 }
 metrics_cmd=adaptive_sqm_metrics
 prometheus_cmd=adaptive_sqm_prometheus
 adaptive_sqm_metrics() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics json
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics json
 }
 adaptive_sqm_prometheus() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics prometheus
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics prometheus
 }
 setup_cmd=adaptive_sqm_setup
 adaptive_sqm_setup() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --setup-plan --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets"
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --setup-plan --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets"
 }
 inventory_cmd=adaptive_sqm_inventory
 adaptive_sqm_inventory() {
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --inventory --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets"
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --inventory --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets"
 }
 doctor_cmd=adaptive_sqm_doctor
 adaptive_sqm_doctor() {
     set -- --doctor --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets" --profile "$adaptive_sqm_profile" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up"
     if [ -n "${adaptive_sqm_max_down:-}" ]; then set -- "$@" --max-down "$adaptive_sqm_max_down"; fi
     if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
-    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py "$@"
+    "$adaptive_sqm_python" -E -s /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py "$@"
 }
 adaptive_sqm_status() {
     base=/usr/local/opnsense/scripts/adaptive_sqm
     if [ -r "$base/adaptive_sqm.py" ]; then
-        "$adaptive_sqm_python" "$base/adaptive_sqm.py" --version
+        "$adaptive_sqm_python" -E -s "$base/adaptive_sqm.py" --version
     fi
     configured=observe
     if checkyesno adaptive_sqm_active; then configured=active; fi
@@ -117,6 +117,6 @@ adaptive_sqm_start() {
     if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
     umask 077
     "$command" -P "$pidfile" -H -o /var/log/adaptive_sqm/service.jsonl \
-        "$adaptive_sqm_python" -u /usr/local/opnsense/scripts/adaptive_sqm/supervise.py "$@"
+        "$adaptive_sqm_python" -E -s -u /usr/local/opnsense/scripts/adaptive_sqm/supervise.py "$@"
 }
 run_rc_command "$1"
