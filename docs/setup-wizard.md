@@ -26,7 +26,7 @@ Reads the local `/conf/config.xml` TrafficShaper model without writing it or exp
 
 A creation preview is possible only if both the explicit persistent model and live inventory are empty. It reports the proposed counts (two of each object) and required safe initial rates; it does not provision anything. Missing/unrecognized model, partial or conflicting state requires review. No config or service changes are made. Non-ready returns exit status 1. Native testing is still pending.
 
-## Explicit rule selection (development, not in 1.1.0)
+## Explicit rule selection (1.2.0+)
 
 The setup preview lists enabled persistent rules with their UUID, direction, logical interface and description as candidates, not compatibility verdicts. The operator can preview an arbitrary pair without requiring the dedicated queue names:
 
@@ -34,7 +34,36 @@ The setup preview lists enabled persistent rules with their UUID, direction, log
 python3 adaptive_sqm.py --setup-plan --down-rule-uuid DOWN_UUID --up-rule-uuid UP_UUID
 ```
 
-Replace both placeholders with actual rule UUIDs. The preview validates runtime mapping and persistent relationships and rejects overlapping or unclassifiable live shaper rules on the selected WAN. It does not save the selection, change the service, or authorize the writer to use the pair. The existing default named-pair controller remains unchanged except for stricter exclusive scheduler-child verification. Native PPPoE inventory and the default persistent setup preview have passed on 1.1.0; arbitrary-pair selection remains offline-tested.
+Replace both placeholders with actual rule UUIDs. The preview validates runtime mapping and persistent relationships and rejects overlapping or unclassifiable live shaper rules on the selected WAN. Preview itself does not save the selection, change the service, or authorize the writer to use the pair. To opt in, save the verified UUID binding explicitly as described below. The existing default named-pair controller remains compatible, with stricter exclusive scheduler-child verification. Native PPPoE inventory and the default persistent setup preview have passed on 1.1.0; arbitrary-pair selection remains offline-tested.
+
+## Save a verified existing pair (1.2.0+)
+
+Optional: existing installations without a saved binding continue using the dedicated queue names. Review setup candidates and verify both UUIDs first:
+
+```sh
+service adaptive_sqm setup
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --setup-plan --down-rule-uuid DOWN_UUID --up-rule-uuid UP_UUID
+```
+
+Only with independent console access, after checking the preview and stopping the service and all foreground trials:
+
+```sh
+service adaptive_sqm stop
+python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --bind-existing --down-rule-uuid DOWN_UUID --up-rule-uuid UP_UUID
+service adaptive_sqm setup
+service adaptive_sqm doctor
+```
+
+After the checks pass, start the service explicitly. Binding changes never start it automatically.
+
+```sh
+service adaptive_sqm start
+service adaptive_sqm status
+```
+
+The binding file at `/var/db/adaptive_sqm/binding.json` stores the six UUIDs and logical interface, not numeric runtime IDs. The worker checks persistent relationships and exclusive live shaper mapping on every snapshot; the supervisor pins the binding identity, and the recovery journal and cache identity are tied to it. A changed, malformed or inaccessible binding fails closed. Stop the service before changing selection; an unresolved journal blocks the operation. To return to the named-pair policy, stop the service and explicitly run `python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --clear-binding`, then verify the named pair before starting. Do not manually delete or edit the binding or journal to bypass a fault.
+
+This opt-in path has offline tests but still needs native validation. It cannot establish ownership of every possible PF consumer, prevent all concurrent OPNsense configuration changes, or make IPFW verification and writes atomic. Automatic shaper creation and trusted reload integration remain planned.
 
 ## Setup workflow (planned)
 
