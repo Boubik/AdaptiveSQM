@@ -76,6 +76,30 @@ def config_fingerprints(data):
     return result
 
 
+def listener_format_summary(data):
+    """Only structural counts; no names, addresses, IDs or raw rows."""
+    lines = data.decode("utf-8", errors="strict").splitlines()
+    header = ["USER", "COMMAND", "PID", "FD", "PROTO", "LOCAL", "ADDRESS", "FOREIGN", "ADDRESS"]
+    result = dict(header_matches=bool(lines and lines[0].split() == header),
+                  seven_fields=0, other_field_count=0, unknown_owner=0,
+                  numeric_pid_fd=0, other_ownership=0)
+    for line in lines[1:]:
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) != 7:
+            result["other_field_count"] += 1
+            continue
+        result["seven_fields"] += 1
+        if fields[:4] == ["??"] * 4:
+            result["unknown_owner"] += 1
+        elif fields[2].isascii() and fields[2].isdigit() and fields[3].isascii() and fields[3].isdigit():
+            result["numeric_pid_fd"] += 1
+        else:
+            result["other_ownership"] += 1
+    return result
+
+
 def listener_fingerprint(data):
     # FreeBSD sockstat: USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS.
     # PID/FD change after restart. Preserve duplicates, ownership, protocol and endpoint.
@@ -170,6 +194,7 @@ def diagnose(read_config=None, run=None):
     run = run or run_command
     checks = {}
     values = {}
+    listener_format = None
     before = None
     errors = (OSError, ValueError, ET.ParseError, subprocess.SubprocessError, RecursionError)
     try:
@@ -202,6 +227,10 @@ def diagnose(read_config=None, run=None):
                 checks["listeners_parse"] = "ok"
             except errors as exc:
                 checks["listeners_parse"] = failure_kind(exc)
+                try:
+                    listener_format = listener_format_summary(data)
+                except UnicodeError:
+                    pass
         else:
             values[key] = digest(data)
     try:
@@ -217,8 +246,11 @@ def diagnose(read_config=None, run=None):
             checks["snapshot_schema"] = failure_kind(exc)
     else:
         checks["snapshot_schema"] = "not_checked"
-    return {"schema": SCHEMA, "ok": all(v == "ok" for v in checks.values()),
-            "checks": checks}
+    result = {"schema": SCHEMA, "ok": all(v == "ok" for v in checks.values()),
+              "checks": checks}
+    if listener_format is not None:
+        result["listener_format"] = listener_format
+    return result
 
 
 def collect(read_config=None, run=None):
