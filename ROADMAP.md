@@ -51,13 +51,15 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 
 - [x] Local JSON metrics snapshot and Prometheus text export with timestamp, session freshness, quorum, rate/RTT/capacity and overhead counters (1.5.0; native JSON and Prometheus output verified; no network listener).
 - [x] Bounded local history with approximately one sample/minute and read-only JSON query (1.6.0; native PPPoE history sample and one-minute persistence verified).
+- [x] Preserve short load bursts in minute-window mean/peak traffic, transient verified limit bounds and RTT maxima without increasing history publication frequency (1.12.0; offline regression tests, native verification pending).
+- [ ] Multi-resolution history for 24 hours, 7 days and 30 days; retain peaks during downsampling.
 - [ ] InfluxDB integration.
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
 - [ ] Longer sanitized reproducible CPU and loaded benchmarks.
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
-- [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native verification pending).
+- [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
 - [ ] Native persistent MVC settings model and config backup integration; migrate the existing rc settings without duplicate sources.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
