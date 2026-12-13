@@ -1044,7 +1044,7 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and foreground trials before staging') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')) or load_binding(state/'binding.json') is not None:
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json','install-resume.json')) or load_binding(state/'binding.json') is not None:
             raise RuntimeError('Resolve existing recovery journal, installer transaction or binding before staging')
         receipt=state/'setup-receipt.json'
         if receipt.exists() or receipt.is_symlink():
@@ -1247,6 +1247,29 @@ def native_toggle(spec):
         raise RuntimeError('Native model change failed or uncertain')
 
 
+def pending_creation_cancel_plan(receipt,data,live,existing_binding):
+    """Permit forgetting an interrupted stage only if nothing was created."""
+    if not isinstance(receipt,dict) or receipt.get('state')!='pending' or existing_binding is not None:
+        raise ValueError('Only a pending creation without a binding can be cancelled')
+    spec=receipt.get('spec')
+    if not isinstance(spec,dict) or set(spec)!={'schema','config_sha256','logical_interface','runtime_interface','down_kbit','up_kbit'}:
+        raise ValueError('Invalid pending creation specification')
+    if type(spec['schema']) is not int or spec['schema']!=1:
+        raise ValueError('Invalid pending creation schema')
+    if any(type(spec[k]) is not int or not 1<=spec[k]<=TECH_MAX*1000 for k in ('down_kbit','up_kbit')):
+        raise ValueError('Invalid pending creation rates')
+    if not isinstance(spec['logical_interface'],str):
+        raise ValueError('Invalid pending logical interface')
+    if spec['config_sha256']!=hashlib.sha256(data).hexdigest():
+        raise ValueError('Configuration changed since pending creation; inspect manually')
+    fresh=creation_plan(data,live,spec['logical_interface'],spec['down_kbit']/1000,spec['up_kbit']/1000)
+    if fresh['spec']!=spec or fresh['confirmation_token']!=receipt.get('confirmation_token'):
+        raise ValueError('Pending creation differs from current empty setup')
+    token=hashlib.sha256(('cancel-pending:'+fresh['confirmation_token']).encode()).hexdigest()
+    return dict(state='cancel_preview',confirmation_token=token,
+                note='Only forget the pending receipt; no native object deletion, reload or service start')
+
+
 def reconcile_setup(receipt,data,live,existing_binding):
     """Resolve only an interrupted toggle whose complete model is verified.
     No native writes, reloads, deletion or binding changes.
@@ -1287,6 +1310,9 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
         print(json.dumps(dict(state=r['state'] if r else 'not_staged',
             binding=r.get('binding') if r else None, note='Receipt only; not proof of live state'),indent=2))
         return 0
+    if action=='cancel_preview':
+        print(json.dumps(pending_creation_cancel_plan(read_setup_receipt(state),config_bytes(),collect_inventory(requested),load_binding(state/'binding.json')),indent=2))
+        return 0
     if action in ('preview','rollback_preview'):
         r=read_setup_receipt(state)
         selected=binding_rules(validate_binding(r['binding'])) if r and action=='rollback_preview' and 'binding' in r else None
@@ -1302,9 +1328,26 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop service and trials before setup changes') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json','install-resume.json')):
             raise RuntimeError('Unresolved recovery journal or installer transaction')
         receipt=read_setup_receipt(state)
+        if action=='cancel_pending':
+            path=state/'setup-receipt.json'
+            data=config_bytes()
+            live=collect_inventory(requested)
+            old=load_binding(state/'binding.json')
+            preview=pending_creation_cancel_plan(receipt,data,live,old)
+            if not confirm or confirm!=preview['confirmation_token']:
+                raise ValueError('Stale or missing cancellation confirmation')
+            if (config_bytes()!=data or read_setup_receipt(state)!=receipt or
+                    pending_creation_cancel_plan(receipt,data,collect_inventory(requested),load_binding(state/'binding.json'))!=preview):
+                raise ValueError('Setup changed during cancellation')
+            path.unlink()
+            fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+            emit(event='setup_pending_cancelled',service_started=False)
+            return 0
         if not receipt or receipt.get('state')=='pending':
             raise ValueError('Missing or uncertain setup receipt; inspect manually')
         binding=validate_binding(receipt['binding'])
@@ -1452,7 +1495,7 @@ def change_binding(requested,state_dir,selected=None,clear=False):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and any foreground trial before changing binding') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json','install-resume.json')):
             raise RuntimeError('Resolve recovery journal or installer transaction before changing binding')
         path=state/'binding.json'
         old=load_binding(path)
@@ -2491,6 +2534,8 @@ def main():
     parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
     diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
     diagnostics.add_argument('--reconcile-setup',action='store_true',help='reconcile interrupted enable/disable without changing native configuration')
+    diagnostics.add_argument('--cancel-setup-plan',action='store_true',help='preview forgetting a pending creation only if original empty config is unchanged')
+    diagnostics.add_argument('--cancel-pending-setup',action='store_true',help='cancel unchanged pending creation receipt with confirmation token')
     diagnostics.add_argument('--prepare-reload',action='store_true',help='verify stopped dedicated shaper and hold active starts before manual reload')
     diagnostics.add_argument('--finish-reload',action='store_true',help='verify unchanged shaper after manual reload and release hold')
     diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
@@ -2555,11 +2600,11 @@ def main():
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid,args.confirm_plan)):
             parser.error('reload handoff must be a separate operation')
         return reload_lifecycle(args.interface,args.state_dir,'begin' if args.prepare_reload else 'finish')
-    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable'),(args.reconcile_setup,'reconcile')] if flag),None)
+    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable'),(args.reconcile_setup,'reconcile'),(args.cancel_setup_plan,'cancel_preview'),(args.cancel_pending_setup,'cancel_pending')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
             parser.error('setup lifecycle must be a separate operation')
-        if lifecycle not in ('enable','disable') and args.confirm_plan is not None:
+        if lifecycle not in ('enable','disable','cancel_pending') and args.confirm_plan is not None:
             parser.error('confirmation applies only to enable or disable')
         return setup_lifecycle(args.interface,args.state_dir,lifecycle,args.confirm_plan)
     creating=args.create_plan or args.stage_shaper
