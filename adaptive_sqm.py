@@ -1500,6 +1500,7 @@ def restore_journal(path):
         if not same_rates((state[1][i],),(initial[i],)):
             next_rates = list(state[1]); next_rates[i]=initial[i]
             verify_online(j['route'])
+            j['suspended']=False
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
             state=write_rate(state,i,initial[i])
