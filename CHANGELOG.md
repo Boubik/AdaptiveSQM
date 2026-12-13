@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 — 2026-12-13
+- Move native overview to Services → AdaptiveSQM → Overview; preserve existing URL and privilege identifier.
+- Install and upgrade GUI by default from install.sh; exact legacy 1.7.0 adoption, managed file hashes, conflict preflight, atomic file replacements and best-effort rollback. Conditional configd restart, cache invalidation, optional --no-ui and --defer-configd. Old UI-only script retained for repair.
+- Compact summary cards, constrained graph height and scrollable history; native visual verification pending.
+- Native 1.7.0 overview, configd and administrator rendering observed. Non-admin ACL and integrated upgrade remain unverified on appliance. Adaptive control unchanged.
+
 ## 1.7.0 — 2026-12-13
 - Add experimental opt-in native read-only OPNsense overview (live bandwidth, RTT, quorum and recent history with latency graph), fixed configd action, GET API, scoped ACL and menu.
 - Standard installer includes the local overview backend but does not install UI files or restart configd. Separate UI installer refuses differing existing files. No service control or configuration writes from the UI.
