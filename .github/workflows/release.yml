@@ -1,0 +1,76 @@
+name: Publish release
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE_VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adaptive-sqm-release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m py_compile adaptive_sqm.py supervise.py
+      - run: python -m unittest discover -s tests -v
+      - run: sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and verify source packages
+        run: sh scripts/package_release.sh "$RUNNER_TEMP/adaptive-sqm-release"
+      - name: Publish version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat RELEASE_VERSION)
+          tag="v$version"
+          base="AdaptiveSQM-$version"
+          out="$RUNNER_TEMP/adaptive-sqm-release"
+          # Never replace a published release or move an existing tag.
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            echo "Release $tag already exists; leaving it unchanged."
+            exit 0
+          fi
+          existing=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          if [ -n "$existing" ]; then
+            resolved=$(printf '%s\n' "$existing" | awk 'END {print $1}')
+            if [ "$resolved" != "$GITHUB_SHA" ]; then
+              echo "Existing tag refers to a different commit; refusing to publish." >&2
+              exit 1
+            fi
+          fi
+          flags=()
+          case "$version" in *-rc*) flags+=(--prerelease);; esac
+          gh release create "$tag" "$out/$base.tar.gz" "$out/$base.zip" "$out/SHA256SUMS" --target "$GITHUB_SHA" --title "AdaptiveSQM $tag" --notes-file "$out/release-notes.md" "${flags[@]}"
