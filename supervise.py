@@ -73,11 +73,16 @@ def main():
     parser.add_argument('--duration',type=int,default=0,help='observe seconds, or zero for continuous; active must be zero')
     parser.add_argument('--startup-timeout',type=int,default=120,help='seconds per WAN readiness attempt')
     parser.add_argument('--log-interval',type=int,default=10)
+    sqm.add_profile_arguments(parser)
     parser.add_argument('--min-down',type=sqm.parse_floor,default='auto')
     parser.add_argument('--min-up',type=sqm.parse_floor,default='auto')
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     args=parser.parse_args()
+    try:
+        thresholds = sqm.profile_thresholds(args.profile, args.increase_rtt, args.decrease_rtt, args.severe_rtt)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.active and (os.geteuid()!=0 or args.duration!=0): parser.error('active requires root and duration zero')
     if not 1<=args.log_interval<=300: parser.error('log interval must be 1–300 seconds')
     if args.duration<0: parser.error('negative duration')
@@ -93,6 +98,8 @@ def main():
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
+        cmd.extend(['--profile',args.profile,'--increase-rtt',str(thresholds[0]),
+                    '--decrease-rtt',str(thresholds[1]),'--severe-rtt',str(thresholds[2])])
         if args.active: cmd+=['--apply','--service']
         stopping=False
         def stop(_signum,_frame):
@@ -101,7 +108,9 @@ def main():
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
         def status(phase, **fields):
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
-                phase=phase,supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
+                phase=phase,profile=args.profile,thresholds_ms=thresholds,
+                severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
+                supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
         def sleep_interruptible(seconds):
             end=time.monotonic()+seconds
             while not stopping and time.monotonic()<end: time.sleep(min(1,max(0,end-time.monotonic())))
