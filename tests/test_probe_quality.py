@@ -84,6 +84,20 @@ class ProbeQualityTests(unittest.TestCase):
             self.assertGreaterEqual(action["rate_mbps"], (.1, .02)[i])
             self.assertLessEqual(action["rate_mbps"], (1., .2)[i])
 
+    def test_idle_and_single_spike_do_not_churn(self):
+        for name in ("idle", "single_spike"):
+            with self.subTest(name=name):
+                self.assertEqual(replay.replay(name)["actions"], [])
+
+    def test_capacity_drop_still_triggers_fast_upload_response(self):
+        result = replay.replay("capacity_drop")
+        first = result["actions"][0]
+        self.assertGreaterEqual(first["cycle"], 11)
+        self.assertLessEqual(first["cycle"], 13)
+        self.assertEqual(first["direction"], "up")
+        self.assertEqual(first["reason"], "decrease_up_severe")
+        self.assertLess(first["rate_mbps"], 20.)
+
     def test_overview_preserves_unknown_and_boolean_only(self):
         self.assertIsNone(overview.project({})["probe_increase_allowed"])
         self.assertIsNone(overview.project({"probe_stats": {"increase_allowed": "yes"}})["probe_increase_allowed"])
