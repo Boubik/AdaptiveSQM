@@ -80,6 +80,50 @@ class LifecycleTests(unittest.TestCase):
             sqm.atomic_json(Path(d)/'binding.json',BINDING)
             sqm.require_setup_finalized(d)
 
+    def test_interrupted_toggle_reconciliation(self):
+        for state,data,live,expected in (
+            ('activating',DISABLED,EMPTY,'staged'),
+            ('activating',ENABLED,EMPTY,'enabled_pending_apply'),
+            ('activating',ENABLED,LIVE,'enabled_pending_apply'),
+            ('rollback_required',ENABLED,LIVE,'enabled_pending_apply'),
+            ('rollback_required',DISABLED,EMPTY,'rolled_back')):
+            with self.subTest(state=state,expected=expected):
+                r=receipt(state)
+                updated=sqm.reconcile_setup(r,data,live,None)
+                self.assertEqual(updated['state'],expected)
+                self.assertEqual(r['state'],state)
+                self.assertEqual(updated['model_sha256'],r['model_sha256'])
+
+    def test_reconcile_refuses_unverified_state(self):
+        for r,data,live,binding in (
+            (receipt('pending'),DISABLED,EMPTY,None),
+            (receipt('activating'),DISABLED,LIVE,None),
+            (receipt('activating'),ENABLED,dict(LIVE,ready=False),None),
+            (receipt('activating'),ENABLED,dict(EMPTY,interface='igc1'),None),
+            (dict(receipt('activating'),model_sha256='bad'),ENABLED,EMPTY,None),
+            (receipt('activating'),ENABLED,LIVE,BINDING)):
+            with self.subTest(state=r['state'],live=live['state']):
+                with self.assertRaises(ValueError):
+                    sqm.reconcile_setup(r,data,live,binding)
+
+    def test_reconcile_only_updates_receipt_after_stable_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            r=receipt('activating')
+            p=state/'setup-receipt.json'
+            sqm.atomic_json(p,r)
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=r),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'collect_inventory',return_value=EMPTY),patch.object(sqm,'native_toggle') as native,patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(sqm,'config_bytes',side_effect=[ENABLED,DISABLED]):
+                    with self.assertRaisesRegex(ValueError,'Configuration changed'):
+                        sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','reconcile')
+                self.assertEqual(json.loads(p.read_text()),r)
+                with patch.object(sqm,'config_bytes',return_value=ENABLED):
+                    self.assertEqual(sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','reconcile'),0)
+                self.assertEqual(json.loads(p.read_text())['state'],'enabled_pending_apply')
+                native.assert_not_called()
+                write.assert_not_called()
+                self.assertFalse((state/'binding.json').exists())
+
     def test_finalize_rejects_unexpected_live_rates(self):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
