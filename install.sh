@@ -76,12 +76,12 @@ if [ "$comparison" = same ] && [ "$force" = NO ]; then
     # assuming the version string proves that all components are present.
     if "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui"; then copy=NO; fi
 fi
-if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
+if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     ui_deploy
     echo 'Already up to date; configuration and running service unchanged.'
     exit 0
 fi
-if [ "$copy" = NO ] && [ "$mode" = install-only ] && [ -f "$rcconf" ]; then
+if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
