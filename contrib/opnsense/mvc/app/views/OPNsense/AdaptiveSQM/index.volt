@@ -55,6 +55,8 @@
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Missed quorum samples</th><td id="asqm-missed">—</td><th>Bandwidth writes</th><td id="asqm-writes">—</td></tr>
                     <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
+                    <tr><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
+                    <tr><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
@@ -222,6 +224,9 @@ $(function () {
         $("#asqm-writes").text(numeric(d.writes_total) ? d.writes_total : "—");
         $("#asqm-snapshot").text(sample ? fmt(sample.snapshot_interval_seconds) : "—");
         $("#asqm-capacity").text(sample && Array.isArray(sample.observed_capacity_mbps) ? sample.observed_capacity_mbps.map(fmt).join(" / ") : "—");
+        [["asqm-sustained","sustained_latest_mbps"],["asqm-capacity-age","sustained_age_seconds"],["asqm-sustained-peak","sustained_peak_15m_mbps"],["asqm-capacity-count","sustained_windows_15m"]].forEach(function(entry){
+            $("#"+entry[0]).text(sample && Array.isArray(sample[entry[1]]) ? sample[entry[1]].map(fmt).join(" / ") : "—");
+        });
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
