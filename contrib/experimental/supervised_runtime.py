@@ -16,6 +16,7 @@ import broker_evidence
 import broker_policy
 import launch_identity
 import native_backend
+import regulation_cycle
 import session_lifecycle
 import trusted_measurements
 import worker_runtime
@@ -108,8 +109,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     No retry or legacy fallback after failure.
     """
     config.validate()
-    if type(rotate_workers) is not bool:
-        raise ValueError('Invalid trusted rotation mode')
+    if (type(rotate_workers) is not bool or
+            (not rotate_workers and config.count>worker_runtime.MAX_SAMPLES)):
+        raise ValueError('Invalid trusted rotation mode or budget')
     selection_check()
     native_backend.native_preflight()
     parent=native_backend.inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
@@ -145,6 +147,12 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
                     lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors)
                 identity_check()
+                if not rotate_workers:
+                    with worker_runtime.session(uid,gid,config.count,list(policy.rates),
+                            list(floors),list(caps),config.thresholds) as (client,alive):
+                        cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
+                        return session_lifecycle.run(cycle,count=config.count,stopping=stopping,
+                            wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
                 def worker(rates,holds,budget):
                     identity_check()
                     return worker_runtime.session(uid,gid,budget,rates,
