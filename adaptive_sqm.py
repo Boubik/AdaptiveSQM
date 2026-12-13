@@ -43,11 +43,12 @@ def parse_counters(text, iface=None):
     raise ValueError('Missing AF_LINK counters')
 
 
-def parse_shaper(rules, queues, schedulers):
+def parse_shaper(rules, queues, schedulers, iface=None):
+    iface = iface or IFACE
     # Resolve the actual active queue -> scheduler mapping, not a fixed ID.
     ids = []
     for direction, name in [('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')]:
-        matches = re.findall(r'^\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(IFACE)+r'\s+//[^\n]*\b'+name+r'\s*$', rules, re.M)
+        matches = re.findall(r'^\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//[^\n]*\b'+name+r'\s*$', rules, re.M)
         if len(matches) != 1:
             raise ValueError('Expected exactly one matching '+name+' rule')
         q = matches[0]
@@ -146,7 +147,11 @@ def snapshot():
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
-    ids, rates = parse_shaper(rules, queues, sched)
+    return snapshot_from_text(rules, queues, sched, IFACE)
+
+
+def snapshot_from_text(rules, queues, sched, iface):
+    ids, rates = parse_shaper(rules, queues, sched, iface)
     signatures = []
     for sid in ids:
         block = next(b for b in re.split(r'(?m)(?=^\d+:\s)', sched)
@@ -440,6 +445,95 @@ def select_interface(requested):
     return requested
 
 
+def inventory_from_text(rules, queues, sched, requested, probe_interfaces):
+    """Describe live objects without assigning ownership or modifying IPFW.
+
+    Candidate rules use the current controller's narrow IPv4 shape. Names
+    other than the managed names are suggestions only, not selectable writers.
+    """
+    all_rules = []
+    for line in rules.splitlines():
+        m = re.match(r'^\s*(\d+)\s+(queue|pipe)\s+(\d+)\b', line)
+        if not m:
+            continue
+        row = dict(rule_number=int(m[1]), target_type=m[2], target_id=int(m[3]))
+        broad = re.fullmatch(
+            r'\s*\d+\s+queue\s+\d+\s+ip from any to any (in|out) via ([A-Za-z0-9_]{1,15})(?:\s+//\s*(.*))?\s*', line)
+        if broad:
+            comment = (broad[3] or '').strip()
+            uuid = re.search(r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b', comment)
+            row.update(direction='down' if broad[1]=='in' else 'up',
+                       interface=broad[2], comment=comment,
+                       rule_uuid_hint=uuid[0].lower() if uuid else None)
+        all_rules.append(row)
+    queue_rows = []
+    for m in re.finditer(r'(?m)^q(\d+)\s+[^\n]*\bsched\s+(\d+)\b', queues):
+        queue_rows.append(dict(queue_id=int(m[1]), scheduler_id=int(m[2])))
+    sched_rows = []
+    for block in re.split(r'(?m)(?=^\d+:\s)', sched):
+        m = re.match(r'(\d+):\s+([\d.]+)\s+([KMG])bit/s', block)
+        if not m:
+            continue
+        kind = re.search(r'\bsched\s+'+m[1]+r'\s+type\s+(\S+)', block)
+        children = re.search(r'(?m)^\s*Children flowsets:\s*(.+)$', block)
+        sched_rows.append(dict(scheduler_id=int(m[1]),
+            rate_mbps=float(m[2])*{'K':.001,'M':1,'G':1000}[m[3]],
+            scheduler_type=kind[1] if kind else None,
+            child_queue_ids=[int(x) for x in children[1].split() if x.isdecimal()] if children else []))
+    route_ok = len(probe_interfaces)==len(TARGETS) and len(set(probe_interfaces))==1 and bool(probe_interfaces[0])
+    iface = (probe_interfaces[0] if route_ok else None) if requested=='auto' else requested
+    result = dict(schema=1, requested_interface=requested, interface=iface,
+        probe_interfaces=list(probe_interfaces), rules=all_rules, queues=queue_rows,
+        schedulers=sched_rows, bindings=[], state='review_required', ready=False)
+    if not route_ok or iface!=probe_interfaces[0]:
+        result['reason']='Probe routes are missing or disagree with requested WAN'
+        return result
+    if not all_rules and not queue_rows and not sched_rows:
+        result.update(state='setup_required', reason='No live shaper objects discovered')
+        return result
+    try:
+        ids, rates, signatures = snapshot_from_text(rules, queues, sched, iface)
+    except (ValueError, IndexError, StopIteration) as exc:
+        result['reason']=str(exc)
+        return result
+    for i, signature in enumerate(signatures):
+        q=int(signature[1])
+        matches=[row for row in all_rules if row['target_type']=='queue' and row['target_id']==q]
+        if len(matches)!=1 or not matches[0].get('direction'):
+            result['reason']='Cannot map verified rule to a unique inventory row'
+            result['bindings']=[]
+            return result
+        row=matches[0]
+        result['bindings'].append(dict(direction=NAMES[i], rule_number=row['rule_number'],
+            rule_uuid_hint=row['rule_uuid_hint'], queue_id=q, scheduler_id=ids[i],
+            limit_mbps=rates[i]))
+    result.update(state='ready',ready=True,reason='Existing named shaper passed runtime checks')
+    return result
+
+
+def inventory(requested):
+    """Read-only live inventory for setup/GUI; never creates a shaper."""
+    try:
+        rules=run('/sbin/ipfw','list')
+        queues=run('/sbin/ipfw','queue','show')
+        sched=run('/sbin/ipfw','sched','show')
+        routes=[]
+        for target in TARGETS:
+            try:
+                output=run('/sbin/route','-n','get','-inet',target)
+                found=re.findall(r'(?m)^\s*interface:\s*(\S+)\s*$',output)
+                routes.append(found[0] if len(found)==1 else None)
+            except (ValueError,OSError,subprocess.SubprocessError):
+                routes.append(None)
+        result=inventory_from_text(rules,queues,sched,requested,routes)
+    except (ValueError,OSError,subprocess.SubprocessError) as exc:
+        result=dict(schema=1,ready=False,state='unavailable',reason=str(exc))
+    result['version']=VERSION
+    result['note']='Live inventory only; UUID hints are not verified configuration ownership. No changes made.'
+    print(json.dumps(result,indent=2,allow_nan=False))
+    return 0 if result['ready'] else 1
+
+
 def doctor(requested, state_dir, floor_specs, caps, profile, thresholds):
     """Read-only preflight; no locks, probes, journal edits, or IPFW writes."""
     global IFACE
@@ -623,7 +717,9 @@ def main():
     run_mode.add_argument('--apply',action='store_true',help='explicit temporary active trial; restores initial rates on clean exit if ownership can be verified')
     run_mode.add_argument('--dry-run',action='store_true',help='read-only shaper monitoring (foreground default)')
     parser.add_argument('--interface',default='auto',help='auto or explicit WAN interface')
-    parser.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
+    diagnostics=parser.add_mutually_exclusive_group()
+    diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
+    diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm',help='private directory for cache and recovery journal')
     parser.add_argument('--persist',action='store_true',help='persist validated baseline and observed stable limits')
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
@@ -650,6 +746,10 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    if args.inventory:
+        if args.apply or args.recover or args.persist or args.service:
+            parser.error('--inventory cannot be combined with apply, recover, persist or service')
+        return inventory(args.interface)
     if args.doctor:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--doctor cannot be combined with apply, recover, persist or service')
