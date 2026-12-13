@@ -149,3 +149,30 @@ class SystemIdentityTests(unittest.TestCase):
             alias.hardlink_to(p)
             with self.assertRaisesRegex(s.IdentitySourceError,'link_count'):
                 s.read_fixed(p,owner_check=lambda st:None)
+
+
+    def test_candidate_cli_cannot_provision(self):
+        import contextlib
+        import importlib.util
+        import io
+        import json
+        import subprocess
+        root=Path(__file__).resolve().parents[1]
+        spec=importlib.util.spec_from_file_location('identity_preflight_fixture',root/'scripts/identity_preflight.py')
+        cli=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        output=io.StringIO()
+        with patch.object(cli.sys,'argv',['identity_preflight.py','--provision']), \
+                patch.object(cli.platform,'system',return_value='FreeBSD'), \
+                patch.object(cli.os,'geteuid',return_value=0), \
+                patch.object(cli.install_guard,'check') as preflight, \
+                patch.object(cli.identity_system.System,'provision') as provision, \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main(),2)
+        preflight.assert_not_called()
+        provision.assert_not_called()
+        self.assertTrue(json.loads(output.getvalue())['read_only'])
+        result=subprocess.run(['sh',str(root/'install.sh'),'--provision-identity'],
+                              capture_output=True,text=True,timeout=5)
+        self.assertEqual(result.returncode,2)
+        self.assertIn('not enabled',result.stderr)
