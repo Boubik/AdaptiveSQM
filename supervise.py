@@ -112,6 +112,9 @@ def main():
     state=private_dir(args.state_dir)
     with sqm.open_lock(state/'supervisor.lock') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        pending=state/'upgrade-pending.json'
+        if pending.exists() or pending.is_symlink():
+            raise RuntimeError('Incomplete core upgrade; rerun installer')
         token=sqm.configure_binding(state)
         if args.active:
             sqm.require_setup_finalized(state)
