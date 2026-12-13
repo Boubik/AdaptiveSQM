@@ -61,6 +61,7 @@ def project(row):
     return dict(updated_at=number(row.get('updated_at')),
                 aggregate=aggregate(row),
                 bucket_start=nonnegative(row.get('bucket_start')),
+                probe_increase_allowed=stats.get('increase_allowed') if type(stats.get('increase_allowed')) is bool else None,
                 probe_attempts=nonnegative(stats.get('probe_attempts')),
                 probe_no_reply_pct=nonnegative(stats.get('probe_no_reply_pct')),
                 rtt_variation_ms=nonnegative(stats.get('rtt_variation_ms')),
