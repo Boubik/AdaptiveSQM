@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.0 — 2026-12-13
+- Accumulate per-cycle measurements into bounded history windows: traffic mean/peak, verified limit minimum/maximum, excess RTT maxima and sample counts. Preserve short load bursts and rate writes even when the final snapshot is idle. No extra probe or shaper commands and no change in history publication cadence or control policy.
+- Plot traffic peaks, interval averages and transient limit changes; show raw excess RTT peak. Older snapshots remain readable without invented peaks. History data remains capped at two 512 KiB segments.
+- Native 1.11.0 configd diagnostics confirmed. Short-load capture reproduced in offline regression tests; native 1.12.0 verification pending. Long-duration retention and native MVC configuration remain open.
+
 ## 1.11.0 — 2026-12-13
 - Add native Diagnostics and Log File pages with independent read-only ACL, doctor/setup status, bounded sanitized event tail, rate-change/fault filters and search. No raw logs, config or journal exposed.
 - Observe rolling ICMP non-response and median successive same-target RTT variation; export live/history/Prometheus metrics and graphs. Missing samples remain missing. No change to regulation decisions.
