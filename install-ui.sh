@@ -27,7 +27,9 @@ for rel in $manifest; do
 done
 for rel in $manifest; do
     dst="$base/$rel"
-    install -d -o root -g wheel -m 0755 "$(dirname "$dst")"
+    if [ ! -d "$(dirname "$dst")" ]; then
+        install -d -o root -g wheel -m 0755 "$(dirname "$dst")"
+    fi
     if [ ! -e "$dst" ]; then
         install -o root -g wheel -m 0644 "contrib/opnsense/$rel" "$dst"
     fi
