@@ -180,14 +180,16 @@ def emit(**fields):
                       **fields}, separators=(',', ':'), allow_nan=False), flush=True)
 
 
-def snapshot():
+def snapshot(queue_stats=None):
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
     if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
         raise RuntimeError('Saved binding changed during session; stop and inspect')
     if BINDING is None:
-        return snapshot_from_text(rules, queues, sched, IFACE)
+        result=snapshot_from_text(rules, queues, sched, IFACE)
+        if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,result[0]))
+        return result
     # The usual route identity guard runs separately; this snapshot validates
     # the physical interface match and the persistent relationship on every read.
     selected=binding_rules(BINDING)
@@ -196,6 +198,7 @@ def snapshot():
     verify_binding(BINDING,plan)
     ids,rates,signatures=snapshot_from_text(rules,queues,sched,IFACE,selected)
     # Journal/cache identity includes persistent UUIDs for explicit bindings.
+    if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,ids))
     return ids,rates,tuple(sig+(BINDING_TOKEN,) for sig in signatures)
 
 
@@ -228,6 +231,71 @@ def snapshot_from_text(rules, queues, sched, iface, selected=None):
             raise ValueError('Unexpected pipe delay or burst')
         signatures.append((param[1].strip(), q, matching[0], re.sub(r'\d+ flows', '<dynamic> flows', queue_line[0].strip())))
     return ids, rates, tuple(signatures)
+
+
+def parse_scheduler_stats(text, ids):
+    """Optional single unmasked aggregate DN_FLOW row; no raw flow data escapes."""
+    blocks=re.split(r'(?m)(?=^\d+:\s)',text)
+    result=[]
+    for sid in ids:
+        matches=[b for b in blocks if b.startswith(str(sid)+':')]
+        if len(matches)!=1:
+            result.append(None); continue
+        block=matches[0]
+        headers=list(re.finditer(r'(?m)^\s*sched\s+(\d+)\s+type\s+(\S+)\s+flags\s+(\S+)\s+(\d+)\s+buckets\s+(\d+)\s+active\s*$',block))
+        if len(headers)!=1 or headers[0].groups()!=(str(sid),'FQ_CODEL','0x0','0','1'):
+            result.append(None); continue
+        tail=block[headers[0].end():]
+        rows=[]
+        valid=True
+        for line in tail.splitlines():
+            line=line.strip()
+            if not line or line.startswith(('FQ_CODEL ','Children flowsets:','BKT Prot ')):
+                continue
+            # Only a single aggregate IPv4 zero-mask row; no per-flow identities.
+            m=re.fullmatch(r'0\s+ip\s+0\.0\.0\.0/0\s+0\.0\.0\.0/0\s+(\d{1,20})\s+(\d{1,20})\s+(\d{1,10})\s+(\d{1,10})\s+(\d{1,10})',line)
+            if not m:
+                valid=False; break
+            values=tuple(map(int,m.groups()))
+            if any(v>=2**bits for v,bits in zip(values,(64,64,32,32,32))):
+                valid=False; break
+            rows.append(values)
+        result.append(rows[0] if valid and len(rows)==1 else None)
+    return result
+
+
+class QueueTelemetry:
+    """Scheduler-local gauges and deltas; unknown on resets or missing rows."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.previous=None
+        self.current=None
+
+    def observe(self,now,live,rows):
+        previous=self.previous
+        identity=normalized(live)
+        self.previous=(now,identity,rows)
+        values=[]
+        for i,row in enumerate(rows):
+            if row is None:
+                values.append(None); continue
+            packets,byte_count,queued,queued_bytes,drops=row
+            item=dict(queued_packets=queued,queued_bytes=queued_bytes,
+                      drop_delta=None,packet_delta=None,interval_seconds=None)
+            if previous is not None and previous[1]==identity and 0<now-previous[0]<=7:
+                old=previous[2][i]
+                if old is not None and packets>=old[0] and byte_count>=old[1] and drops>=old[4]:
+                    item.update(drop_delta=drops-old[4],packet_delta=packets-old[0],
+                                interval_seconds=round(now-previous[0],3))
+            values.append(item)
+        self.current=(now,values)
+
+    def summary(self,now,max_age):
+        if self.current is None or not 0<=now-self.current[0]<=max_age:
+            return {}
+        return dict(age_seconds=round(now-self.current[0],3),directions=self.current[1])
 
 
 def same_rates(a, b):
@@ -289,8 +357,15 @@ class CapacityEvidence:
             peak.append(round(max(v for _,v in blocks),3) if blocks else None)
             age.append(round(now-blocks[-1][0],1) if blocks else None)
             counts.append(len(blocks))
+        decline=[]
+        for blocks in self.blocks:
+            recent=[v for t,v in blocks if 0<=now-t<=60]
+            prior=[v for t,v in blocks if 60<now-t<=900]
+            decline.append(statistics.median(recent)<=.80*statistics.median(prior)
+                           if len(recent)>=3 and len(prior)>=3 else None)
         return dict(sustained_latest_mbps=latest,sustained_peak_15m_mbps=peak,
-                    sustained_age_seconds=age,sustained_windows_15m=counts)
+                    sustained_age_seconds=age,sustained_windows_15m=counts,
+                    sustained_decline=decline)
 
 
 class Controller:
@@ -1525,7 +1600,7 @@ class ProbeTelemetry:
                     increase_allowed=self.increase_allowed())
 
 
-def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None):
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None):
     times=os.times()
     with COMMAND_LOCK:
         commands=dict(COMMAND_COUNTS)
@@ -1539,7 +1614,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
-        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {})
+        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {})
 
 
 HISTORY_BYTES = 512 * 1024
@@ -2092,6 +2167,7 @@ def main():
     publisher=MetricsPublisher(state_dir) if continuous and args.persist else None
     samples=writes=missed=0
     probe_telemetry=ProbeTelemetry()
+    queue_telemetry=QueueTelemetry()
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -2131,18 +2207,20 @@ def main():
                         checked=checked_route(); last_route_check=time.monotonic()
                         if checked!=route:
                             if continuous or args.apply: raise WANInterrupted('WAN route changed')
-                            route=checked; cache=None; ctl.reset(); recent.clear(); probe_telemetry.rows.clear()
+                            route=checked; cache=None; ctl.reset(); recent.clear(); probe_telemetry.rows.clear(); queue_telemetry.reset()
                             for v in baseline.values(): v.clear()
                     observed=current
                     if args.snapshot_interval==1 or time.monotonic()-last_snapshot>=args.snapshot_interval:
-                        observed=snapshot()
+                        queue_rows=[]
+                        observed=snapshot(queue_rows)
                         last_snapshot=time.monotonic()
+                        queue_telemetry.observe(last_snapshot,observed,queue_rows)
                     if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
                         if args.apply:
                             if continuous: checked_route(route)
                             emit(event='external_change', expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
                             raise RuntimeError('External shaper change; ending active trial')
-                        ctl.reset(); recent.clear(); cache=None; probe_telemetry.rows.clear()
+                        ctl.reset(); recent.clear(); cache=None; probe_telemetry.rows.clear(); queue_telemetry.reset()
                         current=observed
                         floors=resolve_floors(floor_specs,current[1]); ctl.floors=floors
                     rates=current[1]
@@ -2162,6 +2240,7 @@ def main():
                         failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
                         ctl.feedback=None
                         ctl.capacity_evidence.interrupt()
+                        queue_telemetry.reset()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
                             raise WANInterrupted('Probe quorum lost')
@@ -2242,6 +2321,7 @@ def main():
                             j['unconfirmed_increase']={'direction':i,'before':list(current[1]),'after':next_rates}
                         atomic_json(journal,j)
                         current=write_rate(current,i,new)
+                        queue_telemetry.reset()
                         if publisher is not None: publisher.aggregate.limits(current[1])
                         last_snapshot=time.monotonic()
                         writes+=1
@@ -2255,7 +2335,8 @@ def main():
                     if continuous and args.persist and now-last_metrics>=10:
                         last_metrics=now
                         try:
-                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary()),now)
+                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),
+                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2)),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
@@ -2270,7 +2351,7 @@ def main():
                         checked_route(route)
                         raise  # unrelated system/shaper errors remain fatal
                     if args.apply: raise
-                    ctl.reset();recent.clear();probe_telemetry.rows.clear()
+                    ctl.reset();recent.clear();probe_telemetry.rows.clear();queue_telemetry.reset()
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
     except WANInterrupted as exc:
