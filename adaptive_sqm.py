@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.6.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.7.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
