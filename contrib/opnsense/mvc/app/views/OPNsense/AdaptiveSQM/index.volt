@@ -82,6 +82,7 @@
                 <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Excess RTT and P90"></svg>
             </div></div>
         </div>
+        <p id="asqm-history-status" class="text-muted"></p>
         <details id="asqm-advanced" style="margin-bottom:16px"><summary>Advanced graphs and history</summary>
         <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
         <div class="row">
@@ -94,7 +95,6 @@
             <div class="col-md-6"><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Rolling 120-cycle window</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history"></svg></div></div>
             <div class="col-md-6"><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history"></svg></div></div>
         </div>
-        <p id="asqm-history-status" class="text-muted"></p>
         <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
                 <thead><tr><th>Time</th><th>DL limit</th><th>UL limit</th><th>DL traffic (last)</th><th>UL traffic (last)</th><th>DL peak</th><th>UL peak</th><th>Excess RTT (ms)</th><th>Probe quorum</th></tr></thead>
