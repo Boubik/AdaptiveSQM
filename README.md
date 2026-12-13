@@ -43,6 +43,7 @@ service adaptive_sqm status
 service adaptive_sqm doctor
 service adaptive_sqm metrics
 service adaptive_sqm prometheus
+service adaptive_sqm history
 service adaptive_sqm inventory
 service adaptive_sqm setup
 service adaptive_sqm start
