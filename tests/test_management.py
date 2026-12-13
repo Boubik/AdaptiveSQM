@@ -12,6 +12,12 @@ import management as mg
 BASE=b'# test settings\nadaptive_sqm_enable="YES"\nadaptive_sqm_active="YES"\nadaptive_sqm_snapshot_interval="3"\nadaptive_sqm_log_interval="10"\n'
 
 class ManagementTests(unittest.TestCase):
+    def test_missing_active_defaults_observe(self):
+        self.assertEqual(mg.settings(b'')['active'],'NO')
+        self.assertEqual(mg.settings(BASE)['active'],'YES')
+        rc=Path(__file__).resolve().parents[1]/'contrib/freebsd/adaptive_sqm'
+        self.assertIn(': ${adaptive_sqm_active:=NO}',rc.read_text())
+
     def test_defaults_and_preserve_extra_settings(self):
         values=mg.settings(BASE)
         self.assertEqual(values['snapshot_interval'],'3')
