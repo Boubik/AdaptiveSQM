@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 0.6.1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.0.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,7 @@ import time
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
 LIMITS = ((100., None), (15., None))
-VERSION = "0.6.1"
+VERSION = "1.0.0-rc1"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -439,6 +439,51 @@ def restore_journal(path):
     return state[1]
 
 
+class WANInterrupted(RuntimeError):
+    """Known network interruption, never an uncertain IPFW write."""
+
+
+WAN_RETRY = 75
+
+
+def checked_route(expected=None):
+    try:
+        route = route_identity()
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise WANInterrupted(str(exc)) from exc
+    if expected is not None and route != expected:
+        raise WANInterrupted('WAN route changed')
+    return route
+
+
+def journal_suspended(path):
+    if not Path(path).exists():
+        return False
+    j = read_json(path)
+    return j.get('schema') == 1 and j.get('suspended') is True
+
+
+def begin_journal(path, route, live, resume=False):
+    """Start a fresh verified session; never write rates from an old route."""
+    identity = normalized((live[0], live[2]))
+    initial = list(live[1])
+    if path.exists():
+        if not resume or not journal_suspended(path):
+            raise RuntimeError('Unresolved recovery journal; inspect or run --recover')
+        old = read_json(path)
+        if old['route'] == route and old['identity'] == identity:
+            if any(same_rates(live[1], r) for r in old['allowed']):
+                initial = old['initial']
+            else:
+                raise RuntimeError('Recovery refused: external bandwidth change on same WAN')
+        elif old['route'] == route:
+            raise RuntimeError('Recovery refused: external shaper change on same WAN')
+        atomic_json(path.with_name('last-wan-recovery.json'), old)
+    atomic_json(path, {'schema':1,'route':route,'identity':identity,
+        'initial':initial,'allowed':[list(live[1])]})
+    return initial
+
+
 def read_cache(path, route, identity):
     """Cache is advisory; validate route, age, and fresh idle samples first."""
     try:
@@ -457,6 +502,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',action='version',version='AdaptiveSQM '+VERSION)
     parser.add_argument('--duration',type=float,default=600)
+    parser.add_argument('--log-interval',type=int,default=1,help='sample log interval in seconds; events always logged')
     parser.add_argument('--min-down',type=float,default=100)
     parser.add_argument('--min-up',type=float,default=15)
     parser.add_argument('--max-down',type=float)
@@ -471,6 +517,7 @@ def main():
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
     parser.add_argument('--recover',action='store_true',help='recover an interrupted active session using its journal')
     args=parser.parse_args()
+    if not 1<=args.log_interval<=300: parser.error('log interval must be 1–300 seconds')
     global IFACE
     if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
     IFACE=args.interface
@@ -497,25 +544,29 @@ def main():
     journal=state_dir/'recovery.json' if state_dir else None
     if args.recover:
         emit(event='recovery',limit_mbps=restore_journal(journal)); return
-    if args.apply and journal.exists():
+    continuous = bool(os.environ.get('ADAPTIVE_SQM_SUPERVISED')) and args.duration == 0
+    if args.apply and journal.exists() and not (continuous and journal_suspended(journal)):
         raise RuntimeError('Previous recovery journal exists; run --recover or inspect manually')
+    route=checked_route()
     initial=snapshot(); current=initial
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
-    route=route_identity()
     identity=normalized((initial[0],initial[2]))
     cache=read_cache(state_dir/'state.json',route,identity) if args.persist else None
     if args.apply:
-        atomic_json(journal,{'schema':1,'route':route,'identity':identity,
-            'initial':list(initial[1]),'allowed':[list(initial[1])]})
+        fallback=begin_journal(journal,route,initial,resume=continuous)
+        initial=(initial[0],tuple(fallback),initial[2])
     last_route_check=time.monotonic()
     last_save=0.
+    last_log=-math.inf
     heartbeat=os.environ.get("ADAPTIVE_SQM_HEARTBEAT")
     ctl=Controller(floors,caps,args.increase_rtt,args.decrease_rtt,args.severe_rtt)
     baseline={h:deque(maxlen=600) for h in TARGETS}
     recent=deque(maxlen=3)
     failures=0
     stop=False
+    suspended=False
+    write_in_progress=False
     def stop_handler(signum,frame):
         nonlocal stop
         stop=True
@@ -525,10 +576,10 @@ def main():
          bounds_mbps=list(zip(floors,caps)),thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
          severe_by_direction_ms=ctl.severe, sample_interval_seconds=1)
     start=time.monotonic()
-    last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
-    last_at=time.monotonic()
-    next_at=last_at+1
     try:
+        last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
+        last_at=time.monotonic()
+        next_at=last_at+1
         with ThreadPoolExecutor(max_workers=3) as pool:
             while not stop and (not args.duration or time.monotonic()-start<args.duration):
                 time.sleep(max(0,next_at-time.monotonic()))
@@ -540,14 +591,15 @@ def main():
                             raise RuntimeError('Supervisor disappeared')
                         Path(heartbeat).touch(mode=0o600)
                     if time.monotonic()-last_route_check>=5:
-                        checked=route_identity(); last_route_check=time.monotonic()
+                        checked=checked_route(); last_route_check=time.monotonic()
                         if checked!=route:
-                            if args.apply: raise RuntimeError('WAN route changed; ending active session')
+                            if continuous or args.apply: raise WANInterrupted('WAN route changed')
                             route=checked; cache=None; ctl.reset(); recent.clear()
                             for v in baseline.values(): v.clear()
                     observed=snapshot()
                     if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
                         if args.apply:
+                            if continuous: checked_route(route)
                             emit(event='external_change', expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
                             raise RuntimeError('External shaper change; ending active trial')
                         ctl.reset(); recent.clear(); cache=None
@@ -558,8 +610,17 @@ def main():
                     traffic=tuple((a-b)*8/1e6/(now-last_at) for a,b in zip(counters,last))
                     last,last_at=counters,now
                     if min(traffic)<0:
+                        if continuous: raise WANInterrupted('Interface counters reset')
                         raise ValueError('Interface counters reset')
                     rtts=dict(zip(TARGETS,pool.map(ping,TARGETS)))
+                    if sum(v is not None for v in rtts.values())<2:
+                        failures+=1; recent.clear(); ctl.hist.clear()
+                        if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
+                        if failures>=5 and (continuous or args.apply):
+                            raise WANInterrupted('Probe quorum lost')
+                        continue  # no decisions, including probe rollback, without quorum
+                    if failures: emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
+                    failures=0
                     idle=all(t<.10*min(r,f) for t,r,f in zip(traffic,rates,floors))
                     if idle:
                         for h,v in rtts.items():
@@ -590,29 +651,30 @@ def main():
                     if raw is not None: recent.append(raw)
                     else: recent.clear()
                     delay=statistics.median(recent) if len(recent)==3 else None
-                    failures=failures+1 if sum(v is not None for v in rtts.values())<2 else 0
-                    if args.apply and failures>=5:
-                        raise RuntimeError('Probe quorum lost')
                     decision=ctl.step(now,rates,traffic,delay,ready,raw=raw)
                     suggested=list(rates)
                     if decision: suggested[decision[0]]=decision[1]
-                    emit(mode=mode,ids=current[0],limit_mbps=rates,traffic_mbps=[round(v,2) for v in traffic],
-                         rtt_ms=rtts,baseline_ms=bases,excess_rtt_ms=round(delay,2) if delay is not None else None,
-                         raw_excess_rtt_ms=round(raw,2) if raw is not None else None,
-                         latency_windows=ctl.metrics, idle=idle,baseline_ready=ready,baseline_samples={h:len(v) for h,v in baseline.items()},
-                         suggested_mbps=suggested,reason=decision[2] if decision else ctl.reason,
-                         probe=ctl.probe['i'] if ctl.probe else None)
+                    if decision or ctl.last_result or ctl.feedback_result or (raw is not None and raw>=args.decrease_rtt) or now-last_log>=args.log_interval:
+                        emit(mode=mode,ids=current[0],limit_mbps=rates,traffic_mbps=[round(v,2) for v in traffic],
+                             rtt_ms=rtts,baseline_ms=bases,excess_rtt_ms=round(delay,2) if delay is not None else None,
+                             raw_excess_rtt_ms=round(raw,2) if raw is not None else None,
+                             latency_windows=ctl.metrics, idle=idle,baseline_ready=ready,baseline_samples={h:len(v) for h,v in baseline.items()},
+                             suggested_mbps=suggested,reason=decision[2] if decision else ctl.reason,
+                             probe=ctl.probe['i'] if ctl.probe else None)
+                        last_log=now
                     if ctl.last_result:
                         emit(event='probe_result',**ctl.last_result)
                     if ctl.feedback_result:
                         emit(event='decrease_result',**ctl.feedback_result)
                     if args.apply and decision and not stop:
                         i,new,_=decision
-                        if route_identity()!=route: raise RuntimeError('WAN route changed before write')
+                        checked_route(route)
+                        write_in_progress=True
                         next_rates=list(current[1]); next_rates[i]=new
                         j=read_json(journal); j['allowed']=[list(current[1]),next_rates]; atomic_json(journal,j)
                         current=write_rate(current,i,new)
                         j['allowed']=[list(current[1])]; atomic_json(journal,j)
+                        write_in_progress=False
                         ctl.applied(now,rates,decision)
                         # Keep per-target RTT filter across our own writes.
                         emit(event='applied',ids=current[0],limit_mbps=current[1],reason=decision[2])
@@ -624,12 +686,21 @@ def main():
                         last_save=now
                 except (ValueError,OSError,subprocess.SubprocessError) as exc:
                     emit(event='sample_error',mode=mode,error=str(exc))
+                    if continuous and not write_in_progress:
+                        checked_route(route)
+                        raise  # unrelated system/shaper errors remain fatal
                     if args.apply: raise
                     ctl.reset();recent.clear()
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
-    finally:
+    except WANInterrupted as exc:
+        if not continuous: raise
         if args.apply:
+            j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
+        suspended=True
+        emit(event='wan_suspended',mode=mode,error=str(exc))
+    finally:
+        if args.apply and not suspended:
             try:
                 restored=restore_journal(journal)
                 emit(event='restored',limit_mbps=restored)
@@ -639,11 +710,14 @@ def main():
         if lock is not None: lock.close()
         emit(event='active_finished' if args.apply else 'observe_finished', stopped=stop,
              normal_exit=sys.exc_info()[0] is None, initial_mbps=initial[1])
+    return WAN_RETRY if suspended else 0
 
 
 if __name__=='__main__':
     try:
-        main()
+        sys.exit(main())
+    except WANInterrupted as exc:
+        emit(event='wan_unavailable',error=str(exc)); sys.exit(WAN_RETRY if os.environ.get('ADAPTIVE_SQM_SUPERVISED') else 1)
     except Exception as exc:
         emit(event='fatal',error=str(exc))
         sys.exit(1)
