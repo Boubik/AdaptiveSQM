@@ -540,8 +540,6 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Incomplete core upgrade'):
             mg.stopped_clean(self.root/upgrade.STATE)
 
-if __name__=='__main__': unittest.main()
-
 
     def test_nested_bundle_interruption_recovers_manifest_and_files(self):
         upgrade.apply(self.root,self.source,STAMP)
@@ -574,3 +572,5 @@ if __name__=='__main__': unittest.main()
         with self.assertRaises(ValueError):
             upgrade.plan(self.root,self.source)
         self.assertEqual(list(outside.iterdir()),[])
+
+if __name__=='__main__': unittest.main()
