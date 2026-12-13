@@ -82,7 +82,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [x] Add stopped verified file uninstall with backups, interrupted removal recovery, and preserved settings, history, binding and shaper objects through install.sh (development; offline tests; native configd acceptance pending).
-- [ ] Further CLI configuration/status commands, remote version check and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
+- [x] Add explicit read-only stable/RC update discovery with bounded TLS request, fixed GitHub API host, validated published assets and shared installer version ordering (development; offline tests; native TLS trust store test pending).
+- [ ] Optional scheduled update notification (opt-in; no background request by default), further CLI configuration/status commands and explicit verified rollback to earlier released version. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
 
