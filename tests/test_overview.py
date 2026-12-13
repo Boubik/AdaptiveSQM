@@ -54,3 +54,18 @@ class OverviewTests(unittest.TestCase):
         with patch.object(overview.sys,'argv',['overview.py','--anything']),patch.object(overview,'overview') as read:
             self.assertEqual(overview.main(),2)
             read.assert_not_called()
+
+    def test_fixed_action_and_acl(self):
+        import configparser
+        import xml.etree.ElementTree as ET
+        root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
+        config=configparser.ConfigParser()
+        config.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
+        self.assertEqual(config.sections(),['overview'])
+        self.assertEqual(config['overview']['parameters'],'')
+        self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
+        acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
+        patterns=[x.text for x in acl.findall('.//pattern')]
+        self.assertEqual([p for p in patterns if p.startswith('api/')],['api/adaptivesqm/overview/get'])
+        self.assertTrue(all('*' not in p for p in patterns))
+        ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml')
