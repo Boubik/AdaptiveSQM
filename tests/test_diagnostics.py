@@ -85,4 +85,4 @@ class DiagnosticsTests(unittest.TestCase):
         p=sqm.ProbeTelemetry()
         p.add(dict.fromkeys(sqm.TARGETS,None))
         for i in range(120): p.add(dict.fromkeys(sqm.TARGETS,8))
-        self.assertEqual(p.summary(),dict(probe_attempts=360,probe_no_reply_pct=0,rtt_variation_ms=0))
+        self.assertEqual(p.summary(),dict(probe_attempts=360,probe_no_reply_pct=0,rtt_variation_ms=0,increase_allowed=True))
