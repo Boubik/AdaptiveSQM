@@ -1,0 +1,104 @@
+import argparse
+import base64
+import configparser
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+import management as mg
+
+BASE=b'# test settings\nadaptive_sqm_enable="YES"\nadaptive_sqm_active="YES"\nadaptive_sqm_snapshot_interval="3"\nadaptive_sqm_log_interval="10"\n'
+
+class ManagementTests(unittest.TestCase):
+    def test_defaults_and_preserve_extra_settings(self):
+        values=mg.settings(BASE)
+        self.assertEqual(values['snapshot_interval'],'3')
+        self.assertEqual(values['profile'],'performance')
+        self.assertEqual(values['max_up'],'')
+        values['profile']='balanced'
+        rendered=mg.render(BASE,values)
+        self.assertEqual(mg.settings(rendered),values)
+        self.assertIn(b'adaptive_sqm_log_interval="10"',rendered)
+        self.assertIn(b'# test settings',rendered)
+        self.assertEqual(rendered.count(b'adaptive_sqm_enable='),1)
+
+    def test_reject_shell_syntax_and_duplicate(self):
+        for data in (BASE+b'echo foo\n',BASE+b'adaptive_sqm_profile="$(id)"\n',
+                     BASE+b'adaptive_sqm_enable=NO\n',BASE+b'bad="a; b"\n'):
+            with self.subTest(data=data),self.assertRaises(ValueError):
+                mg.settings(data)
+
+    def test_reject_invalid_settings(self):
+        for changes in (dict(enable='maybe'),dict(interface='pppoe0;id'),dict(profile='x'),
+                        dict(probe_targets='1.1.1.1,1.1.1.1,9.9.9.9'),
+                        dict(probe_targets='1.1.1.1, 8.8.8.8,9.9.9.9'),
+                        dict(snapshot_interval='6'),dict(min_down='0'),
+                        dict(max_up='auto'),dict(min_down='200',max_down='100'),
+                        dict(max_down='2001'),dict(min_up='1e2'),dict(extra='x')):
+            with self.subTest(changes=changes),self.assertRaises((ValueError,argparse.ArgumentTypeError)):
+                mg.validate(dict(mg.DEFAULTS,**changes))
+
+    def test_save_stale_or_running_does_not_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            request=dict(revision=mg.revision(BASE),settings=mg.settings(BASE))
+            with patch.object(mg,'running',return_value=True):
+                with self.assertRaisesRegex(ValueError,'Stop the service'):
+                    mg.save(request,state,rc)
+            with self.assertRaisesRegex(ValueError,'changed'):
+                mg.save(dict(request,revision='bad'),state,rc)
+            self.assertEqual(rc.read_bytes(),BASE)
+
+    def test_save_requires_no_journal_and_locks(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            request=dict(revision=mg.revision(BASE),settings=dict(mg.settings(BASE),profile='balanced'))
+            with patch.object(mg,'running',return_value=False),patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')):
+                (state/'recovery.json').touch()
+                with self.assertRaisesRegex(ValueError,'journal'):
+                    mg.save(request,state,rc)
+                (state/'recovery.json').unlink()
+                with open(state/'supervisor.lock','a') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    with self.assertRaises(BlockingIOError):
+                        mg.save(request,state,rc)
+                self.assertEqual(mg.save(request,state,rc)['status'],'ok')
+                self.assertEqual(mg.settings(rc.read_bytes())['profile'],'balanced')
+                self.assertEqual(rc.stat().st_mode&0o777,0o600)
+
+    def test_start_preflight_and_no_automatic_retry(self):
+        import subprocess
+        with patch.object(mg,'stopped_clean'),patch.object(mg.sqm,'require_setup_finalized'),patch.object(mg,'read_rc',return_value=BASE),patch.object(mg,'run_service',return_value=subprocess.CompletedProcess([],1)) as run:
+            with self.assertRaisesRegex(ValueError,'Doctor'):
+                mg.start(Path('/unused'))
+            run.assert_called_once_with('doctor')
+
+    def test_stop_unknown_state_does_not_call_stop(self):
+        import subprocess
+        with patch.object(mg,'run_service',return_value=subprocess.CompletedProcess([],2,'','')) as run:
+            with self.assertRaisesRegex(RuntimeError,'uncertain'):
+                mg.stop(Path('/unused'))
+            run.assert_called_once_with('onestatus')
+
+    def test_payload_and_acl(self):
+        self.assertEqual(mg.decode(base64.b64encode(b'{"x":1}').decode()),{'x':1})
+        with self.assertRaises(ValueError): mg.decode('x;id')
+        root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
+        acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
+        monitor={p.text for p in acl.findall('./page-firewall-adaptivesqm-overview/patterns/pattern')}
+        manage={p.text for p in acl.findall('./page-services-adaptivesqm-management/patterns/pattern')}
+        self.assertFalse(monitor&manage)
+        self.assertEqual(manage,{'ui/adaptivesqm/index/settings'}|{'api/adaptivesqm/management/'+x for x in ('get','save','start','stop','restart')})
+        self.assertFalse(any('*' in p for p in manage))
+        c=configparser.ConfigParser(interpolation=None)
+        c.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
+        self.assertEqual(c['settings_save']['parameters'],'%s')
+        for action in ('settings_get','service_start','service_stop','service_restart'):
+            self.assertEqual(c[action]['parameters'],'')
