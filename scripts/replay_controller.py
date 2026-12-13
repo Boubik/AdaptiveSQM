@@ -46,13 +46,23 @@ def replay(name, guarded=True):
     recent = deque(maxlen=3)
     actions = []
     blocked = missing = 0
+    recovering = False
+    recovery_streak = 0
     for now, traffic, raw, rtts in scenario(name):
         telemetry.add(rtts)
         if sum(value is not None for value in rtts.values()) < 2:
             missing += 1
+            recovering = True
+            recovery_streak = 0
+            ctl.feedback = None
             recent.clear()
             ctl.hist.clear()
             continue
+        if recovering:
+            recovery_streak += 1
+            if recovery_streak < 2:
+                continue
+            recovering = False
         recent.append(raw)
         delay = statistics.median(recent) if len(recent) == 3 else None
         decision = ctl.step(now, rates, traffic, delay, True, raw=raw,
