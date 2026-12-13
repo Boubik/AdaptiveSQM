@@ -118,6 +118,26 @@ class BrokerIPCTests(unittest.TestCase):
                     if failure in ('prepare','write','verify'):
                         self.assertNotIn('complete',backend.events)
 
+    def test_slow_durable_prepare_blocks_stale_write_and_retains_receipt(self):
+        backend=Backend()
+        now=[10.]
+        p=policy.Policy(SESSION,IDENTITY,ROUTE,(200000,40000),
+                        (40000,8000),(300000,60000),active=True,clock=lambda:now[0])
+        original_prepare=backend.prepare
+        def delayed_prepare(intent):
+            original_prepare(intent)
+            now[0]=12.001
+        backend.prepare=delayed_prepare
+        with self.assertRaises(ValueError):
+            ipc.execute(p,backend,request())
+        self.assertTrue(p.closed)
+        self.assertEqual(backend.events,['evidence','prepare'])
+        self.assertEqual(backend.rates,(200000,40000))
+        self.assertIsNotNone(backend.journal)
+        with self.assertRaises(ValueError):
+            ipc.execute(p,backend,request())
+        self.assertEqual(backend.events,['evidence','prepare'])
+
     def test_disconnect_before_request_never_writes(self):
         backend=Backend()
         s=self.session(backend)
