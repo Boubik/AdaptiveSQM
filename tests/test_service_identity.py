@@ -3,6 +3,7 @@ import sys
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
 import service_identity as i
@@ -156,3 +157,16 @@ class OwnershipTests(unittest.TestCase):
                 self.assertIsNone(store.load())
             with self.assertRaises(ValueError):
                 store.confirm(u,g)
+
+    def test_interrupted_promotion_before_replace_retains_plan(self):
+        u,g=self.records()
+        with tempfile.TemporaryDirectory() as tmp:
+            with i.IdentityStore(tmp) as store:
+                row=store.plan(u[:1],g[:1],987,988)
+                users,groups=self.marked(row)
+                with patch.object(i.os,'replace',side_effect=OSError('fixture interruption')):
+                    with self.assertRaises(OSError):
+                        store.confirm(users,groups)
+            with i.IdentityStore(tmp) as store:
+                self.assertEqual(store.load(),row)
+                self.assertEqual(store.confirm(users,groups)['phase'],'owned')
