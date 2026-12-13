@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0 — 2026-12-13
+- Simplify overview: default download/upload mean, peak and last limit; filtered RTT and raw peak. Move technical metrics, limit extrema, P90, CPU, ICMP non-response, RTT variation and history table into expandable sections. Retain all data and export formats.
+- Honor OPNsense global read-only privilege in addition to existing management ACL; bound raw JSON request body, preserve duplicate-key validation, reject invalid rc syntax/control characters and unsafe file/lock types. Add PHP API regression harness and Python negative tests to CI and packaging.
+- Add P0 security acceptance matrix and threat model. Native authentication, CSRF, ACL, resilience and firewall integrity tests remain mandatory and pending. No control policy or firewall rules changed.
+
 ## 1.13.0 — 2026-12-13
 - Add bounded multi-resolution archive: 15-minute and hourly UTC buckets, weighted traffic means, preserved traffic/RTT peaks and limit extrema. Up to 31 private daily files of 256 KiB, separate from short history; best-effort atomic updates and bounded retention.
 - Add 24-hour, 7-day and 30-day GUI ranges and fixed read-only configd actions. Archive refresh is at least 60 seconds automatically; manual refresh and paused range changes supported. No missing-data interpolation or historical backfill.
