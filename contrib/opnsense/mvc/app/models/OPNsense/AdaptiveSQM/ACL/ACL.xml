@@ -1,6 +1,6 @@
 <acl>
     <page-firewall-adaptivesqm-overview>
-        <name>Firewall: AdaptiveSQM Overview</name>
+        <name>Services: AdaptiveSQM Overview</name>
         <patterns>
             <pattern>ui/adaptivesqm</pattern>
             <pattern>ui/adaptivesqm/index</pattern>
