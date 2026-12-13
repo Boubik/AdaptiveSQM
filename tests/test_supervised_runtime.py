@@ -81,6 +81,22 @@ class SupervisorConfigTests(unittest.TestCase):
         self.assertEqual(p.returncode,2)
         self.assertFalse(json.loads(p.stdout)['ok'])
 
+    def test_identity_refusal_never_opens_backend_or_worker(self):
+        with patch.object(runtime.native_backend,'native_preflight'), \
+                patch.object(runtime.native_backend,'inherited_supervisor',return_value=Mock()), \
+                patch.object(runtime.sqm,'configure_targets'), \
+                patch.object(runtime.sqm,'configure_binding'), \
+                patch.object(runtime.sqm,'IFACE','fixture'), \
+                patch.object(runtime.native_backend,'lifecycle_guard'), \
+                patch.object(runtime.launch_identity,'authorized_identity',
+                             side_effect=ValueError('No owned identity')), \
+                patch.object(runtime.native_backend,'supervised_backend') as backend, \
+                patch.object(runtime.worker_runtime,'session') as worker:
+            with self.assertRaises(ValueError):
+                runtime.run(self.config(),9,2,stopping=lambda:False,publish=Mock(),progress=Mock())
+        backend.assert_not_called()
+        worker.assert_not_called()
+
     def test_wait_uses_latest_counter_epoch(self):
         collector=Mock()
         collector.previous=(10.,(0,0),(200000,40000))
