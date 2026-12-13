@@ -156,6 +156,17 @@ class NativeIntegrityTests(unittest.TestCase):
         self.assertEqual(row['checks']['snapshot_schema'],'not_checked')
         self.assertNotIn('private',json.dumps(row))
 
+    def test_listener_failure_summary_contains_only_counts(self):
+        import json
+        data=LISTEN+b'?? ?? ?? ?? udp4 *:123 *:*\nprivate malformed\n'
+        def run(args):
+            return data if args==audit.COMMANDS['listeners'] else b'fixture'
+        row=audit.diagnose(lambda:CONFIG,run)
+        self.assertFalse(row['ok'])
+        self.assertEqual(row['listener_format'],dict(header_matches=True,seven_fields=2,other_field_count=1,unknown_owner=1,numeric_pid_fd=1,other_ownership=0))
+        for secret in ('private','127.0.0.1','nginx',':123'):
+            self.assertNotIn(secret,json.dumps(row))
+
     def test_diagnose_reports_changed_config(self):
         values=iter([CONFIG,CONFIG+b' '])
         row=audit.diagnose(lambda:next(values),lambda args:LISTEN)
