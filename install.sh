@@ -7,14 +7,14 @@ ui=YES
 ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
-        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups|--check-updates|--check-updates-rc)
+        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--cancel-resume)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
         --no-ui) ui=NO ;;
         --defer-configd) ui_restart=NO ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups|--check-updates|--check-updates-rc] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups|--check-updates|--check-updates-rc|--cancel-resume] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -26,6 +26,22 @@ base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
+# Read-only operations never create a lock file. Mutating commands hold
+# one inherited BSD flock through preflight, stop, copy, start and UI.
+case "$mode" in
+    check|check-updates|check-updates-rc|uninstall-check|backup-check) ;;
+    *)
+        lockpath=$("$python" upgrade.py lock-prepare)
+        exec 9<>"$lockpath"
+        /usr/bin/lockf -t 0 9 || { echo 'Another AdaptiveSQM installer is running.' >&2; exit 1; }
+        "$python" install_guard.py ;;
+esac
+case "$mode" in
+    cancel-resume)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible resume options' >&2; exit 2; }
+        "$python" upgrade.py recover
+        exec "$python" upgrade.py resume-cancel ;;
+esac
 case "$mode" in
     check-updates|check-updates-rc)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible update check options' >&2; exit 2; }
@@ -72,6 +88,18 @@ if [ "$mode" = check ]; then
     exit 0
 fi
 [ "$comparison" != older ] || { echo 'Downgrade refused; use a newer source checkout.' >&2; exit 1; }
+resume=$("$python" upgrade.py resume-check --previous-version "$installed" --target-version "$candidate")
+if [ "$resume" = YES ] && [ "$mode" != auto ]; then
+    echo 'Interrupted normal upgrade; rerun install.sh without mode options or cancel resume while stopped.' >&2
+    exit 1
+fi
+report_health() {
+    if "$python" "$base/adaptive_sqm.py" --health --health-wait 15; then
+        echo 'Worker reports fresh metrics, probe quorum and calibrated baseline.'
+    else
+        echo 'Files installed; worker readiness not confirmed. Check service adaptive_sqm health and diagnostics.' >&2
+    fi
+}
 ui_deploy() {
     [ "$ui" = YES ] || return 0
     if [ "$ui_restart" = NO ] || [ "$mode" = install-only ]; then
@@ -90,8 +118,20 @@ if [ "$comparison" = same ] && [ "$force" = NO ]; then
     if "$python" -c 'import upgrade,sys; sys.exit(not upgrade.metadata_matches(sys.argv[2]) or bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui" "$candidate"; then copy=NO; fi
 fi
 if [ "$copy" = NO ] && [ "$mode" = auto ]; then
-    ui_deploy
-    echo 'Already up to date; configuration and running service unchanged.'
+    if [ "$resume" = YES ]; then
+        # Reuse the normal start path only when the receipt and rc hashes
+        # remain valid. Never restart an already running daemon.
+        if ! "$python" -c 'import management as m,sys; sys.exit(not m.running())' 9>&-; then
+            service adaptive_sqm onestart 9>&-
+        fi
+        ui_deploy
+        "$python" upgrade.py resume-complete
+        report_health
+        echo 'Interrupted upgrade completed; previous running state restored.'
+    else
+        ui_deploy
+        echo 'Already up to date; configuration and running service unchanged.'
+    fi
     exit 0
 fi
 if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
@@ -104,12 +144,19 @@ sh -n contrib/freebsd/adaptive_sqm
 /usr/local/bin/php -l stage_shaper.php >/dev/null
 /usr/local/bin/php -l activate_shaper.php >/dev/null
 was_running=NO
-if [ -x "$rcfile" ] && service adaptive_sqm onestatus >/dev/null 2>&1; then was_running=YES; fi
+if [ -x "$rcfile" ]; then
+    was_running=$("$python" -c 'import management as m; print("YES" if m.running() else "NO")' 9>&-)
+fi
 if [ "$mode" = install-only ] && [ "$was_running" = YES ]; then
     echo 'Stop AdaptiveSQM before an install-only upgrade'; exit 1
 fi
+# Record the normal-upgrade restart intent before stopping the old daemon.
+if [ "$mode" = auto ] && [ "$was_running" = YES ] && [ "$resume" = NO ]; then
+    "$python" upgrade.py resume-prepare --previous-version "$installed" --target-version "$candidate"
+    resume=YES
+fi
 # A foreground trial must not be killed. Managed stop performs guarded recovery.
-if [ "$was_running" = YES ]; then service adaptive_sqm onestop; fi
+if [ "$was_running" = YES ]; then service adaptive_sqm onestop 9>&-; fi
 if pgrep -f '[a]daptive_sqm.py|[s]upervise.py.*--interface' >/dev/null; then
     echo 'Stop existing AdaptiveSQM processes before installation'; exit 1
 fi
@@ -153,22 +200,20 @@ if [ "$mode" = active ] || [ "$mode" = observe ] || { [ "$installed" = none ] &&
     active=NO; [ "$mode" != active ] || active=YES
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
     start=YES
-elif [ "$was_running" = YES ]; then
+elif [ "$was_running" = YES ] || [ "$resume" = YES ]; then
     start=YES
 fi
-if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
+if [ "$resume" = YES ]; then
+    [ "$("$python" upgrade.py resume-check --previous-version "$candidate" --target-version "$candidate")" = YES ]
+fi
+if [ "$start" = YES ]; then service adaptive_sqm onestart 9>&-; fi
 # GUI files were already installed in the same transaction as the core.
 # Activate configd after restoring the previous service state.
 ui_deploy
+if [ "$resume" = YES ]; then "$python" upgrade.py resume-complete; fi
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
 if [ -f "$rcconf" ]; then cat "$rcconf"; else echo "No local rc fragment; existing system rc settings retained."; fi
-service adaptive_sqm onestatus || true
-if [ "$start" = YES ]; then
-    if "$python" "$base/adaptive_sqm.py" --health --health-wait 15; then
-        echo 'Worker reports fresh metrics, probe quorum and calibrated baseline.'
-    else
-        echo 'Files installed; worker readiness not confirmed. Check service adaptive_sqm health and diagnostics.' >&2
-    fi
-fi
+service adaptive_sqm onestatus 9>&- || true
+if [ "$start" = YES ]; then report_health; fi
 echo 'Check /var/log/adaptive_sqm/service.jsonl for readiness.'
