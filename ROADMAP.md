@@ -24,12 +24,15 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 
 - [x] Read-only live shaper inventory: report rules, queue/scheduler mappings, rule UUID hints, readiness and missing/ambiguous setup (1.1.0; native PPPoE inventory passed).
 - [x] Read-only persistent pipe/queue/rule UUID relationship inspection and corroboration against the existing named live shaper (1.1.0, native PPPoE verification passed). Numeric IDs remain ephemeral.
-- [x] Preview explicit rule UUID selection with arbitrary queue descriptions and candidate enumeration; reject shared targets, ambiguous mappings and potentially overlapping live rules (1.2.0; native testing pending).
+- [x] Preview explicit rule UUID selection with arbitrary queue descriptions and candidate enumeration; reject shared targets, ambiguous mappings and potentially overlapping live rules (1.2.0; native default setup candidate enumeration passed; explicit arbitrary pair pending).
 - [x] Explicitly persist verified six-UUID selection while stopped; use it in supervisor, worker, snapshot and journal checks (1.2.0 implementation; native validation pending). Preview alone never authorizes writes.
 - [x] Read-only initial setup preview: compare persistent and runtime inventory; propose creation only when both explicitly empty, require safe starting rates, flag conflicts/unknown state (1.1.0; existing-pair preview passed on native PPPoE; empty/conflict cases remain offline-only).
-- [ ] Complete first-run planner with validated operator rates, explicit arbitrary-pair selection, persistent UUID bindings, rule-order analysis and confirmation UI.
-- [ ] Idempotent provisioning using OPNsense model/API validation: create two dedicated FQ-CoDel pipes, queues and rules only after conflict checks; track UUID ownership, backup, apply, verify and rollback only owned changes. Never auto-create from missing runtime objects alone.
-- [ ] Integrate setup readiness with installer and service status; missing configuration must not result in active writes or blind provisioning. Preserve current installs and explicit dry-run.
+- [x] Creation preview with explicit initial rates, empty-shaper checks, exact disabled object payloads and stale-plan confirmation token (1.3.0; offline tests).
+- [ ] Complete first-run planner with broader interface mapping, rule-order analysis and confirmation UI.
+- [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
+- [ ] Complete provisioning: verified activation/reconfigure, idempotent continuation, ownership-aware rollback and pending receipt recovery. Never auto-create from missing runtime objects alone.
+- [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
+- [ ] Distinct setup-required service status and GUI integration.
 
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
