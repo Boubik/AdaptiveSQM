@@ -1,0 +1,88 @@
+import configparser
+import json
+import tempfile
+import unittest
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+import diagnostics as d
+import adaptive_sqm as sqm
+import overview
+
+STAMP='2026-12-13T10:00:00+00:00'
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_projection_redacts_raw_data(self):
+        row=dict(ts=STAMP,event='applied',limit_mbps=[200,41],reason='decrease_delay',
+                 error='SECRET',probe_targets=['192.168.1.1'],ids=[10000,10001])
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='applied',limit_mbps=[200,41],reason='decrease_delay'))
+        self.assertIsNone(d.project_event(dict(ts=STAMP,mode='apply_service')))
+        self.assertIsNone(d.project_event(dict(ts='<script>',event='applied')))
+        self.assertNotIn('reason',d.project_event(dict(ts=STAMP,event='fatal',reason='<script>')))
+    def test_bounded_tail_and_partial_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'service.jsonl'
+            row=lambda i: (json.dumps(dict(ts=STAMP,event='applied',limit_mbps=[i,41]))+'\n').encode()
+            path.write_bytes(b''.join(row(i) for i in range(30))+b'bad\n'+row(31)+b'{"event":')
+            with patch.object(d,'MAX_BYTES',600),patch.object(d,'MAX_EVENTS',3):
+                r=d.read_events(path)
+                self.assertTrue(r['tail_truncated'])
+                self.assertLessEqual(r['tail_bytes'],600)
+                self.assertEqual(len(r['events']),3)
+                self.assertEqual(r['events'][-1]['limit_mbps'],[31,41])
+    def test_unsafe_log_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'log'
+            target=Path(tmp)/'secret'
+            target.write_text('secret')
+            p.symlink_to(target)
+            with self.assertRaises(OSError): d.read_events(p)
+            p.unlink()
+            p.write_text('anything')
+            p.chmod(0o666)
+            with self.assertRaises(ValueError): d.read_events(p)
+    def test_doctor_projection(self):
+        row=dict(ok=True,checks={'shaper':{'ok':True,'error':'secret'}},recovery_journal_present=True,ids=[1,2])
+        with patch.object(d.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(row),'')) as run:
+            r=d.check('doctor')
+            self.assertTrue(r['ok'])
+            self.assertTrue(r['checks']['shaper'])
+            self.assertTrue(r['recovery_journal_present'])
+            self.assertNotIn('secret',json.dumps(r))
+            self.assertNotIn('ids',r)
+            run.assert_called_once_with(['/usr/sbin/service','adaptive_sqm','doctor'],capture_output=True,text=True,timeout=25)
+    def test_setup_does_not_export_uuid(self):
+        row=dict(state='ready',ready=True,proposed_action='reuse_existing_pair',bindings=[{'rule_uuid':'secret'}])
+        with patch.object(d.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(row),'')):
+            self.assertEqual(d.check('setup'),dict(schema=1,available=True,state='ready',ready=True,proposed_action='reuse_existing_pair'))
+        with self.assertRaises(ValueError): d.check('restart')
+    def test_diagnostics_acl_is_independent(self):
+        root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
+        acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
+        diag={x.text for x in acl.findall('./page-services-adaptivesqm-diagnostics/patterns/pattern')}
+        self.assertEqual(diag,{'ui/adaptivesqm/index/diagnostics','ui/adaptivesqm/index/logs'}|{'api/adaptivesqm/diagnostics/'+x for x in ('doctor','setup','events')})
+        for other in ('page-firewall-adaptivesqm-overview','page-services-adaptivesqm-management'):
+            self.assertFalse(diag&{x.text for x in acl.findall('./'+other+'/patterns/pattern')})
+        c=configparser.ConfigParser(interpolation=None)
+        c.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
+        for action in ('doctor','setup','events'):
+            self.assertEqual(c['diagnostics_'+action]['parameters'],'')
+            self.assertTrue(c['diagnostics_'+action]['command'].endswith('diagnostics.py '+action))
+    def test_probe_statistics(self):
+        p=sqm.ProbeTelemetry()
+        self.assertIsNone(p.summary()['probe_no_reply_pct'])
+        for values in ([8,9,22],[10,None,23],[11,12,23]):
+            p.add(dict(zip(sqm.TARGETS,values)))
+        r=p.summary()
+        self.assertEqual(r['probe_attempts'],9)
+        self.assertAlmostEqual(r['probe_no_reply_pct'],100/9)
+        # adjacent differences: 2,1,1,0; no cross-gap delta on second target.
+        self.assertEqual(r['rtt_variation_ms'],1)
+        self.assertEqual(overview.project({'probe_stats':r})['rtt_variation_ms'],1)
+        self.assertIsNone(overview.project({})['probe_no_reply_pct'])
+    def test_probe_window_bounded(self):
+        p=sqm.ProbeTelemetry()
+        p.add(dict.fromkeys(sqm.TARGETS,None))
+        for i in range(120): p.add(dict.fromkeys(sqm.TARGETS,8))
+        self.assertEqual(p.summary(),dict(probe_attempts=360,probe_no_reply_pct=0,rtt_variation_ms=0))
