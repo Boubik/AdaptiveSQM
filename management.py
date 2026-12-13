@@ -16,7 +16,7 @@ import adaptive_sqm as sqm
 
 RC=Path('/etc/rc.conf.d/adaptive_sqm')
 STATE=Path('/var/db/adaptive_sqm')
-DEFAULTS=dict(enable='NO',active='YES',interface='auto',profile='performance',
+DEFAULTS=dict(enable='NO',active='NO',interface='auto',profile='performance',
     probe_targets=','.join(sqm.DEFAULT_TARGETS),snapshot_interval='1',
     min_down='auto',min_up='auto',max_down='',max_up='')
 PREFIX='adaptive_sqm_'
