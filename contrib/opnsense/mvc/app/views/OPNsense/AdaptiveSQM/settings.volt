@@ -1,15 +1,15 @@
 <script>
 $(function () {
     "use strict";
-    var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null;
+    var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null, reload=null;
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
-    function unknown(){revision=null;running=null;recovery=null;setup=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     function buttons(){
-        $("#asqm-save").prop("disabled",busy || running!==false || !revision || recovery!==false);
-        $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || setup!=="no_pending_receipt");
+        $("#asqm-save").prop("disabled",busy || running!==false || !revision || recovery!==false || reload!==false);
+        $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-stop").prop("disabled",busy || running!==true);
-        $("#asqm-restart").prop("disabled",busy || running!==true || setup!=="no_pending_receipt");
+        $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-load").prop("disabled",busy);
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || running!==false);});
         $(".selectpicker").selectpicker("refresh");
@@ -23,8 +23,10 @@ $(function () {
             revision=r.revision;running=r.running;
             recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
             setup=r.setup_state;
+            reload=typeof r.reload_pending==="boolean" ? r.reload_pending : null;
             var state=setup==="no_pending_receipt" ? "No pending setup receipt (live shaper not verified)" : setup==="setup_review_required" ? "Setup review required; start blocked" : "Unknown";
             if(recovery===true){state+=running ? " · Recovery journal present (normal during active operation)" : " · Recovery journal retained; resolve before save/start";}
+            if(reload===true){state+=" · Shaper reload verification pending; start/save blocked";}
             $("#asqm-setup-state").text(state);
             fields.forEach(function(k){$("#asqm-setting-"+k).val(r.settings[k]);});
             $("#asqm-service-state").text(running?"Service running":"Service stopped").removeClass("label-success label-danger").addClass("label "+(running?"label-success":"label-danger"));
@@ -42,7 +44,7 @@ $(function () {
         });
     }
     $("#asqm-save").on("click",function(){
-        if(running!==false || !revision || recovery!==false){return;}
+        if(running!==false || !revision || recovery!==false || reload!==false){return;}
         var values={};
         fields.forEach(function(k){values[k]=String($("#asqm-setting-"+k).val());});
         action("save",{revision:revision,settings:values});
