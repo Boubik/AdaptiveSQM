@@ -84,3 +84,7 @@ Operator reported a994944: eight broker IPC unit tests and all eleven channel sc
 ## Native ownership lifecycle acceptance and provisioning preview (2026-12-13)
 
 Operator reported 882d9e8: all ten identity unit tests and eighteen alternate FreeBSD database checks passed. Real account databases unchanged. New coordinator normal/retry/interruption scenarios and read-only installer preview require native retest. No actual user/group creation, shaper writes or service restart are requested by the preview.
+
+## Native provisioning coordinator acceptance (2026-12-13)
+
+Operator reported d916c9a: sixteen unit tests passed, all twenty-two alternate database checks passed, real account database fingerprints unchanged and `sh install.sh --check-identity` reported `absent`. The subsequent fixed native account adapter and stronger read-only allocation preview require separate native acceptance. Explicit live account provisioning is implemented but not yet requested for native testing or verified; it must not be confused with an ordinary installation or activation.
