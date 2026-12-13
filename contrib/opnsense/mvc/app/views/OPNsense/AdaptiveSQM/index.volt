@@ -295,7 +295,8 @@ $(function () {
                 }
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString() : "Refresh failed");
             })
-            .fail(function () { live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
+            .fail(function () {
+                $("#asqm-wan-status").text(""); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
