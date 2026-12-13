@@ -50,7 +50,8 @@ def validate(values):
     if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',values['interface']):
         raise ValueError('Invalid interface')
     if values['profile'] not in sqm.PROFILES: raise ValueError('Invalid profile')
-    sqm.probe_targets(values['probe_targets'])
+    if ','.join(sqm.probe_targets(values['probe_targets']))!=values['probe_targets']:
+        raise ValueError('Use canonical comma-separated IPv4 addresses without spaces')
     if not re.fullmatch('[1-5]',values['snapshot_interval']): raise ValueError('Invalid snapshot interval')
     for direction in ('down','up'):
         floor=values['min_'+direction]
@@ -75,7 +76,7 @@ def revision(data):
 
 def render(data,values):
     validate(values)
-    parsed=parse_rc(data)
+    parse_rc(data)
     output=[]
     for line in data.decode('utf-8').splitlines():
         m=ASSIGN.fullmatch(line.strip())
