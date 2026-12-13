@@ -61,7 +61,7 @@ class OverviewTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
         config=configparser.ConfigParser()
         config.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
-        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart','diagnostics_doctor','diagnostics_setup','diagnostics_events'])
+        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart','diagnostics_doctor','diagnostics_setup','diagnostics_events','overview_day','overview_week','overview_month'])
         self.assertEqual(config['overview']['parameters'],'')
         self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
         acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
@@ -85,3 +85,13 @@ class OverviewTests(unittest.TestCase):
         self.assertNotIn('secret',json.dumps(r))
         self.assertIsNone(overview.diagnostics({'worker_elapsed_seconds':0,'worker_cpu_seconds':1})['cpu_core_fraction'])
         self.assertIsNone(overview.diagnostics({'worker_elapsed_seconds':1e-320,'worker_cpu_seconds':1e308})['cpu_core_fraction'])
+
+    def test_long_range_is_independent_of_live(self):
+        with patch.object(sqm,'load_metrics',return_value=None),patch.object(sqm,'read_archive',return_value=[dict(updated_at=3601,bucket_start=3600)]) as read:
+            r=overview.overview(range_name='week')
+            self.assertFalse(r['available'])
+            self.assertEqual(r['history_step_seconds'],3600)
+            self.assertEqual(r['history_range'],'week')
+            self.assertEqual(r['history'][0]['bucket_start'],3600)
+            read.assert_called_once_with(overview.STATE,'week')
+        with self.assertRaises(ValueError): overview.overview(range_name='invalid')
