@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.5.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.6.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -16,6 +16,7 @@ import os
 import signal
 import re
 import statistics
+import stat
 import subprocess
 import sys
 import time
@@ -30,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -1375,6 +1376,103 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         latency_windows=ctl.metrics,reason=ctl.reason)
 
 
+HISTORY_BYTES = 512 * 1024
+HISTORY_PERIOD = 60
+HISTORY_MAX_ROWS = 1440
+
+
+def history_file(path, flags):
+    """Only private, regular, service-owned files in the private state directory."""
+    fd=os.open(path,flags|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077 or info.st_nlink!=1:
+            raise ValueError('Unsafe history file')
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def history_record(sample):
+    # Only selected numerical measurements; no config XML, route or journal.
+    return {key:sample[key] for key in (
+        'updated_at','version','worker_pid','supervisor_pid','mode','profile',
+        'snapshot_interval_seconds','limit_mbps','traffic_mbps','excess_rtt_ms',
+        'probe_replies','probe_quorum','baseline_ready','samples_total',
+        'missed_quorum_total','writes_total','worker_cpu_seconds','worker_elapsed_seconds',
+        'subprocess_calls_total')}
+
+
+def append_history(state, sample):
+    """Best effort, single supervised writer, at most two 512 KiB segments."""
+    state=Path(state)
+    path=state/'history.jsonl'
+    previous=state/'history.previous.jsonl'
+    data=(json.dumps(history_record(sample),separators=(',',':'),allow_nan=False)+'\n').encode()
+    if len(data)>4096:
+        raise ValueError('History record too large')
+    fd=history_file(path,os.O_WRONLY|os.O_CREAT|os.O_APPEND)
+    try:
+        if os.fstat(fd).st_size+len(data)>HISTORY_BYTES:
+            os.close(fd); fd=None
+            try:
+                old=history_file(previous,os.O_RDONLY)
+                os.close(old)
+            except FileNotFoundError:
+                pass
+            os.replace(path,previous)
+            fd=history_file(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_APPEND)
+        # No fsync: telemetry may be lost on sudden power failure.
+        if os.write(fd,data)!=len(data):
+            raise OSError('Short history write')
+    finally:
+        if fd is not None: os.close(fd)
+
+
+def read_history(state, limit):
+    if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
+        raise ValueError('History limit must be 1–1440')
+    records=deque(maxlen=limit)
+    for name in ('history.previous.jsonl','history.jsonl'):
+        try:
+            fd=history_file(Path(state)/name,os.O_RDONLY)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd,'rb') as f:
+            if os.fstat(f.fileno()).st_size>HISTORY_BYTES:
+                raise ValueError('History segment exceeds configured size')
+            data=f.read(HISTORY_BYTES+1)
+        if len(data)>HISTORY_BYTES:
+            raise ValueError('History segment exceeds configured size')
+        for line in data.splitlines(keepends=True):
+            if not line.endswith(b'\n') or len(line)>4096:
+                continue
+            try:
+                row=json.loads(line)
+                if not isinstance(row,dict) or not isinstance(row.get('updated_at'),(int,float)) or not math.isfinite(row['updated_at']):
+                    continue
+                records.append(row)
+            except (ValueError,UnicodeError,TypeError):
+                continue
+    return list(records)
+
+
+class MetricsPublisher:
+    def __init__(self,state):
+        self.state=Path(state)
+        self.last_history=-math.inf
+
+    def publish(self,sample,now):
+        atomic_json(self.state/'metrics.json',sample)
+        if now-self.last_history>=HISTORY_PERIOD:
+            self.last_history=now
+            try:
+                append_history(self.state,sample)
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                emit(event='history_error',error=str(exc))
+
+
 def load_metrics(state_dir, now=None):
     """Only return a fresh snapshot from the currently reported live worker."""
     state=Path(state_dir)
@@ -1448,6 +1546,7 @@ def main():
     run_mode.add_argument('--dry-run',action='store_true',help='read-only shaper monitoring (foreground default)')
     parser.add_argument('--interface',default='auto',help='auto or explicit WAN interface')
     diagnostics=parser.add_mutually_exclusive_group()
+    diagnostics.add_argument('--history',type=int,metavar='ROWS',help='read up to 1440 historical samples; no live health claim')
     diagnostics.add_argument('--metrics',choices=('json','prometheus'),help='read fresh local service metrics; no network listener')
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
@@ -1496,6 +1595,11 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    if args.history is not None:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or not 1<=args.history<=HISTORY_MAX_ROWS:
+            parser.error('history requires 1–1440 rows and a separate read-only operation')
+        print(json.dumps(dict(schema=1,period_seconds=HISTORY_PERIOD,records=read_history(args.state_dir,args.history)),allow_nan=False))
+        return 0
     if args.metrics:
         if args.apply or args.recover or args.persist or args.service or args.dry_run:
             parser.error('metrics is a separate read-only operation')
@@ -1579,6 +1683,7 @@ def main():
         initial=(initial[0],tuple(fallback),initial[2])
     last_snapshot=time.monotonic()
     last_metrics=-math.inf
+    publisher=MetricsPublisher(state_dir) if continuous and args.persist else None
     samples=writes=missed=0
     last_route_check=time.monotonic()
     last_save=0.
@@ -1653,7 +1758,7 @@ def main():
                             try:
                                 failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval)
                                 failed.update(reason='probe_quorum_missing',latency_windows={})
-                                atomic_json(state_dir/'metrics.json',failed)
+                                publisher.publish(failed,now)
                             except (OSError,ValueError,TypeError) as exc:
                                 emit(event='metrics_error',error=str(exc))
                         continue  # no decisions, including probe rollback, without quorum
@@ -1723,7 +1828,7 @@ def main():
                     if continuous and args.persist and now-last_metrics>=10:
                         last_metrics=now
                         try:
-                            atomic_json(state_dir/'metrics.json',metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval))
+                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
