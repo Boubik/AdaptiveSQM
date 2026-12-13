@@ -152,7 +152,7 @@ class UpgradeTests(unittest.TestCase):
     def test_combined_upgrade_is_idempotent_and_preserves_rc(self):
         self.ui_sources()
         changed=upgrade.apply(self.root,self.source,STAMP,with_ui=True)
-        self.assertEqual(set(changed),set(upgrade.target_modes()))
+        self.assertEqual(set(changed),set(upgrade.target_modes())-{upgrade.INSTALL_METADATA})
         self.assertEqual(upgrade.plan(self.root,self.source,with_ui=True),{})
         self.assertEqual(self.rc.read_bytes(),self.original)
         manifest=self.root/upgrade.UI_MANIFEST
@@ -209,6 +209,33 @@ class UpgradeTests(unittest.TestCase):
         (self.source/'contrib/opnsense'/rel).write_bytes(b'changed UI')
         self.assertEqual(upgrade.apply(self.root,self.source,'20261213-120001-123'),[])
         self.assertEqual(p.read_bytes(),old)
+
+    def test_metadata_in_same_transaction_and_rollback(self):
+        self.ui_sources()
+        old_meta=dict(version='1.15.1',previous_version='1.13.0')
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True,metadata=old_meta)
+        path=self.root/upgrade.INSTALL_METADATA
+        self.assertEqual(json.loads(path.read_text()),old_meta)
+        old=path.read_bytes()
+        original=upgrade.save
+        def interrupt(p,value):
+            original(p,value)
+            if p==path: raise KeyboardInterrupt()
+        with patch.object(upgrade,'save',side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True,metadata=dict(version='1.16.0'))
+        self.assertTrue(upgrade.recover(self.root))
+        self.assertEqual(path.read_bytes(),old)
+
+    def test_owned_ui_mode_repair(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        rel=next(iter(upgrade.ui.LEGACY))
+        p=self.root/upgrade.UI_BASE/rel
+        p.chmod(0o600)
+        self.assertEqual(list(upgrade.plan(self.root,self.source,with_ui=True)),[f'{upgrade.UI_BASE}/{rel}'])
+        upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True)
+        self.assertEqual(p.stat().st_mode&0o777,0o644)
 
     def test_duplicate_receipt_fields_rejected(self):
         self.interrupted()
