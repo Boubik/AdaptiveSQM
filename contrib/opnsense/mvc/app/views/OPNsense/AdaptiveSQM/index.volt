@@ -1,24 +1,24 @@
 <style>
-    #asqm-overview { padding: 16px; margin-bottom: 48px; }
+    #asqm-overview { padding: 16px; }
+    #asqm-overview .asqm-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
     #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
     #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
     #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
 </style>
-<div class="content-box" id="asqm-overview">
+<div class="tab-content content-box col-xs-12 __mb" id="asqm-overview">
     <div class="content-box-main">
-        <h2>AdaptiveSQM — Overview</h2>
-        <div class="form-inline" style="margin-bottom:12px">
+        <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
-            <label for="asqm-interval" style="margin-left:12px">Interval</label>
-            <select id="asqm-interval" class="form-control input-sm">
+            <label for="asqm-interval" >Interval</label>
+            <select id="asqm-interval" class="selectpicker" data-width="115px" data-style="btn-default">
                 <option value="5">5 s</option><option value="10">10 s</option><option value="15" selected>15 s</option>
                 <option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option>
             </select>
             <button type="button" id="asqm-refresh" class="btn btn-default btn-sm"><i class="fa fa-refresh"></i> Refresh</button>
             <span id="asqm-refresh-mode" class="text-muted"></span> · <span id="asqm-refresh-state" class="text-muted" role="status"></span>
         </div>
-        <p class="text-muted">Refresh preferences are saved in this browser. Measurement frequency is independent of page refresh.</p>
+        <p class="text-muted">Refresh interval affects this page only.</p>
         <p id="asqm-health" role="status" class="text-muted">Loading…</p>
         <p id="asqm-summary"></p>
         <div class="row">
@@ -59,11 +59,11 @@
         <h3>Recent history</h3>
         <div class="form-inline">
             <label for="asqm-range">Time range</label>
-            <select id="asqm-range" class="form-control input-sm">
+            <select id="asqm-range" class="selectpicker" data-width="160px" data-style="btn-default">
                 <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option>
             </select>
         </div>
-        <p class="text-muted">Up to 120 samples, approximately one per minute. Gaps indicate unavailable measurements.</p>
+        <p class="text-muted">Up to 120 samples, approximately one per minute. Axes fit available data within the selected range.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Traffic</span> · <span style="color:#dc963c">■ Limit</span></p>
@@ -89,7 +89,7 @@
                 <tbody id="asqm-history"></tbody>
             </table>
         </div>
-        <p class="text-muted">Read-only preview. Configuration and service control remain in the CLI.</p>
+        <p class="text-muted">Live measurements are read-only. Settings and service actions are on the Settings page.</p>
     </div>
 </div>
 <script>
@@ -112,6 +112,7 @@ $(function () {
     $("#asqm-auto").prop("checked",auto);
     $("#asqm-interval").val(String(interval));
     $("#asqm-range").val(String(range));
+    $("#asqm-interval,#asqm-range").selectpicker("refresh");
     function numeric(v) {
         return typeof v === "number" && Number.isFinite(v);
     }
@@ -135,6 +136,8 @@ $(function () {
         while (svg.firstChild) { svg.removeChild(svg.firstChild); }
         var points = rows.filter(function (r) { return numeric(r.updated_at); }).sort(function(a,b){return a.updated_at-b.updated_at;});
         var end = Date.now()/1000, start = end-range*60;
+        // Fit available data inside the chosen range, rather than leaving a large blank area.
+        if(points.length){start=Math.max(start,Math.min(points[0].updated_at,end-60));}
         function x(t) { return 58+(t-start)/(end-start)*640; }
         var ymax = 1, seen = false;
         series.forEach(function (line) {
