@@ -4,7 +4,7 @@
             <Overview order="10" url="/ui/adaptivesqm"/>
             <Settings order="20" url="/ui/adaptivesqm/index/settings"/>
             <Diagnostics order="30" url="/ui/adaptivesqm/index/diagnostics"/>
-            <LogFile order="40" url="/ui/adaptivesqm/index/logs">Log File</LogFile>
+            <LogFile order="40" VisibleName="Log File" url="/ui/adaptivesqm/index/logs"/>
         </AdaptiveSQM>
     </Services>
 </menu>
