@@ -55,7 +55,7 @@ fi
 if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile adaptive_sqm.py supervise.py
+"$python" -m py_compile adaptive_sqm.py supervise.py overview.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
@@ -77,7 +77,7 @@ install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
 stamp=$(date +%Y%m%d-%H%M%S)
 if [ "$copy" = YES ]; then
-    for f in adaptive_sqm.py supervise.py stage_shaper.php activate_shaper.php installed.json; do
+    for f in adaptive_sqm.py supervise.py overview.py stage_shaper.php activate_shaper.php installed.json; do
         if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
     done
     for f in "$rcfile" /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
@@ -85,6 +85,7 @@ if [ "$copy" = YES ]; then
     done
     install -o root -g wheel -m 0750 adaptive_sqm.py "$base/adaptive_sqm.py"
     install -o root -g wheel -m 0750 supervise.py "$base/supervise.py"
+    install -o root -g wheel -m 0750 overview.py "$base/overview.py"
     install -o root -g wheel -m 0750 stage_shaper.php "$base/stage_shaper.php"
     install -o root -g wheel -m 0750 activate_shaper.php "$base/activate_shaper.php"
     install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm "$rcfile"
