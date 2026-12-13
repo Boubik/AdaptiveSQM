@@ -144,3 +144,22 @@ File replacement holds management, supervisor and writer locks after the old ser
 Recovery additionally refuses unexpected live rates even when a WAN route changes, validates private journal structure before use, and refuses pending upward-probe rollback outside current configured bounds. A route change during an uncommitted bandwidth write is a fault requiring guarded recovery, not an ordinary WAN retry. The post-write route check adds commands only on a write. A verified new WAN with unchanged/previously allowed rates can resume without replaying old limits. Do not delete an unresolved journal to force startup.
 
 After a readiness timeout at interface discovery or shaper verification, the supervisor may report `setup_required` only when the supported persistent model has no shaping objects or external target references and the live inventory verifies emptiness, with a stable config read. Otherwise normal readiness failure remains. This diagnostic does not authorize creation or replace explicit setup verification. Binding changes and setup mutations also refuse an incomplete installer transaction.
+
+## Verified stopped shaper reload handoff (development)
+
+This root-only workflow is for applying an **unchanged** dedicated supported shaper configuration through the existing native OPNsense GUI. It is not an automatic live reload, does not authorize changes to UUIDs, scheduler IDs, rates or policy, and does not prove that a reload actually occurred. OPNsense may affect other network traffic when applying a shaper. Use independent console access. Stop AdaptiveSQM and all trials normally and resolve any recovery journal first.
+
+```sh
+service adaptive_sqm onestop
+/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --prepare-reload
+# Apply the unchanged shaper via OPNsense GUI, then verify:
+/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --finish-reload
+# Only after success, explicitly restore the previous service state.
+service adaptive_sqm onestart
+```
+
+Pass the same configured --interface and --probe-targets to both handoff calls if non-default. The preparation pins a hash of the complete config XML, saved or verified legacy UUID relationships, binding policy, WAN route, probe targets, persistent rates and live scheduler signatures. The full model must consist of the two dedicated enabled pipes, queues and rules, without detected external target references; the live inventory and snapshot must corroborate the pair and its configured rates. Both steps independently verify online quorum, repeat the model/live/route checks and hold management, supervisor and writer locks. No IPFW writes or config XML edits occur. The private reload-pending.json receipt blocks new writers, service startup, settings/setup/binding changes and upgrades until finish verifies the identical evidence. An interrupted preparation can be resolved with finish if nothing changed (including if the operator did not apply the reload). If any evidence changed or is uncertain, retain the receipt and investigate; do not delete the hold just to force startup. No automatic adoption of a different scheduler ID, changed model, different route or unexplained reload. Native verification and an authenticated integration with the OPNsense apply mechanism are still required before unattended reloads.
+
+## Repairing incomplete installations (development)
+
+When the main controller is missing, the installer uses a bounded, validated installed.json version record to distinguish repair from a fresh install and enforce downgrade policy. Existing core/GUI files or rc settings without any usable version evidence require review instead of being treated as a fresh installation. A valid installed controller with missing, malformed or mismatched metadata can repair that metadata via the ordinary installer. Existing settings are not silently reset in this process. This is not proof of source authenticity; continue verifying release archives.
