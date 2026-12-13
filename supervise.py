@@ -78,11 +78,13 @@ def main():
     parser.add_argument('--startup-timeout',type=int,default=120,help='seconds per WAN readiness attempt')
     parser.add_argument('--log-interval',type=int,default=10)
     sqm.add_profile_arguments(parser)
+    sqm.add_measurement_arguments(parser)
     parser.add_argument('--min-down',type=sqm.parse_floor,default='auto')
     parser.add_argument('--min-up',type=sqm.parse_floor,default='auto')
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     args=parser.parse_args()
+    sqm.configure_targets(args.probe_targets)
     try:
         thresholds = sqm.profile_thresholds(args.profile, args.increase_rtt, args.decrease_rtt, args.severe_rtt)
     except ValueError as exc:
@@ -101,7 +103,7 @@ def main():
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
-        common=[sys.executable,'-u',str(script),'--state-dir',str(state),'--binding-token',token]
+        common=[sys.executable,'-u',str(script),'--state-dir',str(state),'--binding-token',token,'--probe-targets',','.join(sqm.TARGETS),'--snapshot-interval',str(args.snapshot_interval)]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
@@ -115,7 +117,7 @@ def main():
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
         def status(phase, **fields):
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
-                phase=phase,profile=args.profile,thresholds_ms=thresholds,
+                phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,
                 binding_policy='uuid' if sqm.BINDING else 'legacy_names',
                 requested_interface=args.interface,interface=getattr(args,'resolved_interface',None),
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
