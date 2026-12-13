@@ -30,6 +30,60 @@ def command(args):
                    close_fds=True)
 
 
+def ownership_fixture(root,checks):
+    # A second, independent alternate account database. The receipt is kept
+    # outside the database directory and reopened between provisioning stages.
+    db=root/'lifecycle-db'
+    state=root/'identity-state'
+    db.mkdir(mode=0o700)
+    state.mkdir(mode=0o700)
+    seed=db/'seed'
+    seed.write_text('root:*:0:0::0:0:Fixture:/root:/bin/sh\n')
+    seed.chmod(0o600)
+    (db/'group').write_text('wheel:*:0:root\n')
+    command(('/usr/sbin/pwd_mkdb','-d',str(db),'-p',str(seed)))
+
+    def records():
+        return identity.parse_fixture((db/'master.passwd').read_text(),
+                                      (db/'group').read_text())
+
+    with identity.IdentityStore(state) as store:
+        row=store.plan(*records(),UID,GID)
+    with identity.IdentityStore(state) as store:
+        checks['durable_plan_reopened']=(store.load()==row and
+            identity.lifecycle(*records(),row)=='planned_absent')
+        groupadd,useradd=identity.fixture_commands(db,UID,GID,comment=identity.marker(row))
+        command(groupadd)
+    with identity.IdentityStore(state) as store:
+        checks['partial_group_blocked']=identity.lifecycle(*records(),store.load())=='partial_group_blocked'
+        try:
+            store.confirm(*records())
+        except ValueError:
+            checks['partial_confirmation_refused']=store.load()==row
+        else:
+            checks['partial_confirmation_refused']=False
+        # The controlled fixture knows it just created this group. Production
+        # recovery must not automatically continue a group-only interruption.
+        command(useradd)
+    with identity.IdentityStore(state) as store:
+        users,groups=records()
+        checks['marked_account_recoverable']=identity.lifecycle(users,groups,store.load())=='recoverable_complete'
+        wrong=dict(row,nonce='0'*32 if row['nonce']!='0'*32 else '1'*32)
+        checks['wrong_marker_refused']=identity.lifecycle(users,groups,wrong)=='conflict'
+        owned=store.confirm(users,groups)
+    with identity.IdentityStore(state) as store:
+        checks['durable_owned_reopened']=(store.load()==owned and
+            identity.lifecycle(*records(),owned)=='owned')
+        checks['missing_owned_identity_refused']=identity.lifecycle(
+            users[:1],groups[:1],owned)=='conflict'
+        checks['privileged_membership_refused']=identity.lifecycle(
+            users,groups,owned,[GID,0])=='conflict'
+        checks['lifecycle_unrelated_identity_preserved']=(
+            len(users)==2 and len(groups)==2 and
+            ('root',0,0,'/bin/sh','/root','*','Fixture') in users and
+            ('wheel',0,['root']) in groups)
+
+
 def probe():
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root fixture required')
@@ -66,11 +120,14 @@ def probe():
             checks[stage]=(len(users)==2 and len(groups)==2 and
                 ('root',0,0,'/bin/sh','/root','*','Fixture') in users and
                 ('wheel',0,['root']) in groups)
+            stage='ownership_lifecycle'
+            ownership_fixture(root,checks)
+            checks[stage]=True
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
         checks[stage]=False
     checks['real_account_databases_unchanged']=before==system_fingerprints()
-    return dict(schema=1,ok=len(checks)==8 and all(checks.values()),checks=checks,
-                note='Alternate synthetic password/group database only; no live account creation or adoption.')
+    return dict(schema=1,ok=len(checks)==18 and all(checks.values()),checks=checks,
+                note='Alternate synthetic password/group databases and disposable ownership receipt only; no live account creation or adoption.')
 
 
 if __name__=='__main__':
