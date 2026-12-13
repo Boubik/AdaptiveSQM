@@ -1044,8 +1044,8 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and foreground trials before staging') from exc
-        if (state/'recovery.json').exists() or load_binding(state/'binding.json') is not None:
-            raise RuntimeError('Resolve existing recovery journal or binding before staging')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')) or load_binding(state/'binding.json') is not None:
+            raise RuntimeError('Resolve existing recovery journal, installer transaction or binding before staging')
         receipt=state/'setup-receipt.json'
         if receipt.exists() or receipt.is_symlink():
             raise RuntimeError('Previous setup receipt exists; inspect configuration before any retry')
@@ -1349,8 +1349,8 @@ def change_binding(requested,state_dir,selected=None,clear=False):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and any foreground trial before changing binding') from exc
-        if (state/'recovery.json').exists():
-            raise RuntimeError('Resolve recovery journal before changing binding')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+            raise RuntimeError('Resolve recovery journal or installer transaction before changing binding')
         path=state/'binding.json'
         old=load_binding(path)
         if clear:
