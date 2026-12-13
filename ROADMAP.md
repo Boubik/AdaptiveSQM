@@ -56,8 +56,10 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
 - [x] Observe bounded probe non-response and same-target successive RTT variation (1.11.0; offline tests, not a control input).
-- [ ] Broader probe policy, partial failure handling and loss-aware regulation.
-- [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
+- [x] Implement conservative five-cycle probe-quality gate for increases and rollback of unstable upward probes after quorum returns (development branch; native validation pending).
+- [ ] Broader probe policy, validated data-loss attribution and loss-aware reductions; native loaded validation of the quality gate.
+- [x] Add deterministic offline controller comparison for healthy, single/rotating probe failure, quorum outage, upload congestion, mixed congestion and low-speed scenarios (development branch).
+- [ ] Better mixed-direction congestion attribution, packet loss evidence, and native low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
 
