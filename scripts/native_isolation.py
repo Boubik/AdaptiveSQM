@@ -11,12 +11,17 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'contrib/experimental'))
+import broker_ipc
+import broker_policy
 
 
 # This code runs as the selected unprivileged account, not as root.
 # Use isolated Python, no user imports, and a single inherited IPC descriptor.
 CHILD = r'''
-import json, os, socket, sys
+import json, os, socket, struct, sys
 uid, gid, fd, capsicum, sentinel_fd, sentinel_dev, sentinel_ino = map(int, sys.argv[1:])
 def denied(call):
     try:
@@ -82,7 +87,23 @@ if capsicum:
         report["capsicum_new_unix_connection_denied"] = False
     finally:
         candidate.close()
-report["private_ipc"] = s.recv(32) == b"probe-v1"
+def exact(length):
+    data = bytearray()
+    while len(data) < length:
+        chunk = s.recv(length - len(data))
+        if not chunk:
+            raise EOFError("fixture disconnected")
+        data.extend(chunk)
+    return bytes(data)
+report["private_ipc"] = exact(8) == b"probe-v1"
+# Exercise actual broker framing and policy on synthetic data only.
+request = json.dumps(dict(schema=1, session="a"*64, sequence=1,
+                          operation="set_rate", direction="down", rate_kbit=195000),
+                     separators=(",", ":")).encode("ascii")
+s.sendall(struct.pack("!H", len(request)) + request)
+size, = struct.unpack("!H", exact(2))
+report["broker_ipc_roundtrip"] = (1 <= size <= 512 and
+    json.loads(exact(size)) == {"schema": 1, "status": "committed"})
 s.sendall(json.dumps({"checks": report, "observations": observations}, separators=(",", ":")).encode("ascii"))
 s.close()
 '''
@@ -90,7 +111,7 @@ s.close()
 EXPECTED = {
     "uid_dropped", "gid_dropped", "no_extra_groups", "root_uid_denied",
     "root_gid_denied", "trusted_state_read_denied", "trusted_state_write_denied",
-    "trusted_directory_write_denied", "private_ipc", "unpassed_descriptor_closed",
+    "trusted_directory_write_denied", "private_ipc", "unpassed_descriptor_closed", "broker_ipc_roundtrip",
 }
 
 
@@ -129,6 +150,33 @@ def run_fixture(root, path, uid, gid, capsicum, listener):
         os.close(sentinel)
 
 
+class FixtureBackend:
+    """Synthetic rates and in-memory journal only; never calls native code."""
+    def __init__(self):
+        self.rates = (200000, 40000)
+        self.pending = None
+        self.completed = False
+
+    def evidence(self):
+        return broker_policy.Evidence("b"*64, "c"*64, self.rates, time.monotonic(), True)
+
+    def prepare(self, intent):
+        if self.pending is not None or intent.previous != self.rates:
+            raise ValueError("Invalid fixture intent")
+        self.pending = intent
+
+    def write(self, intent):
+        if self.pending != intent:
+            raise ValueError("Fixture journal missing")
+        self.rates = intent.desired
+
+    def complete(self, intent):
+        if self.pending != intent or self.rates != intent.desired:
+            raise ValueError("Fixture verification missing")
+        self.pending = None
+        self.completed = True
+
+
 def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
     parent, child = socket.socketpair()
     with parent, child:
@@ -143,6 +191,10 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
         child.close()
         try:
             parent.sendall(b"probe-v1")
+            backend = FixtureBackend()
+            policy = broker_policy.Policy("a"*64, "b"*64, "c"*64,
+                backend.rates, (40000, 8000), (300000, 60000), active=True)
+            broker_ipc.Session(parent, policy, backend).step(timeout=3)
             data = bytearray()
             while True:
                 chunk = parent.recv(1025 - len(data))
@@ -166,6 +218,8 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
             not all(type(v) is bool for v in (*row["checks"].values(), *row["observations"].values()))):
         raise ValueError("Unexpected fixture response")
     result = row["checks"]
+    result["synthetic_broker_committed"] = (backend.completed and backend.pending is None and
+        backend.rates == (195000, 40000) and policy.rates == backend.rates)
     # Verify the fixture was not changed, independently of the child report.
     info = path.lstat()
     result["trusted_fixture_unchanged"] = (
@@ -187,7 +241,7 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
         result["only_baseline_connection_observed"] = count == 1
     return {"schema": 1, "ok": all(result.values()), "checks": result,
             "observations": row["observations"],
-            "note": "Temporary fixture only; access observations are not authorization tests."}
+            "note": "Temporary fixture and synthetic broker only; no native writes or configd connection."}
 
 
 def main():
@@ -200,7 +254,7 @@ def main():
         if user.pw_shell not in ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"):
             raise ValueError("Fixture requires a non-login account")
         result = probe(user.pw_uid, user.pw_gid, capsicum=platform.system() == "FreeBSD")
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError):
         print(json.dumps({"schema": 1, "ok": False, "error": "fixture_unavailable"}))
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
