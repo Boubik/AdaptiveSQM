@@ -1986,6 +1986,9 @@ def influx_metrics(sample):
         fields['excess_rtt_p90_'+str(seconds)+'s_ms']=windows.get('rtt_p90_'+str(seconds)+'s')
     for command in ('ipfw','ping','netstat','route','ifconfig'):
         fields['calls_'+command]=sample.get('subprocess_calls_total',{}).get(command)
+    episodes=sample.get('quorum_episodes',{})
+    for key in ('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds'):
+        fields['quorum_episode_'+key]=episodes.get(key)
     emit_line('adaptive_sqm',fields)
     for i,direction in enumerate(NAMES):
         fields={key:(sample.get(key) or [None,None])[i] for key in ('limit_mbps','traffic_mbps')}
@@ -1993,6 +1996,8 @@ def influx_metrics(sample):
         for key in ('sustained_latest_mbps','sustained_peak_15m_mbps','sustained_age_seconds','sustained_windows_15m'):
             values=windows.get(key)
             if isinstance(values,(list,tuple)) and len(values)==2: fields[key]=values[i]
+        scale=windows.get('increase_scale')
+        if isinstance(scale,list) and len(scale)==2: fields['increase_scale']=scale[i]
         trend=windows.get('sustained_decline')
         if isinstance(trend,list) and len(trend)==2 and type(trend[i]) is bool:
             fields['sustained_decline']=int(trend[i])
@@ -2050,6 +2055,12 @@ def prometheus_metrics(sample):
         if isinstance(values,(list,tuple)) and len(values)==2:
             for direction,value in zip(NAMES,values):
                 add(key,value,'{direction="'+direction+'"}')
+    episodes=sample.get('quorum_episodes',{})
+    for key in ('completed','completed_seconds','last_seconds','longest_seconds','ongoing_seconds'):
+        add('quorum_episode_'+key,episodes.get(key))
+    scale=windows.get('increase_scale')
+    if isinstance(scale,list) and len(scale)==2:
+        for direction,value in zip(NAMES,scale): add('increase_scale',value,'{direction="'+direction+'"}')
     trend=windows.get('sustained_decline')
     if isinstance(trend,list) and len(trend)==2:
         for direction,value in zip(NAMES,trend):
