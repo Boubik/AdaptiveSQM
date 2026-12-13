@@ -1,5 +1,7 @@
 from pathlib import Path
 import sys
+import os
+import tempfile
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
@@ -57,3 +59,85 @@ class IdentityTests(unittest.TestCase):
             'adaptive_sqm:*:987:988::0:0:AdaptiveSQM isolated worker:/nonexistent:/usr/sbin/nologin\n',
             'wheel:*:0:root\nadaptive_sqm:*:988:\n')
         self.assertEqual(i.check(users,groups,dict(schema=1,uid=987,gid=988)),'owned')
+
+
+class OwnershipTests(unittest.TestCase):
+    records=IdentityTests.records
+    def marked(self,row):
+        users,groups=self.records()
+        users[1]=users[1][:-1]+(i.marker(row),)
+        return users,groups
+
+    def test_durable_plan_reopen_confirm_and_owned_reopen(self):
+        users,groups=self.records()
+        with tempfile.TemporaryDirectory() as tmp:
+            with i.IdentityStore(tmp) as store:
+                row=store.plan(users[:1],groups[:1],987,988)
+                self.assertEqual(i.lifecycle(users[:1],groups[:1],row),'planned_absent')
+                self.assertEqual(i.lifecycle(users[:1],groups,row),'partial_group_blocked')
+                with self.assertRaises(ValueError):
+                    store.confirm(users[:1],groups)
+                with self.assertRaises(ValueError):
+                    store.confirm(users,groups)
+                with self.assertRaises(ValueError):
+                    store.plan(users[:1],groups[:1],987,988)
+            users,groups=self.marked(row)
+            with i.IdentityStore(tmp) as store:
+                self.assertEqual(store.load(),row)
+                self.assertEqual(i.lifecycle(users,groups,row,[988]),'recoverable_complete')
+                owned=store.confirm(users,groups,[988])
+            with i.IdentityStore(tmp) as store:
+                self.assertEqual(store.load(),owned)
+                self.assertEqual(i.lifecycle(users,groups,owned,[988]),'owned')
+                self.assertEqual(i.lifecycle(users[:1],groups[:1],owned),'conflict')
+                self.assertEqual(i.lifecycle(users,groups,owned,[988,0]),'conflict')
+                with self.assertRaises(ValueError):
+                    store.confirm(users,groups)
+
+    def test_conflicting_uid_gid_and_group_membership(self):
+        u,g=self.records()
+        with tempfile.TemporaryDirectory() as tmp, i.IdentityStore(tmp) as store:
+            for users,groups in (
+                (u,g[:1]),
+                (u[:1]+[('alias',987,1,'/bin/sh','/tmp','*','alias')],g[:1]),
+                (u[:1]+[('alias',123,988,'/bin/sh','/tmp','*','alias')],g[:1]),
+                (u[:1],g[:1]+[('alias',988,[])]),
+                (u[:1],[('wheel',0,['root',i.NAME])])):
+                with self.assertRaises(ValueError):
+                    store.plan(users,groups,987,988)
+                self.assertIsNone(store.load())
+
+    def test_private_files_and_exclusive_lock(self):
+        u,g=self.records()
+        with tempfile.TemporaryDirectory() as tmp, i.IdentityStore(tmp) as store:
+            with self.assertRaises(OSError):
+                with i.IdentityStore(tmp):
+                    pass
+            p=Path(tmp)/i.RECEIPT
+            p.symlink_to(Path(tmp)/'missing')
+            with self.assertRaises(OSError):
+                store.load()
+            p.unlink()
+            row=store.plan(u[:1],g[:1],987,988)
+            p.chmod(0o644)
+            with self.assertRaises(ValueError):
+                store.load()
+            p.chmod(0o600)
+            alias=Path(tmp)/'alias'
+            os.link(p,alias)
+            with self.assertRaises(ValueError):
+                store.load()
+            alias.unlink()
+            self.assertEqual(store.load(),row)
+            p.write_text('{"schema":1,"schema":1}')
+            with self.assertRaises(ValueError):
+                store.load()
+            with self.assertRaises(ValueError):
+                store.plan(u[:1],g[:1],987,988)
+
+    def test_unsafe_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chmod(tmp,0o755)
+            with self.assertRaises(ValueError):
+                with i.IdentityStore(tmp):
+                    pass
