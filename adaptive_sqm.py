@@ -1085,10 +1085,7 @@ def read_setup_receipt(state):
     path=Path(state)/'setup-receipt.json'
     if not path.exists() and not path.is_symlink():
         return None
-    info=path.lstat()
-    if path.is_symlink() or not path.is_file() or info.st_uid!=os.geteuid() or info.st_mode & 0o077 or info.st_size>16384:
-        raise ValueError('Invalid setup receipt file')
-    r=read_json(path)
+    r=bounded_private_json(path,16384)
     if not isinstance(r,dict) or r.get('schema')!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
         raise ValueError('Invalid setup receipt')
     return r
@@ -1143,6 +1140,39 @@ def native_toggle(spec):
         raise RuntimeError('Native model change failed or uncertain')
 
 
+def reconcile_setup(receipt,data,live,existing_binding):
+    """Resolve only an interrupted toggle whose complete model is verified.
+    No native writes, reloads, deletion or binding changes.
+    """
+    if not receipt or receipt.get('state') not in ('activating','rollback_required'):
+        raise ValueError('Only interrupted enable/disable can be reconciled')
+    if existing_binding is not None:
+        raise ValueError('Existing binding requires manual review')
+    binding=validate_binding(receipt['binding'])
+    if live.get('interface')!=receipt['spec']['runtime_interface']:
+        raise ValueError('WAN changed; review setup manually')
+    enabled=None
+    for flag in (False,True):
+        try:
+            fingerprint=staged_identity(data,binding,flag)
+        except ValueError:
+            continue
+        if fingerprint==receipt.get('model_sha256'):
+            enabled=flag
+            break
+    if enabled is None:
+        raise ValueError('Interrupted setup model differs from receipt')
+    # An empty runtime is valid before GUI apply. If runtime is populated,
+    # require the enabled model and its exact verified live relationships.
+    if live.get('empty_verified') is not True:
+        if not enabled:
+            raise ValueError('Disabled model still has live objects; apply and review')
+        verify_binding(binding,setup_plan(persistent_shaper(data),live,binding_rules(binding)))
+    state=('enabled_pending_apply' if enabled else
+           'staged' if receipt['state']=='activating' else 'rolled_back')
+    return dict(receipt,state=state)
+
+
 def setup_lifecycle(requested,state_dir,action,confirm=None):
     state=Path(state_dir)
     if action=='status':
@@ -1165,8 +1195,8 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop service and trials before setup changes') from exc
-        if (state/'recovery.json').exists():
-            raise RuntimeError('Unresolved recovery journal')
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+            raise RuntimeError('Unresolved recovery journal or installer transaction')
         receipt=read_setup_receipt(state)
         if not receipt or receipt.get('state')=='pending':
             raise ValueError('Missing or uncertain setup receipt; inspect manually')
@@ -1175,6 +1205,15 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
         if old is not None and old!=binding:
             raise ValueError('Another binding exists')
         path=state/'setup-receipt.json'
+        if action=='reconcile':
+            data=config_bytes()
+            live=collect_inventory(requested,binding_rules(binding))
+            updated=reconcile_setup(receipt,data,live,old)
+            if config_bytes()!=data:
+                raise ValueError('Configuration changed during reconciliation')
+            atomic_json(path,updated)
+            emit(event='setup_reconciled',state=updated['state'],service_started=False)
+            return 0
         if action=='enable':
             if old is not None: raise ValueError('Binding already exists')
             preview=activation_preview(receipt,config_bytes(),collect_inventory(requested))
@@ -1618,18 +1657,27 @@ def begin_journal(path, route, live, resume=False):
     return initial
 
 
+def calibration_matches(cached, fresh):
+    """Validate each target independently; never seed an unverified target."""
+    return tuple(h for h in TARGETS if len(fresh[h])>=5 and
+                 len(cached[h])>=5 and abs(percentile20(fresh[h])-percentile20(cached[h]))<=5)
+
+
 def read_cache(path, route, identity):
     """Cache is advisory; validate route, age, and fresh idle samples first."""
     try:
-        data=read_json(path)
+        data=bounded_private_json(path,65536)
         age=time.time()-data['saved_at']
         if data['schema']!=1 or data['route']!=route or data['identity']!=identity or not 0<=age<=86400:
             return None
-        samples={h:[float(v) for v in data['baseline'][h][-60:]] for h in TARGETS}
-        if any(not math.isfinite(v) or not 0<v<1000 for vs in samples.values() for v in vs): return None
+        raw=data['baseline']
+        if not isinstance(raw,dict) or any(not isinstance(raw.get(h),list) for h in TARGETS):
+            return None
+        samples={h:raw[h][-60:] for h in TARGETS}
+        if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<1000 for vs in samples.values() for v in vs): return None
         data['baseline']=samples
         return data
-    except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError): return None
 
 
 class RegulationEvidence:
@@ -2266,6 +2314,7 @@ def main():
     parser.add_argument('--initial-up',type=float,help='initial upload Mbps for creation')
     parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
     diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
+    diagnostics.add_argument('--reconcile-setup',action='store_true',help='reconcile interrupted enable/disable without changing native configuration')
     diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
     diagnostics.add_argument('--enable-staged',action='store_true',help='enable staged persistent objects, no reload')
     diagnostics.add_argument('--rollback-plan',action='store_true',help='preview disabling unfinalized staged objects')
@@ -2316,7 +2365,7 @@ def main():
         elif args.metrics=='influx': print(influx_metrics(sample),end='')
         else: print(json.dumps({'available':sample is not None,'sample':sample},indent=2,allow_nan=False))
         return 0 if sample is not None else 1
-    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable')] if flag),None)
+    lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable'),(args.reconcile_setup,'reconcile')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
             parser.error('setup lifecycle must be a separate operation')
@@ -2387,7 +2436,14 @@ def main():
     initial=snapshot(); current=initial
     if args.apply and continuous and journal_suspended(journal):
         current=initial=resume_pending_increase(journal,route,current,floor_specs,caps)
-    floors=resolve_floors(floor_specs,initial[1])
+    # A same-route suspended session keeps its original floor anchor, not
+    # the possibly reduced live rate. A new route starts a new epoch.
+    floor_anchor=initial[1]
+    if args.apply and continuous and journal_suspended(journal):
+        saved=read_recovery(journal)
+        if saved['route']==route:
+            floor_anchor=saved['initial']
+    floors=resolve_floors(floor_specs,floor_anchor)
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
     identity=normalized((initial[0],initial[2]))
@@ -2506,20 +2562,21 @@ def main():
                         for h,v in rtts.items():
                             if v is not None and (len(baseline[h])<5 or v<=percentile20(baseline[h])+15):
                                 baseline[h].append(v)
-                    if cache is not None and all(len(v)>=5 for v in baseline.values()):
-                        matches=all(len(cache['baseline'][h])>=5 and abs(percentile20(baseline[h])-percentile20(cache['baseline'][h]))<=5 for h in TARGETS)
+                    if cache is not None and sum(len(v)>=5 for v in baseline.values())>=2:
+                        matched=calibration_matches(cache['baseline'],baseline)
+                        matches=len(matched)>=2
                         if matches:
-                            for h in TARGETS: baseline[h].extendleft(reversed(cache['baseline'][h]))
+                            for h in matched: baseline[h].extendleft(reversed(cache['baseline'][h]))
                             # Only restore retry timers for the same live rates.
                             # Never apply cached rates automatically.
                             try:
                                 for i in range(2):
-                                    if args.apply and same_rates((rates[i],),(float(cache['last_observed_limits_mbps'][i]),)):
+                                    if args.apply and len(matched)==len(TARGETS) and same_rates((rates[i],),(float(cache['last_observed_limits_mbps'][i]),)):
                                         remaining=float(cache['retry_until_epoch'][i])-time.time()
                                         if math.isfinite(remaining) and 0<remaining<=1800:
                                             ctl.blocked_until[i]=now+remaining
                             except (KeyError,TypeError,ValueError,IndexError): pass
-                        emit(event='baseline_cache',accepted=matches)
+                        emit(event='baseline_cache',accepted=matches,valid_samples=len(matched))
                         cache=None
                     bases={h:round(percentile20(v),2) if len(v)>=5 else None for h,v in baseline.items()}
                     ready=sum(len(v)>=15 for v in baseline.values())>=2
