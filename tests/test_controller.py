@@ -113,4 +113,37 @@ class Tests(unittest.TestCase):
             self.assertEqual(sqm.write_rate(expected,1,41.4),after)
             run.assert_called_once_with('/sbin/ipfw','pipe','10001','config','bw','41400Kbit/s')
 
+class AutoMinimumTests(unittest.TestCase):
+    def test_auto_and_fixed_floors(self):
+        self.assertEqual(sqm.resolve_floors((None,None),(200.,41.)),(40.,8.2))
+        self.assertEqual(sqm.resolve_floors((None,2.),(5.,10.)),(1.,2.))
+        self.assertEqual(sqm.resolve_floors((None,None),(.1,.01)),(.02,.002))
+
+    def test_minimum_parser(self):
+        self.assertIsNone(sqm.parse_floor('auto'))
+        self.assertEqual(sqm.parse_floor('0.125'),.125)
+        for value in ['0','nan','-1','0.0001','bogus']:
+            with self.assertRaises(sqm.argparse.ArgumentTypeError): sqm.parse_floor(value)
+
+    def test_slow_link_can_increase_and_confirm(self):
+        s=Sim((5.,.5),(1.,.1))
+        for _ in range(5): s.sample((.01,.49),10)
+        self.assertEqual(s.actions[-1],(1,.515,'increase_up'))
+        for _ in range(4): s.sample((.01,.51),10)
+        self.assertEqual(s.results[-1]['outcome'],'gain_observed')
+
+    def test_slow_link_can_reduce(self):
+        s=Sim((5.,.5),(1.,.1))
+        for _ in range(3): s.sample((.01,.49),70)
+        self.assertEqual(s.actions[-1],(1,.425,'decrease_up_severe'))
+
+    def test_auto_floor_not_triggered_by_idle(self):
+        s=Sim((200.,41.),sqm.resolve_floors((None,None),(200.,41.)))
+        for _ in range(20): s.sample((.1,.1),100)
+        self.assertFalse(s.actions)
+
+    def test_kbit_resolution(self):
+        self.assertFalse(sqm.same_rates((.1,),(.101,)))
+        self.assertTrue(sqm.same_rates((.1,),(.10000001,)))
+
 if __name__=='__main__': unittest.main(verbosity=2)
