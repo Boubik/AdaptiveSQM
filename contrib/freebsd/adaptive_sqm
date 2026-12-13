@@ -7,7 +7,7 @@ name=adaptive_sqm
 rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
-: ${adaptive_sqm_active:=YES}
+: ${adaptive_sqm_active:=NO}
 : ${adaptive_sqm_interface:=auto}
 : ${adaptive_sqm_min_down:=auto}
 : ${adaptive_sqm_min_up:=auto}
