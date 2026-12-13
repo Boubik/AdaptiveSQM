@@ -59,3 +59,7 @@ Operator reported all 17 checks true for checkout 96c52a3, including named Unix 
 ## Native durable broker receipt fixture (2026-12-13)
 
 Operator reported all 19 checks passed at a11957c, including durable receipt reopen and verified removal after the synthetic commit. Existing service unchanged; no native kernel writes, no real configd connection, no power-loss claim. New read-only native evidence adapter and process-local resource-limit fixture require separate native acceptance.
+
+## Native independent evidence and resource-limit fixture (2026-12-13)
+
+Operator reported all 25 isolation checks and six independent native evidence checks passed at de3ac90, including hard process resource limits and refusal to raise a hard limit. Live evidence included trusted local settings, interface, source fingerprint, route-bracketed shaper and quorum evidence, and rate bounds. Existing RC3 remains unchanged. No native writer, effective rc settings verification or production worker acceptance. New sandboxed synthetic controller replay requires native acceptance.
