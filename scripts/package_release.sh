@@ -30,10 +30,10 @@ unzip -q "$out/$base.zip" -d "$tmp/zip"
 diff -r "$tmp/tar/$base" "$tmp/zip/$base"
 (
     cd "$tmp/tar/$base"
-    for f in install.sh install-ui.sh adaptive_sqm.py supervise.py overview.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
+    for f in install.sh install-ui.sh deploy_ui.py adaptive_sqm.py supervise.py overview.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
         test -f "$f"
     done
-    python3 -m py_compile adaptive_sqm.py supervise.py overview.py
+    python3 -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py
     python3 -m unittest discover -s tests -v
     sh -n install.sh
     sh -n contrib/freebsd/adaptive_sqm
