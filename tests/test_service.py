@@ -23,6 +23,24 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'readiness timeout'):
                 supervise.wait_for_shaper(self.args(0), lambda: False)
 
+    def test_setup_required_requires_persistent_and_runtime_evidence(self):
+        persistent=dict(pipes=[],queues=[],rules=[],external_target_references=[])
+        live=dict(state='setup_required',empty_verified=True)
+        with patch.object(supervise.sqm,'BINDING',None),patch.object(supervise.sqm,'config_bytes',return_value=b'config'),patch.object(supervise.sqm,'persistent_shaper',return_value=persistent),patch.object(supervise.sqm,'collect_inventory',return_value=live):
+            self.assertTrue(supervise.verified_setup_missing('auto'))
+        with patch.object(supervise.sqm,'BINDING',None),patch.object(supervise.sqm,'config_bytes',return_value=b'config'),patch.object(supervise.sqm,'persistent_shaper',return_value=dict(persistent,pipes=[{}])),patch.object(supervise.sqm,'collect_inventory') as inventory:
+            self.assertFalse(supervise.verified_setup_missing('auto'))
+            inventory.assert_not_called()
+        with patch.object(supervise.sqm,'BINDING',None),patch.object(supervise.sqm,'config_bytes',side_effect=[b'config',b'changed']),patch.object(supervise.sqm,'persistent_shaper',return_value=persistent),patch.object(supervise.sqm,'collect_inventory',return_value=live):
+            self.assertFalse(supervise.verified_setup_missing('auto'))
+
+    def test_readiness_timeout_reports_verified_setup_required(self):
+        args=self.args(0)
+        with patch.object(supervise.sqm,'snapshot',side_effect=ValueError('not ready')),patch.object(supervise,'verified_setup_missing',return_value=True):
+            with self.assertRaisesRegex(RuntimeError,'verified empty setup'):
+                supervise.wait_for_shaper(args,lambda:False)
+        self.assertEqual(args.wait_reason,'setup_required')
+
     def test_preflight_cancellation(self):
         with patch.object(supervise.sqm, 'snapshot') as snapshot:
             self.assertFalse(supervise.wait_for_shaper(self.args(), lambda: True))
