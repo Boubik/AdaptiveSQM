@@ -29,7 +29,7 @@ class ServiceTests(unittest.TestCase):
             snapshot.assert_not_called()
 
     def test_online_requires_two_matching_routes(self):
-        with patch.object(supervise.sqm, 'route_identity', side_effect=['a','b','b']), patch.object(supervise.sqm,'ping', return_value=8), patch.object(supervise.time,'sleep') as sleep:
+        with patch.object(supervise.sqm, 'route_identity', side_effect=['a','a','b','b','b','b']), patch.object(supervise.sqm,'ping', return_value=8), patch.object(supervise.time,'sleep') as sleep:
             self.assertTrue(supervise.wait_online(self.args(),lambda:False))
             self.assertEqual(sleep.call_count,2)
 
