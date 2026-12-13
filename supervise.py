@@ -13,6 +13,22 @@ import adaptive_sqm as sqm
 from adaptive_sqm import private_dir, emit
 
 
+def verified_setup_missing(requested):
+    """Diagnostic only; no empty runtime alone can authorize creation."""
+    if sqm.BINDING is not None:
+        return False
+    try:
+        data=sqm.config_bytes()
+        persistent=sqm.persistent_shaper(data)
+        if any(persistent[k] for k in ('pipes','queues','rules')) or persistent['external_target_references']:
+            return False
+        live=sqm.collect_inventory(requested)
+        return (live.get('state')=='setup_required' and live.get('empty_verified') is True
+                and sqm.config_bytes()==data)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,TypeError):
+        return False
+
+
 def wait_for_shaper(args, stopping, progress=lambda: None):
     """Bounded read-only readiness check. Continuous service can retry it."""
     deadline = time.monotonic() + args.startup_timeout
@@ -36,6 +52,9 @@ def wait_for_shaper(args, stopping, progress=lambda: None):
             if isinstance(exc,sqm.RouteUnavailable): args.wait_reason=exc.reason
             now = time.monotonic()
             if now >= deadline:
+                if args.wait_reason in ('interface_discovery','shaper_readiness') and verified_setup_missing(args.interface):
+                    args.wait_reason='setup_required'
+                    raise RuntimeError('Shaper/WAN readiness timeout: verified empty setup; configuration required') from exc
                 raise RuntimeError('Shaper/WAN readiness timeout: ' + str(exc)) from exc
             if now >= next_log:
                 emit(event='waiting_for_shaper', error=str(exc))
