@@ -92,3 +92,7 @@ Operator reported d916c9a: sixteen unit tests passed, all twenty-two alternate d
 ## Native account command acceptance and live preflight refusal (2026-12-13)
 
 Operator reported 98aa240: 23/23 identity unit tests and 26/26 alternate database checks passed, real account databases unchanged. The strengthened live identity preflight failed closed at account_sources_and_allocation with no account mutation. Fixed redacted error codes are added for native diagnosis; no real provisioning should be attempted until the refusal is resolved.
+
+## Native configuration ownership refusal and compatibility fix
+
+Operator reported 57c43a8: nine identity-system tests passed and live preflight returned `config_read:owner_mismatch`. The scoped upstream-compatible root/wwwonly:wheel policy and regression tests were added; native recheck remains pending. No real account or shaper mutation is requested.
