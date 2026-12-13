@@ -72,6 +72,80 @@ def spawn_isolated_child(args,binding,count,lock,session):
     return subprocess.Popen(cmd,**kwargs)
 
 
+
+def isolated_heartbeat(state,session,pid):
+    """Only count a private heartbeat from the selected broker session."""
+    try:
+        path=Path(state)/'heartbeat'
+        row=sqm.bounded_private_json(path,4096)
+        if (type(row) is not dict or set(row)!={'schema','session','broker_pid'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                row['session']!=session or type(row['broker_pid']) is not int or
+                row['broker_pid']!=pid):
+            return None
+        return path.lstat().st_mtime_ns
+    except (OSError,ValueError,TypeError,KeyError,RecursionError):
+        return None
+
+
+def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep):
+    """Reserved bounded supervisor monitor. Not selected by main().
+
+    Parent selects the exact child/session before it can start. No restart,
+    fallback, journal deletion or recovery write from this monitor. Caller
+    retains the supervisor lease and owns any subsequent guarded recovery.
+    """
+    import secrets
+    if stopping():
+        return 0
+    state=Path(args.state_dir)
+    journal=state/'recovery.json'
+    if journal.exists() or journal.is_symlink():
+        raise ValueError('Unresolved journal before isolated launch')
+    session=secrets.token_hex(32)
+    child=spawn_isolated_child(args,binding,count,lock,session)
+    fault=False
+    seen=None
+    started=last_progress=last_status=clock()
+    def selected():
+        status('running',worker_pid=child.pid,runtime='isolated',runtime_session=session)
+    def terminate():
+        nonlocal fault
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=5)
+                fault=True
+    try:
+        selected()
+        while child.poll() is None:
+            now=clock()
+            stamp=isolated_heartbeat(state,session,child.pid)
+            if stamp is not None and (seen is None or stamp>seen):
+                seen=stamp
+                last_progress=now
+            if now-last_status>=10:
+                selected()
+                last_status=now
+            if stopping():
+                terminate()
+                break
+            if now-last_progress>30 or now-started>count*3+60:
+                fault=True
+                terminate()
+                break
+            sleep(.25)
+    finally:
+        terminate()
+    # A success exit cannot authorize disappearance of unresolved recovery.
+    fault=(fault or child.returncode!=0 or journal.exists() or journal.is_symlink())
+    status('fault' if fault else 'stopped',runtime='isolated',runtime_session=session)
+    return int(fault)
+
+
 def verified_setup_missing(requested):
     """Diagnostic only; no empty runtime alone can authorize creation."""
     if sqm.BINDING is not None:
