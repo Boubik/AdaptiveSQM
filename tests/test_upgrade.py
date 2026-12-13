@@ -253,6 +253,38 @@ class UpgradeTests(unittest.TestCase):
         upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True)
         self.assertIsNotNone(upgrade.ui.pending_activation(path,(self.root/upgrade.UI_MANIFEST).read_bytes()))
 
+    def test_missing_controller_uses_verified_version_metadata(self):
+        path=self.root/upgrade.INSTALL_METADATA
+        upgrade.save(path,(b'{"version":"1.13.0"}',0o600))
+        self.assertEqual(upgrade.missing_controller_version(self.root),'1.13.0')
+        self.assertTrue(upgrade.metadata_matches('1.13.0',self.root))
+        self.assertFalse(upgrade.metadata_matches('1.16.0',self.root))
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def test_missing_controller_without_version_not_fresh(self):
+        with self.assertRaisesRegex(ValueError,'Existing rc settings'):
+            upgrade.missing_controller_version(self.root)
+        self.rc.unlink()
+        self.assertEqual(upgrade.missing_controller_version(self.root),'none')
+        self.old(next(iter(upgrade.CORE_FILES)))
+        with self.assertRaisesRegex(ValueError,'without version evidence'):
+            upgrade.missing_controller_version(self.root)
+
+    def test_invalid_or_duplicate_metadata_refused(self):
+        path=self.root/upgrade.INSTALL_METADATA
+        for raw in (b'{"version":1}',b'{"version":"1.13.0","version":"1.16.0"}',b'{"version":"invalid"}'):
+            upgrade.save(path,(raw,0o600))
+            self.assertFalse(upgrade.metadata_matches('1.13.0',self.root))
+            with self.assertRaises(ValueError):
+                upgrade.missing_controller_version(self.root)
+
+    def test_reload_hold_refuses_upgrade(self):
+        (self.root/upgrade.STATE/upgrade.sqm.RELOAD_RECEIPT).touch()
+        with self.assertRaisesRegex(RuntimeError,'reload handoff'):
+            upgrade.plan(self.root,self.source)
+        with self.assertRaisesRegex(RuntimeError,'reload handoff'):
+            upgrade.apply(self.root,self.source,STAMP)
+
     def test_duplicate_receipt_fields_rejected(self):
         self.interrupted()
         original=self.receipt.read_text()
