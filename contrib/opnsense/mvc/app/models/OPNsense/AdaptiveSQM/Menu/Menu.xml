@@ -1,0 +1,7 @@
+<menu>
+    <Firewall>
+        <AdaptiveSQM cssClass="fa fa-tachometer fa-fw">
+            <Overview order="10" url="/ui/adaptivesqm"/>
+        </AdaptiveSQM>
+    </Firewall>
+</menu>
