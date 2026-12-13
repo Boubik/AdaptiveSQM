@@ -1,0 +1,76 @@
+"""Experimental read-only broker evidence adapter, never a kernel writer.
+
+The trusted caller supplies a source fingerprint reader and existing native
+snapshot/route/probe operations. Do not use worker telemetry as evidence.
+"""
+import hashlib
+import json
+import math
+import time
+
+from broker_policy import Evidence, MAX_KBIT, token
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                     allow_nan=False).encode('ascii')).hexdigest()
+
+
+def snapshot_fields(live):
+    if type(live) is not tuple or len(live) != 3:
+        raise ValueError('Invalid trusted snapshot')
+    ids, rates, signatures = live
+    if (type(ids) is not tuple or len(ids) != 2 or len(set(ids)) != 2 or
+            any(type(v) is not int or not 1 <= v <= 65535 for v in ids) or
+            type(rates) is not tuple or len(rates) != 2 or
+            type(signatures) is not tuple or len(signatures) != 2):
+        raise ValueError('Invalid trusted snapshot shape')
+    result = []
+    for rate in rates:
+        if type(rate) not in (int, float) or not math.isfinite(rate) or not .001 <= rate <= MAX_KBIT/1000:
+            raise ValueError('Invalid observed rate')
+        kbit = round(rate*1000)
+        if abs(rate*1000-kbit) > 1e-6:
+            raise ValueError('Observed rate has unsupported resolution')
+        result.append(kbit)
+    return fingerprint([ids, signatures]), tuple(result)
+
+
+class Reader:
+    """Collect route-bracketed, source-pinned, independently verified evidence.
+
+    There is deliberately no write method. The two native snapshots and
+    source fingerprints must agree; overlapping samples with an existing
+    active writer may fail closed. The caller must serialize future writes
+    with lifecycle locks, which this read-only adapter does not acquire.
+    """
+    def __init__(self, sources, snapshot, route, verify_online, clock=time.monotonic):
+        self.sources = sources
+        self.snapshot = snapshot
+        self.route = route
+        self.verify_online = verify_online
+        self.clock = clock
+        self.source = sources()
+        if not token(self.source):
+            raise ValueError('Invalid trusted source fingerprint')
+
+    def collect(self):
+        started = self.clock()
+        if not math.isfinite(started) or self.sources() != self.source:
+            raise ValueError('Trusted configuration changed')
+        route = self.route()
+        if not token(route):
+            raise ValueError('Invalid route evidence')
+        before = snapshot_fields(self.snapshot())
+        # The trusted verifier raises on missing quorum/changed route.
+        # No client-supplied readiness flags are consulted.
+        self.verify_online(route)
+        after = snapshot_fields(self.snapshot())
+        if before != after:
+            raise ValueError('Shaper changed during evidence collection')
+        if self.route() != route or self.sources() != self.source:
+            raise ValueError('Route or source changed during evidence collection')
+        elapsed = self.clock()-started
+        if not math.isfinite(elapsed) or not 0 <= elapsed <= 2:
+            raise ValueError('Evidence collection exceeded freshness window')
+        return Evidence(fingerprint([self.source, before[0]]), route, before[1], started, True)
