@@ -12,11 +12,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import adaptive_sqm as sqm
 
 RC=Path('/etc/rc.conf.d/adaptive_sqm')
 STATE=Path('/var/db/adaptive_sqm')
-DEFAULTS=dict(enable='NO',active='YES',interface='auto',profile='performance',
+DEFAULTS=dict(enable='NO',active='NO',interface='auto',profile='performance',
     probe_targets=','.join(sqm.DEFAULT_TARGETS),snapshot_interval='1',
     min_down='auto',min_up='auto',max_down='',max_up='')
 PREFIX='adaptive_sqm_'
@@ -114,9 +115,69 @@ def running():
     if p.returncode==1 and 'AdaptiveSQM is stopped' in p.stdout: return False
     raise RuntimeError('Service state uncertain; inspect CLI')
 
+def recovery_pending(state):
+    path=Path(state)/'recovery.json'
+    return path.exists() or path.is_symlink()
+
+
+def setup_state(state):
+    """Receipt-only state, not a live shaper readiness assertion."""
+    try:
+        sqm.require_setup_finalized(state)
+        return 'no_pending_receipt'
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,RecursionError):
+        return 'setup_review_required'
+
+
+def migration_plan(data,config,state):
+    """Root-only dry-run. No runtime configuration is read from the MVC model."""
+    parsed=parse_rc(data)
+    values=settings(data)
+    # Preserve all supported service arguments; never silently discard a
+    # custom executable or unknown option when proposing a new settings source.
+    supported=set(DEFAULTS)|{'startup_timeout','log_interval','python'}
+    custom=any(k[len(PREFIX):] not in supported for k in parsed)
+    python=parsed.get(PREFIX+'python','/usr/local/bin/python3')
+    extras={}
+    for key,default,lo,hi in (('startup_timeout','120',5,600),('log_interval','10',1,300)):
+        value=parsed.get(PREFIX+key,default)
+        if not re.fullmatch(r'[0-9]{1,3}',value) or not lo<=int(value)<=hi:
+            raise ValueError('Unsupported service interval; review CLI configuration')
+        extras[key]=str(int(value))
+    if (len(config)>sqm.CONFIG_LIMIT or b'\x00' in config or
+            re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',config,re.I)):
+        raise ValueError('Unsupported native configuration XML')
+    try:
+        root=ET.fromstring(config)
+    except ET.ParseError as exc:
+        raise ValueError('Invalid native configuration XML') from exc
+    if root.tag!='opnsense' or len(root.findall('./OPNsense'))>1:
+        raise ValueError('Unexpected native configuration root')
+    existing=root.findall('.//AdaptiveSQM')
+    blockers=[]
+    if existing: blockers.append('native_model_already_present')
+    if custom or python!='/usr/local/bin/python3': blockers.append('custom_rc_options')
+    if recovery_pending(state): blockers.append('recovery_pending')
+    if setup_state(state)!='no_pending_receipt': blockers.append('setup_review_required')
+    # UUID binding and setup receipts remain separate state in this prototype.
+    for name in ('binding.json','setup-receipt.json'):
+        p=Path(state)/name
+        if p.exists() or p.is_symlink():
+            blockers.append('binding_or_receipt_migration_required')
+            break
+    proposed=dict(values,**extras)
+    for key in ('enable','active'):
+        proposed[key]='1' if values[key]=='YES' else '0'
+    return dict(schema=1,state='review_required' if blockers else 'preview_ready',
+                source='rc.conf',target='//OPNsense/AdaptiveSQM',model_version='1.0.0',
+                blockers=blockers,proposed=proposed,
+                rc_revision=revision(data),config_revision=revision(config),
+                note='Read-only prototype; rc.conf remains authoritative. No save, start or migration.')
+
+
 def stopped_clean(state):
     if running(): raise ValueError('Stop the service before saving settings')
-    if (state/'recovery.json').exists() or (state/'recovery.json').is_symlink():
+    if recovery_pending(state):
         raise ValueError('Unresolved recovery journal')
 
 def save(payload,state,rc=RC):
@@ -149,7 +210,9 @@ def start(state):
 def stop(state):
     if running() and run_service('onestop').returncode!=0:
         raise RuntimeError('Stop failed; inspect service status')
-    stopped_clean(state)
+    if running(): raise RuntimeError('Service still running; inspect CLI status')
+    if recovery_pending(state):
+        return dict(status='ok',message='Service stopped; recovery journal retained. Resolve before saving or starting.')
     return dict(status='ok',message='Service stopped.')
 
 def decode(value):
@@ -169,17 +232,20 @@ def decode(value):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=('get','save','start','stop','restart'))
+    p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan'))
     p.add_argument('payload',nargs='?')
     args=p.parse_args()
     try:
         if os.geteuid()!=0: raise ValueError('Root backend required')
         if (args.action=='save') != (args.payload is not None):
             raise ValueError('Unexpected payload')
-        state=sqm.private_dir(STATE)
-        if args.action=='get':
+        state=STATE if args.action=='migration-plan' else sqm.private_dir(STATE)
+        if args.action=='migration-plan':
+            result=migration_plan(read_rc(),sqm.config_bytes(),STATE)
+        elif args.action=='get':
             data=read_rc()
-            result=dict(status='ok',settings=settings(data),revision=revision(data),running=running())
+            result=dict(status='ok',settings=settings(data),revision=revision(data),running=running(),
+                        recovery_pending=recovery_pending(state),setup_state=setup_state(state))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
