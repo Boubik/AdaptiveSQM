@@ -1,8 +1,8 @@
 name: Publish release
 on:
   push:
-    branches: [main]
-    paths: [RELEASE_VERSION]
+    branches: [main, release-automation]
+    paths: [RELEASE_VERSION, .github/workflows/release.yml, scripts/package_release.sh]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   test:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -31,12 +30,9 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm
 
-  publish:
-    if: github.ref == 'refs/heads/main'
+  package:
     needs: test
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +43,30 @@ jobs:
           python-version: '3.13'
       - name: Build and verify source packages
         run: sh scripts/package_release.sh "$RUNNER_TEMP/adaptive-sqm-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adaptive-sqm-release
+          path: ${{ runner.temp }}/adaptive-sqm-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: adaptive-sqm-release
+          path: ${{ runner.temp }}/adaptive-sqm-release
+      - name: Verify artifact checksums
+        run: cd "$RUNNER_TEMP/adaptive-sqm-release" && sha256sum -c SHA256SUMS
       - name: Publish version
         env:
           GH_TOKEN: ${{ github.token }}
