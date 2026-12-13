@@ -72,7 +72,14 @@ class Cycle:
                             sample.traffic[i]<max(.05*p.rates[i],min(.60*p.rates[i],
                             .50*p.floors[i]))/1000):
                         raise ValueError('No trusted reduction evidence')
-                controller_bridge.commit_pending(self.client,p,self.backend,live_check=self.alive)
+                def still_fresh():
+                    self.alive()
+                    p.verify(sample.evidence,p.rates,p.clock())
+                self.backend.dispatch_check=still_fresh
+                try:
+                    controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh)
+                finally:
+                    self.backend.dispatch_check=None
                 committed=True
                 # Discard the counter interval spanning the native write.
                 self.collector.prime(p.rates)
