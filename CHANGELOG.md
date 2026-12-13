@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 — 2026-12-13
+- Experimental staged setup lifecycle: full-model fingerprint, activation preview and explicit persistent enable, finalization after manual GUI apply and guarded pre-finalization disable. Receipt status and active-start guard for incomplete setup. No automatic live reload, service start, deletion or uncertain-outcome rollback.
+- Native 1.3.0 upgrade, setup, doctor, running legacy worker and baseline reuse observed. New setup lifecycle remains offline-tested; use an isolated OPNsense VM. Existing installations without a receipt retain their settings and behavior.
+
 ## 1.3.0 — 2026-12-13
 - Add first-run creation preview with operator-supplied initial bandwidth, strict blank-shaper checks and a configuration-bound confirmation token.
 - Experimental native OPNsense model staging of six disabled dedicated objects, native model validation/config lock/save and private transaction receipt. No automatic activation, reload, rollback or service start.
