@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import adaptive_sqm as sqm
 
 SCENARIOS = ("healthy", "single_missing", "rotating_missing", "quorum_outage",
-             "upload_congestion", "mixed_congestion", "low_speed")
+             "upload_congestion", "mixed_congestion", "low_speed",
+             "idle", "single_spike", "capacity_drop")
 
 
 def scenario(name):
@@ -34,6 +35,16 @@ def scenario(name):
             traffic, excess = (95., 19.), 65.
         elif name == "low_speed":
             traffic = (.45, .01)
+        elif name == "idle":
+            traffic = (.1, .1)
+        elif name == "single_spike":
+            traffic = (60., 2.)
+            excess = 65. if cycle == 11 else 2.
+        elif name == "capacity_drop":
+            # Prescribed trace, not a physical-link simulation: upload RTT
+            # rises while delivery drops below the old configured ceiling.
+            traffic = (4., 10.) if cycle < 11 else (4., 12.)
+            excess = 65. if 11 <= cycle <= 25 else 2.
         yield cycle, traffic, excess, dict(zip(sqm.TARGETS, replies))
 
 
