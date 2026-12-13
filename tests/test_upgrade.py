@@ -285,6 +285,130 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'reload handoff'):
             upgrade.apply(self.root,self.source,STAMP)
 
+    def test_uninstall_preserves_settings_history_and_version(self):
+        self.ui_sources()
+        meta=dict(version='1.15.1')
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True,metadata=meta)
+        history=self.root/upgrade.STATE/'history.jsonl'
+        history.write_bytes(b'history')
+        unrelated=self.root/upgrade.BASE/'custom.txt'
+        unrelated.write_bytes(b'keep')
+        plan=upgrade.uninstall_plan(self.root,self.source)
+        self.assertEqual(set(plan),set(upgrade.target_modes())-{upgrade.INSTALL_METADATA})
+        removed=upgrade.apply(self.root,self.source,'20261213-120001-123',uninstall=True)
+        self.assertEqual(set(removed),set(plan))
+        self.assertTrue(all(not (self.root/dst).exists() for dst in removed))
+        self.assertEqual(self.rc.read_bytes(),self.original)
+        self.assertEqual(history.read_bytes(),b'history')
+        self.assertEqual(unrelated.read_bytes(),b'keep')
+        self.assertEqual(upgrade.missing_controller_version(self.root),'1.15.1')
+        self.assertEqual(upgrade.uninstall_plan(self.root,self.source),{})
+        self.assertTrue(upgrade.apply(self.root,self.source,'20261213-120002-123',with_ui=True,metadata=meta))
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def test_uninstall_refuses_modified_core_and_foreign_gui(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True,metadata=dict(version='1.15.1'))
+        dst=next(iter(upgrade.CORE_FILES))
+        path=self.root/dst
+        old=upgrade.existing(path)
+        upgrade.save(path,(b'foreign core',old[1]))
+        with self.assertRaisesRegex(ValueError,'Core differs'):
+            upgrade.apply(self.root,self.source,'20261213-120001-123',uninstall=True)
+        upgrade.save(path,old)
+        rel=next(iter(upgrade.ui.LEGACY))
+        foreign=self.root/upgrade.UI_BASE/rel
+        upgrade.save(foreign,(b'foreign GUI',0o644))
+        with self.assertRaisesRegex(ValueError,'Modified or unrelated'):
+            upgrade.apply(self.root,self.source,'20261213-120001-123',uninstall=True)
+        self.assertEqual(foreign.read_bytes(),b'foreign GUI')
+        self.assertEqual(upgrade.existing(path),old)
+        self.assertFalse(self.receipt.exists())
+
+    def test_interrupted_uninstall_restores_all_removed_files(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True,metadata=dict(version='1.15.1'))
+        plan=upgrade.uninstall_plan(self.root,self.source)
+        target=self.root/list(plan)[2]
+        original=upgrade.remove
+        def interrupt(path):
+            original(path)
+            if path==target: raise KeyboardInterrupt()
+        with patch.object(upgrade,'remove',side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                upgrade.apply(self.root,self.source,'20261213-120001-123',uninstall=True)
+        self.assertEqual(json.loads(self.receipt.read_text())['schema'],2)
+        self.assertFalse(target.exists())
+        self.assertTrue(upgrade.recover(self.root))
+        for dst,(old,_) in plan.items():
+            self.assertEqual(upgrade.existing(self.root/dst),old)
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def test_uninstall_ordinary_error_rolls_back(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True,metadata=dict(version='1.15.1'))
+        plan=upgrade.uninstall_plan(self.root,self.source)
+        original=upgrade.remove
+        def fail(path):
+            if path==self.root/list(plan)[2]: raise OSError('mock failure')
+            original(path)
+        with patch.object(upgrade,'remove',side_effect=fail):
+            with self.assertRaises(OSError):
+                upgrade.apply(self.root,self.source,'20261213-120001-123',uninstall=True)
+        self.assertFalse(self.receipt.exists())
+        for dst,(old,_) in plan.items():
+            self.assertEqual(upgrade.existing(self.root/dst),old)
+
+    def test_backup_retention_preserves_recent_and_unknown_files(self):
+        import os
+        now=1800000000
+        base=self.root/upgrade.BASE
+        files=[]
+        for i in range(8):
+            p=base/('adaptive_sqm.py.20261001-120000-'+str(i)+'.bak')
+            p.write_bytes(b'old')
+            t=now-(90-i)*86400
+            os.utime(p,(t,t))
+            files.append(p)
+        recent=base/'rc.conf.20261212-120000-9.bak'
+        recent.write_bytes(b'rc')
+        os.utime(recent,(now-1,now-1))
+        unknown=base/'custom.20261001-120000-0.bak'
+        unknown.write_bytes(b'keep')
+        eligible={p for p,*_ in upgrade.backup_candidates(self.root,now)}
+        self.assertEqual(eligible,set(files[:4]))
+        self.assertTrue(all(p.exists() for p in files))
+        self.assertEqual(set(upgrade.prune_backups(self.root,now)),{p.name for p in eligible})
+        self.assertTrue(all(not p.exists() for p in eligible))
+        self.assertTrue(all(p.exists() for p in files[4:]))
+        self.assertTrue(recent.exists())
+        self.assertTrue(unknown.exists())
+
+    def test_pruning_keeps_group_with_recent_member(self):
+        import os
+        now=1800000000
+        base=self.root/upgrade.BASE
+        for i in range(7):
+            p=base/('adaptive_sqm.py.20261001-120000-'+str(i)+'.bak')
+            p.write_bytes(b'old')
+            t=now-(90-i)*86400
+            os.utime(p,(t,t))
+        recent=base/'rc.conf.20261001-120000-0.bak'
+        recent.write_bytes(b'rc')
+        os.utime(recent,(now-1,now-1))
+        names={p.name for p,*_ in upgrade.backup_candidates(self.root,now)}
+        self.assertNotIn('adaptive_sqm.py.20261001-120000-0.bak',names)
+        self.assertNotIn(recent.name,names)
+        self.assertEqual(len(names),2)
+
+    def test_pruning_blocked_by_pending_receipt(self):
+        self.receipt.touch()
+        with self.assertRaisesRegex(ValueError,'pending transactions'):
+            upgrade.backup_candidates(self.root)
+        with self.assertRaisesRegex(ValueError,'pending transactions'):
+            upgrade.prune_backups(self.root)
+        self.assertTrue(self.receipt.exists())
+
     def test_duplicate_receipt_fields_rejected(self):
         self.interrupted()
         original=self.receipt.read_text()
