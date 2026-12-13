@@ -220,6 +220,19 @@ def prepare_installer_lock(root=ROOT):
     return state/INSTALL_LOCK
 
 
+def acquire_installer_lock(fd,root=ROOT):
+    """Lock the shell's inherited open description, not a separate open."""
+    root=Path(root)
+    install_guard.check(root)
+    path=root/STATE/INSTALL_LOCK
+    info=os.fstat(fd)
+    with sqm.open_lock(path) as verified:
+        if not os.path.samestat(info,os.fstat(verified.fileno())):
+            raise ValueError('Inherited installer lock does not match fixed path')
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    # Do not unlock fd: parent shell retains the same open description.
+
+
 def resume_config(root):
     # Only hashes; never store system rc contents in the receipt.
     return {name:digest(existing(root/name)) for name in
@@ -592,7 +605,7 @@ def prune_backups(root=ROOT,now=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups','lock-prepare','resume-prepare','resume-check','resume-start','resume-complete','resume-cancel'))
+    parser.add_argument('action',choices=('check','apply','recover','detect-missing-controller','uninstall-check','uninstall','backup-check','prune-backups','lock-prepare','lock-acquire','resume-prepare','resume-check','resume-start','resume-complete','resume-cancel'))
     parser.add_argument('--stamp')
     parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     parser.add_argument('--previous-version')
@@ -604,6 +617,8 @@ def main():
     try:
         if args.action=='lock-prepare':
             print(prepare_installer_lock())
+        elif args.action=='lock-acquire':
+            acquire_installer_lock(9)
         elif args.action=='resume-prepare':
             prepare_resume(args.previous_version,args.target_version)
         elif args.action=='resume-check':
