@@ -102,14 +102,21 @@ def plan(root=ROOT,source=SOURCE,with_ui=False):
         manifest=root/UI_MANIFEST
         manifest_before=existing(check_destination(root,UI_MANIFEST))
         ui_changes,hashes=ui.plan(source/'contrib/opnsense',base,manifest)
-        for rel,(previous,data) in ui_changes.items():
+        for rel in ui.LEGACY:
             dst=f'{UI_BASE}/{rel}'
             old=existing(check_destination(root,dst))
-            if (old[0] if old is not None else None)!=previous:
-                raise ValueError('UI changed during preflight')
+            if rel in ui_changes:
+                previous,data=ui_changes[rel]
+                if (old[0] if old is not None else None)!=previous:
+                    raise ValueError('UI changed during preflight')
+            else:
+                if old is None or digest(old)!=hashes[rel]:
+                    raise ValueError('UI changed during preflight')
+                data=old[0]
             if not data or len(data)>LIMIT:
                 raise ValueError('Invalid candidate UI file')
-            changes[dst]=(old,(data,0o644))
+            if old!=(data,0o644):
+                changes[dst]=(old,(data,0o644))
         old=existing(check_destination(root,UI_MANIFEST))
         if old!=manifest_before:
             raise ValueError('UI ownership manifest changed during preflight')
