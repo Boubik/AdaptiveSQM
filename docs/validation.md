@@ -80,3 +80,7 @@ Operator reported ad5b2f1 passed all nine cases, including pending worker loss, 
 ## Native broker fault acceptance and identity lifecycle (2026-12-13)
 
 Operator reported a994944: eight broker IPC unit tests and all eleven channel scenarios passed, including exactly one durable virtual commit after ACK loss with no replay and no write after evidence expiry. Maximum reported exchange/virtual transaction 6.267 ms. The new dedicated identity ownership lifecycle and extended alternate account-database fixture require native acceptance. No real account changes or live shaper mutations are part of the tests.
+
+## Native ownership lifecycle acceptance and provisioning preview (2026-12-13)
+
+Operator reported 882d9e8: all ten identity unit tests and eighteen alternate FreeBSD database checks passed. Real account databases unchanged. New coordinator normal/retry/interruption scenarios and read-only installer preview require native retest. No actual user/group creation, shaper writes or service restart are requested by the preview.
