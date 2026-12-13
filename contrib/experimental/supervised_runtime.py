@@ -4,7 +4,8 @@ No CLI, no automatic activation, no account provisioning. Effective settings
 are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 """
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass,asdict
+import json
 import math
 from pathlib import Path
 import secrets
@@ -51,6 +52,26 @@ class Config:
                 raise ValueError('Invalid trusted rate bounds')
         worker_runtime.settings([1000,1000],[1,1],[2000,2000],self.thresholds)
         return self
+
+    def encode(self):
+        self.validate()
+        return json.dumps(dict(schema=1,**asdict(self)),separators=(',',':'),allow_nan=False)
+
+    @classmethod
+    def decode(cls,data):
+        if type(data) is not str or not 1<=len(data)<=2048 or not data.isascii():
+            raise ValueError('Invalid supervisor configuration frame')
+        row=json.loads(data,object_pairs_hook=broker_policy.unique)
+        fields={'schema','interface','binding','targets','floor_specs','caps','thresholds','count'}
+        if (type(row) is not dict or set(row)!=fields or
+                type(row['schema']) is not int or row['schema']!=1):
+            raise ValueError('Invalid supervisor configuration fields')
+        del row['schema']
+        for key in ('targets','floor_specs','caps','thresholds'):
+            if type(row[key]) is not list:
+                raise ValueError('Invalid supervisor configuration array')
+            row[key]=tuple(row[key])
+        return cls(**row).validate()
 
     def bounds(self,rates):
         values=tuple(v/1000 for v in rates)
