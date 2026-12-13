@@ -30,10 +30,10 @@ unzip -q "$out/$base.zip" -d "$tmp/zip"
 diff -r "$tmp/tar/$base" "$tmp/zip/$base"
 (
     cd "$tmp/tar/$base"
-    for f in install.sh install_guard.py upgrade.py release_check.py scripts/native_smoke.py scripts/identity_preflight.py contrib/experimental/service_identity.py contrib/experimental/identity_system.py contrib/experimental/native_backend.py deploy_ui.py sqm_controller.py adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
+    for f in install.sh install_guard.py upgrade.py release_check.py scripts/native_smoke.py scripts/identity_preflight.py contrib/experimental/service_identity.py contrib/experimental/identity_system.py contrib/experimental/native_backend.py contrib/experimental/worker_runtime.py deploy_ui.py sqm_controller.py adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
         test -f "$f"
     done
-    python3 -m py_compile sqm_controller.py adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py release_check.py scripts/native_smoke.py scripts/identity_preflight.py contrib/experimental/service_identity.py contrib/experimental/identity_system.py contrib/experimental/native_backend.py
+    python3 -m py_compile sqm_controller.py adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py release_check.py scripts/native_smoke.py scripts/identity_preflight.py contrib/experimental/service_identity.py contrib/experimental/identity_system.py contrib/experimental/native_backend.py contrib/experimental/worker_runtime.py
     python3 -m unittest discover -s tests -v
     node tests/test_dashboard.js
     php tests/test_management_api.php
