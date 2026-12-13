@@ -73,8 +73,8 @@ def main():
     parser.add_argument('--duration',type=int,default=0,help='observe seconds, or zero for continuous; active must be zero')
     parser.add_argument('--startup-timeout',type=int,default=120,help='seconds per WAN readiness attempt')
     parser.add_argument('--log-interval',type=int,default=10)
-    parser.add_argument('--min-down',type=float,default=100)
-    parser.add_argument('--min-up',type=float,default=15)
+    parser.add_argument('--min-down',type=sqm.parse_floor,default='auto')
+    parser.add_argument('--min-up',type=sqm.parse_floor,default='auto')
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     args=parser.parse_args()
@@ -90,7 +90,7 @@ def main():
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
         common=[sys.executable,'-u',str(script),'--interface',args.interface,'--state-dir',str(state)]
-        cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down',str(args.min_down),'--min-up',str(args.min_up)]
+        cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
         if args.active: cmd+=['--apply','--service']
