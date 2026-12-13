@@ -1698,6 +1698,46 @@ def load_metrics(state_dir, now=None):
         return None
 
 
+def influx_metrics(sample):
+    """Local Influx line protocol export. No networking or stored credentials."""
+    lines=['adaptive_sqm_health up='+str(int(sample is not None))+'i']
+    if sample is None:
+        return '\n'.join(lines)+'\n'
+    ts=sample.get('updated_at')
+    if type(ts) not in (int,float) or not math.isfinite(ts) or not 0<=ts<9223372036:
+        raise ValueError('Invalid metrics timestamp')
+    timestamp=str(int(ts*1e9))
+    def emit_line(measurement,fields,tag=''):
+        # All keys and tag names are fixed; address tags are canonical IPv4 only.
+        values=[k+'='+str(float(v)) for k,v in fields.items()
+                if type(v) in (int,float) and math.isfinite(v)]
+        if values:
+            lines.append(measurement+tag+' '+','.join(values)+' '+timestamp)
+    fields={k:sample.get(k) for k in ('excess_rtt_ms','raw_excess_rtt_ms','probe_replies',
+        'snapshot_interval_seconds','worker_elapsed_seconds','worker_cpu_seconds',
+        'samples_total','missed_quorum_total','writes_total')}
+    for key in ('baseline_ready','probe_quorum'):
+        if type(sample.get(key)) is bool:
+            fields[key]=int(sample[key])
+    stats=sample.get('probe_stats',{})
+    for key in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
+        fields[key]=stats.get(key)
+    windows=sample.get('latency_windows',{})
+    for seconds in (10,30,120):
+        fields['excess_rtt_p90_'+str(seconds)+'s_ms']=windows.get('rtt_p90_'+str(seconds)+'s')
+    for command in ('ipfw','ping','netstat','route','ifconfig'):
+        fields['calls_'+command]=sample.get('subprocess_calls_total',{}).get(command)
+    emit_line('adaptive_sqm',fields)
+    for i,direction in enumerate(NAMES):
+        fields={key:(sample.get(key) or [None,None])[i] for key in ('limit_mbps','traffic_mbps')}
+        fields['observed_capacity_p90_mbps']=(windows.get('observed_capacity_p90_15m') or [None,None])[i]
+        emit_line('adaptive_sqm_direction',fields,',direction='+direction)
+    for host in sample.get('probe_targets',[]):
+        host=str(ipaddress.IPv4Address(host))
+        emit_line('adaptive_sqm_probe',{key:sample.get(key,{}).get(host) for key in ('rtt_ms','baseline_ms')},',target='+host)
+    return '\n'.join(lines)+'\n'
+
+
 def prometheus_metrics(sample):
     lines=['# TYPE adaptive_sqm_up gauge','adaptive_sqm_up '+str(int(sample is not None))]
     if sample is None:
@@ -1752,7 +1792,7 @@ def main():
     parser.add_argument('--interface',default='auto',help='auto or explicit WAN interface')
     diagnostics=parser.add_mutually_exclusive_group()
     diagnostics.add_argument('--history',type=int,metavar='ROWS',help='read up to 1440 historical samples; no live health claim')
-    diagnostics.add_argument('--metrics',choices=('json','prometheus'),help='read fresh local service metrics; no network listener')
+    diagnostics.add_argument('--metrics',choices=('json','prometheus','influx'),help='read fresh local service metrics; no network listener')
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
@@ -1810,6 +1850,7 @@ def main():
             parser.error('metrics is a separate read-only operation')
         sample=load_metrics(args.state_dir)
         if args.metrics=='prometheus': print(prometheus_metrics(sample),end='')
+        elif args.metrics=='influx': print(influx_metrics(sample),end='')
         else: print(json.dumps({'available':sample is not None,'sample':sample},indent=2,allow_nan=False))
         return 0 if sample is not None else 1
     lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable')] if flag),None)
