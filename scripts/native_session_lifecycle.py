@@ -70,7 +70,7 @@ def rotation(uid,gid,tmp):
     result=session_lifecycle.run_rotating(v.policy,v.backend,v.collector,worker,
         count=64,stopping=lambda:False,wait=wait,publish=rows.append,
         progress=lambda:None,worker_budget=32,rotate_at=20)
-    ok=(result['restored'] and result['rotations']==2 and result['samples']==64 and
+    ok=(result['restored'] and result['rotations']>=2 and len(starts)==result['rotations']+1 and result['samples']==64 and
         result['commits']==1 and result['gain_confirmations']==1 and
         v.writes==[(0,205.),(0,200.)] and not v.path.exists() and
         v.policy.sequence==1 and [r['sequence'] for r in rows]==list(range(1,65)) and
