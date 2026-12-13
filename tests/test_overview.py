@@ -61,7 +61,7 @@ class OverviewTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
         config=configparser.ConfigParser()
         config.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
-        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart'])
+        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart','diagnostics_doctor','diagnostics_setup','diagnostics_events'])
         self.assertEqual(config['overview']['parameters'],'')
         self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
         acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
