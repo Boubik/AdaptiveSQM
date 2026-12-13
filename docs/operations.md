@@ -122,3 +122,15 @@ During a classified reconnect, the overview can now display waiting for WAN/shap
 Waiting status reports fixed diagnostic reason codes for interface discovery, shaper/route/counter readiness, missing IPv4, probe route mismatch, route check failure, changing route, or missing/pending quorum. A worker suspension logs a structured reason (including reset interface counters). These codes describe observed failure, not physical modem synchronization or a proven ISP/remote server fault. The existing log view displays these without raw network details.
 
 Verified shaper differences are classified as scheduler ID, signature, or bandwidth changes (in that order). Active mode still stops on unexpected differences; matching UUIDs or an ID change alone cannot prove an authorized reload. No automatic rebind, replay or ownership exception is added. Use the planned shaper-change procedure above. The rc script also defaults a missing active flag to NO; explicit existing active settings are preserved.
+
+## Native settings migration preview (development)
+
+The current rc fragment remains the sole authoritative settings source. To inspect a proposed native model migration as root, without saving or applying anything:
+
+```sh
+/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/management.py migration-plan
+```
+
+The CLI returns a validated proposed model, source revisions and fixed blockers. It includes startup timeout and log interval as well as current GUI settings. Unknown rc options, custom Python executable, pending recovery/setup, existing native model, binding/receipt migration, running service or concurrent input changes require review. The schema and class under contrib/experimental/mvc are not in the deployed UI manifest. The preview is not an authorization token, backup, or supported import format. Do not manually write its JSON to config.xml. There is no new save endpoint, runtime model reader, template generation, or automatic migration. CLI reports failure or review_required in JSON (management command exit convention remains unchanged).
+
+Management now displays receipt-only setup review and journal state. A confirmed stop can succeed with a retained journal, but settings save/start/restart remain blocked until recovery is resolved; a normal active journal is not by itself a fault. Missing active configuration defaults to observe in both rc and management. Explicit active settings are preserved.
