@@ -56,7 +56,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
 - [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
 - [x] Reconcile interrupted staged enable/disable against exact model fingerprint, verified runtime and stable config without repeating native writes (development; offline tests).
-- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and uncertain creation receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
+- [x] Explicitly cancel an interrupted pending creation only if original config bytes, creation token and verified empty runtime are unchanged; no object deletion (development; offline tests).
+- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, uncertain creation with changed native objects, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
 - [x] Show receipt-only setup review and retained recovery journal in management GUI; stop success remains distinct from recovery completion (development; offline tests).
 - [x] Distinguish verified empty supported persistent/live setup from transient WAN/shaper readiness after timeout (development; offline tests, native validation pending).
@@ -104,6 +105,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Read-only diagnostics and setup preview, bounded event log with filters, separate diagnostics ACL and native page-header service controls (1.11.0; native configd doctor, setup preview and structured event output confirmed; GUI and non-admin ACL verification pending).
 - [x] Compact default overview with three principal graphs, collapsible diagnostics and advanced graphs/table (1.14.0; native layout verification pending).
 - [x] Prepare non-deployed MVC settings schema/class and root-only read-only migration plan with source revisions and blockers (development; offline tests).
+- [x] Add strict twelve-field MVC reverse validation, round-trip equivalence check and lexical field masks; refuse custom local rc options and ambiguous XML (development; offline tests; no source cutover).
 - [ ] Native persistent MVC settings model and config backup integration; validate candidate model, implement automatic installer-driven transactional source cutover/rollback, restore-safe behavior and migration of binding/receipts without duplicate sources; no intermediate-version or manual migration requirement for standard upgrades.
 - [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [x] Browser-local refresh toggle/interval/manual refresh, time range, traffic/limit graphs, RTT P90 and worker diagnostics (1.9.0; automated browser harness and backend tests, native rendering confirmed; manual control behavior not yet independently verified).
