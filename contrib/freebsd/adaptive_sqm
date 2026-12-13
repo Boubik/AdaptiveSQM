@@ -19,7 +19,11 @@ pidfile=/var/run/adaptive_sqm.pid
 command=/usr/sbin/daemon
 start_cmd=adaptive_sqm_start
 status_cmd=adaptive_sqm_status
-extra_commands="doctor inventory"
+extra_commands="doctor inventory setup"
+setup_cmd=adaptive_sqm_setup
+adaptive_sqm_setup() {
+    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --setup-plan --interface "$adaptive_sqm_interface"
+}
 inventory_cmd=adaptive_sqm_inventory
 adaptive_sqm_inventory() {
     "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --inventory --interface "$adaptive_sqm_interface"
