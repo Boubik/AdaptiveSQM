@@ -67,18 +67,18 @@
                 <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option>
             </select>
         </div>
-        <p class="text-muted">Up to 120 samples, approximately one per minute. Axes fit available data within the selected range.</p>
+        <p class="text-muted">Up to 120 windows, approximately one per minute. New windows summarize every measured cycle. Older records contain snapshots only; missing peaks are not reconstructed. Axes fit available data within the selected range.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Traffic</span> · <span style="color:#dc963c">■ Limit</span></p>
+                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span> · <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span></p>
                 <svg class="asqm-graph" id="asqm-down-chart" viewBox="0 0 720 210" role="img" aria-label="Download traffic and limit"></svg>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Traffic</span> · <span style="color:#dc963c">■ Limit</span></p>
+                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Mean / old snapshot</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Last limit</span> · <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span></p>
                 <svg class="asqm-graph" id="asqm-up-chart" viewBox="0 0 720 210" role="img" aria-label="Upload traffic and limit"></svg>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span> · <span style="color:#dc963c">■ P90 (120 s)</span></p>
+                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Last filtered</span> · <span style="color:#dc963c">■ P90 (120 s)</span> · <span style="color:#d16b80">■ Raw excess peak</span></p>
                 <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Excess RTT and P90"></svg>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
@@ -93,7 +93,7 @@
         <p id="asqm-history-status" class="text-muted"></p>
         <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
-                <thead><tr><th>Time</th><th>DL limit</th><th>UL limit</th><th>DL traffic</th><th>UL traffic</th><th>Excess RTT (ms)</th><th>Probe quorum</th></tr></thead>
+                <thead><tr><th>Time</th><th>DL limit</th><th>UL limit</th><th>DL traffic (last)</th><th>UL traffic (last)</th><th>DL peak</th><th>UL peak</th><th>Excess RTT (ms)</th><th>Probe quorum</th></tr></thead>
                 <tbody id="asqm-history"></tbody>
             </table>
         </div>
@@ -184,8 +184,11 @@ $(function () {
     }
     function item(row,key,i) { return Array.isArray(row[key]) ? row[key][i] : null; }
     function rateChart(id,rows,i) {
-        draw(id,rows,[{color:"#428bca",get:function(r){return item(r,"traffic_mbps",i);}},
-                      {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}}]);
+        draw(id,rows,[{color:"#428bca",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
+                      {color:"#38a89d",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
+                      {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}},
+                      {color:"#a78bfa",get:function(r){return r.aggregate && item(r.aggregate,"limit_max_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_max_mbps",i) : null;}},
+                      {color:"#d16b80",get:function(r){return r.aggregate && item(r.aggregate,"limit_min_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_min_mbps",i) : null;}}]);
     }
     function live(sample) {
         $("#asqm-down-limit").text(val(sample,"limit_mbps",0));
@@ -220,13 +223,14 @@ $(function () {
         rateChart("asqm-down-chart",rows,0);
         rateChart("asqm-up-chart",rows,1);
         draw("asqm-chart",rows,[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
-                              {color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}}]);
+                              {color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}},
+                              {color:"#d16b80",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}]);
         draw("asqm-cpu-chart",rows,[{color:"#428bca",get:function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;}}]);
         draw("asqm-loss-chart",rows,[{color:"#428bca",get:function(r){return r.probe_no_reply_pct;}}]);
         draw("asqm-variation-chart",rows,[{color:"#428bca",get:function(r){return r.rtt_variation_ms;}}]);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
-            [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
+            [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
                 $("<td>").text(v).appendTo(tr);
             });
             body.append(tr);
