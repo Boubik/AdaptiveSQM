@@ -11,7 +11,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Four latency profiles with a backward-compatible default (RC3).
 - [x] Automated, test-gated release packaging with ZIP/tar.gz and SHA-256 manifest.
 
-## P0 — Before stable 1.0.0
+## P0 — Outstanding production validation after 1.0.0
 
 - [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
@@ -45,4 +45,4 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [ ] Multi-WAN with independent per-link state and explicit route binding; never apply a measurement from one WAN to another.
 - [ ] Validate DSL, cable, fiber, wireless, cellular and satellite on different hardware and bandwidth ranges.
 
-Stable release gate: P0 verification is documented with reproducible results, no known critical recovery or ownership bugs, and a tested safe rollback. P1–P3 features need not block 1.0 unless they expose a safety defect. Do not publish private addresses or raw user logs.
+Version 1.0.0 is the first general release, not a certification of production readiness. P0 checks remain required before recommending unattended production use; document reproducible results, resolve critical recovery or ownership bugs, and verify rollback. P1–P3 features can proceed independently unless they expose a safety defect. Do not publish private addresses or raw user logs.
