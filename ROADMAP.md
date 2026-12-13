@@ -60,6 +60,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
 - [x] Observe bounded probe non-response and same-target successive RTT variation (1.11.0; offline tests, not a control input).
 - [x] Implement conservative five-cycle probe-quality gate for increases and rollback of unstable upward probes after quorum returns (development branch; native validation pending).
+- [x] Implement bounded per-direction adaptive upward step multiplier based on probe outcomes; never exceed prior step ceiling (development; offline tests, native tuning pending).
 - [ ] Broader probe policy, validated data-loss attribution and loss-aware reductions; native loaded validation of the quality gate.
 - [x] Add deterministic offline controller comparison for healthy, single/rotating probe failure, quorum outage, upload congestion, mixed congestion and low-speed scenarios (development branch).
 - [x] Compare both directions' demand during reduction feedback and pause repeated cuts after inconclusive mixed-load feedback (development; offline tests added).
@@ -75,7 +76,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Multi-resolution history for 24 hours, 7 days and 30 days; preserve weighted means, peaks and limit extrema, bounded daily archive and native range selector (1.13.0; offline tests, native retention/overhead pending).
 - [x] Optional local InfluxDB line protocol export and Telegraf exec example (1.13.0; offline format tests, actual ingestion pending).
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
-- [ ] Longer sanitized reproducible CPU and loaded benchmarks.
+- [x] Add worker quorum episode durations and supervisor reconnect wait statistics with fresh read-only waiting status (development; session-local, native validation pending).
+- [ ] Persist bounded availability evidence across service restarts with explicit unknown periods; distinguish physical WAN state from remote probe failure. Longer sanitized reproducible CPU and loaded benchmarks.
 - [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
 - [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0–1.9.0; native integrated upgrade and rendering confirmed; 1.9.1 removes separate installer and corrects MVC cache invalidation; menu visibility confirmed by native cache removal).
 - [x] Fixed configd service start/stop/restart and separate management ACL; stopped-only validated rc settings editor, revision check and recovery/lock guards (1.10.0; native verification pending).
