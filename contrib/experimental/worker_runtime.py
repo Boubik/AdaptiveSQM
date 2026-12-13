@@ -20,6 +20,7 @@ from identity_system import read_fixed
 ROOT=Path(__file__).resolve().parents[2]
 MAX_SAMPLES=3600
 DEFAULT_THRESHOLDS=(20.,30.,50.)
+PINNED_CONTROLLER=None
 
 BOOT=r'''
 import hashlib, json, math, os, resource, socket, statistics, struct, sys
@@ -86,6 +87,8 @@ def settings(rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
 
 
 def child_source():
+    if PINNED_CONTROLLER is not None:
+        return '\n'.join((BOOT,*PINNED_CONTROLLER,LOOP))
     # Parent loads only fixed source files, never a worker-provided path.
     # Checkout ancestors must be trusted; installed immutable source pinning
     # is a separate deployment requirement.
