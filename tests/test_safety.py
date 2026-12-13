@@ -76,6 +76,41 @@ class SafetyTests(unittest.TestCase):
             obj['saved_at']-=86401; sqm.atomic_json(p,obj)
             self.assertIsNone(sqm.read_cache(p,'a',[]))
 
+    def test_same_route_floor_does_not_ratchet_down(self):
+        saved={'route':'a','initial':[200.,41.]}
+        self.assertEqual(sqm.resolve_floors((None,None),sqm.recovery_floor_anchor(saved,'a',(100.,20.))),(40.,8.2))
+        self.assertEqual(sqm.resolve_floors((None,None),sqm.recovery_floor_anchor(saved,'b',(100.,20.))),(20.,4.))
+        self.assertEqual(sqm.resolve_floors((15.,None),sqm.recovery_floor_anchor(saved,'a',(100.,20.))),(15.,8.2))
+
+    def test_calibration_independent_target_matching(self):
+        a,b,c=sqm.TARGETS
+        cached={a:[8.]*15,b:[12.]*15,c:[20.]*15}
+        self.assertEqual(sqm.calibration_matches(cached,{a:[9.]*5,b:[13.]*5,c:[]}),(a,b))
+        self.assertEqual(sqm.calibration_matches(cached,{a:[9.]*5,b:[25.]*5,c:[22.]*5}),(a,c))
+        self.assertEqual(sqm.calibration_matches(cached,{a:[9.]*4,b:[25.]*5,c:[]} ),())
+
+    def test_cache_refuses_malformed_unsafe_and_oversized_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'state.json'
+            data={'schema':1,'saved_at':time.time(),'route':'a','identity':[], 'baseline':{h:[8.]*15 for h in sqm.TARGETS}}
+            for invalid in ([True]*15,['8']*15,'8'*15,[1000.]*15):
+                obj=dict(data,baseline=dict(data['baseline']))
+                obj['baseline'][sqm.TARGETS[0]]=invalid
+                sqm.atomic_json(p,obj)
+                self.assertIsNone(sqm.read_cache(p,'a',[]))
+            sqm.atomic_json(p,data)
+            p.chmod(0o644)
+            self.assertIsNone(sqm.read_cache(p,'a',[]))
+            p.unlink()
+            target=Path(d)/'target'
+            sqm.atomic_json(target,data)
+            p.symlink_to(target)
+            self.assertIsNone(sqm.read_cache(p,'a',[]))
+            p.unlink()
+            p.write_bytes(b' '*65537)
+            p.chmod(0o600)
+            self.assertIsNone(sqm.read_cache(p,'a',[]))
+
     def test_private_dir_rejects_world_access(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'public';p.mkdir(mode=0o755);p.chmod(0o755)
