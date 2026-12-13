@@ -59,3 +59,8 @@ The independent **Services: AdaptiveSQM Diagnostics** privilege grants read-only
 Log File shows the latest 200 recognized structured events within the last 512 KiB of the current service log. Use the category picker (all, rate changes, faults/warnings) and local text search. Rotated logs and periodic measurement rows are not included. A missing event is not proof that no event occurred. Raw error text, addresses and IDs remain CLI-only. The underlying log retention is unchanged.
 
 Settings uses the native page-header service control slot with the existing guarded management API, confirmation prompts and result messages. This is not yet registration with OPNsense's system-wide service list or dashboard widget. The outer page panel no longer floats; verify footer behavior on the actual theme. All new native pages and ACL behavior require appliance testing.
+
+
+## Peak-preserving graphs (1.12.0+)
+
+New history windows display the arithmetic mean and peak traffic, last verified bandwidth limit, transient minimum/maximum limits when different from the last limit, and maximum raw excess RTT. Older records show their original snapshot only. The live summary cards still display the latest published measurement. A completed history window can appear only after the next periodic history publication; refreshing the browser does not force a measurement or close a window. Existing history and settings are preserved.
