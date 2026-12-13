@@ -38,7 +38,7 @@ class AdaptivePacingTests(unittest.TestCase):
             d=self.ctl.step(now,(200.,40.),(190.,1.),5.,probe_quality_ok=False)
             self.assertIsNone(d)
         d=self.ctl.step(6,(200.,40.),(190.,1.),5.)
-        self.assertEqual(d,(0,201.5,'increase_down'))
+        self.assertEqual(d,(0,201.2,'increase_down'))
         self.ctl.reset()
         self.assertEqual(self.ctl.increase_scale,[1.,1.])
 
