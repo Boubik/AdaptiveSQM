@@ -61,6 +61,8 @@
                     <tr><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
                     <tr><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
                     <tr><th>Increase step scale (DL / UL)</th><td id="asqm-increase-scale">—</td><th>Completed worker quorum interruptions</th><td id="asqm-quorum-episodes">—</td></tr>
+                    <tr><th>Verified writes (DL / UL)</th><td id="asqm-regulation-writes" colspan="3">—</td></tr>
+                    <tr><th>Observed regulation outcomes (DL / UL)</th><td id="asqm-regulation-outcomes" colspan="3">—</td></tr>
                     <tr><th>WAN observations, 24h</th><td id="asqm-availability-day" colspan="3">—</td></tr>
                     <tr><th>WAN observations, 7 days</th><td id="asqm-availability-week" colspan="3">—</td></tr>
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
@@ -240,6 +242,13 @@ $(function () {
         $("#asqm-decline").text(sample && Array.isArray(sample.sustained_decline) ? sample.sustained_decline.map(function(v){return v===true ? "Lower" : v===false ? "Not detected" : "Unknown";}).join(" / ") : "—");
         $("#asqm-increase-scale").text(sample && Array.isArray(sample.increase_scale) ? sample.increase_scale.map(fmt).join(" / ") : "—");
         $("#asqm-quorum-episodes").text(sample && sample.quorum_episodes ? fmt(sample.quorum_episodes.completed) : "—");
+        var reg=sample && sample.regulation_stats;
+        function counts(group,key){
+            var v=reg && reg[group] && reg[group][key];
+            return Array.isArray(v) && v.length===2 && v.every(function(n){return numeric(n) && n>=0 && Number.isInteger(n);}) ? v.join(" / ") : "—";
+        }
+        $("#asqm-regulation-writes").text(reg ? "Increase "+counts("writes","increase")+" · Decrease "+counts("writes","decrease")+" · Rollback "+counts("writes","rollback") : "—");
+        $("#asqm-regulation-outcomes").text(reg ? "Gain "+counts("probes","gain_observed")+" · Delay improved "+counts("feedback","delay_improved")+" · No clear delay gain "+counts("feedback","no_clear_delay_gain") : "—");
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
