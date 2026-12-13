@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install the fixed AdaptiveSQM UI manifest; adopt only exact 1.7.0 files."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from adaptive_sqm import open_lock, private_dir
 
 LEGACY = {
     'service/conf/actions.d/actions_adaptivesqm.conf':'523a162b4c6d003250a34183ffdf60003d520204e19c469aa7f3cc538ea939a1',
@@ -194,20 +196,25 @@ def main():
             return 0
         if not args.activate_only:
             raise RuntimeError('GUI deployment is part of install.sh; run the installer')
-        expected=(json.dumps(hashes,sort_keys=True)+'\n').encode()
-        if changes or existing(MANIFEST)!=expected:
-            raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
-        receipt=pending_activation(ACTIVATION,expected)
-        invalidate_caches()
-        if args.no_restart:
-            print('AdaptiveSQM GUI installed; configd activation deferred.')
-        else:
-            if receipt is not None or args.reload or not probe():
-                subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
-            if not probe():
-                raise RuntimeError('configd overview unavailable after installation')
-            finish_activation(ACTIVATION,receipt)
-            print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
+        with open_lock(private_dir('/var/db/adaptive_sqm')/'management.lock') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            if pending.exists() or pending.is_symlink():
+                raise RuntimeError('Incomplete upgrade; rerun install.sh')
+            changes,hashes=plan(SOURCE,BASE,MANIFEST)
+            expected=(json.dumps(hashes,sort_keys=True)+'\n').encode()
+            if changes or existing(MANIFEST)!=expected:
+                raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
+            receipt=pending_activation(ACTIVATION,expected)
+            invalidate_caches()
+            if args.no_restart:
+                print('AdaptiveSQM GUI installed; configd activation deferred.')
+            else:
+                if receipt is not None or args.reload or not probe():
+                    subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
+                if not probe():
+                    raise RuntimeError('configd overview unavailable after installation')
+                finish_activation(ACTIVATION,receipt)
+                print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
         return 0
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         print('AdaptiveSQM GUI: '+str(exc),file=sys.stderr)
