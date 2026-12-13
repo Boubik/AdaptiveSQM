@@ -127,7 +127,8 @@ class UpgradeTests(unittest.TestCase):
 
     def test_interrupted_copy_external_change_refused(self):
         p,before,dst=self.interrupted()
-        p.write_bytes(b'external edit')
+        # Simulate a privileged atomic replacement even for mode 0555.
+        upgrade.save(p,(b'external edit',0o555))
         with self.assertRaisesRegex(ValueError,'changed'):
             upgrade.recover(self.root)
         self.assertEqual(p.read_bytes(),b'external edit')
