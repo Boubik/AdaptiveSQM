@@ -1,0 +1,51 @@
+<script>
+$(function(){
+    "use strict";
+    var rows=[],busy=false;
+    function render(){
+        var query=String($("#asqm-log-filter").val()||"").toLowerCase();
+        var type=$("#asqm-log-type").val();
+        var body=$("#asqm-events").empty(), count=0;
+        rows.slice().reverse().forEach(function(r){
+            var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
+            var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
+            if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery"].indexOf(r.event)<0){return;}
+            if(type==="faults" && !/fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event)){return;}
+            if(query && [r.ts,r.event,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
+            var tr=$("<tr>");
+            [r.ts,r.event,rate,details||"—"].forEach(function(v){$("<td>").text(v).appendTo(tr);});
+            body.append(tr);count++;
+        });
+        $("#asqm-log-count").text(count+" / "+rows.length+" events");
+    }
+    function refresh(){
+        if(busy){return;}busy=true;$("#asqm-log-refresh").prop("disabled",true);
+        $("#asqm-log-status").text("Loading…");
+        $.ajax({url:"/api/adaptivesqm/diagnostics/events",method:"GET",dataType:"json",cache:false,timeout:15000})
+          .done(function(r){rows=r&&r.available&&Array.isArray(r.events)?r.events:[];
+            $("#asqm-log-status").text(r&&r.available?"Current log tail only"+(r.tail_truncated?" (bounded)":""):"Unavailable");render();})
+          .fail(function(){rows=[];render();$("#asqm-log-status").text("Unavailable");})
+          .always(function(){busy=false;$("#asqm-log-refresh").prop("disabled",false);});
+    }
+    $("#asqm-log-type").on("change",render).selectpicker("refresh");
+    $("#asqm-log-filter").on("input",render);
+    $("#asqm-log-refresh").on("click",refresh);
+    refresh();
+});
+</script>
+<div class="content-box __mb">
+    <div class="content-box-main" style="padding:12px">
+        <div class="form-inline">
+            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option></select>
+            <input id="asqm-log-filter" class="form-control" type="search" placeholder="Filter events" aria-label="Filter events">
+            <button id="asqm-log-refresh" class="btn btn-default"><i class="fa fa-refresh"></i> Refresh</button>
+            <span id="asqm-log-status" role="status"></span>
+        </div>
+        <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded.</p>
+        <p id="asqm-log-count"></p>
+        <div class="table-responsive"><table class="table table-striped table-condensed">
+            <thead><tr><th>Time (UTC)</th><th>Event</th><th>DL / UL (Mbit/s)</th><th>Details</th></tr></thead>
+            <tbody id="asqm-events"></tbody>
+        </table></div>
+    </div>
+</div>
