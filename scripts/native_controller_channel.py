@@ -165,7 +165,8 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
                             pass
                         else:
                             raise ValueError('Unresolved proposal accepted')
-                        return dict(match=client.closed and rates==RATES and acks==0,
+                        return dict(match=(client.closed and rates==RATES and acks==0 and
+                                           backend.commits==0 and store.load() is None),
                                     pending_worker_loss=True,virtual_rates_unchanged=rates==RATES,
                                     no_broker_write=backend.commits==0 and store.load() is None)
                     rates[d[0]]=expected[1]
@@ -183,7 +184,7 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
                 raise ValueError('Unexpected fixture completion')
             return dict(match=True,samples=len(rows),decisions=decisions,acknowledgements=acks,
                         durable_virtual_commits=backend.commits,
-                        max_roundtrip_ms=round(worst*1000,3))
+                        max_exchange_or_virtual_commit_ms=round(worst*1000,3))
         finally:
             policy.close()
             client.close()
