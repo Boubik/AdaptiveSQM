@@ -17,6 +17,7 @@ import statistics
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 IFACE = 'pppoe0'
@@ -511,7 +512,7 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces):
     return result
 
 
-def inventory(requested):
+def collect_inventory(requested):
     """Read-only live inventory for setup/GUI; never creates a shaper."""
     try:
         rules=run('/sbin/ipfw','list')
@@ -530,6 +531,162 @@ def inventory(requested):
         result=dict(schema=1,ready=False,state='unavailable',reason=str(exc))
     result['version']=VERSION
     result['note']='Live inventory only; UUID hints are not verified configuration ownership. No changes made.'
+    return result
+
+
+def inventory(requested):
+    result=collect_inventory(requested)
+    print(json.dumps(result,indent=2,allow_nan=False))
+    return 0 if result['ready'] else 1
+
+
+UUID_RE = re.compile(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', re.I)
+CONFIG_LIMIT = 32 * 1024 * 1024
+
+
+def persistent_shaper(data):
+    """Project only the TrafficShaper fields needed for setup. Never export XML."""
+    if len(data)>CONFIG_LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
+        raise ValueError('Unsupported or oversized configuration XML')
+    try:
+        root=ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError('Invalid configuration XML') from exc
+    if root.tag!='opnsense':
+        raise ValueError('Not an OPNsense configuration')
+    models=root.findall('./OPNsense/TrafficShaper')
+    if len(models)!=1:
+        raise ValueError('Cannot verify a unique persistent TrafficShaper model')
+    model=models[0]
+    fields={
+        'pipes': ('number','enabled','bandwidth','bandwidthMetric','scheduler','mask','delay','description','codel_enable','pie_enable'),
+        'queues': ('number','enabled','pipe','mask','description','codel_enable','pie_enable'),
+        'rules': ('enabled','target','interface','interface2','direction','proto','source','destination','source_not','destination_not','src_port','dst_port','iplen','dscp','sequence','description')
+    }
+    result={'model_version':model.get('version'),'pipes':[],'queues':[],'rules':[]}
+    seen=set()
+    for plural,keys in fields.items():
+        nodes=model.findall(plural)
+        if len(nodes)>1:
+            raise ValueError('Duplicate TrafficShaper collection')
+        if not nodes:
+            continue
+        numbers=set()
+        for node in nodes[0]:
+            uid=node.get('uuid','').lower()
+            if node.tag!=plural[:-1] or not UUID_RE.fullmatch(uid) or uid in seen:
+                raise ValueError('Unexpected or duplicate shaper object identity')
+            seen.add(uid)
+            row={'uuid':uid}
+            for key in keys:
+                matches=node.findall(key)
+                if len(matches)>1 or (matches and len(matches[0])):
+                    raise ValueError('Unexpected shaper field structure')
+                row[key]=(matches[0].text or '').strip() if matches else ''
+            if row['enabled'] not in ('0','1'):
+                raise ValueError('Unknown shaper enabled state')
+            row['enabled']=row['enabled']=='1'
+            if plural!='rules':
+                number=row['number']
+                if not number.isdecimal() or not 1<=int(number)<=65535 or int(number) in numbers:
+                    raise ValueError('Invalid or duplicate shaper number')
+                row['number']=int(number)
+                numbers.add(row['number'])
+            for key in ('pipe','target'):
+                if key in row:
+                    row[key]=row[key].lower()
+            result[plural].append(row)
+    targets={p['uuid'] for p in result['pipes']+result['queues']}
+    # Detect other model references (e.g. PF shaping assignments); do not
+    # expose the contents or path of unrelated configuration nodes.
+    internal={id(n) for n in model.iter()}
+    external=set()
+    for node in root.iter():
+        if id(node) not in internal and node.text:
+            external.update(targets.intersection(x.strip().lower() for x in node.text.split(',')))
+    result['external_target_references']=sorted(external)
+    return result
+
+
+def setup_plan(persistent, live):
+    """Preview only. No ownership, writes, service changes or guessed rates."""
+    result=dict(schema=1,version=VERSION,state='review_required',ready=False,
+                interface=live.get('interface'),persistent_counts={k:len(persistent[k]) for k in ('pipes','queues','rules')},
+                bindings=[],proposed_action='none')
+    if not any(result['persistent_counts'].values()):
+        if live.get('state')=='setup_required' and not persistent['external_target_references']:
+            result.update(state='setup_required',proposed_action='create_dedicated_pair',
+                          required_inputs=['safe_initial_download_mbps','safe_initial_upload_mbps'],
+                          proposed_counts={'pipes':2,'queues':2,'rules':2},
+                          reason='Persistent model and live inventory are empty; operator confirmation required')
+        else:
+            result['reason']='Empty persistent model does not match a verified empty live shaper'
+        return result
+    if not live.get('ready'):
+        result['reason']='Persistent configuration exists but live shaper is not ready'
+        return result
+    pipes={p['uuid']:p for p in persistent['pipes']}
+    queues={q['uuid']:q for q in persistent['queues']}
+    rules={r['uuid']:r for r in persistent['rules']}
+    used=set()
+    bindings=[]
+    def reject(message):
+        result['reason']=message
+        return result
+    if len(live.get('bindings',[]))!=2:
+        return reject('Expected exactly two verified live bindings')
+    for direction in ('down','up'):
+        found=[b for b in live['bindings'] if b.get('direction')==direction]
+        if len(found)!=1:
+            return reject('Ambiguous live direction')
+        b=found[0]
+        rule=rules.get(b.get('rule_uuid_hint'))
+        queue=queues.get(rule['target']) if rule else None
+        pipe=pipes.get(queue['pipe']) if queue else None
+        if not rule or not queue or not pipe or not all(x['enabled'] for x in (rule,queue,pipe)):
+            return reject('Missing or disabled persistent rule/queue/pipe relationship')
+        if len({rule['uuid'],queue['uuid'],pipe['uuid']} & used):
+            return reject('Shared persistent shaper object')
+        if queue['number']!=b['queue_id'] or pipe['number']!=b['scheduler_id']:
+            return reject('Persistent numbers do not match verified runtime IDs')
+        if pipe['scheduler']!='fq_codel' or any(x['mask']!='none' for x in (pipe,queue)) or pipe['delay'] not in ('','0'):
+            return reject('Persistent scheduler, mask or delay is incompatible')
+        if any(x[k] not in ('','0') for x in (pipe,queue) for k in ('codel_enable','pie_enable')):
+            return reject('Additional queue management is enabled')
+        if rule['direction']!=('in' if direction=='down' else 'out') or rule['proto']!='ip' or not rule['interface'] or rule['interface2']:
+            return reject('Persistent rule direction, protocol or interface is incompatible')
+        if any(rule[k]!='any' for k in ('source','destination','src_port','dst_port')) or any(rule[k] not in ('','0') for k in ('source_not','destination_not')) or rule['iplen'] or rule['dscp']:
+            return reject('Persistent rule is not an unrestricted match')
+        rows=[r for r in live['rules'] if r.get('rule_uuid_hint')==rule['uuid']]
+        if len(rows)!=1 or not rows[0].get('comment','').startswith(rule['uuid']+' '+rule['interface']+': '):
+            return reject('Cannot corroborate persistent logical interface from live rule comment')
+        if rows[0].get('interface')!=live.get('interface') or rows[0].get('direction')!=direction:
+            return reject('Live WAN/direction does not match verified binding')
+        # Conservative: even disabled additional references block adoption.
+        if sum(q['pipe']==pipe['uuid'] for q in queues.values())!=1 or sum(r['target'] in (queue['uuid'],pipe['uuid']) for r in rules.values())!=1:
+            return reject('Persistent pipe or queue has additional references')
+        if {queue['uuid'],pipe['uuid']} & set(persistent['external_target_references']):
+            return reject('Shaper is referenced outside TrafficShaper model')
+        used.update((rule['uuid'],queue['uuid'],pipe['uuid']))
+        bindings.append(dict(direction=direction,rule_uuid=rule['uuid'],queue_uuid=queue['uuid'],pipe_uuid=pipe['uuid'],
+                             logical_interface=rule['interface'],rule_number=b['rule_number'],queue_id=b['queue_id'],scheduler_id=b['scheduler_id'],limit_mbps=b['limit_mbps']))
+    if bindings[0]['logical_interface']!=bindings[1]['logical_interface']:
+        return reject('Persistent WAN interfaces disagree')
+    result.update(state='ready',ready=True,proposed_action='reuse_existing_pair',bindings=bindings,
+                  reason='Persistent UUID relationships corroborated by live inventory; not an ownership claim')
+    return result
+
+
+def setup_preview(requested, config_path='/conf/config.xml'):
+    try:
+        with open(config_path,'rb') as stream:
+            persistent=persistent_shaper(stream.read(CONFIG_LIMIT+1))
+        result=setup_plan(persistent,collect_inventory(requested))
+    except (OSError,ValueError) as exc:
+        # Avoid dumping config content or unrelated private fields on errors.
+        result=dict(schema=1,version=VERSION,state='unavailable',ready=False,
+                    reason=str(exc) if isinstance(exc,ValueError) else 'Cannot read persistent configuration')
+    result['note']='Read-only preview; no configuration or service changes. Live checks do not prove physical capacity or ownership.'
     print(json.dumps(result,indent=2,allow_nan=False))
     return 0 if result['ready'] else 1
 
@@ -720,6 +877,7 @@ def main():
     diagnostics=parser.add_mutually_exclusive_group()
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
+    diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm',help='private directory for cache and recovery journal')
     parser.add_argument('--persist',action='store_true',help='persist validated baseline and observed stable limits')
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
@@ -746,6 +904,10 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    if args.setup_plan:
+        if args.apply or args.recover or args.persist or args.service:
+            parser.error('--setup-plan cannot be combined with apply, recover, persist or service')
+        return setup_preview(args.interface)
     if args.inventory:
         if args.apply or args.recover or args.persist or args.service:
             parser.error('--inventory cannot be combined with apply, recover, persist or service')
