@@ -98,3 +98,14 @@ class MigrationTests(unittest.TestCase):
                   lease_check=Mock(),stopped=Mock(side_effect=[None,ValueError('running')]),
                   preview=self.preview)
         self.assertFalse((self.state/'binding.json').exists())
+
+
+    def test_final_preview_change_blocks_commit(self):
+        row=self.preview()
+        changed=copy.deepcopy(row)
+        changed['native'][0][-1]+=1000
+        preview=Mock(side_effect=[row,changed])
+        with self.assertRaises(ValueError):
+            migration.commit(self.state,'auto',row['confirmation_token'],
+                lease_check=Mock(),stopped=Mock(),preview=preview)
+        self.assertFalse((self.state/'binding.json').exists())
