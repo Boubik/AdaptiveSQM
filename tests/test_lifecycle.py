@@ -21,7 +21,7 @@ LIVE=sqm.inventory_from_text(CUSTOM,QUEUES,SCHED,'auto',('igc0',)*3,SELECTED)
 def receipt(state='staged'):
     return dict(schema=1,state=state,binding=BINDING,
         model_sha256=sqm.staged_identity(DISABLED,BINDING,False),
-        spec=dict(runtime_interface='igc0',logical_interface='wan'))
+        spec=dict(runtime_interface='igc0',logical_interface='wan',down_kbit=200000,up_kbit=41000))
 
 class LifecycleTests(unittest.TestCase):
     def test_fingerprint_only_enabled_may_change(self):
@@ -79,3 +79,14 @@ class LifecycleTests(unittest.TestCase):
                 sqm.require_setup_finalized(d)
             sqm.atomic_json(Path(d)/'binding.json',BINDING)
             sqm.require_setup_finalized(d)
+
+    def test_finalize_rejects_unexpected_live_rates(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            r=receipt('enabled_pending_apply')
+            altered=json.loads(json.dumps(LIVE))
+            altered['bindings'][0]['limit_mbps']=180
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=r),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'config_bytes',return_value=ENABLED),patch.object(sqm,'collect_inventory',return_value=altered):
+                with self.assertRaisesRegex(ValueError,'Live rates'):
+                    sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','finalize')
+                self.assertFalse((state/'binding.json').exists())
