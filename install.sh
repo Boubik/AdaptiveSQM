@@ -74,7 +74,7 @@ if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
     echo 'Already up to date; configuration and running service unchanged.'
     exit 0
 fi
-if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
+if [ "$copy" = NO ] && [ "$mode" = install-only ] && [ -f "$rcconf" ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
