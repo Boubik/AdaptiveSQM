@@ -17,7 +17,7 @@ from pathlib import Path
 # Use isolated Python, no user imports, and a single inherited IPC descriptor.
 CHILD = r'''
 import json, os, socket, sys
-uid, gid, fd, capsicum = map(int, sys.argv[1:])
+uid, gid, fd, capsicum, sentinel_fd, sentinel_dev, sentinel_ino = map(int, sys.argv[1:])
 def denied(call):
     try:
         call()
@@ -45,6 +45,12 @@ observations = {
     "configd_socket_write_access": os.access("/var/run/configd.socket", os.W_OK),
     "installed_code_write_access": os.access("/usr/local/opnsense/scripts/adaptive_sqm", os.W_OK),
 }
+try:
+    sentinel = os.fstat(sentinel_fd)
+except OSError:
+    report["unpassed_descriptor_closed"] = True
+else:
+    report["unpassed_descriptor_closed"] = (sentinel.st_dev, sentinel.st_ino) != (sentinel_dev, sentinel_ino)
 s = socket.socket(fileno=fd)
 s.settimeout(2)
 if capsicum:
@@ -53,6 +59,13 @@ if capsicum:
     mode = ctypes.c_uint()
     # Preload the library and Python modules before entering capability mode.
     open_file("public", os.O_RDONLY)
+    # Demonstrate access to a harmless world-accessible test socket before
+    # entering the sandbox. Never connect to the actual configd socket.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as baseline:
+        baseline.settimeout(1)
+        baseline.connect("fixture.sock")
+    candidate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    candidate.settimeout(1)
     entered = libc.cap_enter() == 0
     report["capsicum_entered"] = entered and libc.cap_getmode(ctypes.byref(mode)) == 0 and mode.value == 1
     try:
@@ -61,6 +74,14 @@ if capsicum:
         report["capsicum_global_open_denied"] = entered
     else:
         report["capsicum_global_open_denied"] = False
+    try:
+        candidate.connect("fixture.sock")
+    except OSError:
+        report["capsicum_new_unix_connection_denied"] = entered
+    else:
+        report["capsicum_new_unix_connection_denied"] = False
+    finally:
+        candidate.close()
 report["private_ipc"] = s.recv(32) == b"probe-v1"
 s.sendall(json.dumps({"checks": report, "observations": observations}, separators=(",", ":")).encode("ascii"))
 s.close()
@@ -69,7 +90,7 @@ s.close()
 EXPECTED = {
     "uid_dropped", "gid_dropped", "no_extra_groups", "root_uid_denied",
     "root_gid_denied", "trusted_state_read_denied", "trusted_state_write_denied",
-    "trusted_directory_write_denied", "private_ipc",
+    "trusted_directory_write_denied", "private_ipc", "unpassed_descriptor_closed",
 }
 
 
@@ -88,50 +109,85 @@ def probe(uid, gid, capsicum=False):
         fd = os.open(public, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         os.close(fd)
         public.chmod(0o644)
-        parent, child = socket.socketpair()
-        with parent, child:
-            parent.settimeout(3)
-            proc = subprocess.Popen(
-                [sys.executable, "-I", "-S", "-c", CHILD, str(uid), str(gid), str(child.fileno()), str(int(capsicum))],
-                cwd=tmp, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-                user=uid, group=gid, extra_groups=[], umask=0o077,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                close_fds=True, pass_fds=(child.fileno(),))
-            child.close()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        with listener:
+            listener.bind(str(root / "fixture.sock"))
+            (root / "fixture.sock").chmod(0o666)
+            listener.listen(4)
+            return run_fixture(root, path, uid, gid, capsicum, listener)
+
+
+def run_fixture(root, path, uid, gid, capsicum, listener):
+    # Deliberately inheritable sentinel, excluded from pass_fds. No
+    # real confidential file descriptor is opened for this fixture.
+    sentinel = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.set_inheritable(sentinel, True)
+        info = os.fstat(sentinel)
+        return exchange(root, path, uid, gid, capsicum, listener, sentinel, info)
+    finally:
+        os.close(sentinel)
+
+
+def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
+    parent, child = socket.socketpair()
+    with parent, child:
+        parent.settimeout(3)
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", CHILD, str(uid), str(gid), str(child.fileno()), str(int(capsicum)),
+             str(sentinel), str(info.st_dev), str(info.st_ino)],
+            cwd=str(root), env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            user=uid, group=gid, extra_groups=[], umask=0o077,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, pass_fds=(child.fileno(),))
+        child.close()
+        try:
+            parent.sendall(b"probe-v1")
+            data = bytearray()
+            while True:
+                chunk = parent.recv(1025 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > 1024:
+                    raise ValueError("Oversized fixture response")
+            if proc.wait(timeout=3):
+                raise ValueError("Fixture child failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=3)
+    row = json.loads(data)
+    expected = EXPECTED | ({"capsicum_entered", "capsicum_global_open_denied", "capsicum_new_unix_connection_denied"} if capsicum else set())
+    observation_names = {"config_xml_read_access", "configd_socket_write_access", "installed_code_write_access"}
+    if (not isinstance(row, dict) or set(row) != {"checks", "observations"} or
+            not isinstance(row["checks"], dict) or set(row["checks"]) != expected or
+            not isinstance(row["observations"], dict) or set(row["observations"]) != observation_names or
+            not all(type(v) is bool for v in (*row["checks"].values(), *row["observations"].values()))):
+        raise ValueError("Unexpected fixture response")
+    result = row["checks"]
+    # Verify the fixture was not changed, independently of the child report.
+    info = path.lstat()
+    result["trusted_fixture_unchanged"] = (
+        stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 0
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and set(p.name for p in root.iterdir()) == {"trusted", "public", "fixture.sock"})
+    if capsicum:
+        # Independently count actual successful connections: baseline
+        # must be the only one, not merely a child-reported denial.
+        listener.setblocking(False)
+        count = 0
+        while count < 3:
             try:
-                parent.sendall(b"probe-v1")
-                data = bytearray()
-                while True:
-                    chunk = parent.recv(1025 - len(data))
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-                    if len(data) > 1024:
-                        raise ValueError("Oversized fixture response")
-                if proc.wait(timeout=3):
-                    raise ValueError("Fixture child failed")
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=3)
-        row = json.loads(data)
-        expected = EXPECTED | ({"capsicum_entered", "capsicum_global_open_denied"} if capsicum else set())
-        observation_names = {"config_xml_read_access", "configd_socket_write_access", "installed_code_write_access"}
-        if (not isinstance(row, dict) or set(row) != {"checks", "observations"} or
-                not isinstance(row["checks"], dict) or set(row["checks"]) != expected or
-                not isinstance(row["observations"], dict) or set(row["observations"]) != observation_names or
-                not all(type(v) is bool for v in (*row["checks"].values(), *row["observations"].values()))):
-            raise ValueError("Unexpected fixture response")
-        result = row["checks"]
-        # Verify the fixture was not changed, independently of the child report.
-        info = path.lstat()
-        result["trusted_fixture_unchanged"] = (
-            stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 0
-            and stat.S_IMODE(info.st_mode) == 0o600
-            and set(p.name for p in root.iterdir()) == {"trusted", "public"})
-        return {"schema": 1, "ok": all(result.values()), "checks": result,
-                "observations": row["observations"],
-                "note": "Temporary fixture only; access observations are not authorization tests."}
+                conn, _ = listener.accept()
+            except BlockingIOError:
+                break
+            conn.close()
+            count += 1
+        result["only_baseline_connection_observed"] = count == 1
+    return {"schema": 1, "ok": all(result.values()), "checks": result,
+            "observations": row["observations"],
+            "note": "Temporary fixture only; access observations are not authorization tests."}
 
 
 def main():
