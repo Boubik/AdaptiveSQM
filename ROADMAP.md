@@ -9,6 +9,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Supervised service, autostart, recovery journal, classified WAN reconnect, persistent calibration cache.
 - [x] Version-aware installer, preserve configuration, runtime status, log throttling and newsyslog policy.
 - [x] Four latency profiles with a backward-compatible default (RC3).
+- [x] Automated, test-gated release packaging with ZIP/tar.gz and SHA-256 manifest.
 
 ## P0 — Before stable 1.0.0
 
@@ -16,12 +17,12 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–RC3 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
-- [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
+- [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review default-active installation, dry-run semantics and rollback failure paths.
 
 ## P1 — Portability and control (next release candidates / 1.x)
 
-- [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native validation and broader policy-routing detection remain open.
+- [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
 - [ ] Reduce subprocess overhead with measured CPU budgets; keep pre-write verification and watchdog checks. Consider faster sampling only after benchmarking.
