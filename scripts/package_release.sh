@@ -1,0 +1,55 @@
+#!/bin/sh
+# Build complete versioned source archives from a clean committed checkout.
+# Run on a build machine with Git, Python, tar, unzip and sha256sum.
+set -eu
+cd "$(dirname "$0")/.."
+[ "$#" -eq 1 ] || { echo 'Usage: sh scripts/package_release.sh /absolute/output/directory' >&2; exit 2; }
+out=$1
+case "$out" in /*) ;; *) echo 'Use an absolute output directory' >&2; exit 2 ;; esac
+version=$(cat RELEASE_VERSION)
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9][0-9]*)?$'
+[ "$(python3 adaptive_sqm.py --version)" = "AdaptiveSQM $version" ] || {
+    echo 'Release marker and controller version differ' >&2; exit 1;
+}
+git diff --quiet HEAD -- || { echo 'Tracked files must be committed' >&2; exit 1; }
+commit=$(git rev-parse HEAD)
+base="AdaptiveSQM-$version"
+mkdir -p "$out"
+git archive --format=tar.gz --prefix="$base/" -o "$out/$base.tar.gz" "$commit"
+git archive --format=zip --prefix="$base/" -o "$out/$base.zip" "$commit"
+(
+    cd "$out"
+    sha256sum "$base.tar.gz" "$base.zip" > SHA256SUMS
+    sha256sum -c SHA256SUMS
+)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/tar" "$tmp/zip"
+tar -xzf "$out/$base.tar.gz" -C "$tmp/tar"
+unzip -q "$out/$base.zip" -d "$tmp/zip"
+diff -r "$tmp/tar/$base" "$tmp/zip/$base"
+(
+    cd "$tmp/tar/$base"
+    for f in install.sh adaptive_sqm.py supervise.py contrib/freebsd/adaptive_sqm contrib/freebsd/newsyslog.conf LICENSE README.md; do
+        test -f "$f"
+    done
+    python3 -m py_compile adaptive_sqm.py supervise.py
+    python3 -m unittest discover -s tests -v
+    sh -n install.sh
+    sh -n contrib/freebsd/adaptive_sqm
+)
+# Extract only the matching release section; require release notes.
+awk -v version="$version" '
+    /^## / {
+        if (found) exit
+        if ($2 == version) { found=1; next }
+    }
+    found { print }
+    END { if (!found) exit 1 }
+' CHANGELOG.md > "$out/release-notes.md"
+{
+    printf '\nSource commit: `%s`.\n\n' "$commit"
+    printf '%s\n' 'Download either complete archive and verify its SHA-256 against SHA256SUMS. Extract it and review README.md; use sh install.sh --dry-run for an observe-only service, or sh install.sh for the normal installation. Existing upgrades preserve the configured mode.'
+    printf '\n%s\n' 'Offline tests do not certify appliance safety. Use an independent console for active testing and review the documented limitations and ROADMAP.md.'
+} >> "$out/release-notes.md"
+printf 'Built and tested %s at %s\n' "$base" "$commit"
