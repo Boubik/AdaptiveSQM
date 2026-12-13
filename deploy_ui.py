@@ -18,6 +18,9 @@ LEGACY = {
     'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml':'2089f83a630bf6e4897e4c16c85158f4ff3a6724',
     'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/ManagementController.php':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/settings.volt':None,
+    'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/DiagnosticsController.php':None,
+    'mvc/app/views/OPNsense/AdaptiveSQM/diagnostics.volt':None,
+    'mvc/app/views/OPNsense/AdaptiveSQM/logs.volt':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/index.volt':'6669e3a81c752031ca25eacc40064ee40dbf6a58',
 }
 ACTION = next(iter(LEGACY))
@@ -122,7 +125,10 @@ def probe():
         if p.returncode!=0 or json.loads(p.stdout).get('schema')!=1:
             return False
         p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','settings_get'],capture_output=True,text=True,timeout=15)
-        return p.returncode==0 and json.loads(p.stdout).get('status') in ('ok','failed')
+        if p.returncode!=0 or json.loads(p.stdout).get('status') not in ('ok','failed'):
+            return False
+        p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','diagnostics_events'],capture_output=True,text=True,timeout=15)
+        return p.returncode==0 and json.loads(p.stdout).get('schema')==1
     except (OSError,ValueError,AttributeError,subprocess.SubprocessError):
         return False
 
