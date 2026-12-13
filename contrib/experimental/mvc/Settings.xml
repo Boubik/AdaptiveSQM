@@ -1,0 +1,27 @@
+<model>
+    <mount>//OPNsense/AdaptiveSQM</mount>
+    <version>1.0.0</version>
+    <description>AdaptiveSQM settings candidate (not deployed)</description>
+    <items>
+        <enable type="BooleanField"><Default>0</Default><Required>Y</Required></enable>
+        <active type="BooleanField"><Default>0</Default><Required>Y</Required></active>
+        <interface type="TextField"><Default>auto</Default><Required>Y</Required></interface>
+        <profile type="OptionField">
+            <Default>performance</Default><Required>Y</Required>
+            <OptionValues>
+                <lowlatency value="low-latency">Low latency</lowlatency>
+                <balanced>Balanced</balanced>
+                <performance>Performance</performance>
+                <throughput>Throughput</throughput>
+            </OptionValues>
+        </profile>
+        <probe_targets type="TextField"><Default>1.1.1.1,8.8.8.8,9.9.9.9</Default><Required>Y</Required></probe_targets>
+        <snapshot_interval type="IntegerField"><Default>1</Default><MinimumValue>1</MinimumValue><MaximumValue>5</MaximumValue><Required>Y</Required></snapshot_interval>
+        <min_down type="TextField"><Default>auto</Default><Required>Y</Required></min_down>
+        <min_up type="TextField"><Default>auto</Default><Required>Y</Required></min_up>
+        <max_down type="TextField"/>
+        <max_up type="TextField"/>
+        <startup_timeout type="IntegerField"><Default>120</Default><MinimumValue>5</MinimumValue><MaximumValue>600</MaximumValue><Required>Y</Required></startup_timeout>
+        <log_interval type="IntegerField"><Default>10</Default><MinimumValue>1</MinimumValue><MaximumValue>300</MaximumValue><Required>Y</Required></log_interval>
+    </items>
+</model>
