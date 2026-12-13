@@ -41,7 +41,10 @@ def configured_ids(data):
     # No DTD or entity expansion, and no config contents in diagnostics.
     if b'\x00' in data or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
         raise ValueError('Unsupported account configuration XML')
-    root=ET.fromstring(data)
+    try:
+        root=ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError('Invalid account configuration XML') from exc
     system=root.find('system')
     if root.tag!='opnsense' or system is None or len(root.findall('system'))!=1:
         raise ValueError('Missing system account configuration')
@@ -52,7 +55,7 @@ def configured_ids(data):
             value=item.findtext(key)
             if name is None or not name.strip():
                 raise ValueError('Invalid configured account name')
-            if name.strip()==identity.NAME:
+            if name.strip().casefold()==identity.NAME:
                 raise ValueError('Service name reserved by OPNsense configuration')
             if value is None or not value.strip().isascii() or not value.strip().isdigit():
                 raise ValueError('Invalid configured account ID')
@@ -60,6 +63,15 @@ def configured_ids(data):
             if not 0<=number<2**32-1:
                 raise ValueError('Invalid configured account ID')
             used.add(number)
+            if tag=='group':
+                for member in item.findall('member'):
+                    for value in (member.text or '').split(','):
+                        value=value.strip()
+                        if not value:
+                            continue
+                        if not value.isascii() or not value.isdigit() or int(value)>=2**32-1:
+                            raise ValueError('Invalid configured group membership')
+                        used.add(int(value))
     return used
 
 
@@ -144,6 +156,8 @@ class System:
         self.configured=set()
 
     def records(self):
+        if os.path.lexists(identity.HOME):
+            raise ValueError('Service home unexpectedly exists')
         before=read_fixed(CONFIG)
         configured=configured_ids(before)
         if self.config is not None and self.config!=before:
