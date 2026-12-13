@@ -20,6 +20,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Native injection/XSS, malformed requests, path/symlink and configuration integrity tests.
 - [ ] Native resource exhaustion, concurrent requests, log/archive retention and failure/recovery tests.
 - [x] Implement operator-only read-only native firewall integrity snapshot/diff tool and offline fixture tests (1.15.1; native output formats and capture still unverified).
+- [x] Bound integrity command output during capture and reject unsafe snapshot inputs, with fixed-section failure reporting (development; offline tests; native capture pending).
 - [ ] Run native firewall/NAT, route, listener and unrelated configuration comparison before and after installation, setup, upgrade and recovery. Independently verify shaper ownership and PF tables.
 - [x] Full commit-pinned workflow actions, Bandit high-severity gate, configd command contract, and GitHub artifact provenance workflow (1.15.0; publication/verification must pass).
 - [x] Add version-pinned Gitleaks history scan to CI and release security jobs with redaction (1.15.1; CI and publication gates).
@@ -36,13 +37,13 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Combine core, owned GUI files, GUI ownership manifest and installed-version metadata in one verified file transaction; auto-recover interrupted file copies repair owned UI permissions and retain manifest-bound pending configd activation for automatic retry (development; offline tests; native configd activation and power-loss validation pending).
 - [x] Recover installed version from validated metadata when controller is missing; reject ambiguous remnants rather than applying fresh defaults (development; offline tests).
 - [x] Add local worker readiness diagnostic and bounded post-install readiness report, separate from daemon start (RC2; native normal upgrade readiness report and standalone health passed on one PPPoE appliance).
-- [x] Serialize cooperating mutating installer invocations across lifecycle; preserve normal-upgrade restart intent in a private version/configuration-bound receipt and complete on verified retry or cancel explicitly while stopped (development; offline tests; native interruption and lock inheritance pending).
+- [x] Serialize cooperating mutating installer invocations across lifecycle; preserve normal-upgrade restart intent in a private version/configuration-bound receipt and complete on verified retry or cancel explicitly while stopped (development; offline tests; native isolated shell lock inheritance passed; full interruption and lifecycle serialization pending).
 - [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; Native 1.15.1 → 1.16.0-rc1 upgrade and configd activation also reported successful, with retained active settings and ready worker. Reboot and fault recovery remain open.
 - [x] Add opt-in backup preview and pruning, retain five newest recognized timestamp groups and all recent groups, block pending recovery and reject unsafe files (development; offline tests; native acceptance pending).
 - [ ] Verify real log rotation and daemon reopen; bounded log retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [x] Fresh verified default observe-only; privileged installer path/backup preflight with negative tests (1.15.0; native validation pending).
-- [x] Add operator-only native smoke checks for service health, existing configd read actions, rc fingerprint readability and isolated actual shell lock inheritance (RC3 development; offline harness tests, appliance execution pending).
+- [x] Add operator-only native smoke checks for service health, existing configd read actions, rc fingerprint readability and isolated actual shell lock inheritance (RC3; offline harness tests and all eight native smoke checks passed on one appliance running RC2).
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review rollback failure paths and verify fresh install and preflight on native filesystem.
 
 ## P1 — Portability and control (next release candidates / 1.x)
