@@ -1,0 +1,82 @@
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib/experimental'))
+import identity_system as s
+import service_identity as i
+
+
+class SystemIdentityTests(unittest.TestCase):
+    def test_config_ids_include_unassigned_users_and_group_members(self):
+        xml=b'<opnsense><system><user><name>admin</name><uid>0</uid></user><user><name>other</name><uid>1999</uid></user><group><name>g</name><gid>1998</gid><member>1997,1996</member><member>1995</member></group></system></opnsense>'
+        ids=s.configured_ids(xml)
+        self.assertEqual(ids,{0,1999,1998,1997,1996,1995})
+        self.assertEqual(s.allocate([],[],ids,lambda n:True),1994)
+
+    def test_config_refuses_names_and_malformed_data(self):
+        for xml in (b'<opnsense/>',b'<opnsense><system>',b'<!DOCTYPE a><opnsense><system/></opnsense>',
+                    b'<opnsense><system><user><name>adaptive_sqm</name><uid>2000</uid></user></system></opnsense>',
+                    b'<opnsense><system><group><name>g</name><gid>12</gid><member>bad</member></group></system></opnsense>'):
+            with self.subTest(xml=xml),self.assertRaises(ValueError):
+                s.configured_ids(xml)
+
+    def test_allocation_respects_local_nss_and_primary_gid(self):
+        u=[('existing',1999,1998,'/bin/sh','/home/x','*','')]
+        g=[('existing',1997,[])]
+        self.assertEqual(s.allocate(u,g,{1996},lambda n:n!=1995),1994)
+        with self.assertRaises(ValueError):
+            s.allocate([],[],set(range(1500,2000)),lambda n:True)
+
+    def test_local_class_and_expiration(self):
+        line='adaptive_sqm:*:1999:1999:default:0:0:Fixture:/nonexistent:/usr/sbin/nologin\n'
+        g=b'adaptive_sqm:*:1999:\n'
+        self.assertEqual(s.local_records(line.encode(),g)[0][0][0],i.NAME)
+        for bad in (line.replace(':default:',':staff:'),line.replace(':0:0:',':1:0:'),
+                    line.replace(':0:0:',':0:1:')):
+            with self.assertRaises(ValueError):
+                s.local_records(bad.encode(),g)
+
+    def test_local_nss_disagreement_and_hidden_aliases(self):
+        u=(i.NAME,1999,1999,i.SHELL,i.HOME,'*',i.COMMENT)
+        g=(i.NAME,1999,[])
+        with self.assertRaises(ValueError):
+            s.reconcile(([u],[g]),([],[],None))
+        alias=('alias',1999,100,'/bin/sh','/tmp','*','')
+        self.assertIn(alias,s.reconcile(([u,alias],[g]),([u],[g],[1999]))[0])
+
+    def test_fixed_commands_and_invalid_receipt(self):
+        row=dict(schema=1,uid=1999,gid=1999,phase='planned',nonce='a'*32)
+        group,user=s.commands(row)
+        self.assertEqual(group[:2],('/usr/sbin/pw','groupadd'))
+        self.assertEqual(user[:2],('/usr/sbin/pw','useradd'))
+        self.assertIn('-w',user)
+        self.assertEqual(user[user.index('-w')+1],'no')
+        self.assertEqual(user[user.index('-G')+1],'')
+        self.assertEqual(user[user.index('-L')+1],'default')
+        self.assertNotIn('-m',user)
+        self.assertNotIn('-o',user)
+        self.assertIn(i.marker(row),user)
+        for bad in (dict(row,uid=2000,gid=2000),dict(row,gid=1998)):
+            with self.assertRaises(ValueError):
+                s.commands(bad)
+        with self.assertRaises(ValueError):
+            s.valid_allocation(row,{1999})
+
+    def test_bounded_fixed_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'source'
+            p.write_bytes(b'abc')
+            p.chmod(0o600)
+            self.assertEqual(s.read_fixed(p,3,True),b'abc')
+            with self.assertRaises(ValueError):
+                s.read_fixed(p,2,True)
+            link=Path(tmp)/'link'
+            link.symlink_to(p)
+            with self.assertRaises(OSError):
+                s.read_fixed(link)
+            p.chmod(0o644)
+            with self.assertRaises(ValueError):
+                s.read_fixed(p,private=True)
