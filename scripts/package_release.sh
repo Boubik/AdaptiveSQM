@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build complete source archives with stable asset names from a clean committed checkout.
-# Run on a build machine with Git, Python, tar, unzip and sha256sum.
+# Run on a build machine with Git, Python, Node.js, tar, unzip and sha256sum.
 set -eu
 cd "$(dirname "$0")/.."
 [ "$#" -eq 1 ] || { echo 'Usage: sh scripts/package_release.sh /absolute/output/directory' >&2; exit 2; }
@@ -35,6 +35,7 @@ diff -r "$tmp/tar/$base" "$tmp/zip/$base"
     done
     python3 -m py_compile adaptive_sqm.py supervise.py overview.py deploy_ui.py
     python3 -m unittest discover -s tests -v
+    node tests/test_dashboard.js
     sh -n install.sh
     sh -n contrib/freebsd/adaptive_sqm
     php -l stage_shaper.php && php -l activate_shaper.php && sh -n install-ui.sh && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php
