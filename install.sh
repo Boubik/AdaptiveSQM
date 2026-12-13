@@ -7,14 +7,14 @@ ui=YES
 ui_restart=YES
 for arg in "$@"; do
     case "$arg" in
-        --dry-run|--observe|--active|--install-only|--check)
+        --dry-run|--observe|--active|--install-only|--check|--uninstall|--uninstall-check|--backup-check|--prune-backups)
             [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
             mode=${arg#--}
             [ "$mode" != dry-run ] || mode=observe ;;
         --force) force=YES ;;
         --no-ui) ui=NO ;;
         --defer-configd) ui_restart=NO ;;
-        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
+        -h|--help) echo 'Usage: sh install.sh [--dry-run|--install-only|--check|--uninstall-check|--uninstall|--backup-check|--prune-backups] [--force] [--no-ui] [--defer-configd] (legacy --active/--observe supported)'; exit 0 ;;
         *) echo 'Unknown option; see --help' >&2; exit 2 ;;
     esac
 done
@@ -26,6 +26,18 @@ base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
 "$python" install_guard.py
+case "$mode" in
+    uninstall-check|backup-check|prune-backups)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
+        exec "$python" upgrade.py "$mode" ;;
+    uninstall)
+        [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
+        "$python" upgrade.py recover
+        "$python" upgrade.py uninstall-check
+        # Require an explicit stopped service; do not kill a trial or
+        # reset an active shaper as part of removal.
+        exec "$python" upgrade.py uninstall --stamp "$(date +%Y%m%d-%H%M%S)-$$" ;;
+esac
 # Repair only a provably interrupted core transaction; --check is read-only.
 if [ "$mode" != check ]; then "$python" upgrade.py recover; fi
 upgrade_step() {
