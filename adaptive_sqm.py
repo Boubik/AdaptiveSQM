@@ -1369,7 +1369,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         interface=IFACE,probe_targets=TARGETS,snapshot_interval_seconds=interval,
         limit_mbps=current[1],traffic_mbps=traffic,rtt_ms=rtts,baseline_ms=bases,
         excess_rtt_ms=delay,raw_excess_rtt_ms=raw,baseline_ready=ready,
-        probe_replies=sum(v is not None for v in rtts.values()),samples_total=samples,
+        probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
         latency_windows=ctl.metrics,reason=ctl.reason)
@@ -1419,6 +1419,7 @@ def prometheus_metrics(sample):
     for field in ('excess_rtt_ms','raw_excess_rtt_ms','probe_replies','snapshot_interval_seconds','worker_elapsed_seconds','updated_at'):
         add(field,sample.get(field))
     add('baseline_ready',int(sample['baseline_ready']))
+    add('probe_quorum',int(sample.get('probe_quorum',False)))
     for field in ('samples_total','missed_quorum_total','writes_total','worker_cpu_seconds'):
         add('worker_cpu_seconds_total' if field=='worker_cpu_seconds' else field,sample.get(field),kind='counter')
     for command in ('ipfw','ping','netstat','route','ifconfig'):
@@ -1647,8 +1648,18 @@ def main():
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
                             raise WANInterrupted('Probe quorum lost')
+                        if continuous and args.persist and (failures==1 or now-last_metrics>=10):
+                            last_metrics=now
+                            try:
+                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval)
+                                failed.update(reason='probe_quorum_missing',latency_windows={})
+                                atomic_json(state_dir/'metrics.json',failed)
+                            except (OSError,ValueError,TypeError) as exc:
+                                emit(event='metrics_error',error=str(exc))
                         continue  # no decisions, including probe rollback, without quorum
-                    if failures: emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
+                    if failures:
+                        emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
+                        last_metrics=-math.inf
                     failures=0
                     idle=all(t<(.05*r if spec is None else .10*min(r,f)) for t,r,f,spec in zip(traffic,rates,floors,floor_specs))
                     if idle:
