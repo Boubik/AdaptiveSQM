@@ -27,6 +27,7 @@ import hashlib, json, math, os, resource, socket, statistics, struct, sys
 from collections import deque
 uid,gid,fd,count,capsicum=map(int,sys.argv[1:6])
 rates,floors,caps,thresholds=json.loads(sys.argv[6])
+holds=json.loads(sys.argv[7])
 if (uid<=0 or gid<=0 or os.getresuid()!=(uid,uid,uid) or
         os.getresgid()!=(gid,gid,gid) or set(os.getgroups())-{gid}):
     raise RuntimeError("Worker identity mismatch")
@@ -64,9 +65,10 @@ def receive():
     size,=struct.unpack("!H",exact(2))
     if not 1<=size<=512: raise ValueError("Invalid frame")
     return decode(exact(size))
-engine=Engine(Controller(tuple(v/1000 for v in floors),
-                         tuple(v/1000 for v in caps),*thresholds),
-              rates,floors,caps)
+ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds)
+ctl.blocked_until=[holds[0]]*2
+ctl.down_until=[holds[1]]*2
+engine=Engine(ctl,rates,floors,caps)
 send({"schema":1,"ready":True,"capsicum":bool(capsicum)})
 for seq in range(1,count+1):
     send(engine.step(receive()))
@@ -96,7 +98,14 @@ def child_source():
         read_fixed(ROOT/'contrib/experimental/controller_channel.py',64*1024).decode('utf-8'),LOOP))
 
 
-def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
+def validate_holds(holds):
+    if (type(holds) not in (tuple,list) or len(holds)!=2 or
+            not all(channel.number(v,0,10**9) for v in holds) or holds[0]<holds[1]):
+        raise ValueError('Invalid trusted rotation cooldown')
+    return list(holds)
+
+
+def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.)):
     if (os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
             not channel.integer(gid,1,2**32-2) or
             not channel.integer(count,1,MAX_SAMPLES) or type(capsicum) is not bool or
@@ -106,7 +115,8 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
     config=settings(rates,floors,caps,thresholds)
     return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
         str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum)),
-        json.dumps(config,separators=(',',':'),allow_nan=False)],
+        json.dumps(config,separators=(',',':'),allow_nan=False),
+        json.dumps(validate_holds(holds),separators=(',',':'),allow_nan=False)],
         user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
         env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
         pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
@@ -120,13 +130,13 @@ def ready(parent,capsicum):
 
 
 @contextmanager
-def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS):
+def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.)):
     """FreeBSD-only bounded worker lifecycle, no service account creation."""
     if platform.system()!='FreeBSD':
         raise ValueError('Native Capsicum required')
     parent,child=socket.socketpair()
     with parent,child:
-        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds)
+        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds)
         child.close()
         client=controller_client.Client(parent,rates,floors,caps)
         try:
