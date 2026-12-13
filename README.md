@@ -47,6 +47,8 @@ The same checks are available from a newer source checkout as `sh install.sh --c
 
 ## Maintenance (development / 1.16 RC)
 
+Development: normal upgrades record the previous running state before stopping the service. Rerun the same or a newer `install.sh` after an interruption to recover verified files and resume service startup when configuration hashes still match. If you intentionally want the service to remain stopped, stop it normally and use `sh install.sh --cancel-resume` before resuming maintenance. Mutating installer operations are serialized by a private installer lock.
+
 Use the matching release checkout and independent console access. Preview removal with `sh install.sh --uninstall-check`; stop the service normally before `sh install.sh --uninstall`. Only verified program/UI files are removed; rc settings, history, shaper objects, bindings, backups and version metadata are retained. Reinstall using the normal installer. Preview optional backup cleanup with `sh install.sh --backup-check`; while stopped, `sh install.sh --prune-backups` removes eligible old backup groups. See [operations](docs/operations.md) for details.
 
 ## Usage
