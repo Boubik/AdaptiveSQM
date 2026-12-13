@@ -48,7 +48,7 @@ service adaptive_sqm stop
 service adaptive_sqm restart
 ```
 
-`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); automatic shaper creation is not implemented yet.
+`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); optional [UUID binding](docs/setup-wizard.md) is available in 1.2.0+. Automatic shaper creation is not implemented yet.
 
 Logs: `/var/log/adaptive_sqm/service.jsonl`
 
