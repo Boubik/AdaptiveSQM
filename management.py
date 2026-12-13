@@ -178,6 +178,9 @@ def migration_plan(data,config,state):
 
 def stopped_clean(state):
     sqm.require_no_reload(state)
+    resume=Path(state)/'install-resume.json'
+    if resume.exists() or resume.is_symlink():
+        raise ValueError('Interrupted installation; rerun installer before changing settings or starting')
     pending=Path(state)/'upgrade-pending.json'
     if pending.exists() or pending.is_symlink():
         raise ValueError('Incomplete core upgrade; rerun installer')
