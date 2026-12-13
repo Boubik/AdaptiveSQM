@@ -1995,12 +1995,76 @@ def availability_summary(state,now=None):
     return result
 
 
+def isolated_metrics(state,status,now):
+    """Select only a matching broker session, never fall back to stale legacy data."""
+    if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
+            status.get('version')!=VERSION or
+            type(status.get('updated_at')) not in (int,float) or
+            not 0<=now-status['updated_at']<=30):
+        return None
+    session=status.get('runtime_session')
+    if type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session):
+        return None
+    envelope=bounded_private_json(state/'isolated-metrics.json',65536)
+    heartbeat=bounded_private_json(state/'heartbeat',4096)
+    if (set(envelope)!={'schema','session','broker_pid','supervisor_pid','metrics',
+                        'observed_rates_kbit','probe_quality'} or
+            type(envelope['schema']) is not int or envelope['schema']!=1 or
+            envelope['session']!=session or
+            heartbeat!=dict(schema=1,session=session,broker_pid=envelope['broker_pid']) or
+            not 0<=now-(state/'heartbeat').lstat().st_mtime<=30):
+        return None
+    for key,status_key in (('broker_pid','worker_pid'),('supervisor_pid','supervisor_pid')):
+        pid=envelope[key]
+        if type(pid) is not int or pid<=1 or pid!=status.get(status_key):
+            return None
+        os.kill(pid,0)
+    if envelope['broker_pid']==envelope['supervisor_pid']:
+        return None
+    row=envelope['metrics']
+    keys={'schema','version','updated_at','mode','limit_mbps','traffic_mbps',
+          'excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum',
+          'samples_total','writes_total','independently_confirmed_gains'}
+    def number(v,cap):
+        return type(v) in (int,float) and math.isfinite(v) and 0<=v<=cap
+    def pair(v,cap):
+        return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
+    if (type(row) is not dict or set(row)!=keys or
+            type(row['schema']) is not int or row['schema']!=1 or
+            row['version']!=VERSION or row['mode']!='apply_service' or
+            not number(row['updated_at'],2**53) or not 0<=now-row['updated_at']<=25 or
+            not pair(row['limit_mbps'],TECH_MAX) or min(row['limit_mbps'])<=0 or
+            not pair(row['traffic_mbps'],100000) or
+            any(row[k] is not None and not number(row[k],60000)
+                for k in ('excess_rtt_ms','raw_excess_rtt_ms')) or
+            type(row['baseline_ready']) is not bool or row['probe_quorum'] is not True or
+            type(envelope['probe_quality']) is not bool or
+            any(type(row[k]) is not int or not 0<=row[k]<=3600
+                for k in ('samples_total','writes_total','independently_confirmed_gains')) or
+            not 1<=row['samples_total'] or
+            not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
+        return None
+    observed=envelope['observed_rates_kbit']
+    if (type(observed) is not list or len(observed)!=2 or
+            any(type(v) is not int or not 1<=v<=round(TECH_MAX*1000) for v in observed)):
+        return None
+    # worker_pid is the managed broker PID in the existing health contract.
+    # No worker-provided fields, session secret or process data reach overview.project.
+    return dict(row,worker_pid=envelope['broker_pid'],supervisor_pid=envelope['supervisor_pid'],
+                profile=status.get('profile') if status.get('profile') in PROFILES else None)
+
+
 def load_metrics(state_dir, now=None):
     """Only return a fresh snapshot from the currently reported live worker."""
     state=Path(state_dir)
     now=time.time() if now is None else now
     try:
         status=bounded_private_json(state/'status.json',16384)
+        runtime=status.get('runtime','legacy')
+        if runtime=='isolated':
+            return isolated_metrics(state,status,now)
+        if runtime!='legacy':
+            return None
         sample=bounded_private_json(state/'metrics.json',65536)
         if (status.get('phase')!='running' or sample.get('schema')!=1 or
             status.get('version')!=VERSION or sample.get('version')!=VERSION or
