@@ -62,7 +62,7 @@ class CycleTests(unittest.TestCase):
     def test_lost_quorum_retains_pending_probe_marker(self):
         self.cycle.start()
         for i in range(1,22):
-            self.v.advance((1.,1.) if i<=16 else (195.,1.))
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
             self.cycle.step()
         self.assertEqual(self.v.writes,[(0,205.)])
         self.v.advance((195.,1.),(None,None,14.))
