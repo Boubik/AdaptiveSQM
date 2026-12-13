@@ -33,7 +33,27 @@ CORE_FILES={
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
+UI_BASE='usr/local/opnsense'
+UI_MANIFEST=f'{BASE}/ui-manifest.json'
 LIMIT=2*1024*1024
+
+def target_modes():
+    return {**{dst:mode for dst,(_,mode) in CORE_FILES.items()},
+            **{f'{UI_BASE}/{rel}':0o644 for rel in ui.LEGACY},
+            UI_MANIFEST:0o600}
+
+def backup_name(dst,stamp):
+    if dst in CORE_FILES:
+        return Path(dst).name+'.'+stamp+'.bak'
+    return 'ui-'+hashlib.sha256(dst.encode()).hexdigest()+'.'+stamp+'.bak'
+
+def check_destination(root,dst):
+    if dst not in target_modes():
+        raise ValueError('Unknown upgrade target')
+    path=root/dst
+    if dst not in CORE_FILES:
+        ui.check_parents(root/UI_BASE,path)
+    return path
 
 def existing(path):
     try:
@@ -53,7 +73,7 @@ def existing(path):
 def digest(value):
     return None if value is None else hashlib.sha256(value[0]).hexdigest()
 
-def plan(root=ROOT,source=SOURCE):
+def plan(root=ROOT,source=SOURCE,with_ui=False):
     """Validate existing and candidate files before stopping the old service."""
     root=Path(root)
     source=Path(source)
@@ -77,6 +97,20 @@ def plan(root=ROOT,source=SOURCE):
         new=(data,mode)
         if old!=new:
             changes[dst]=(old,new)
+    if with_ui:
+        base=root/UI_BASE
+        manifest=root/UI_MANIFEST
+        ui_changes,hashes=ui.plan(source/'contrib/opnsense',base,manifest)
+        for rel,(previous,data) in ui_changes.items():
+            dst=f'{UI_BASE}/{rel}'
+            old=existing(check_destination(root,dst))
+            if (old[0] if old is not None else None)!=previous:
+                raise ValueError('UI changed during preflight')
+            changes[dst]=(old,(data,0o644))
+        old=existing(check_destination(root,UI_MANIFEST))
+        new=((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
+        if old!=new:
+            changes[UI_MANIFEST]=(old,new)
     return changes
 
 def sync_directory(path):
@@ -101,7 +135,7 @@ def assert_stopped(root):
     if journal.exists() or journal.is_symlink():
         raise ValueError('Unresolved recovery journal')
 
-def apply(root=ROOT,source=SOURCE,stamp=None):
+def apply(root=ROOT,source=SOURCE,stamp=None,with_ui=False):
     """Replace only fixed owned files, restore on ordinary write failure.
 
     A durable receipt blocks another upgrade after abrupt interruption.
@@ -113,18 +147,19 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
     base=root/BASE
     if not isinstance(stamp,str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]+',stamp):
         raise ValueError('Invalid backup stamp')
+    install_guard.check(root)
     sqm.private_dir(state)
     with sqm.open_lock(state/'management.lock') as ml, sqm.open_lock(state/'supervisor.lock') as sl, \
             sqm.open_lock(root/'var/run/adaptive_sqm_trial.lock') as wl:
         for lock in (ml,sl,wl):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         assert_stopped(root)
-        changes=plan(root,source)
+        changes=plan(root,source,with_ui)
         if not changes:
             return []
         records=[]
         for dst,(old,new) in changes.items():
-            backup=base/(Path(dst).name+'.'+stamp+'.bak')
+            backup=base/backup_name(dst,stamp)
             if backup.exists() or backup.is_symlink():
                 raise ValueError('Backup collision')
             records.append(dict(path=dst,backup=backup.name if old is not None else None,
@@ -143,7 +178,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
         applied=[]
         try:
             for dst,(old,new) in changes.items():
-                path=root/dst
+                path=check_destination(root,dst)
                 if existing(path)!=old:
                     raise ValueError('Core file changed during upgrade')
                 applied.append(dst)
@@ -153,7 +188,7 @@ def apply(root=ROOT,source=SOURCE,stamp=None):
         except Exception:
             for dst in reversed(applied):
                 old,new=changes[dst]
-                path=root/dst
+                path=check_destination(root,dst)
                 current=existing(path)
                 if current==old:
                     continue
@@ -187,11 +222,18 @@ def recover(root=ROOT):
         raw=existing(receipt)
         if raw is None:
             return False
-        doc=json.loads(raw[0])
+        def unique(pairs):
+            values={}
+            for key,value in pairs:
+                if key in values: raise ValueError('Duplicate upgrade receipt field')
+                values[key]=value
+            return values
+        doc=json.loads(raw[0],object_pairs_hook=unique)
+        modes=target_modes()
         if (not isinstance(doc,dict) or set(doc)!={'schema','stamp','files'} or
                 type(doc['schema']) is not int or doc['schema']!=1 or
                 not isinstance(doc['stamp'],str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]+',doc['stamp']) or
-                not isinstance(doc['files'],list) or not 1<=len(doc['files'])<=len(CORE_FILES)):
+                not isinstance(doc['files'],list) or not 1<=len(doc['files'])<=len(modes)):
             raise ValueError('Invalid upgrade receipt')
         changes={}
         def valid_hash(v):
@@ -200,12 +242,12 @@ def recover(root=ROOT):
             if not isinstance(rec,dict) or set(rec)!={'path','backup','before_sha256','after_sha256','before_mode','after_mode'}:
                 raise ValueError('Invalid upgrade record')
             dst=rec['path']
-            if (not isinstance(dst,str) or dst not in CORE_FILES or dst in changes or
-                    not valid_hash(rec['after_sha256']) or rec['after_mode']!=CORE_FILES[dst][1]):
+            if (not isinstance(dst,str) or dst not in modes or dst in changes or
+                    not valid_hash(rec['after_sha256']) or rec['after_mode']!=modes[dst]):
                 raise ValueError('Unknown upgrade target')
             old=None
             if rec['before_sha256'] is not None:
-                expected=Path(dst).name+'.'+doc['stamp']+'.bak'
+                expected=backup_name(dst,doc['stamp'])
                 mode=rec['before_mode']
                 if (rec['backup']!=expected or not valid_hash(rec['before_sha256']) or
                         type(mode) is not int or not 0<=mode<=0o777 or mode&0o022):
@@ -216,16 +258,16 @@ def recover(root=ROOT):
                 old=(backup[0],mode)
             elif rec['backup'] is not None or rec['before_mode'] is not None:
                 raise ValueError('Unexpected upgrade backup')
-            current=existing(root/dst)
+            current=existing(check_destination(root,dst))
             if current!=old and (current is None or digest(current)!=rec['after_sha256'] or current[1]!=rec['after_mode']):
                 raise ValueError('Core changed after interrupted upgrade; review required')
             changes[dst]=(old,current)
         # Verify all targets/backups before touching any destination.
-        for dst in reversed(list(CORE_FILES)):
+        for dst in reversed(list(modes)):
             if dst not in changes:
                 continue
             old,current=changes[dst]
-            path=root/dst
+            path=check_destination(root,dst)
             if existing(path)!=current:
                 raise ValueError('Core changed during rollback')
             if current!=old:
@@ -241,17 +283,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('check','apply','recover'))
     parser.add_argument('--stamp')
+    parser.add_argument('--with-ui',action='store_true',help='include fixed GUI files and ownership manifest')
     args=parser.parse_args()
     if os.geteuid()!=0 or not sys.platform.startswith('freebsd'):
         parser.error('Run as root on FreeBSD')
     try:
         if args.action=='check':
-            changes=plan()
+            changes=plan(with_ui=args.with_ui)
             print(json.dumps(dict(steps=CORE_STEPS,changed_files=len(changes),settings='preserved')))
         elif args.action=='recover':
             if recover(): print('Recovered interrupted core upgrade; retrying from restored version.')
         else:
-            print(json.dumps(dict(changed=apply(stamp=args.stamp),settings='preserved')))
+            print(json.dumps(dict(changed=apply(stamp=args.stamp,with_ui=args.with_ui),settings='preserved')))
         return 0
     except (OSError,ValueError,RuntimeError,argparse.ArgumentTypeError,TypeError,KeyError,RecursionError) as exc:
         print('AdaptiveSQM upgrade: '+str(exc),file=sys.stderr)
