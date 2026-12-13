@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.10.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.11.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -1359,7 +1359,28 @@ def read_cache(path, route, identity):
     except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
 
 
-def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval):
+class ProbeTelemetry:
+    """Observation only: bounded 120-cycle window, no decisions or network I/O."""
+    def __init__(self):
+        self.rows=deque(maxlen=120)
+
+    def add(self,rtts):
+        self.rows.append(tuple(rtts.get(h) for h in TARGETS))
+
+    def summary(self):
+        rows=list(self.rows)
+        total=len(rows)*len(TARGETS)
+        if not total:
+            return dict(probe_attempts=0,probe_no_reply_pct=None,rtt_variation_ms=None)
+        missing=sum(v is None for row in rows for v in row)
+        # Successive RTT differences of the same target only. Never bridge missing replies.
+        variation=[abs(b-a) for old,new in zip(rows,rows[1:]) for a,b in zip(old,new)
+                   if a is not None and b is not None]
+        return dict(probe_attempts=total,probe_no_reply_pct=100*missing/total,
+                    rtt_variation_ms=statistics.median(variation) if variation else None)
+
+
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None):
     times=os.times()
     with COMMAND_LOCK:
         commands=dict(COMMAND_COUNTS)
@@ -1373,7 +1394,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
-        latency_windows=ctl.metrics,reason=ctl.reason)
+        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {})
 
 
 HISTORY_BYTES = 512 * 1024
@@ -1405,6 +1426,7 @@ def history_record(sample):
     windows=sample.get('latency_windows',{})
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
+    row['probe_stats']=sample.get('probe_stats',{})
     return row
 
 
@@ -1526,6 +1548,9 @@ def prometheus_metrics(sample):
         add('worker_cpu_seconds_total' if field=='worker_cpu_seconds' else field,sample.get(field),kind='counter')
     for command in ('ipfw','ping','netstat','route','ifconfig'):
         add('subprocess_calls_total',sample['subprocess_calls_total'].get(command,0),'{command="'+command+'"}','counter')
+    stats=sample.get('probe_stats',{})
+    for field in ('probe_attempts','probe_no_reply_pct','rtt_variation_ms'):
+        add(field,stats.get(field))
     windows=sample.get('latency_windows',{})
     for seconds in (10,30,120):
         add('excess_rtt_p90_ms',windows.get(f'rtt_p90_{seconds}s'),'{window="'+str(seconds)+'s"}')
@@ -1689,6 +1714,7 @@ def main():
     last_metrics=-math.inf
     publisher=MetricsPublisher(state_dir) if continuous and args.persist else None
     samples=writes=missed=0
+    probe_telemetry=ProbeTelemetry()
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -1751,6 +1777,7 @@ def main():
                         raise ValueError('Interface counters reset')
                     rtts=dict(zip(TARGETS,pool.map(ping,TARGETS)))
                     samples+=1
+                    probe_telemetry.add(rtts)
                     if sum(v is not None for v in rtts.values())<2:
                         missed+=1
                         failures+=1; recent.clear(); ctl.hist.clear()
@@ -1760,7 +1787,7 @@ def main():
                         if continuous and args.persist and (failures==1 or now-last_metrics>=10):
                             last_metrics=now
                             try:
-                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval)
+                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary())
                                 failed.update(reason='probe_quorum_missing',latency_windows={})
                                 publisher.publish(failed,now)
                             except (OSError,ValueError,TypeError) as exc:
@@ -1832,7 +1859,7 @@ def main():
                     if continuous and args.persist and now-last_metrics>=10:
                         last_metrics=now
                         try:
-                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval),now)
+                            publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary()),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
