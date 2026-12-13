@@ -60,7 +60,7 @@ class ProbeQualityTests(unittest.TestCase):
     def test_outage_never_writes_without_quorum(self):
         result = replay.replay("quorum_outage")
         self.assertEqual(result["missing_quorum_cycles"], 4)
-        self.assertFalse(any(6 <= a["cycle"] <= 9 for a in result["actions"]))
+        self.assertFalse(any(6 <= a["cycle"] <= 10 for a in result["actions"]))
         self.assertTrue(any(a["reason"] == "rollback_probe_unstable_probe_replies"
                             for a in result["actions"]))
 
