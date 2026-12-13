@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
-- Preview explicit download/upload rule UUIDs independent of queue descriptions; enumerate candidate rules and reject potential overlapping shaper rules. No persistent selection or active adoption yet.
+## 1.2.0 — 2026-12-13
+- Optional persistent UUID binding for existing shaper pairs: explicit save/clear while stopped, verify persistent and runtime identities, pin supervisor/worker/recovery binding. Existing installations retain the legacy named-pair policy unless explicitly bound.
+- No automatic provisioning or GUI yet. Opt-in writer path requires native validation; production safety gates remain open.
+- Preview explicit download/upload rule UUIDs independent of queue descriptions; enumerate candidate rules and reject potential overlapping shaper rules. Preview alone never enables writes.
 - Verify that the exclusive scheduler child is the exact selected rule's queue.
 - Native 1.1.0 PPPoE inventory and persistent setup preview passed; release installation and running worker confirmed.
 
