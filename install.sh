@@ -74,7 +74,7 @@ copy=YES
 if [ "$comparison" = same ] && [ "$force" = NO ]; then
     # Repair interrupted/incomplete same-version installation instead of
     # assuming the version string proves that all components are present.
-    if "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui"; then copy=NO; fi
+    if [ -f "$base/installed.json" ] && "$python" -c 'import upgrade,sys; sys.exit(bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui"; then copy=NO; fi
 fi
 if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     ui_deploy
@@ -113,20 +113,11 @@ for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py s
     fi
 done
 if [ "$copy" = YES ]; then
-    if ! upgrade_step apply --stamp "$stamp"; then
-        echo "Core upgrade failed. Check recovery/upgrade receipts and service status before restarting." >&2
+    commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+    if ! upgrade_step apply --stamp "$stamp" --previous-version "$installed" --source-commit "$commit"; then
+        echo "Upgrade failed. Check recovery/upgrade receipts and service status before restarting." >&2
         exit 1
     fi
-    if [ -f "$base/installed.json" ]; then cp -p "$base/installed.json" "$base/installed.json.$stamp.bak"; fi
-    commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-    "$python" - "$base" "$candidate" "$installed" "$commit" <<'PY'
-from datetime import datetime,timezone
-import sys
-from pathlib import Path
-from adaptive_sqm import atomic_json
-base,new,old,commit=sys.argv[1:]
-atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,source_commit=commit,installed_at=datetime.now(timezone.utc).isoformat()))
-PY
 fi
 if [ "$mode" = install-only ]; then
     if [ "$installed" = none ] && [ ! -f "$rcconf" ]; then sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO; fi
