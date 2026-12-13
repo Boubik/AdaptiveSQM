@@ -52,6 +52,19 @@ def aggregate(row):
                 raw_excess_rtt_peak_ms=nonnegative(data.get('raw_excess_rtt_peak_ms')))
 
 
+def queue_projection(value):
+    if not isinstance(value,dict):
+        return None
+    age=nonnegative(value.get('age_seconds'))
+    dirs=value.get('directions')
+    if age is None or age>7 or not isinstance(dirs,list) or len(dirs)!=2:
+        return None
+    keys=('queued_packets','queued_bytes','drop_delta','packet_delta','interval_seconds')
+    return dict(age_seconds=age,directions=[
+        {key:nonnegative(item.get(key)) for key in keys} if isinstance(item,dict) else None
+        for item in dirs])
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -75,6 +88,8 @@ def project(row):
                 sustained_peak_15m_mbps=pair(windows.get('sustained_peak_15m_mbps')),
                 sustained_age_seconds=pair(windows.get('sustained_age_seconds')),
                 sustained_windows_15m=pair(windows.get('sustained_windows_15m')),
+                sustained_decline=[x if type(x) is bool else None for x in windows['sustained_decline']] if isinstance(windows.get('sustained_decline'),list) and len(windows['sustained_decline'])==2 else [None,None],
+                queue_stats=queue_projection(row.get('queue_stats')),
                 diagnostics=diagnostics(row),
                 baseline_ready=row.get('baseline_ready') is True,
                 probe_quorum=row.get('probe_quorum') is True,
