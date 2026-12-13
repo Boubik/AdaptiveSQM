@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0 — 2026-12-13
+- Add bounded local measurement history, approximately one record per minute in two private 512 KiB segments. Read recent history via service command or bounded CLI query; history failures do not disable the controller.
+- Add example Grafana dashboard for existing Prometheus metrics; requires separately configured collection and datasource.
+- Record native 1.5.0 metrics and initial idle interval comparison. IPFW command reduction confirmed; CPU savings and loaded behavior not yet established. Default sampling and adaptive control unchanged.
+
 ## 1.5.0 — 2026-12-13
 - Add local supervised-worker metrics snapshot and read-only JSON/Prometheus commands, including limits, traffic, RTT, baseline, quorum, latency windows, observed capacity, subprocess attempts, writes and CPU seconds. Reject stale snapshots; no network listener.
 - Configurable three distinct IPv4 ICMP targets. Pass settings to supervisor/worker/recovery and pin targets in recovery journals; retain default targets and route validation.
