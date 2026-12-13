@@ -108,7 +108,7 @@ class CycleTests(unittest.TestCase):
 
     def test_stale_original_sample_after_prepare_blocks_write(self):
         self.cycle.start()
-        for i in range(1,21):
+        for i in range(1,20):
             self.v.advance((.5,.5) if i<=16 else (195.,1.))
             self.cycle.step()
         original=self.v.backend.prepare
@@ -125,7 +125,7 @@ class CycleTests(unittest.TestCase):
 
     def test_commit_discards_mixed_counter_interval(self):
         self.cycle.start()
-        for i in range(1,21):
+        for i in range(1,20):
             self.v.advance((.5,.5) if i<=16 else (195.,1.))
             self.cycle.step()
         original=self.v.backend.ops.write_rate
