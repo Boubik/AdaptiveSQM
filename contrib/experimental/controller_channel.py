@@ -111,11 +111,15 @@ def digest(ctl):
 
 class Engine:
     """Pure worker state machine. The parent alone owns write authority."""
-    def __init__(self,ctl,rates,floors,caps):
+    def __init__(self,ctl,rates,floors,caps,*,holds=(0.,0.)):
         if not all(pair(v) for v in (rates,floors,caps)) or not all(
                 lo<=v<=hi for lo,v,hi in zip(floors,rates,caps)):
             raise ValueError('Invalid controller session bounds')
+        if (type(holds) not in (tuple,list) or len(holds)!=2 or
+                not all(number(v,0,10**9) for v in holds) or holds[0]<holds[1]):
+            raise ValueError('Invalid controller rotation holds')
         self.ctl=ctl
+        self.holds=tuple(holds)
         self.rates=list(rates)
         self.floors=list(floors)
         self.caps=list(caps)
@@ -158,6 +162,10 @@ class Engine:
                     if self.recovery>=2:
                         self.missing=self.recovery=0
                 if not self.missing:
+                    # A controller feedback update may shorten its own timers;
+                    # reapply trusted rotation bounds before every decision.
+                    self.ctl.blocked_until=[max(v,self.holds[0]) for v in self.ctl.blocked_until]
+                    self.ctl.down_until=[max(v,self.holds[1]) for v in self.ctl.down_until]
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
                         row['raw'],row['quality'])
