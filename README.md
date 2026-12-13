@@ -83,3 +83,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 License: [MIT](LICENSE).
+
+## Security
+
+AdaptiveSQM is experimental privileged firewall software. Review the [security model and mandatory native acceptance tests](docs/security.md) and [roadmap](ROADMAP.md) before production deployment. Offline tests are not a security certification. Keep management access private and use an independent console for disruptive tests.
