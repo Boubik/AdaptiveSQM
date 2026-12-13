@@ -1044,7 +1044,7 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and foreground trials before staging') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')) or load_binding(state/'binding.json') is not None:
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')) or load_binding(state/'binding.json') is not None:
             raise RuntimeError('Resolve existing recovery journal, installer transaction or binding before staging')
         receipt=state/'setup-receipt.json'
         if receipt.exists() or receipt.is_symlink():
@@ -1093,6 +1093,101 @@ def read_setup_receipt(state):
     if not isinstance(r,dict) or type(r.get('schema')) is not int or r['schema']!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
         raise ValueError('Invalid setup receipt')
     return r
+
+
+RELOAD_RECEIPT='reload-pending.json'
+
+
+def reload_pending(state):
+    path=Path(state)/RELOAD_RECEIPT
+    return path.exists() or path.is_symlink()
+
+
+def require_no_reload(state):
+    if reload_pending(state):
+        raise RuntimeError('Shaper reload handoff pending; verify before starting or modifying setup')
+
+
+def reload_evidence(data,live,binding,route):
+    """Only a dedicated, exclusive pair with unchanged configured rates."""
+    persistent=persistent_shaper(data)
+    if (persistent['model_version']!='1.0.3' or persistent['external_target_references'] or
+            any(len(persistent[k])!=2 for k in ('pipes','queues','rules'))):
+        raise ValueError('Reload handoff requires an exclusive supported shaper model')
+    selected=binding_rules(binding) if binding else None
+    plan=setup_plan(persistent,live,selected)
+    verified=binding_from_plan(plan)
+    if binding is not None and verified!=binding:
+        raise ValueError('Saved binding changed')
+    if (len(live.get('rules',[]))!=2 or len(live.get('queues',[]))!=2 or
+            len(live.get('schedulers',[]))!=2):
+        raise ValueError('Reload handoff requires exclusive live shaping objects')
+    rates=[]
+    for pair,row in zip(verified['pairs'],plan['bindings']):
+        pipe=next(p for p in persistent['pipes'] if p['uuid']==pair['pipe_uuid'])
+        if pipe['bandwidthMetric'] not in ('Kbit','Mbit','Gbit'):
+            raise ValueError('Unsupported configured rate unit')
+        try:
+            expected=float(pipe['bandwidth'])*{'Kbit':.001,'Mbit':1.,'Gbit':1000.}[pipe['bandwidthMetric']]
+        except (ValueError,OverflowError) as exc:
+            raise ValueError('Invalid configured rate') from exc
+        if not math.isfinite(expected) or not .001<=expected<=TECH_MAX or not same_rates((expected,),(row['limit_mbps'],)):
+            raise ValueError('Live rate differs from persistent rate; stop and restore first')
+        rates.append(expected)
+    return dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),
+                binding=verified,binding_token=binding_token(binding),
+                interface=live['interface'],route=route,probe_targets=list(TARGETS),
+                rates_mbps=rates)
+
+
+def reload_lifecycle(requested,state_dir,action):
+    """Root-only stopped handoff for a manually applied, unchanged shaper.
+    Does not execute a global reload or prove that a reload took place.
+    """
+    global IFACE
+    if os.geteuid()!=0 or Path(state_dir)!=Path('/var/db/adaptive_sqm'):
+        raise ValueError('Reload handoff requires root and default state directory')
+    state=private_dir(state_dir)
+    path=state/RELOAD_RECEIPT
+    with open_lock(state/'management.lock') as ml, open_lock(state/'supervisor.lock') as sl, open_lock(WRITER_LOCK) as wl:
+        for lock in (ml,sl,wl):
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+            raise RuntimeError('Resolve recovery or installer transaction before reload')
+        require_setup_finalized(state)
+        if action=='begin':
+            require_no_reload(state)
+            saved=None
+        elif action=='finish':
+            saved=bounded_private_json(path,16384)
+        else:
+            raise ValueError('Unknown reload operation')
+        binding=load_binding(state/'binding.json')
+        selected=binding_rules(binding) if binding else None
+        data=config_bytes()
+        live=collect_inventory(requested,selected)
+        IFACE=live.get('interface')
+        if not isinstance(IFACE,str) or not live.get('ready'):
+            raise ValueError('Cannot verify live WAN/shaper before reload handoff')
+        route=route_identity()
+        evidence=reload_evidence(data,live,binding,route)
+        # Recheck route, live pair and full persistent bytes before the receipt
+        # changes. No live rate is written or cached for replay.
+        verify_online(route)
+        confirmed=reload_evidence(config_bytes(),collect_inventory(requested,selected),binding,route_identity())
+        if evidence!=confirmed or load_binding(state/'binding.json')!=binding:
+            raise ValueError('Shaper, binding or WAN changed during reload verification')
+        if action=='begin':
+            atomic_json(path,evidence)
+        else:
+            if saved!=evidence:
+                raise ValueError('Reload differs from verified handoff; review required')
+            path.unlink()
+            fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        emit(event='reload_handoff_'+action,service_started=False,limit_mbps=evidence['rates_mbps'])
+    return 0
 
 
 def require_setup_finalized(state):
@@ -1199,7 +1294,7 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
             fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop service and trials before setup changes') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
             raise RuntimeError('Unresolved recovery journal or installer transaction')
         receipt=read_setup_receipt(state)
         if not receipt or receipt.get('state')=='pending':
@@ -1349,7 +1444,7 @@ def change_binding(requested,state_dir,selected=None,clear=False):
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('Stop AdaptiveSQM and any foreground trial before changing binding') from exc
-        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json')):
+        if any((state/name).exists() or (state/name).is_symlink() for name in ('recovery.json','upgrade-pending.json','reload-pending.json')):
             raise RuntimeError('Resolve recovery journal or installer transaction before changing binding')
         path=state/'binding.json'
         old=load_binding(path)
@@ -2329,6 +2424,8 @@ def main():
     parser.add_argument('--confirm-plan',help='confirmation token from --create-plan')
     diagnostics.add_argument('--setup-status',action='store_true',help='inspect provisioning receipt')
     diagnostics.add_argument('--reconcile-setup',action='store_true',help='reconcile interrupted enable/disable without changing native configuration')
+    diagnostics.add_argument('--prepare-reload',action='store_true',help='verify stopped dedicated shaper and hold active starts before manual reload')
+    diagnostics.add_argument('--finish-reload',action='store_true',help='verify unchanged shaper after manual reload and release hold')
     diagnostics.add_argument('--activation-plan',action='store_true',help='preview enabling staged objects')
     diagnostics.add_argument('--enable-staged',action='store_true',help='enable staged persistent objects, no reload')
     diagnostics.add_argument('--rollback-plan',action='store_true',help='preview disabling unfinalized staged objects')
@@ -2379,6 +2476,10 @@ def main():
         elif args.metrics=='influx': print(influx_metrics(sample),end='')
         else: print(json.dumps({'available':sample is not None,'sample':sample},indent=2,allow_nan=False))
         return 0 if sample is not None else 1
+    if args.prepare_reload or args.finish_reload:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid,args.confirm_plan)):
+            parser.error('reload handoff must be a separate operation')
+        return reload_lifecycle(args.interface,args.state_dir,'begin' if args.prepare_reload else 'finish')
     lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable'),(args.reconcile_setup,'reconcile')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
@@ -2433,6 +2534,7 @@ def main():
     journal=state_dir/'recovery.json' if state_dir else None
     configure_binding(args.state_dir,args.binding_token)
     if args.apply:
+        require_no_reload(state_dir)
         pending=state_dir/'upgrade-pending.json'
         if pending.exists() or pending.is_symlink():
             raise RuntimeError('Incomplete core upgrade; rerun installer')
