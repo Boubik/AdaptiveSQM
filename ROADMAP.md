@@ -56,6 +56,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Dormant isolated runtime deployment in existing atomic installer, generated SHA-256 bundle manifest and fixed verified-source loader; broker-only projection to existing overview field names. Native install-plan and regression validation pending; no activation, account creation or GUI reader switch.
 - [x] Offline e89d6d3 passed; native installer/bundle tests pending operator availability.
 - [x] Isolated session-selected health/overview/export reader, existing bounded history/archive publisher, complete pinned bundle import and reserved supervisor monitor with bounded watchdog and no fallback; integration tests added. Production main-loop selection still disabled.
+- [x] Offline 97401ed passed; native tests postponed.
+- [x] Exact legacy-to-UUID migration preview and reserved stopped commit, bounded residual UID/GID ownership audit and native read-only migration review. No live mutation or activation; full ownership/ACL review and native validation pending.
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
