@@ -80,3 +80,29 @@ class SystemIdentityTests(unittest.TestCase):
             p.chmod(0o644)
             with self.assertRaises(ValueError):
                 s.read_fixed(p,private=True)
+
+
+    def test_diagnostic_source_codes_do_not_expose_input(self):
+        import errno
+        for error,expected in (
+                (OSError(errno.ELOOP,'private path'),'config_read:symlink_refused'),
+                (OSError(errno.EACCES,'private path'),'config_read:permission_denied'),
+                (ValueError('private account contents'),'config_read:invalid_or_inconsistent'),
+                (UnicodeDecodeError('utf-8',b'\xff',0,1,'private contents'),'config_read:invalid_encoding')):
+            with self.subTest(expected=expected):
+                with self.assertRaises(s.IdentitySourceError) as ctx:
+                    s.source_step('config_read',lambda: (_ for _ in ()).throw(error))
+                self.assertEqual(ctx.exception.code,expected)
+                self.assertNotIn('private',str(ctx.exception))
+
+    def test_config_and_file_failures_have_specific_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'source'
+            p.write_bytes(b'abc')
+            p.chmod(0o644)
+            with self.assertRaises(s.IdentitySourceError) as ctx:
+                s.source_step('master_read',s.read_fixed,p,private=True)
+            self.assertEqual(ctx.exception.code,'master_read:unsafe_mode')
+        with self.assertRaises(s.IdentitySourceError) as ctx:
+            s.source_step('config_parse',s.configured_ids,b'<opnsense><system>')
+        self.assertEqual(ctx.exception.code,'config_parse:xml_parse')
