@@ -143,6 +143,81 @@ class UpgradeTests(unittest.TestCase):
             upgrade.recover(self.root)
         self.assertTrue(self.receipt.exists())
 
+    def ui_sources(self):
+        for rel in upgrade.ui.LEGACY:
+            p=self.source/'contrib/opnsense'/rel
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_bytes(('new UI '+rel).encode())
+
+    def test_combined_upgrade_is_idempotent_and_preserves_rc(self):
+        self.ui_sources()
+        changed=upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        self.assertEqual(set(changed),set(upgrade.target_modes()))
+        self.assertEqual(upgrade.plan(self.root,self.source,with_ui=True),{})
+        self.assertEqual(self.rc.read_bytes(),self.original)
+        manifest=self.root/upgrade.UI_MANIFEST
+        self.assertEqual(manifest.stat().st_mode&0o777,0o600)
+        for rel in upgrade.ui.LEGACY:
+            self.assertEqual(json.loads(manifest.read_text())[rel],
+                             upgrade.ui.digest((self.root/upgrade.UI_BASE/rel).read_bytes()))
+
+    def test_combined_upgrade_refuses_foreign_ui_before_core_write(self):
+        self.ui_sources()
+        rel=next(iter(upgrade.ui.LEGACY))
+        p=self.root/upgrade.UI_BASE/rel
+        p.parent.mkdir(parents=True,exist_ok=True)
+        p.write_bytes(b'unrelated file')
+        with self.assertRaisesRegex(ValueError,'Modified or unrelated'):
+            upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        self.assertEqual(p.read_bytes(),b'unrelated file')
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse((self.root/next(iter(upgrade.CORE_FILES))).exists())
+
+    def test_interrupted_combined_upgrade_restores_manifest_and_files(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        rel=next(iter(upgrade.ui.LEGACY))
+        path=self.root/upgrade.UI_BASE/rel
+        manifest=self.root/upgrade.UI_MANIFEST
+        old=path.read_bytes()
+        old_manifest=manifest.read_bytes()
+        dst, (src,mode)=next(iter(upgrade.CORE_FILES.items()))
+        old_core=(self.root/dst).read_bytes()
+        (self.source/src).write_bytes(b'changed core')
+        (self.source/'contrib/opnsense'/rel).write_bytes(b'changed UI')
+        original=upgrade.save
+        def interrupt(p,value):
+            original(p,value)
+            if p==manifest: raise KeyboardInterrupt()
+        with patch.object(upgrade,'save',side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                upgrade.apply(self.root,self.source,'20261213-120001-123',with_ui=True)
+        self.assertTrue(self.receipt.exists())
+        self.assertNotEqual(manifest.read_bytes(),old_manifest)
+        self.assertTrue(upgrade.recover(self.root))
+        self.assertEqual(path.read_bytes(),old)
+        self.assertEqual(manifest.read_bytes(),old_manifest)
+        self.assertEqual((self.root/dst).read_bytes(),old_core)
+        self.assertEqual(self.rc.read_bytes(),self.original)
+
+    def test_without_ui_keeps_existing_manifest_and_files(self):
+        self.ui_sources()
+        upgrade.apply(self.root,self.source,STAMP,with_ui=True)
+        rel=next(iter(upgrade.ui.LEGACY))
+        p=self.root/upgrade.UI_BASE/rel
+        old=p.read_bytes()
+        (self.source/'contrib/opnsense'/rel).write_bytes(b'changed UI')
+        self.assertEqual(upgrade.apply(self.root,self.source,'20261213-120001-123'),[])
+        self.assertEqual(p.read_bytes(),old)
+
+    def test_duplicate_receipt_fields_rejected(self):
+        self.interrupted()
+        original=self.receipt.read_text()
+        self.receipt.write_text('{"schema":1,'+original[1:])
+        with self.assertRaisesRegex(ValueError,'Duplicate'):
+            upgrade.recover(self.root)
+        self.assertTrue(self.receipt.exists())
+
     def test_management_blocked_with_pending_receipt(self):
         self.receipt.touch()
         with self.assertRaisesRegex(ValueError,'Incomplete core upgrade'):
