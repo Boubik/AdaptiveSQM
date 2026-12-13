@@ -49,6 +49,27 @@ class BindingTests(unittest.TestCase):
             p.symlink_to(Path(d)/'missing')
             with self.assertRaises(ValueError): sqm.load_binding(p)
 
+    def test_binding_rejects_duplicate_fields_hardlink_fifo_and_oversize(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'binding.json'
+            valid=sqm.binding_from_plan(plan())
+            sqm.atomic_json(p,valid)
+            duplicate=json.dumps(valid).replace('"schema": 1','"schema": 1,"schema": 1')
+            p.write_text(duplicate)
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            p.write_text(' '*16385)
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            sqm.atomic_json(p,valid)
+            other=Path(d)/'other'
+            os.link(p,other)
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            p.unlink()
+            os.mkfifo(p,0o600)
+            with self.assertRaises(ValueError): sqm.load_binding(p)
+            p.unlink()
+            self.assertIsNone(sqm.load_binding(p))
+
     def test_verify_rejects_retargeted_uuid(self):
         p=plan()
         b=sqm.binding_from_plan(p)
