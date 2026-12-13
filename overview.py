@@ -42,7 +42,12 @@ def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
     windows=windows if isinstance(windows,dict) else {}
+    stats=row.get('probe_stats')
+    stats=stats if isinstance(stats,dict) else {}
     return dict(updated_at=number(row.get('updated_at')),
+                probe_attempts=nonnegative(stats.get('probe_attempts')),
+                probe_no_reply_pct=nonnegative(stats.get('probe_no_reply_pct')),
+                rtt_variation_ms=nonnegative(stats.get('rtt_variation_ms')),
                 limit_mbps=pair(row.get('limit_mbps')),
                 traffic_mbps=pair(row.get('traffic_mbps')),
                 excess_rtt_ms=number(row.get('excess_rtt_ms')),
