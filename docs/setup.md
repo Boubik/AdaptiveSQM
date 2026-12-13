@@ -6,7 +6,7 @@
 
 - Requires FreeBSD/OPNsense, Python 3.11+, IPv4, a single WAN, two dedicated FQ-CoDel schedulers, and local/independent console access for active tests.
 - Native PPPoE service, upgrade, WAN discovery, diagnostics and a real upload reduction have been observed. Reboot, WAN reconnect, watchdog fault recovery, log rotation and long-duration loaded testing remain unverified. See [ROADMAP.md](../ROADMAP.md). Offline tests do not certify appliance safety.
-- Fresh installations default to active service with autostart. Use `sh install.sh --dry-run` to install and run observe-only mode. Upgrades preserve the configured mode and running/stopped state. Review the shaper and ensure independent console access before installation. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
+- Fresh verified installations default to observe-only service with autostart (1.15.0+). Explicit `sh install.sh --active` enables rate changes; use independent console access. Upgrades preserve the configured mode and running/stopped state. Review the shaper and ensure independent console access before installation. Active trials restore the starting rates on exit when the same rules, route and rates can be verified. A killed worker can be recovered by the supervisor; a simultaneous supervisor/worker failure, reboot, external configuration race, or changed route can require manual recovery. Never depend on this as your only remote-access safeguard.
 - Not designed for multi-WAN, IPv6, shared pipes, nonzero delay/burst, VLAN-specific matching rules, or unrelated traffic using the managed queues. Rule matching is deliberately strict. If your output differs, stop and inspect rather than weakening checks.
 - ICMP sampling targets are Cloudflare, Google and Quad9 (1.1.1.1, 8.8.8.8, 9.9.9.9). Each is probed about once per second; no periodic bandwidth-consuming speedtests. Use only where such probing is permitted. RTT is round-trip and not a one-way congestion measurement. One-second sampling misses some microbursts. WAN RX/TX is not client goodput and cannot prove the physical line rate or distinguish all congestion sources.
 
@@ -24,7 +24,7 @@ Use the quick-start commands in the [README](../README.md). They require a new p
 
 On systems without `sha256sum`, compare the tar archive's `sha256 -q AdaptiveSQM.tar.gz` output with its entry in `SHA256SUMS` before extracting. For reproducible installs, download both files from the same version-specific [release](https://github.com/Boubik/AdaptiveSQM/releases). If the latest release changes between downloads, verification fails; retry in a fresh directory.
 
-Run as root with an independent console. Review the release and source before installation. Fresh installs enable active regulation and autostart; on untested hardware use `sh install.sh --dry-run` instead. Updates preserve mode, settings and running/stopped state. Stop foreground trials first. An unresolved recovery journal blocks installation. Equal versions are skipped and downgrades refused.
+Run as root with an independent console. Review the release and source before installation. Fresh verified installations enable observe-only mode and autostart; explicit `--active` is required for a fresh active install. Setup-required installations remain disabled. Updates preserve mode, settings and running/stopped state. Stop foreground trials first. An unresolved recovery journal blocks installation. Equal versions are skipped and downgrades refused.
 
 | Option | Purpose |
 | --- | --- |
@@ -33,3 +33,5 @@ Run as root with an independent console. Review the release and source before in
 | `--active` | Explicitly enable active service |
 | `--install-only` | Copy files without changing boot settings or starting; stop service first |
 | `--force` | Reinstall same version |
+
+The installer performs read-only checks of fixed privileged destination paths before executing an installed controller or stopping the service. Symlinked/nonregular files, hardlinks, writable-by-others paths and non-root-owned ancestors are refused. This intentionally conservative policy may reject nonstandard filesystem layouts; investigate rather than bypass it. Backup names include the process ID and collision checks. Existing backups are not automatically pruned. A complete transactional installer rollback is still planned.
