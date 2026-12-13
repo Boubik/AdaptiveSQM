@@ -25,6 +25,7 @@ python=/usr/local/bin/python3
 base=/usr/local/opnsense/scripts/adaptive_sqm
 rcconf=/etc/rc.conf.d/adaptive_sqm
 rcfile=/usr/local/etc/rc.d/adaptive_sqm
+"$python" install_guard.py
 candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
 installed=none
 if [ -f "$base/adaptive_sqm.py" ]; then
@@ -85,12 +86,18 @@ if [ "$was_running" = YES ]; then service adaptive_sqm onestop; fi
 if pgrep -f '[a]daptive_sqm.py|[s]upervise.py.*--interface' >/dev/null; then
     echo 'Stop existing AdaptiveSQM processes before installation'; exit 1
 fi
-if [ -e /var/db/adaptive_sqm/recovery.json ]; then
+if [ -e /var/db/adaptive_sqm/recovery.json ] || [ -L /var/db/adaptive_sqm/recovery.json ]; then
     echo 'Unresolved recovery journal; recover before updating or changing mode'; exit 1
 fi
 install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /etc/rc.conf.d
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
-stamp=$(date +%Y%m%d-%H%M%S)
+stamp=$(date +%Y%m%d-%H%M%S)-$
+# Refuse backup collisions before copying (including dangling links).
+for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json adaptive_sqm adaptive_sqm.conf rc.conf; do
+    if [ -e "$base/$f.$stamp.bak" ] || [ -L "$base/$f.$stamp.bak" ]; then
+        echo 'Backup collision; installation refused' >&2; exit 1
+    fi
+done
 if [ "$copy" = YES ]; then
     for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py stage_shaper.php activate_shaper.php installed.json; do
         if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
@@ -119,7 +126,7 @@ PY
 fi
 if [ "$mode" = install-only ]; then ui_deploy; echo "Installed $candidate; boot settings unchanged."; exit 0; fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
-# Fresh installations default to autostart active; explicit modes start now.
+# Fresh verified installations default to observe; only explicit --active enables writes.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
 start=NO
 # A new installation without a verified compatible shaper must not start
@@ -132,7 +139,7 @@ if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >
     exit 0
 fi
 if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
-    active=YES; [ "$mode" != observe ] || active=NO
+    active=NO; [ "$mode" != active ] || active=YES
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
     start=YES
 elif [ "$was_running" = YES ]; then
