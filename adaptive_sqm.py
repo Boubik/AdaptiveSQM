@@ -1383,7 +1383,7 @@ def load_metrics(state_dir, now=None):
         status=read_json(state/'status.json')
         sample=read_json(state/'metrics.json')
         if (status.get('phase')!='running' or sample.get('schema')!=1 or
-            status.get('version')!=sample.get('version') or
+            status.get('version')!=VERSION or sample.get('version')!=VERSION or
             status.get('worker_pid')!=sample.get('worker_pid') or
             status.get('supervisor_pid')!=sample.get('supervisor_pid') or
             not 0<=now-status['updated_at']<=30 or not 0<=now-sample['updated_at']<=25 or
@@ -1576,8 +1576,6 @@ def main():
     if args.apply:
         fallback=begin_journal(journal,route,initial,resume=continuous)
         initial=(initial[0],tuple(fallback),initial[2])
-        # Retain automatic floors from the original verified fallback on resume.
-        floors=resolve_floors(floor_specs,initial[1])
     last_snapshot=time.monotonic()
     last_metrics=-math.inf
     samples=writes=missed=0
@@ -1622,7 +1620,7 @@ def main():
                             route=checked; cache=None; ctl.reset(); recent.clear()
                             for v in baseline.values(): v.clear()
                     observed=current
-                    if time.monotonic()-last_snapshot>=args.snapshot_interval:
+                    if args.snapshot_interval==1 or time.monotonic()-last_snapshot>=args.snapshot_interval:
                         observed=snapshot()
                         last_snapshot=time.monotonic()
                     if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
