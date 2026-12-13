@@ -283,7 +283,7 @@ def open_backend(policy,reader,*,high):
 
 
 @contextmanager
-def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid):
+def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid,identity_check):
     """Source-only supervised broker factory. Parent must already own lock.
 
     Do not hold installer/management locks across service life: they are
@@ -296,5 +296,6 @@ def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid):
         def verify():
             supervisor()
             writer()
+            identity_check()
         with begin_backend(policy,reader,high,verify) as backend:
             yield backend
