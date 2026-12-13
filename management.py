@@ -258,7 +258,7 @@ def main():
         elif args.action=='get':
             data=read_rc()
             result=dict(status='ok',settings=settings(data),revision=revision(data),running=running(),
-                        recovery_pending=recovery_pending(state),setup_state=setup_state(state))
+                        recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
