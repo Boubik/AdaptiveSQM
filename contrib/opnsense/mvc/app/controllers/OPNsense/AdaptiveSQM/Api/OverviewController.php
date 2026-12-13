@@ -11,8 +11,14 @@ class OverviewController extends ApiControllerBase
         if (!$this->request->isGet()) {
             return ['status' => 'failed'];
         }
+        $actions = ['recent'=>'adaptivesqm overview', 'day'=>'adaptivesqm overview_day',
+            'week'=>'adaptivesqm overview_week', 'month'=>'adaptivesqm overview_month'];
+        $range = $this->request->getQuery('range', null, 'recent');
+        if (!is_string($range) || !isset($actions[$range])) {
+            return ['status'=>'failed'];
+        }
         try {
-            $data = json_decode((new Backend())->configdRun('adaptivesqm overview'), true, 16, JSON_THROW_ON_ERROR);
+            $data = json_decode((new Backend())->configdRun($actions[$range]), true, 16, JSON_THROW_ON_ERROR);
             if (!is_array($data) || ($data['schema'] ?? null) !== 1 ||
                 !is_bool($data['available'] ?? null) || !is_array($data['history'] ?? null)) {
                 return ['status' => 'unavailable'];
