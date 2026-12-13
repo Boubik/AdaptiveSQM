@@ -1306,9 +1306,9 @@ def restore_journal(path):
     for i in range(2):
         if not same_rates((state[1][i],),(initial[i],)):
             next_rates = list(state[1]); next_rates[i]=initial[i]
+            verify_online(j['route'])
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
-            verify_online(j['route'])
             state=write_rate(state,i,initial[i])
     path.unlink()
     return state[1]
