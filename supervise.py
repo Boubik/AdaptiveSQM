@@ -96,6 +96,8 @@ def main():
     with open(state/'supervisor.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         token=sqm.configure_binding(state)
+        if args.active:
+            sqm.require_setup_finalized(state)
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
