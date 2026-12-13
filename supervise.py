@@ -95,7 +95,7 @@ def main():
     if not 5<=args.startup_timeout<=600: parser.error('startup timeout must be 5–600 seconds')
     if not sqm.re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
     state=private_dir(args.state_dir)
-    with open(state/'supervisor.lock','a') as lock:
+    with sqm.open_lock(state/'supervisor.lock') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         token=sqm.configure_binding(state)
         if args.active:
