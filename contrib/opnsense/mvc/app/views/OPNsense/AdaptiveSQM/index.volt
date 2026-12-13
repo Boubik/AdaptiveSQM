@@ -16,7 +16,7 @@
                 <option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option>
             </select>
             <button type="button" id="asqm-refresh" class="btn btn-default btn-sm"><i class="fa fa-refresh"></i> Refresh</button>
-            <span id="asqm-refresh-state" class="text-muted" role="status"></span>
+            <span id="asqm-refresh-mode" class="text-muted"></span> · <span id="asqm-refresh-state" class="text-muted" role="status"></span>
         </div>
         <p class="text-muted">Refresh preferences are saved in this browser. Measurement frequency is independent of page refresh.</p>
         <p id="asqm-health" role="status" class="text-muted">Loading…</p>
@@ -194,7 +194,7 @@ $(function () {
         $("#asqm-snapshot").text(sample ? fmt(sample.snapshot_interval_seconds) : "—");
         $("#asqm-capacity").text(sample && Array.isArray(sample.observed_capacity_mbps) ? sample.observed_capacity_mbps.map(fmt).join(" / ") : "—");
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
-        $("#asqm-health").text(sample ? (sample.probe_quorum ? "Worker fresh — probe quorum available" : "Worker fresh — probe quorum missing") : "Live measurements unavailable");
+        $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
     function history(rows, available) {
         var body = $("#asqm-history").empty();
@@ -217,6 +217,7 @@ $(function () {
     }
     function schedule() {
         clearTimeout(timer);
+        $("#asqm-refresh-mode").text(auto ? "Auto: "+interval+" s" : "Paused — values may be stale");
         if (!disposed && auto && !inflight) { timer=setTimeout(refresh,interval*1000); }
     }
     function refresh() {
