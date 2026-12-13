@@ -38,15 +38,18 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
-- [ ] Reduce subprocess overhead with measured CPU budgets; keep pre-write verification and watchdog checks. Consider faster sampling only after benchmarking.
-- [ ] Configurable probe targets and validated per-target routing; graceful handling of partial failure and baseline changes.
+- [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native benchmarking pending).
+- [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
+- [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
+- [ ] Broader probe policy, partial failure handling and loss-aware regulation.
 - [ ] Better mixed-direction congestion attribution, packet loss evidence, and low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
 
 ## P2 — Observability and native OPNsense integration (1.x)
 
-- [ ] Local metrics snapshot and optional Prometheus/InfluxDB export; no unauthenticated WAN listener. Record counters, percentiles, profile, limits, capacity and recovery state.
+- [x] Local JSON metrics snapshot and Prometheus text export with timestamp, session freshness, quorum, rate/RTT/capacity and overhead counters (1.5.0; native test pending; no network listener).
+- [ ] InfluxDB integration, historical storage, dashboards and native configd/API integration.
 - [ ] Grafana example dashboard and sanitized reproducible benchmarks.
 - [ ] OPNsense configd actions and service management, with validated settings and access controls.
 - [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
