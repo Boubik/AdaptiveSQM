@@ -21,7 +21,11 @@ pidfile=/var/run/adaptive_sqm.pid
 command=/usr/sbin/daemon
 start_cmd=adaptive_sqm_start
 status_cmd=adaptive_sqm_status
-extra_commands="doctor inventory setup metrics prometheus history"
+extra_commands="doctor inventory setup metrics prometheus history influx"
+influx_cmd=adaptive_sqm_influx
+adaptive_sqm_influx() {
+    "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics influx
+}
 history_cmd=adaptive_sqm_history
 adaptive_sqm_history() {
     "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --history 120
