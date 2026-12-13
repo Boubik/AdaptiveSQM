@@ -80,15 +80,24 @@ def listener_fingerprint(data):
     # FreeBSD sockstat: USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS.
     # PID/FD change after restart. Preserve duplicates, ownership, protocol and endpoint.
     lines = data.decode("utf-8", errors="strict").splitlines()
-    if not lines or lines[0].split()[:6] != ["USER", "COMMAND", "PID", "FD", "PROTO", "LOCAL"]:
+    if not lines or lines[0].split() != ["USER", "COMMAND", "PID", "FD", "PROTO", "LOCAL", "ADDRESS", "FOREIGN", "ADDRESS"]:
         raise ValueError("unexpected sockstat header")
     records = []
     for line in lines[1:]:
         if not line.strip():
             continue
         fields = line.split()
-        if len(fields) != 7 or not fields[2].isdigit() or not fields[3].isdigit():
+        if len(fields) != 7:
             raise ValueError("unexpected sockstat record")
+        # FreeBSD explicitly reports sockets without a matching file
+        # descriptor using four unknown ownership columns. Retain such
+        # records in the fingerprint, including their endpoints.
+        unknown_owner = fields[:4] == ["??"] * 4
+        known_owner = (fields[0] != "??" and fields[1] != "??" and
+                       fields[2].isascii() and fields[2].isdigit() and
+                       fields[3].isascii() and fields[3].isdigit())
+        if not (known_owner or unknown_owner):
+            raise ValueError("unexpected sockstat ownership fields")
         records.append(" ".join(fields[:2] + fields[4:]))
     return digest("\n".join(sorted(records)).encode("utf-8"))
 
