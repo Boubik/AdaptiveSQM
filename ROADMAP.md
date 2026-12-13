@@ -19,10 +19,10 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Native authentication, direct API authorization, least privilege, global read-only and session CSRF tests with separate test accounts.
 - [ ] Native injection/XSS, malformed requests, path/symlink and configuration integrity tests.
 - [ ] Native resource exhaustion, concurrent requests, log/archive retention and failure/recovery tests.
-- [x] Implement operator-only read-only native firewall integrity snapshot/diff tool and offline fixture tests (development branch; native output formats and capture still unverified).
+- [x] Implement operator-only read-only native firewall integrity snapshot/diff tool and offline fixture tests (1.15.1; native output formats and capture still unverified).
 - [ ] Run native firewall/NAT, route, listener and unrelated configuration comparison before and after installation, setup, upgrade and recovery. Independently verify shaper ownership and PF tables.
 - [x] Full commit-pinned workflow actions, Bandit high-severity gate, configd command contract, and GitHub artifact provenance workflow (1.15.0; publication/verification must pass).
-- [x] Add version-pinned Gitleaks history scan to CI and release security jobs with redaction (development branch; successful gate must be verified).
+- [x] Add version-pinned Gitleaks history scan to CI and release security jobs with redaction (1.15.1; CI and publication gates).
 - [ ] PHP security analysis, fully hash-locked scanner dependencies, package signing, independent supply-chain review and private vulnerability disclosure workflow.
 - [ ] Independent security review and fix all critical/high findings before production recommendation.
 
