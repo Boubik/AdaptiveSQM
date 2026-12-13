@@ -143,3 +143,13 @@ References:
 - [Trafficshaper API](https://docs.opnsense.org/development/api/core/trafficshaper.html)
 - [configd](https://docs.opnsense.org/development/backend/configd.html)
 - [OPNsense development workflow](https://docs.opnsense.org/development/workflow.html)
+
+## Interrupted activation/disable reconciliation (development)
+
+If an existing staging receipt is stuck in `activating` or `rollback_required`, stop AdaptiveSQM and foreground trials, retain the receipt, and inspect the current persistent and live shaper. With independent console access, the operator can use the existing root CLI with the same WAN/target settings as the original setup:
+
+```sh
+/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --reconcile-setup
+``
+
+This action only updates the local setup receipt after verifying its complete saved model fingerprint, UUID relationships, enabled/disabled flags, WAN identity, absence of an existing binding, and either verified empty runtime or a verified enabled live pair. It checks that the config XML has not changed during reconciliation. It never repeats the native toggle, creates or deletes objects, reloads IPFW, or starts a service. An interrupted enable that did not occur returns to staged; if the persistent model was enabled it returns to enabled_pending_apply. An interrupted disable that did not occur returns to enabled_pending_apply; a verified disabled model with empty runtime becomes rolled_back. A disabled model with live objects still requires manual native apply/review. The earlier pending creation state without a verified UUID fingerprint is deliberately not recovered automatically. Finalization still requires the existing live verification. This is operator setup recovery, not a required upgrade migration.
