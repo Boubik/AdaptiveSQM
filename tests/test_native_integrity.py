@@ -112,6 +112,41 @@ class NativeIntegrityTests(unittest.TestCase):
         self.assertEqual(caught.exception.section,'pf_nat')
         self.assertNotIn('private',str(caught.exception))
 
+    def test_diagnose_reports_all_checks_without_data(self):
+        import json
+        def run(args):
+            if args==audit.COMMANDS['listeners']:
+                return LISTEN
+            return b'private fixture'
+        row=audit.diagnose(lambda:CONFIG,run)
+        self.assertTrue(row['ok'])
+        self.assertTrue(all(v=='ok' for v in row['checks'].values()))
+        self.assertNotIn('private',json.dumps(row))
+        self.assertNotIn('fingerprints',row)
+
+    def test_diagnose_distinguishes_command_parse_and_config_errors(self):
+        import json
+        def run(args):
+            if args==audit.COMMANDS['pf_nat']:
+                raise FileNotFoundError('private path')
+            if args==audit.COMMANDS['listeners']:
+                return b'private unsupported output'
+            return b'fixture'
+        row=audit.diagnose(lambda:b'<invalid',run)
+        self.assertFalse(row['ok'])
+        self.assertEqual(row['checks']['config_parse'],'invalid_xml')
+        self.assertEqual(row['checks']['pf_nat_command'],'missing_file_or_command')
+        self.assertEqual(row['checks']['listeners_command'],'ok')
+        self.assertEqual(row['checks']['listeners_parse'],'invalid_or_unsupported_output')
+        self.assertEqual(row['checks']['snapshot_schema'],'not_checked')
+        self.assertNotIn('private',json.dumps(row))
+
+    def test_diagnose_reports_changed_config(self):
+        values=iter([CONFIG,CONFIG+b' '])
+        row=audit.diagnose(lambda:next(values),lambda args:LISTEN)
+        self.assertEqual(row['checks']['config_stable'],'changed')
+        self.assertFalse(row['ok'])
+
     def test_no_raw_addresses_or_config_values(self):
         import json
         serialized = json.dumps(capture())
