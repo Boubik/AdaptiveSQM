@@ -139,3 +139,17 @@ class RotationTests(unittest.TestCase):
         for value in ((0.,30.),(float('inf'),0.),(True,0.),(0.,),(-1.,0.)):
             with self.assertRaises(ValueError):
                 worker_runtime.validate_holds(value)
+
+
+    def test_worker_feedback_cannot_shorten_initial_rotation_hold(self):
+        client=LocalClient(holds=(1800.,30.))
+        # Model a later controller feedback update replacing its own timers.
+        client.engine.ctl.blocked_until=[1.,1.]
+        client.engine.ctl.down_until=[1.,1.]
+        for sequence in range(1,7):
+            reply=client.step(dict(schema=1,kind='sample',sequence=sequence,
+                at=30.+sequence,rates=[200000,40000],traffic=[195.,1.],
+                delay=1.,raw=1.,ready=True,quality=True,quorum=True))
+            self.assertIsNone(reply['decision'])
+            self.assertGreaterEqual(min(client.engine.ctl.blocked_until),1800.)
+        client.close()
