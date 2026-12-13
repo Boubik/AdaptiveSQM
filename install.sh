@@ -1,59 +1,113 @@
 #!/bin/sh
-# Install and enable the supervised service; active writes are opt-in.
+# Version-aware install/update; preserve existing service configuration.
 set -eu
-mode=observe
-case "${1:-}" in
-    ''|--observe) ;;
-    --active) mode=active ;;
-    --install-only) mode=install-only ;;
-    -h|--help) echo 'Usage: sh install.sh [--observe|--active|--install-only]'; exit 0 ;;
-    *) echo 'Unknown option; see --help' >&2; exit 2 ;;
-esac
-[ "$#" -le 1 ] || { echo 'Specify only one mode' >&2; exit 2; }
+mode=auto
+force=NO
+for arg in "$@"; do
+    case "$arg" in
+        --observe|--active|--install-only|--check)
+            [ "$mode" = auto ] || { echo 'Specify one mode' >&2; exit 2; }
+            mode=${arg#--} ;;
+        --force) force=YES ;;
+        -h|--help) echo 'Usage: sh install.sh [--observe|--active|--install-only|--check] [--force]'; exit 0 ;;
+        *) echo 'Unknown option; see --help' >&2; exit 2 ;;
+    esac
+done
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root on FreeBSD/OPNsense'; exit 1; }
 [ "$(uname -s)" = FreeBSD ] || { echo 'FreeBSD required'; exit 1; }
 cd "$(dirname "$0")"
 python=/usr/local/bin/python3
+base=/usr/local/opnsense/scripts/adaptive_sqm
+rcconf=/etc/rc.conf.d/adaptive_sqm
+rcfile=/usr/local/etc/rc.d/adaptive_sqm
+candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
+installed=none
+if [ -f "$base/adaptive_sqm.py" ]; then
+    installed=$("$python" "$base/adaptive_sqm.py" --version | sed 's/^AdaptiveSQM //')
+fi
+printf 'Installed version: %s\nSource version:    %s\n' "$installed" "$candidate"
+# Strict version precedence: 1.0.0-rc1 < 1.0.0; legacy 0.5/0.6 supported.
+comparison=$("$python" - "$installed" "$candidate" <<'PY'
+import re,sys
+def key(v):
+    m=re.fullmatch(r'(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?',v)
+    if not m: raise SystemExit('Unsupported version: '+v)
+    a,b,c,rc=m.groups()
+    return int(a),int(b),int(c or 0),rc is None,int(rc or 0)
+a,b=sys.argv[1:]
+y=key(b)
+x=key(a) if a!='none' else None
+print('new' if x is None or x<y else 'same' if x==y else 'older')
+PY
+)
+if [ "$mode" = check ]; then
+    printf 'Version comparison: %s\n' "$comparison"
+    exit 0
+fi
+[ "$comparison" != older ] || { echo 'Downgrade refused; use a newer source checkout.' >&2; exit 1; }
+copy=YES
+if [ "$comparison" = same ] && [ "$force" = NO ]; then copy=NO; fi
+if [ "$copy" = NO ] && [ "$mode" = auto ] && [ -f "$rcconf" ]; then
+    echo 'Already up to date; configuration and running service unchanged.'
+    exit 0
+fi
+if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
+    echo 'Already up to date; nothing to install.'; exit 0
+fi
 "$python" -m py_compile adaptive_sqm.py supervise.py
 sh -n contrib/freebsd/adaptive_sqm
-# Stop a managed service cleanly before replacing any files. Never kill a trial.
-if [ -x /usr/local/etc/rc.d/adaptive_sqm ] && service adaptive_sqm onestatus >/dev/null 2>&1; then
-    if [ "$mode" = install-only ]; then
-        echo 'Stop AdaptiveSQM before an install-only upgrade'; exit 1
-    fi
-    service adaptive_sqm onestop
+was_running=NO
+if [ -x "$rcfile" ] && service adaptive_sqm onestatus >/dev/null 2>&1; then was_running=YES; fi
+if [ "$mode" = install-only ] && [ "$was_running" = YES ]; then
+    echo 'Stop AdaptiveSQM before an install-only upgrade'; exit 1
 fi
+# A foreground trial must not be killed. Managed stop performs guarded recovery.
+if [ "$was_running" = YES ]; then service adaptive_sqm onestop; fi
 if pgrep -f '[a]daptive_sqm.py|[s]upervise.py.*--interface' >/dev/null; then
     echo 'Stop existing AdaptiveSQM processes before installation'; exit 1
 fi
 if [ -e /var/db/adaptive_sqm/recovery.json ]; then
-    echo 'Unresolved recovery journal; recover before updating'; exit 1
+    echo 'Unresolved recovery journal; recover before updating or changing mode'; exit 1
 fi
-base=/usr/local/opnsense/scripts/adaptive_sqm
-install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d
+install -d -m 0755 "$base" /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d /etc/rc.conf.d
 install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm
 stamp=$(date +%Y%m%d-%H%M%S)
-for f in adaptive_sqm.py supervise.py; do
-    if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
-    install -o root -g wheel -m 0750 "$f" "$base/$f"
-done
-for f in /usr/local/etc/rc.d/adaptive_sqm /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
-    if [ -f "$f" ]; then cp -p "$f" "$base/$(basename "$f").$stamp.bak"; fi
-done
-install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm /usr/local/etc/rc.d/adaptive_sqm
-install -o root -g wheel -m 0644 contrib/freebsd/newsyslog.conf /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf
-if [ "$mode" = install-only ]; then
-    echo 'Installed files only; boot settings unchanged.'
-    exit 0
+if [ "$copy" = YES ]; then
+    for f in adaptive_sqm.py supervise.py installed.json; do
+        if [ -f "$base/$f" ]; then cp -p "$base/$f" "$base/$f.$stamp.bak"; fi
+    done
+    for f in "$rcfile" /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf; do
+        if [ -f "$f" ]; then cp -p "$f" "$base/$(basename "$f").$stamp.bak"; fi
+    done
+    install -o root -g wheel -m 0750 adaptive_sqm.py "$base/adaptive_sqm.py"
+    install -o root -g wheel -m 0750 supervise.py "$base/supervise.py"
+    install -o root -g wheel -m 0555 contrib/freebsd/adaptive_sqm "$rcfile"
+    install -o root -g wheel -m 0644 contrib/freebsd/newsyslog.conf /usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf
+    commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+    "$python" - "$base" "$candidate" "$installed" "$commit" <<'PY'
+from datetime import datetime,timezone
+import sys
+from pathlib import Path
+from adaptive_sqm import atomic_json
+base,new,old,commit=sys.argv[1:]
+atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,source_commit=commit,installed_at=datetime.now(timezone.utc).isoformat()))
+PY
 fi
-# OPNsense discovers service-specific rc configuration at boot.
-rcconf=/etc/rc.conf.d/adaptive_sqm
-install -d -m 0755 /etc/rc.conf.d
+if [ "$mode" = install-only ]; then echo "Installed $candidate; boot settings unchanged."; exit 0; fi
+# A normal upgrade keeps ALL existing settings, including enable/active.
+# Fresh installations default to autostart observe; explicit modes start now.
 if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
-active=NO
-[ "$mode" != active ] || active=YES
-sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
-service adaptive_sqm start
-printf '%s\n' "Installed; autostart enabled ($mode). Supervisor launched; check status and logs for readiness."
-echo 'service adaptive_sqm status'
-echo 'tail -n 20 /var/log/adaptive_sqm/service.jsonl'
+start=NO
+if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
+    active=NO; [ "$mode" != active ] || active=YES
+    sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
+    start=YES
+elif [ "$was_running" = YES ]; then
+    start=YES
+fi
+if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
+printf 'Installed version: %s\n' "$candidate"
+echo 'Service configuration:'
+cat "$rcconf"
+service adaptive_sqm onestatus || true
+echo 'Check /var/log/adaptive_sqm/service.jsonl for readiness.'
