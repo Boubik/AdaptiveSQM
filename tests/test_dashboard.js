@@ -71,3 +71,7 @@ assert.equal(paused.control("range").value,"15");
 paused.finish(0);
 assert.equal(paused.timers.size,0);
 console.log("Dashboard refresh and preference tests passed");
+
+const settings = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/settings.volt"),"utf8");
+new vm.Script(settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+console.log("Settings script syntax passed");
