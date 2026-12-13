@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.1 — 2026-12-13
+- Remove the standalone install-ui.sh wrapper; standard install.sh manages GUI deployment and same-version repair.
+- Invalidate only the named menu/ACL caches in current OPNsense MVC tempDir (/var/lib/php/tmp) and the legacy /tmp location. Fixes the incorrect cache path; menu visibility still requires native verification.
+- Native 1.9.0 automatic GUI deployment and rendering observed. Regulation, configuration and history format unchanged.
+
 ## 1.9.0 — 2026-12-13
 - Native overview: browser-local auto-refresh toggle, selectable 5–120 s interval, manual refresh, last-refresh and paused indicators; prevent overlapping requests and clear timers on page exit.
 - Add history range selection, download/upload traffic and limit graphs, RTT P90, CPU history and sanitized worker diagnostics. Extend new history records with selected latency windows; preserve old records and bounded rotation.
