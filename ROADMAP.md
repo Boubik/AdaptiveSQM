@@ -23,9 +23,9 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 ## P1 — Portability and control (next release candidates / 1.x)
 
 - [x] Read-only live shaper inventory: report rules, queue/scheduler mappings, rule UUID hints, readiness and missing/ambiguous setup (1.1.0; native PPPoE inventory passed).
-- [x] Read-only persistent pipe/queue/rule UUID relationship inspection and corroboration against the existing named live shaper (1.1.0, native PPPoE verification passed). Numeric IDs remain ephemeral; UUIDs are not yet saved as writer bindings.
-- [x] Preview explicit rule UUID selection with arbitrary queue descriptions and candidate enumeration; reject shared targets, ambiguous mappings and potentially overlapping live rules (development; native testing pending).
-- [ ] Persist verified UUID selection and use it for supervisor/worker/recovery ownership checks. Do not enable writes based on preview alone.
+- [x] Read-only persistent pipe/queue/rule UUID relationship inspection and corroboration against the existing named live shaper (1.1.0, native PPPoE verification passed). Numeric IDs remain ephemeral.
+- [x] Preview explicit rule UUID selection with arbitrary queue descriptions and candidate enumeration; reject shared targets, ambiguous mappings and potentially overlapping live rules (1.2.0; native testing pending).
+- [x] Explicitly persist verified six-UUID selection while stopped; use it in supervisor, worker, snapshot and journal checks (1.2.0 implementation; native validation pending). Preview alone never authorizes writes.
 - [x] Read-only initial setup preview: compare persistent and runtime inventory; propose creation only when both explicitly empty, require safe starting rates, flag conflicts/unknown state (1.1.0; existing-pair preview passed on native PPPoE; empty/conflict cases remain offline-only).
 - [ ] Complete first-run planner with validated operator rates, explicit arbitrary-pair selection, persistent UUID bindings, rule-order analysis and confirmation UI.
 - [ ] Idempotent provisioning using OPNsense model/API validation: create two dedicated FQ-CoDel pipes, queues and rules only after conflict checks; track UUID ownership, backup, apply, verify and rollback only owned changes. Never auto-create from missing runtime objects alone.
