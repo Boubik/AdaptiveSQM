@@ -4,6 +4,7 @@ No usermod, userdel, groupmod or groupdel. The caller owns the installer
 and identity locks. Configuration and account readers are not atomic
 against unrelated privileged writers.
 """
+import errno
 import os
 import stat
 import subprocess
@@ -20,48 +21,77 @@ MASTER='/etc/master.passwd'
 GROUP='/etc/group'
 
 
+class IdentitySourceError(ValueError):
+    """Fixed diagnostic code, never raw account data or exception text."""
+    def __init__(self,code):
+        super().__init__(code)
+        self.code=code
+
+
+def source_step(stage,operation,*args,**kwargs):
+    try:
+        return operation(*args,**kwargs)
+    except IdentitySourceError as exc:
+        raise IdentitySourceError(stage+':'+exc.code) from exc
+    except OSError as exc:
+        kind={errno.ENOENT:'missing',errno.ELOOP:'symlink_refused',
+              errno.EACCES:'permission_denied',errno.EPERM:'permission_denied',
+              errno.ENOTDIR:'not_directory'}.get(exc.errno,'io_error')
+        raise IdentitySourceError(stage+':'+kind) from exc
+    except UnicodeError as exc:
+        raise IdentitySourceError(stage+':invalid_encoding') from exc
+    except (ValueError,KeyError,RuntimeError) as exc:
+        raise IdentitySourceError(stage+':invalid_or_inconsistent') from exc
+
+
 def read_fixed(path,limit=LIMIT,private=False):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
         st=os.fstat(stream.fileno())
-        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or
-                st.st_mode&0o022 or (private and st.st_mode&0o077) or st.st_nlink!=1 or
-                st.st_size>limit):
-            raise ValueError('Unsafe identity source')
+        if not stat.S_ISREG(st.st_mode):
+            raise IdentitySourceError('not_regular')
+        if st.st_uid!=os.geteuid():
+            raise IdentitySourceError('owner_mismatch')
+        if st.st_mode&0o022 or (private and st.st_mode&0o077):
+            raise IdentitySourceError('unsafe_mode')
+        if st.st_nlink!=1:
+            raise IdentitySourceError('link_count')
+        if st.st_size>limit:
+            raise IdentitySourceError('size_limit')
         data=stream.read(limit+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
                 (st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=
                 (after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
-            raise ValueError('Identity source changed')
+            raise IdentitySourceError('source_changed')
     return data
 
 
 def configured_ids(data):
     # No DTD or entity expansion, and no config contents in diagnostics.
     if b'\x00' in data or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
-        raise ValueError('Unsupported account configuration XML')
+        raise IdentitySourceError('xml_unsupported')
     try:
         root=ET.fromstring(data)
     except ET.ParseError as exc:
-        raise ValueError('Invalid account configuration XML') from exc
+        raise IdentitySourceError('xml_parse') from exc
     system=root.find('system')
     if root.tag!='opnsense' or system is None or len(root.findall('system'))!=1:
-        raise ValueError('Missing system account configuration')
+        raise IdentitySourceError('xml_system_missing')
     used=set()
     for tag,key in (('user','uid'),('group','gid')):
         for item in system.findall(tag):
             name=item.findtext('name')
             value=item.findtext(key)
             if name is None or not name.strip():
-                raise ValueError('Invalid configured account name')
+                raise IdentitySourceError('configured_name_invalid')
             if name.strip().casefold()==identity.NAME:
-                raise ValueError('Service name reserved by OPNsense configuration')
+                raise IdentitySourceError('configured_name_conflict')
             if value is None or not value.strip().isascii() or not value.strip().isdigit():
-                raise ValueError('Invalid configured account ID')
+                raise IdentitySourceError('configured_id_invalid')
             number=int(value.strip())
             if not 0<=number<2**32-1:
-                raise ValueError('Invalid configured account ID')
+                raise IdentitySourceError('configured_id_invalid')
             used.add(number)
             if tag=='group':
                 for member in item.findall('member'):
@@ -70,7 +100,7 @@ def configured_ids(data):
                         if not value:
                             continue
                         if not value.isascii() or not value.isdigit() or int(value)>=2**32-1:
-                            raise ValueError('Invalid configured group membership')
+                            raise IdentitySourceError('configured_membership_invalid')
                         used.add(int(value))
     return used
 
@@ -84,7 +114,7 @@ def local_records(master,group):
         fields=line.split(':')
         if fields[0]==identity.NAME and (fields[4] not in ('',CLASS) or
                 fields[5]!='0' or fields[6]!='0'):
-            raise ValueError('Service login class or expiry changed')
+            raise IdentitySourceError('login_class_or_expiry')
     return users,groups
 
 
@@ -94,7 +124,7 @@ def reconcile(local,nss):
     nu,ng,extra=nss
     for left,right in ((lu,nu),(lg,ng)):
         if [x for x in left if x[0]==identity.NAME]!=[x for x in right if x[0]==identity.NAME]:
-            raise ValueError('Local and NSS service identity differ')
+            raise IdentitySourceError('local_nss_mismatch')
     # Use NSS records for the normal lifecycle, but reject hidden local
     # aliases and memberships by including every distinct local record.
     return (nu+[x for x in lu if x not in nu],
@@ -122,14 +152,14 @@ def allocate(users,groups,configured,available=direct_free):
     for number in range(MAX_ID,MIN_ID-1,-1):
         if number not in used and available(number):
             return number
-    raise ValueError('No free service ID in experimental range')
+    raise IdentitySourceError('allocation_exhausted')
 
 
 def valid_allocation(row,configured):
     identity.valid_record(row)
     if (row['uid']!=row['gid'] or not MIN_ID<=row['uid']<=MAX_ID or
             row['uid'] in configured):
-        raise ValueError('Service allocation outside approved range or configured conflict')
+        raise IdentitySourceError('allocation_conflict')
 
 
 def commands(row,alternate=None):
@@ -157,17 +187,20 @@ class System:
 
     def records(self):
         if os.path.lexists(identity.HOME):
-            raise ValueError('Service home unexpectedly exists')
-        before=read_fixed(CONFIG)
-        configured=configured_ids(before)
+            raise IdentitySourceError('service_home_exists')
+        before=source_step('config_read',read_fixed,CONFIG)
+        configured=source_step('config_parse',configured_ids,before)
         if self.config is not None and self.config!=before:
-            raise ValueError('OPNsense configuration changed during identity operation')
-        master=read_fixed(MASTER,private=True)
-        group=read_fixed(GROUP)
-        result=reconcile(local_records(master,group),identity.system_records())
-        if (read_fixed(MASTER,private=True)!=master or read_fixed(GROUP)!=group or
-                read_fixed(CONFIG)!=before):
-            raise ValueError('Account sources changed during identity operation')
+            raise IdentitySourceError('config_changed')
+        master=source_step('master_read',read_fixed,MASTER,private=True)
+        group=source_step('group_read',read_fixed,GROUP)
+        local=source_step('local_parse',local_records,master,group)
+        nss=source_step('nss_lookup',identity.system_records)
+        result=source_step('local_nss_reconcile',reconcile,local,nss)
+        if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
+                source_step('group_recheck',read_fixed,GROUP)!=group or
+                source_step('config_recheck',read_fixed,CONFIG)!=before):
+            raise IdentitySourceError('account_sources_changed')
         self.config=before
         self.configured=configured
         return result
@@ -180,10 +213,10 @@ class System:
         if row is not None:
             self.verify_row(row)
         if status=='absent':
-            self.candidate=allocate(users,groups,self.configured)
+            self.candidate=source_step('allocation',allocate,users,groups,self.configured)
         elif status=='planned_absent':
             if row['uid'] in used_ids(users,groups,self.configured) or not direct_free(row['uid']):
-                raise ValueError('Planned allocation no longer free')
+                raise IdentitySourceError('planned_id_occupied')
             self.candidate=row['uid']
         elif status in ('owned','recoverable_complete'):
             self.candidate=row['uid']
