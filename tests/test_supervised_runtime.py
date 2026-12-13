@@ -1,0 +1,136 @@
+"""Source-only supervisor adapter, identity and handoff tests; no live mutation."""
+import argparse
+from dataclasses import replace
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import adaptive_sqm as sqm
+import launch_identity
+import service_identity as identity
+import supervise
+import supervised_runtime as runtime
+
+
+def args():
+    return argparse.Namespace(active=True,duration=0,state_dir='/var/db/adaptive_sqm',
+        resolved_interface='pppoe0',probe_targets=sqm.DEFAULT_TARGETS,
+        min_down=None,min_up=8.,max_down=300.,max_up=None,profile='performance',
+        increase_rtt=None,decrease_rtt=None,severe_rtt=None)
+
+
+class SupervisorConfigTests(unittest.TestCase):
+    def config(self):
+        return runtime.from_supervisor(args(),'a'*64,32)
+
+    def test_effective_settings_roundtrip(self):
+        cfg=self.config()
+        self.assertEqual(cfg.thresholds,(20.,30.,50.))
+        self.assertEqual(cfg.bounds((200000,40000)),((40000,8000),(300000,2000000)))
+        self.assertEqual(runtime.Config.decode(cfg.encode()),cfg)
+
+    def test_invalid_config_rejected(self):
+        cfg=self.config()
+        for item in (replace(cfg,binding='legacy'),replace(cfg,interface='auto'),
+                     replace(cfg,count=True),replace(cfg,count=3601),
+                     replace(cfg,floor_specs=(0.,8.)),replace(cfg,caps=(float('inf'),None)),
+                     replace(cfg,thresholds=(20.,10.,50.))):
+            with self.subTest(item=item),self.assertRaises(ValueError):
+                item.validate()
+        with self.assertRaises(ValueError):
+            cfg.bounds((350000,40000))
+
+    def test_invalid_handoff_fields_rejected(self):
+        cfg=self.config()
+        row=json.loads(cfg.encode())
+        for data in (json.dumps(dict(row,path='/tmp/other')),cfg.encode().replace(
+                     '"schema":1','"schema":1,"schema":1'),json.dumps(dict(row,schema=True)),
+                     'x'*2049):
+            with self.assertRaises(ValueError):
+                runtime.Config.decode(data)
+
+    def test_supervisor_handoff_matches_config_and_only_passes_lock(self):
+        lock=Mock()
+        lock.fileno.return_value=9
+        cmd,kwargs=supervise.isolated_child_spec(args(),'a'*64,32,lock)
+        self.assertEqual(runtime.Config.decode(cmd[-1]),self.config())
+        self.assertEqual(cmd[1:5],['-I','-S','-B','-u'])
+        self.assertEqual(kwargs['pass_fds'],(9,))
+        self.assertTrue(kwargs['close_fds'])
+        self.assertEqual(kwargs['cwd'],'/')
+        self.assertEqual(kwargs['env'],supervise.child_environment())
+
+    def test_legacy_or_observe_mode_cannot_prepare_handoff(self):
+        lock=Mock()
+        lock.fileno.return_value=9
+        for a,b in ((args(),'legacy'),(argparse.Namespace(**dict(vars(args()),active=False)),'a'*64)):
+            with self.assertRaises(ValueError):
+                supervise.isolated_child_spec(a,b,32,lock)
+
+    def test_checkout_entry_refuses_launch(self):
+        p=subprocess.run([sys.executable,'-I','-S','-B',
+            str(ROOT/'contrib/experimental/supervised_entry.py'),'9','2',self.config().encode()],
+            capture_output=True,text=True,timeout=5)
+        self.assertEqual(p.returncode,2)
+        self.assertFalse(json.loads(p.stdout)['ok'])
+
+    def test_wait_uses_latest_counter_epoch(self):
+        collector=Mock()
+        collector.previous=(10.,(0,0),(200000,40000))
+        times=[10.]
+        def sleep(seconds):
+            times[0]+=seconds
+        runtime.wait_next(collector,lambda:False,clock=lambda:times[0],sleep=sleep)
+        self.assertAlmostEqual(times[0],11.)
+        collector.previous=(11.7,(0,0),(205000,40000))
+        times[0]=12.
+        runtime.wait_next(collector,lambda:False,clock=lambda:times[0],sleep=sleep)
+        self.assertAlmostEqual(times[0],12.7)
+
+
+class LaunchIdentityTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)
+        self.system=Mock()
+        self.system.verify_row.side_effect=lambda row:None
+        self.store=identity.IdentityStore(self.path)
+        self.store.__enter__()
+        self.addCleanup(self.store.__exit__,None,None,None)
+        self.row=self.store.plan([],[],1998,1998)
+        self.users=[(identity.NAME,1998,1998,identity.SHELL,identity.HOME,'*',
+                     identity.marker(self.row))]
+        self.groups=[(identity.NAME,1998,[])]
+        self.system.records.return_value=(self.users,self.groups,[1998])
+
+    def test_planned_identity_cannot_launch_even_with_matching_account(self):
+        with self.assertRaises(ValueError):
+            launch_identity.owned_record(self.store,self.system)
+
+    def test_owned_identity_and_changed_receipt(self):
+        row=self.store.confirm(self.users,self.groups,[1998])
+        self.assertEqual(launch_identity.owned_record(self.store,self.system),row)
+        with self.assertRaises(ValueError):
+            launch_identity.owned_record(self.store,self.system,dict(row,nonce='b'*32))
+
+    def test_missing_or_privileged_group_evidence_refused(self):
+        self.store.confirm(self.users,self.groups,[1998])
+        for extra in (None,[1998,0]):
+            self.system.records.return_value=(self.users,self.groups,extra)
+            with self.assertRaises(ValueError):
+                launch_identity.owned_record(self.store,self.system)
+
+    def test_replaced_identity_lock_refused(self):
+        launch_identity.verify_store(self.store,self.path)
+        (self.path/identity.LOCK).rename(self.path/'old.lock')
+        (self.path/identity.LOCK).touch(mode=0o600)
+        with self.assertRaises(ValueError):
+            launch_identity.verify_store(self.store,self.path)
