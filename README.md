@@ -41,6 +41,8 @@ Fresh installs enable active regulation and autostart only after a compatible sh
 ```sh
 service adaptive_sqm status
 service adaptive_sqm doctor
+service adaptive_sqm metrics
+service adaptive_sqm prometheus
 service adaptive_sqm inventory
 service adaptive_sqm setup
 service adaptive_sqm start
@@ -74,6 +76,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 - [First-run setup and GUI design](docs/setup-wizard.md)
 - [Configuration, service and recovery](docs/operations.md)
 - [Controller algorithm](docs/algorithm.md)
+- [Monitoring and measurement tuning](docs/monitoring.md)
 - [Development and releases](docs/development.md)
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
