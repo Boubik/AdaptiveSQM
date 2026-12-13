@@ -1,0 +1,75 @@
+import configparser
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+import install_guard as guard
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class SecurityContractTests(unittest.TestCase):
+    def test_workflows_pin_actions(self):
+        for p in (ROOT/'.github/workflows').glob('*.yml'):
+            for line in p.read_text().splitlines():
+                if re.search(r'\buses:\s+[^.]',line):
+                    self.assertRegex(line,r'uses:\s+[\w./-]+@[a-f0-9]{40}(?:\s+#.*)?$')
+        release=(ROOT/'.github/workflows/release.yml').read_text()
+        self.assertIn('needs: [test, security]',release)
+        self.assertIn("if: github.ref == 'refs/heads/main'",release)
+
+    def test_configd_exact_commands(self):
+        cfg=configparser.ConfigParser(interpolation=None)
+        cfg.read(ROOT/'contrib/opnsense/service/conf/actions.d/actions_adaptivesqm.conf')
+        expected={'overview':('overview.py','')}
+        expected.update({'overview_'+r:('overview.py '+r,'') for r in ('day','week','month')})
+        expected.update({'settings_'+r:('management.py '+r,'%s' if r=='save' else '') for r in ('get','save')})
+        expected.update({'service_'+r:('management.py '+r,'') for r in ('start','stop','restart')})
+        expected.update({'diagnostics_'+r:('diagnostics.py '+r,'') for r in ('doctor','setup','events')})
+        self.assertEqual(set(cfg.sections()),set(expected))
+        for name,(command,param) in expected.items():
+            self.assertEqual(cfg[name]['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/'+command)
+            self.assertEqual(cfg[name]['parameters'],param)
+            self.assertEqual(cfg[name]['type'],'script_output')
+            self.assertEqual(set(cfg[name]),{'command','parameters','type','message'})
+
+    def test_fresh_and_safe_destinations(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            guard.check(root)
+            for name in guard.DIRECTORIES:
+                (root/name.lstrip('/')).mkdir(parents=True,exist_ok=True)
+            rc=root/'etc/rc.conf.d/adaptive_sqm'
+            rc.write_text('adaptive_sqm_enable="YES"\n')
+            guard.check(root)
+            self.assertEqual(rc.read_text(),'adaptive_sqm_enable="YES"\n')
+
+    def test_reject_unsafe_targets(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            rc=root/'etc/rc.conf.d/adaptive_sqm'
+            rc.parent.mkdir(parents=True)
+            victim=root/'victim'
+            victim.write_text('unchanged')
+            for kind in ('symlink','hardlink','fifo','writable'):
+                with self.subTest(kind=kind):
+                    if kind=='symlink': rc.symlink_to(victim)
+                    elif kind=='hardlink': os.link(victim,rc)
+                    elif kind=='fifo': os.mkfifo(rc)
+                    else:
+                        rc.touch()
+                        rc.chmod(0o666)
+                    with self.assertRaises(ValueError): guard.check(root)
+                    rc.unlink()
+            self.assertEqual(victim.read_text(),'unchanged')
+
+    def test_reject_unsafe_ancestor_and_backup(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            base=root/guard.DIRECTORIES[0].lstrip('/')
+            base.mkdir(parents=True)
+            base.parent.chmod(0o777)
+            with self.assertRaises(ValueError): guard.check(root)
+            base.parent.chmod(0o755)
+            (base/'unsafe.bak').symlink_to(root/'missing')
+            with self.assertRaises(ValueError): guard.check(root)
