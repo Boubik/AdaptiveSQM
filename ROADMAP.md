@@ -16,6 +16,8 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 See [security model and native acceptance matrix](docs/security.md).
 
 - [x] Experimental strict broker request policy and isolated UID/GID/IPC/Capsicum fixture; harden current rc Python startup and supervisor child environments (development; native fixture/runtime acceptance pending; no broker deployment).
+- [x] Native isolated UID/GID/IPC/Capsicum fixture: all 12 original checks passed on one appliance; configd socket write permission observed, not command authorization. Require Capsicum for separated worker.
+- [x] Experimental bounded framed socketpair transport and trusted transaction coordinator, synthetic backend tests; extended native fixture verifies named Unix socket denial, unpassed descriptor closure and synthetic broker roundtrip (native retest pending, no live writes).
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
