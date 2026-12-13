@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0 — 2026-12-13
+- Native overview: browser-local auto-refresh toggle, selectable 5–120 s interval, manual refresh, last-refresh and paused indicators; prevent overlapping requests and clear timers on page exit.
+- Add history range selection, download/upload traffic and limit graphs, RTT P90, CPU history and sanitized worker diagnostics. Extend new history records with selected latency windows; preserve old records and bounded rotation.
+- Native 1.8.0 rendering observed; Services menu visibility and non-admin ACL tests remain open. No changes to regulation or service settings. GUI behavior tested with a deterministic JavaScript harness, native rendering of new controls pending.
+
 ## 1.8.0 — 2026-12-13
 - Move native overview to Services → AdaptiveSQM → Overview; preserve existing URL and privilege identifier.
 - Install and upgrade GUI by default from install.sh; exact legacy 1.7.0 adoption, managed file hashes, conflict preflight, atomic file replacements and best-effort rollback. Conditional configd restart, cache invalidation, optional --no-ui and --defer-configd. Old UI-only script retained for repair.
