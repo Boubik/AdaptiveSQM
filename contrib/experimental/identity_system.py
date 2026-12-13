@@ -175,9 +175,33 @@ class System:
     def verify_row(self,row):
         valid_allocation(row,self.configured)
 
-    def select(self):
-        users,groups,_=self.records()
-        return allocate(users,groups,self.configured)
+    def validate_preview(self,row,users,groups,status):
+        self.candidate=None
+        if row is not None:
+            self.verify_row(row)
+        if status=='absent':
+            self.candidate=allocate(users,groups,self.configured)
+        elif status=='planned_absent':
+            if row['uid'] in used_ids(users,groups,self.configured) or not direct_free(row['uid']):
+                raise ValueError('Planned allocation no longer free')
+            self.candidate=row['uid']
+        elif status in ('owned','recoverable_complete'):
+            self.candidate=row['uid']
+
+    def provision(self,store):
+        row=store.load()
+        users,groups,extra=self.records()
+        status=identity.lifecycle(users,groups,row,extra)
+        self.validate_preview(row,users,groups,status)
+        if status not in ('absent','planned_absent','owned','recoverable_complete'):
+            raise ValueError('Identity provisioning blocked')
+        result=identity.provision(store,self.records,self.create_group,self.create_user,
+                                  self.candidate,self.candidate)
+        users,groups,extra=self.records()
+        self.verify_row(result)
+        if identity.lifecycle(users,groups,result,extra)!='owned' or store.load()!=result:
+            raise ValueError('Final identity verification failed')
+        return result
 
     def create_group(self,row):
         users,groups,extra=self.records()
