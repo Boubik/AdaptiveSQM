@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0 — 2026-12-13
+- First general release, based on RC4. The regulation algorithm and default Performance profile (+30 ms excess RTT) are unchanged.
+- Fixed release asset names: AdaptiveSQM.tar.gz, AdaptiveSQM.zip and SHA256SUMS. Download the latest release directly without Git or API version discovery.
+- Native PPPoE service, discovery, diagnostics and an upload reduction have been observed. Reboot, WAN outage/reconnect, watchdog fault recovery, log rotation and prolonged loaded testing remain unverified. Active mode is still experimental; use independent console access and start with observe mode when deploying on a new appliance. See ROADMAP.md.
+
 ## 1.0.0-rc4 — 2026-12-13 (release candidate)
 - Auto-discover the WAN from a unique dedicated rule pair and unanimous probe route agreement; pin the resolved interface for the supervisor lifetime.
 - Add read-only JSON doctor diagnostics and a service doctor command; expose requested and resolved interface in status.
