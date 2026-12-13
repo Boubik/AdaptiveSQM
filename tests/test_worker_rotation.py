@@ -1,0 +1,141 @@
+"""Rotating worker epochs with real disposable journal, no native writes."""
+from contextlib import contextmanager
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+from virtual_regulation_fixture import Virtual,LocalClient
+import session_lifecycle
+import worker_runtime
+
+
+class RotationTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.v=Virtual(tmp.name)
+        self.clients=[]
+        self.rows=[]
+        self.starts=[]
+        self.exits=[]
+        self.stop=False
+        self.fail=False
+        self.original=self.v.policy.session
+
+    @contextmanager
+    def worker(self,rates,holds,budget):
+        if self.fail and self.clients:
+            raise ValueError('Replacement launch failed')
+        if self.clients:
+            self.assertTrue(self.clients[-1].closed)
+        self.starts.append((self.v.now,tuple(rates),tuple(holds),self.v.journal(),
+                            self.v.policy.sequence))
+        client=LocalClient(rates,holds)
+        self.clients.append(client)
+        def alive():
+            if client.closed or client.sequence>=budget:
+                raise ValueError('Worker unavailable')
+        try:
+            yield client,alive
+        finally:
+            client.close()
+            self.exits.append(client.sequence)
+
+    def wait(self):
+        self.v.advance((.5,.5) if self.v.now<16 else
+                       ((202.,1.) if self.v.live[1][0]>200 else (195.,1.)))
+
+    def run_cycle(self,count=64,**kwargs):
+        return session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
+            self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
+            publish=self.rows.append,progress=lambda:None,worker_budget=32,rotate_at=20,**kwargs)
+
+    def test_rotates_without_restoring_until_final_stop(self):
+        result=self.run_cycle()
+        self.assertGreaterEqual(result['rotations'],2)
+        self.assertEqual(result['samples'],64)
+        self.assertEqual(result['commits'],1)
+        self.assertEqual(result['gain_confirmations'],1)
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual(self.v.policy.session,self.original)
+        self.assertEqual(self.v.policy.sequence,1)
+        self.assertEqual([r['sequence'] for r in self.rows],list(range(1,65)))
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+        self.assertFalse(self.v.path.exists())
+        self.assertTrue(all(c.closed for c in self.clients))
+        for at,rates,holds,journal,sequence in self.starts[1:]:
+            self.assertEqual(rates,(205000,40000))
+            self.assertEqual(journal['initial'],[200.,40.])
+            self.assertEqual(journal['allowed'],[[205.,40.]])
+            self.assertNotIn('unconfirmed_increase',journal)
+            self.assertGreaterEqual(holds[0],1800.)
+            self.assertEqual(sequence,1)
+
+    def test_pending_probe_defers_rotation(self):
+        self.run_cycle(count=40)
+        self.assertGreater(self.exits[0],20)
+        self.assertGreaterEqual(self.starts[1][0],23.)
+        self.assertNotIn('unconfirmed_increase',self.starts[1][3])
+
+    def test_failed_replacement_retains_original_journal_no_restore(self):
+        self.fail=True
+        with self.assertRaisesRegex(ValueError,'Replacement launch failed'):
+            self.run_cycle()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertEqual(self.v.journal()['initial'],[200.,40.])
+        self.assertEqual(self.v.journal()['allowed'],[[205.,40.]])
+        self.assertTrue(self.clients[0].closed)
+
+    def test_external_rate_change_during_replacement_refused(self):
+        original=self.worker
+        @contextmanager
+        def changed(rates,holds,budget):
+            with original(rates,holds,budget) as pair:
+                if len(self.clients)>1:
+                    self.v.live=(self.v.live[0],(207.,40.),self.v.live[2])
+                yield pair
+        self.worker=changed
+        with self.assertRaises(ValueError):
+            self.run_cycle()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertTrue(self.v.path.exists())
+
+    def test_bad_rotation_budget_refused(self):
+        with self.assertRaises(ValueError):
+            session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
+                self.worker,count=64,stopping=lambda:False,wait=self.wait,publish=self.rows.append,
+                progress=lambda:None,worker_budget=32,rotate_at=25)
+        self.assertEqual(self.clients,[])
+        self.assertEqual(self.v.writes,[])
+
+    def test_untrusted_proposal_cannot_bypass_rotation_hold(self):
+        original=self.worker
+        @contextmanager
+        def forged(rates,holds,budget):
+            with original(rates,holds,budget) as pair:
+                client,_=pair
+                if len(self.clients)>1:
+                    reply=dict(schema=1,kind='proposal',sequence=1,
+                               decision=[0,210000,'increase_down'],state='a'*64)
+                    with patch.object(client,'exchange',return_value=reply):
+                        yield pair
+                else:
+                    yield pair
+        self.worker=forged
+        with self.assertRaisesRegex(ValueError,'rotation cooldown'):
+            self.run_cycle()
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertTrue(self.v.policy.closed)
+        self.assertTrue(self.v.path.exists())
+
+    def test_holds_strictly_validated(self):
+        self.assertEqual(worker_runtime.validate_holds((1800.,30.)),[1800.,30.])
+        for value in ((0.,30.),(float('inf'),0.),(True,0.),(0.,),(-1.,0.)):
+            with self.assertRaises(ValueError):
+                worker_runtime.validate_holds(value)
