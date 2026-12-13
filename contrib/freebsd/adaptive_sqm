@@ -14,6 +14,7 @@ load_rc_config "$name"
 : ${adaptive_sqm_python:=/usr/local/bin/python3}
 : ${adaptive_sqm_startup_timeout:=120}
 : ${adaptive_sqm_log_interval:=10}
+: ${adaptive_sqm_profile:=performance}
 pidfile=/var/run/adaptive_sqm.pid
 command=/usr/sbin/daemon
 start_cmd=adaptive_sqm_start
@@ -28,6 +29,7 @@ adaptive_sqm_status() {
     boot=disabled
     if checkyesno adaptive_sqm_enable; then boot=enabled; fi
     echo "Configured mode: $configured; autostart: $boot"
+    echo "Configured profile: $adaptive_sqm_profile"
     echo "Minimum policy (down/up Mbps): $adaptive_sqm_min_down / $adaptive_sqm_min_up"
     pid=$(check_pidfile "$pidfile" "$command")
     if [ -z "$pid" ]; then
@@ -44,8 +46,12 @@ adaptive_sqm_start() {
     if [ -e "$pidfile" ] && check_pidfile "$pidfile" "$command" >/dev/null 2>&1; then
         echo "AdaptiveSQM is already running"; return 1
     fi
+    case "$adaptive_sqm_profile" in
+        low-latency|balanced|performance|throughput) ;;
+        *) echo "Invalid AdaptiveSQM profile: $adaptive_sqm_profile" >&2; return 1 ;;
+    esac
     /usr/bin/install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm || return 1
-    set -- --interface "$adaptive_sqm_interface" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up" --startup-timeout "$adaptive_sqm_startup_timeout" --log-interval "$adaptive_sqm_log_interval"
+    set -- --interface "$adaptive_sqm_interface" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up" --startup-timeout "$adaptive_sqm_startup_timeout" --log-interval "$adaptive_sqm_log_interval" --profile "$adaptive_sqm_profile"
     if checkyesno adaptive_sqm_active; then set -- "$@" --active; fi
     if [ -n "${adaptive_sqm_max_down:-}" ]; then set -- "$@" --max-down "$adaptive_sqm_max_down"; fi
     if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
