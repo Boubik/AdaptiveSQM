@@ -145,3 +145,27 @@ class BrokerIPCTests(unittest.TestCase):
         with self.assertRaises(EOFError): s.step()
         self.assertTrue(s.policy.closed)
         self.assertEqual(backend.events,[])
+
+
+    def test_worker_death_after_prepare_blocks_dispatch(self):
+        backend=Backend()
+        session=self.session(backend)
+        def alive():
+            if backend.journal is not None:
+                raise ValueError('Worker died')
+        with self.assertRaises(ValueError):
+            ipc.execute(session.policy,backend,request(),live_check=alive)
+        self.assertEqual(backend.events,['evidence','prepare'])
+        self.assertIsNotNone(backend.journal)
+        self.assertTrue(session.policy.closed)
+        self.assertEqual(backend.rates,(200000,40000))
+
+    def test_worker_death_before_evidence_does_no_io(self):
+        backend=Backend()
+        session=self.session(backend)
+        def dead():
+            raise ValueError('Worker died')
+        with self.assertRaises(ValueError):
+            ipc.execute(session.policy,backend,request(),live_check=dead)
+        self.assertEqual(backend.events,[])
+        self.assertTrue(session.policy.closed)
