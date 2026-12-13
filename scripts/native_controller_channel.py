@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 
 import native_controller_replay as native
 import adaptive_sqm as sqm
@@ -16,6 +17,9 @@ import broker_ipc
 import controller_channel as channel
 import controller_client
 import controller_replay as replay
+import controller_bridge
+import broker_journal
+import broker_policy
 
 RATES=[200000,41000]
 FLOORS=[40000,8000]
@@ -72,7 +76,41 @@ def ready(parent,capsicum):
         raise ValueError('Sandbox not ready')
 
 
+class VirtualBackend:
+    """Durable disposable receipts and virtual rates, no native write."""
+    def __init__(self,store,policy):
+        self.store=store
+        self.policy=policy
+        self.rates=tuple(RATES)
+        self.now=0.
+        self.record=None
+        self.commits=0
+
+    def evidence(self):
+        return broker_policy.Evidence(self.policy.identity,self.policy.route,
+                                      self.rates,self.now,True)
+
+    def prepare(self,intent):
+        self.record=self.store.prepare(self.policy,intent)
+
+    def write(self,intent):
+        if self.record is None or self.store.load()!=self.record or self.rates!=intent.previous:
+            raise ValueError('Virtual durable intent mismatch')
+        self.rates=intent.desired
+
+    def complete(self,intent):
+        self.store.complete(self.record,self.evidence(),self.now)
+        self.record=None
+        self.commits+=1
+
+
 def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
+    with tempfile.TemporaryDirectory(prefix='adaptivesqm-channel-') as tmp:
+        with broker_journal.Journal(tmp) as store:
+            return exchange_case(uid,gid,rows,capsicum,drop,missing,store)
+
+
+def exchange_case(uid,gid,rows,capsicum,drop,missing,store):
     parent,child=socket.socketpair()
     with parent,child:
         proc=start(child,uid,gid,len(rows),capsicum)
@@ -80,6 +118,10 @@ def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
         client=controller_client.Client(parent,RATES,FLOORS,CAPS)
         ctl=sqm.Controller((40.,8.),(300.,60.))
         rates=list(RATES)
+        # Virtual clock is advanced by the trusted fixture, not the worker.
+        policy=broker_policy.Policy('a'*64,'b'*64,'c'*64,tuple(RATES),
+            tuple(FLOORS),tuple(CAPS),active=True,clock=lambda:backend.now)
+        backend=VirtualBackend(store,policy)
         decisions=acks=0
         worst=0.
         misses=recovered=0
@@ -87,6 +129,7 @@ def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
             ready(parent,capsicum)
             for seq,row in enumerate(rows,1):
                 msg=sample(seq,rates,row,seq not in missing)
+                backend.now=msg['at']
                 old=tuple(v/1000 for v in rates)
                 d=None
                 if not msg['quorum']:
@@ -123,21 +166,26 @@ def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
                         else:
                             raise ValueError('Unresolved proposal accepted')
                         return dict(match=client.closed and rates==RATES and acks==0,
-                                    pending_worker_loss=True,virtual_rates_unchanged=rates==RATES)
+                                    pending_worker_loss=True,virtual_rates_unchanged=rates==RATES,
+                                    no_broker_write=backend.commits==0 and store.load() is None)
                     rates[d[0]]=expected[1]
                     # This is a virtual backend acknowledgement, not a live write.
                     ctl.applied(msg['at'],old,d)
                     begin=time.monotonic()
-                    result=client.acknowledge_verified(list(rates))
+                    result=controller_bridge.commit_pending(client,policy,backend)
+                    if tuple(rates)!=backend.rates or store.load() is not None:
+                        raise ValueError('Virtual broker verification mismatch')
                     worst=max(worst,time.monotonic()-begin)
                     if result['state']!=channel.digest(ctl):
                         raise ValueError('Acknowledgement parity mismatch')
                     acks+=1
-            if drop or proc.wait(timeout=3)!=0:
+            if drop or backend.commits!=acks or store.load() is not None or proc.wait(timeout=3)!=0:
                 raise ValueError('Unexpected fixture completion')
             return dict(match=True,samples=len(rows),decisions=decisions,acknowledgements=acks,
+                        durable_virtual_commits=backend.commits,
                         max_roundtrip_ms=round(worst*1000,3))
         finally:
+            policy.close()
             client.close()
             if proc.poll() is None:
                 proc.kill()
@@ -159,7 +207,7 @@ def probe(uid,gid,capsicum):
             results[name]=dict(match=False)
             break
     return dict(schema=1,ok=len(results)==len(cases) and all(v['match'] for v in results.values()),
-                cases=results,note='Full-cycle synthetic protocol and virtual acknowledgements only; no live writes.')
+                cases=results,note='Full-cycle synthetic protocol, durable receipts and virtual acknowledgements only; no live writes.')
 
 
 def main():
