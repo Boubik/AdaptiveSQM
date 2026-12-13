@@ -1632,6 +1632,43 @@ def read_cache(path, route, identity):
     except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
 
 
+class RegulationEvidence:
+    """Session-local counters of observed controller outcomes, not a causal benchmark."""
+    WRITE_KINDS=('increase','decrease','rollback')
+    PROBE_KINDS=('gain_observed','congestion','no_confirmed_gain','load_ended',
+                 'insufficient_or_unstable_gain','unstable_probe_replies','missing_rtt')
+    FEEDBACK_KINDS=('delay_improved','no_clear_delay_gain','inconclusive')
+
+    def __init__(self):
+        self.writes={key:[0,0] for key in self.WRITE_KINDS}
+        self.probes={key:[0,0] for key in self.PROBE_KINDS}
+        self.feedback={key:[0,0] for key in self.FEEDBACK_KINDS}
+        self.last_write=None
+
+    def written(self,now,decision):
+        i,_,reason=decision
+        kind=('rollback' if reason.startswith('rollback_probe_') else
+              'increase' if reason.startswith('increase_') else
+              'decrease' if reason.startswith('decrease_') else None)
+        if kind is None or type(i) is not int or i not in (0,1):
+            return
+        self.writes[kind][i]+=1
+        self.last_write=now
+
+    def outcome(self,result,feedback=False):
+        counts=self.feedback if feedback else self.probes
+        direction=result.get('direction')
+        outcome=result.get('outcome')
+        if direction in NAMES and isinstance(outcome,str) and outcome in counts:
+            counts[outcome][NAMES.index(direction)]+=1
+
+    def summary(self,now):
+        return dict(writes={k:list(v) for k,v in self.writes.items()},
+                    probes={k:list(v) for k,v in self.probes.items()},
+                    feedback={k:list(v) for k,v in self.feedback.items()},
+                    last_write_age_seconds=round(max(0.,now-self.last_write),3) if self.last_write is not None else None)
+
+
 class QuorumEpisodes:
     """Worker-local missing-quorum episodes, measured by monotonic time."""
     def __init__(self):
@@ -1691,7 +1728,7 @@ class ProbeTelemetry:
                     increase_allowed=self.increase_allowed())
 
 
-def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None, quorum_episodes=None):
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval, probe_stats=None, queue_stats=None, quorum_episodes=None, regulation_stats=None):
     times=os.times()
     with COMMAND_LOCK:
         commands=dict(COMMAND_COUNTS)
@@ -1705,7 +1742,7 @@ def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, rea
         probe_replies=sum(v is not None for v in rtts.values()),probe_quorum=sum(v is not None for v in rtts.values())>=2,samples_total=samples,
         missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
         worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
-        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {},quorum_episodes=quorum_episodes or {})
+        latency_windows=ctl.metrics,reason=ctl.reason,probe_stats=probe_stats or {},queue_stats=queue_stats or {},quorum_episodes=quorum_episodes or {},regulation_stats=regulation_stats or {})
 
 
 HISTORY_BYTES = 512 * 1024
@@ -2365,6 +2402,7 @@ def main():
     probe_telemetry=ProbeTelemetry()
     queue_telemetry=QueueTelemetry()
     quorum_episodes=QuorumEpisodes()
+    regulation=RegulationEvidence()
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -2446,7 +2484,7 @@ def main():
                         if continuous and args.persist and (failures==1 or now-last_metrics>=10):
                             last_metrics=now
                             try:
-                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),quorum_episodes=quorum_episodes.summary(now))
+                                failed=metrics_sample(mode,args.profile,current,traffic,rtts,{h:None for h in TARGETS},None,None,False,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),quorum_episodes=quorum_episodes.summary(now),regulation_stats=regulation.summary(now))
                                 failed.update(reason='probe_quorum_missing',latency_windows={})
                                 publisher.publish(failed,now)
                             except (OSError,ValueError,TypeError) as exc:
@@ -2509,8 +2547,10 @@ def main():
                     if ctl.last_result:
                         if args.apply and ctl.last_result['outcome']=='gain_observed':
                             j=read_recovery(journal); j.pop('unconfirmed_increase',None); atomic_json(journal,j)
+                        if args.apply: regulation.outcome(ctl.last_result)
                         emit(event='probe_result',**ctl.last_result)
                     if ctl.feedback_result:
+                        if args.apply: regulation.outcome(ctl.feedback_result,feedback=True)
                         emit(event='decrease_result',**ctl.feedback_result)
                     if args.apply and decision and not stop:
                         i,new,reason=decision
@@ -2522,6 +2562,7 @@ def main():
                             j['unconfirmed_increase']={'direction':i,'before':list(current[1]),'after':next_rates}
                         atomic_json(journal,j)
                         current=write_rate(current,i,new)
+                        checked_route(route)
                         queue_telemetry.reset()
                         if publisher is not None: publisher.aggregate.limits(current[1])
                         last_snapshot=time.monotonic()
@@ -2530,6 +2571,7 @@ def main():
                         if reason.startswith('rollback_probe_'): j.pop('unconfirmed_increase',None)
                         atomic_json(journal,j)
                         write_in_progress=False
+                        regulation.written(now,decision)
                         ctl.applied(now,rates,decision)
                         # Keep per-target RTT filter across our own writes.
                         emit(event='applied',ids=current[0],limit_mbps=current[1],reason=decision[2])
@@ -2537,7 +2579,7 @@ def main():
                         last_metrics=now
                         try:
                             publisher.publish(metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval,probe_telemetry.summary(),
-                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2),quorum_episodes.summary(now)),now)
+                                queue_telemetry.summary(time.monotonic(),args.snapshot_interval+2),quorum_episodes.summary(now),regulation.summary(now)),now)
                         except (OSError,ValueError,TypeError) as exc:
                             emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
@@ -2556,6 +2598,8 @@ def main():
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
     except WANInterrupted as exc:
+        if write_in_progress:
+            raise RuntimeError('WAN changed during uncommitted bandwidth write; guarded recovery required') from exc
         if not continuous and not args.apply: raise
         if args.apply:
             j=read_recovery(journal); j['suspended']=True; atomic_json(journal,j)
