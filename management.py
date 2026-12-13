@@ -176,6 +176,9 @@ def migration_plan(data,config,state):
 
 
 def stopped_clean(state):
+    pending=Path(state)/'upgrade-pending.json'
+    if pending.exists() or pending.is_symlink():
+        raise ValueError('Incomplete core upgrade; rerun installer')
     if running(): raise ValueError('Stop the service before saving settings')
     if recovery_pending(state):
         raise ValueError('Unresolved recovery journal')
