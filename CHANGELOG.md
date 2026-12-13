@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0 — 2026-12-13
+- Native Settings page: service status/start/stop/restart, autostart, mode, profile, WAN, probes, snapshot cadence and bandwidth bounds. Separate management ACL and fixed configd actions. Saves require a clean stopped service, revision match and writer/supervisor locks; start requires doctor and finalized setup. No automatic restart on save.
+- Use native selectpicker and standard OPNsense form/content layout; fit graphs to available data within the selected time range. Existing rc configuration remains the sole settings source. Native MVC configuration model and setup wizard remain planned.
+- Native 1.9.x menu/cache fix and overview rendering observed. Management and revised layout are offline-tested; verify on a test appliance with console access. Controller decision policy unchanged.
+
 ## 1.9.1 — 2026-12-13
 - Remove the standalone install-ui.sh wrapper; standard install.sh manages GUI deployment and same-version repair.
 - Invalidate only the named menu/ACL caches in current OPNsense MVC tempDir (/var/lib/php/tmp) and the legacy /tmp location. Fixes the incorrect cache path; menu visibility still requires native verification.
