@@ -51,3 +51,7 @@ The operator subsequently ran the exact RC3 installer preflight, which reported 
 ## Native privilege-drop fixture acceptance (2026-12-13)
 
 Operator reported all 12 checks passed with the fixture in checkout 262f8d9: permanent UID/GID drop, no additional groups, denied root regain, protected fixture file and directory, private inherited IPC, Capsicum entry and pathname-open denial. Observations: no read access to config.xml, no write access to installed program directory, write permission on configd socket. No connection to configd or privilege escalation attempted. RC3 production runtime unchanged. Extended synthetic broker and named Unix socket isolation checks require native retest.
+
+## Extended native sandbox and IPC acceptance (2026-12-13)
+
+Operator reported all 17 checks true for checkout 96c52a3, including named Unix socket connection denial in Capsicum, parent-observed single baseline connection, excluded inheritable descriptor, actual framed IPC and synthetic commit. No real configd connection or shaper write. The subsequent durable receipt fixture is a separate development step; power loss, production writer integration and full process isolation remain open.
