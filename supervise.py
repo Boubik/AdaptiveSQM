@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent worker watchdog; no automatic retry after a fault."""
+"""Independent watchdog; retry only explicitly classified WAN interruptions."""
 import argparse
 import fcntl
 import os
@@ -8,12 +8,13 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 import adaptive_sqm as sqm
 from adaptive_sqm import private_dir, emit
 
 
 def wait_for_shaper(args, stopping):
-    """Wait for WAN and scheduler readiness before starting a worker; never write."""
+    """Bounded read-only readiness check. Continuous service can retry it."""
     sqm.IFACE = args.interface
     deadline = time.monotonic() + args.startup_timeout
     next_log = 0
@@ -36,29 +37,60 @@ def wait_for_shaper(args, stopping):
     return False
 
 
+def wait_online(args, stopping):
+    """Two consecutive quorums on a stable route; never modify the shaper."""
+    deadline = time.monotonic() + args.startup_timeout
+    previous = None
+    streak = 0
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        while not stopping():
+            try:
+                route = sqm.route_identity()
+                replies = list(pool.map(sqm.ping, sqm.TARGETS))
+                valid = sum(x is not None for x in replies) >= 2
+            except (ValueError, OSError, subprocess.SubprocessError):
+                route, valid = None, False
+            streak = streak + 1 if valid and route == previous else int(valid)
+            previous = route if valid else None
+            if streak >= 2:
+                return True
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Internet probe quorum timeout')
+            time.sleep(2)
+    return False
+
+
+def can_retry(code, fault, stopping, continuous, journal):
+    return (continuous and not fault and not stopping and code == sqm.WAN_RETRY
+            and (not journal.exists() or sqm.journal_suspended(journal)))
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--active', action='store_true', help='experimental continuous writes; default observe')
+    parser.add_argument('--active', action='store_true', help='continuous writes; default observe')
     parser.add_argument('--interface',default='pppoe0')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm')
     parser.add_argument('--duration',type=int,default=0,help='observe seconds, or zero for continuous; active must be zero')
-    parser.add_argument('--startup-timeout',type=int,default=120,help='seconds to wait for WAN/shaper readiness at boot')
+    parser.add_argument('--startup-timeout',type=int,default=120,help='seconds per WAN readiness attempt')
+    parser.add_argument('--log-interval',type=int,default=10)
     parser.add_argument('--min-down',type=float,default=100)
     parser.add_argument('--min-up',type=float,default=15)
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     args=parser.parse_args()
     if args.active and (os.geteuid()!=0 or args.duration!=0): parser.error('active requires root and duration zero')
+    if not 1<=args.log_interval<=300: parser.error('log interval must be 1–300 seconds')
     if args.duration<0: parser.error('negative duration')
-    if not 0<=args.startup_timeout<=600: parser.error('startup timeout must be 0–600 seconds')
+    if not 5<=args.startup_timeout<=600: parser.error('startup timeout must be 5–600 seconds')
     if not sqm.re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
     state=private_dir(args.state_dir)
     with open(state/'supervisor.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         heartbeat=state/'heartbeat'
+        journal=state/'recovery.json'
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
         common=[sys.executable,'-u',str(script),'--interface',args.interface,'--state-dir',str(state)]
-        cmd=common+['--persist','--duration',str(args.duration),'--min-down',str(args.min_down),'--min-up',str(args.min_up)]
+        cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down',str(args.min_down),'--min-up',str(args.min_up)]
         for flag,val in [('--max-down',args.max_down),('--max-up',args.max_up)]:
             if val is not None: cmd.extend([flag,str(val)])
         if args.active: cmd+=['--apply','--service']
@@ -67,49 +99,79 @@ def main():
             nonlocal stopping
             stopping=True
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
-        # An existing journal may belong to an earlier crashed worker; never
-        # silently start a new writer. Operator must inspect/recover first.
-        if args.active and (state/'recovery.json').exists():
+        def status(phase, **fields):
+            sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
+                phase=phase,supervisor_pid=os.getpid(),updated_at=time.time(),**fields))
+        def sleep_interruptible(seconds):
+            end=time.monotonic()+seconds
+            while not stopping and time.monotonic()<end: time.sleep(min(1,max(0,end-time.monotonic())))
+        status('starting')
+        continuous=args.duration==0
+        if args.active and journal.exists() and not sqm.journal_suspended(journal):
+            status('fault',reason='unresolved recovery journal')
             raise RuntimeError('Unresolved recovery journal; run adaptive_sqm.py --recover')
-        if not wait_for_shaper(args, lambda: stopping):
-            emit(event='supervisor_stopped_before_worker'); return 0
-        heartbeat.touch(mode=0o600)
         env=dict(os.environ,ADAPTIVE_SQM_SUPERVISED=str(os.getpid()),ADAPTIVE_SQM_HEARTBEAT=str(heartbeat))
-        child=subprocess.Popen(cmd,env=env)
-        emit(event='supervisor_started',active=args.active,pid=child.pid)
-        fault=False
-        seen=heartbeat.stat().st_mtime_ns
-        seen_at=time.monotonic()
-        try:
-            while child.poll() is None:
-                stamp=heartbeat.stat().st_mtime_ns
-                if stamp!=seen:
-                    seen=stamp; seen_at=time.monotonic()
-                if stopping or time.monotonic()-seen_at>30:
-                    fault=not stopping
-                    if fault: emit(event='watchdog_timeout',pid=child.pid)
+        delay=5
+        result_code=0
+        while not stopping:
+            status('waiting_wan')
+            try:
+                if not wait_for_shaper(args,lambda: stopping) or not wait_online(args,lambda: stopping): break
+            except RuntimeError as exc:
+                if not continuous: raise
+                emit(event='wan_wait_retry',error=str(exc),retry_seconds=delay)
+                status('waiting_wan',reason=str(exc)); sleep_interruptible(delay); delay=min(60,delay*2); continue
+            heartbeat.touch(mode=0o600)
+            child=subprocess.Popen(cmd,env=env)
+            status('running',worker_pid=child.pid)
+            emit(event='supervisor_started',version=sqm.VERSION,active=args.active,pid=child.pid)
+            fault=False
+            seen=heartbeat.stat().st_mtime_ns
+            seen_at=time.monotonic()
+            started=seen_at
+            status_at=seen_at
+            try:
+                while child.poll() is None:
+                    stamp=heartbeat.stat().st_mtime_ns
+                    if stamp!=seen:
+                        seen=stamp; seen_at=time.monotonic()
+                    if time.monotonic()-status_at>=15:
+                        status('running',worker_pid=child.pid,heartbeat_age_seconds=round(time.monotonic()-seen_at,1))
+                        status_at=time.monotonic()
+                    if stopping or time.monotonic()-seen_at>30:
+                        fault=not stopping
+                        if fault: emit(event='watchdog_timeout',pid=child.pid)
+                        child.terminate()
+                        try: child.wait(timeout=20)
+                        except subprocess.TimeoutExpired:
+                            child.kill(); child.wait(); fault=True
+                        break
+                    time.sleep(1)
+            finally:
+                if child.poll() is None:
                     child.terminate()
                     try: child.wait(timeout=20)
-                    except subprocess.TimeoutExpired:
-                        child.kill(); child.wait(); fault=True
-                    break
-                time.sleep(1)
-        finally:
-            if child.poll() is None:
-                child.terminate()
-                try: child.wait(timeout=20)
-                except subprocess.TimeoutExpired: child.kill(); child.wait()
-            # Acquire the worker's exclusive lock in a separate process.
-            # If ownership changed, recovery refuses to write and preserves the journal.
-            if args.active and (state/'recovery.json').exists():
+                    except subprocess.TimeoutExpired: child.kill(); child.wait(); fault=True
+                heartbeat.unlink(missing_ok=True)
+            retry=can_retry(child.returncode,fault,stopping,continuous,journal)
+            if retry:
+                if time.monotonic()-started>60: delay=5
+                emit(event='wan_reconnect_wait',retry_seconds=delay)
+                status('waiting_wan',reason='worker suspended for WAN interruption')
+                sleep_interruptible(delay); delay=min(60,delay*2); continue
+            # A cleanly suspended journal is retained if stopped offline. Other
+            # journals require guarded recovery; unexpected faults never retry.
+            if args.active and journal.exists() and not sqm.journal_suspended(journal):
                 try:
-                    result=subprocess.run(common+['--recover'],timeout=45,check=False)
-                    fault=fault or result.returncode!=0
+                    recovery=subprocess.run(common+['--recover'],timeout=45,check=False)
+                    fault=fault or recovery.returncode!=0
                 except subprocess.TimeoutExpired:
                     emit(event='watchdog_recovery_timeout'); fault=True
-            heartbeat.unlink(missing_ok=True)
-            emit(event='supervisor_finished',worker_status=child.returncode,fault=fault)
-        return 1 if fault or child.returncode!=0 else 0
+            result_code=1 if fault or (child.returncode!=0 and not (stopping and child.returncode==sqm.WAN_RETRY)) else 0
+            emit(event='supervisor_finished',worker_status=child.returncode,fault=bool(result_code))
+            break
+        status('fault' if result_code else 'stopped')
+        return result_code
 
 
 if __name__=='__main__':
