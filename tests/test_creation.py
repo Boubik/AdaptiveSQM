@@ -83,7 +83,7 @@ class CreationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
             plan=self.plan()
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_creation_plan',return_value=plan),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','')) as call:
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_creation_plan',return_value=plan),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','')) as call:
                 with self.assertRaisesRegex(ValueError,'confirmation'):
                     sqm.stage_creation('auto','/var/db/adaptive_sqm','wan',200,41,'wrong')
                 self.assertFalse((state/'setup-receipt.json').exists())
@@ -104,7 +104,7 @@ class CreationTests(unittest.TestCase):
             state=Path(d)
             preview=self.plan()
             response=subprocess.CompletedProcess([],0,json.dumps(dict(status='staged',binding=binding)),'')
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_creation_plan',return_value=preview),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm.subprocess,'run',return_value=response) as call,patch.object(sqm,'read_persistent',return_value=persistent),patch.object(sqm,'staged_identity',return_value='fingerprint'),patch.object(sqm,'config_bytes',return_value=b'test'),patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()) as out:
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_creation_plan',return_value=preview),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm.subprocess,'run',return_value=response) as call,patch.object(sqm,'read_persistent',return_value=persistent),patch.object(sqm,'staged_identity',return_value='fingerprint'),patch.object(sqm,'config_bytes',return_value=b'test'),patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(sqm.stage_creation('auto','/var/db/adaptive_sqm','wan',200,41,preview['confirmation_token']),0)
                 self.assertEqual(json.loads((state/'setup-receipt.json').read_text())['state'],'staged')
                 self.assertFalse((state/'binding.json').exists())
