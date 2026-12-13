@@ -21,7 +21,15 @@ pidfile=/var/run/adaptive_sqm.pid
 command=/usr/sbin/daemon
 start_cmd=adaptive_sqm_start
 status_cmd=adaptive_sqm_status
-extra_commands="doctor inventory setup metrics prometheus history influx"
+extra_commands="doctor inventory setup metrics prometheus history influx updates updates_rc"
+updates_cmd=adaptive_sqm_updates
+updates_rc_cmd=adaptive_sqm_updates_rc
+adaptive_sqm_updates() {
+    /usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel stable
+}
+adaptive_sqm_updates_rc() {
+    /usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/release_check.py --channel candidate
+}
 influx_cmd=adaptive_sqm_influx
 adaptive_sqm_influx() {
     "$adaptive_sqm_python" /usr/local/opnsense/scripts/adaptive_sqm/adaptive_sqm.py --metrics influx
