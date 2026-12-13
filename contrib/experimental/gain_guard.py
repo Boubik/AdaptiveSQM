@@ -1,0 +1,99 @@
+"""Independent, conservative upward-probe evidence for the trusted broker.
+
+Only trusted local measurement code may feed this object. No worker messages
+or outcome strings are accepted. It is not a physical capacity estimator.
+"""
+from collections import deque
+import math
+import statistics
+
+from broker_policy import DIRECTIONS, Intent
+
+
+class GainGuard:
+    def __init__(self,policy,high):
+        if type(high) not in (int,float) or not math.isfinite(high) or not 1<=high<=1000:
+            raise ValueError('Invalid trusted gain threshold')
+        self.policy=policy
+        self.high=high
+        self.before=deque(maxlen=5)
+        self.after=deque(maxlen=12)
+        self.last=-math.inf
+        self.probe=None
+        self.failed=False
+
+    def reset(self):
+        self.before.clear()
+        self.after.clear()
+        self.probe=None
+        self.failed=False
+        # Retain last timestamp across transactions to reject sample replay.
+
+    def observe(self,evidence,traffic,raw,delay,ready,quality):
+        p=self.policy
+        if p.closed or p.pending is not None:
+            raise ValueError('Gain observation outside verified epoch')
+        p.verify(evidence,p.rates,p.clock())
+        t=evidence.measured_at
+        if (t<=self.last or type(traffic) not in (tuple,list) or len(traffic)!=2 or
+                any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100000 for v in traffic) or
+                any(v is not None and (type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=60000)
+                    for v in (raw,delay)) or type(ready) is not bool or type(quality) is not bool):
+            raise ValueError('Invalid trusted gain observation')
+        gap=t-self.last
+        self.last=t
+        clean=ready and quality and raw is not None and delay is not None and max(raw,delay)<self.high
+        if self.probe is None:
+            if gap>2.5 or not clean:
+                self.before.clear()
+            if clean:
+                self.before.append((t,evidence.rates,tuple(traffic)))
+            return
+        intent,start,baseline=self.probe
+        i=DIRECTIONS.index(intent.direction)
+        old=intent.previous[i]/1000
+        other=intent.desired[1-i]/1000
+        elapsed=t-start
+        if (not clean or gap>2.5 or elapsed>8 or evidence.rates!=intent.desired or
+                traffic[i]<.85*old or traffic[1-i]>=.60*other):
+            self.failed=True
+        if not self.failed and elapsed>=.9:
+            self.after.append((t,traffic[i]))
+
+    def baseline(self,intent):
+        if self.probe is not None or not isinstance(intent,Intent):
+            raise ValueError('Gain probe already pending')
+        i=DIRECTIONS.index(intent.direction)
+        old=intent.previous[i]/1000
+        other=intent.previous[1-i]/1000
+        threshold=(.90,.85)[i]*old
+        rows=list(self.before)
+        now=self.policy.clock()
+        if (len(rows)!=5 or not 0<=now-rows[-1][0]<=2 or now-rows[0][0]>5.5 or
+                rows[-1][2][i]<threshold or rows[-1][2][1-i]>=.60*other or
+                any(r[1]!=intent.previous for r in rows)):
+            raise ValueError('Insufficient trusted pre-increase evidence')
+        loaded=[r[2][i] for r in rows if r[2][i]>=threshold and r[2][1-i]<.60*other]
+        if len(loaded)<4:
+            raise ValueError('Insufficient trusted increase demand')
+        return statistics.median(loaded)
+
+    def begin(self,intent,baseline):
+        self.reset()
+        self.probe=(intent,self.policy.clock(),baseline)
+        self.last=max(self.last,self.probe[1])
+
+    def confirmed(self,intent):
+        if self.failed or self.probe is None or self.probe[0]!=intent:
+            return False
+        _,start,baseline=self.probe
+        now=self.policy.clock()
+        if not 3<=now-start<=8 or not 0<=now-self.last<=2 or len(self.after)<3:
+            return False
+        i=DIRECTIONS.index(intent.direction)
+        old=intent.previous[i]/1000
+        delta=(intent.desired[i]-intent.previous[i])/1000
+        needed=max(min((.5,.20)[i],max(.001,.005*old)),delta*.40)
+        samples=[v for _,v in self.after]
+        return (self.after[-1][0]-start>=3 and statistics.median(samples)-baseline>=needed and
+                sum(v>=baseline+needed for v in samples)>=math.ceil(2*len(samples)/3))
