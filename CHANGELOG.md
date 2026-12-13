@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc4 — 2026-12-13 (release candidate)
+- Auto-discover the WAN from a unique dedicated rule pair and unanimous probe route agreement; pin the resolved interface for the supervisor lifetime.
+- Add read-only JSON doctor diagnostics and a service doctor command; expose requested and resolved interface in status.
+- Preserve explicit WAN overrides and fail closed on ambiguous routing. Same-route unexpected shaper changes still require operator review.
+- Add discovery and diagnostic tests. Native outage, rotation and reboot checks remain outstanding.
+
 ## 1.0.0-rc3 — 2026-12-13 (release candidate)
 - Four latency profiles: low-latency (+5 ms), balanced (+15 ms), performance (+30 ms, unchanged default), throughput (+60 ms).
 - Configurable service profile, validated CLI threshold overrides and effective profile/thresholds in runtime status and startup logs.
