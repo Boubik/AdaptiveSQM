@@ -44,7 +44,7 @@ class SafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'recovery.json'
             sqm.atomic_json(p,{'schema':1,'route':'same','identity':sqm.normalized((live[0],live[2])), 'initial':[200.,41.], 'allowed':[[200.,41.],[202.,41.]]})
-            with patch.object(sqm,'route_identity',return_value='same'),patch.object(sqm,'snapshot',return_value=live),patch.object(sqm,'write_rate',return_value=expected) as write:
+            with patch.object(sqm,'route_identity',return_value='same'),patch.object(sqm,'snapshot',return_value=live),patch.object(sqm,'verify_online'),patch.object(sqm,'write_rate',return_value=expected) as write:
                 self.assertEqual(sqm.restore_journal(p),expected[1]); write.assert_called_once_with(live,0,200.)
             self.assertFalse(p.exists())
 
