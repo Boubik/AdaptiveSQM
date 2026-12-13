@@ -44,6 +44,7 @@ def project_event(row):
         if isinstance(value,list) and len(value)==2 and all(num(v) is not None for v in value):
             out[key]=value
     if type(row.get('accepted')) is bool: out['accepted']=row['accepted']
+    if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
 
 def read_events(path=LOG):
