@@ -37,12 +37,13 @@ CORE_FILES={
 UI_BASE='usr/local/opnsense'
 UI_MANIFEST=f'{BASE}/ui-manifest.json'
 INSTALL_METADATA=f'{BASE}/installed.json'
+UI_ACTIVATION=f'{BASE}/ui-activation-pending.json'
 LIMIT=2*1024*1024
 
 def target_modes():
     return {**{dst:mode for dst,(_,mode) in CORE_FILES.items()},
             **{f'{UI_BASE}/{rel}':0o644 for rel in ui.LEGACY},
-            UI_MANIFEST:0o600,INSTALL_METADATA:0o600}
+            UI_MANIFEST:0o600,UI_ACTIVATION:0o600,INSTALL_METADATA:0o600}
 
 def backup_name(dst,stamp):
     if dst in CORE_FILES or dst==INSTALL_METADATA:
@@ -125,6 +126,17 @@ def plan(root=ROOT,source=SOURCE,with_ui=False):
         new=((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
         if old!=new:
             changes[UI_MANIFEST]=(old,new)
+        activation=check_destination(root,UI_ACTIVATION)
+        previous=existing(activation)
+        if previous is not None:
+            # A retained activation receipt is scoped to the previously
+            # installed manifest, not a new uncommitted file set.
+            if old is None or previous!=(ui.activation_receipt(old[0]),0o600):
+                raise ValueError('Invalid UI activation receipt; review installer state')
+        if changes:
+            expected=(ui.activation_receipt(new[0]),0o600)
+            if previous!=expected:
+                changes[UI_ACTIVATION]=(previous,expected)
     return changes
 
 def sync_directory(path):
