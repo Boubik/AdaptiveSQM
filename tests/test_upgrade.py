@@ -16,6 +16,7 @@ class UpgradeTests(unittest.TestCase):
         self.source=Path(self.tmp.name)/'source'
         for name in upgrade.install_guard.DIRECTORIES:
             (self.root/name.lstrip('/')).mkdir(parents=True,exist_ok=True)
+        (self.root/upgrade.STATE).chmod(0o700)
         (self.root/'var/run').mkdir()
         for dst,(src,mode) in upgrade.CORE_FILES.items():
             path=self.source/src
