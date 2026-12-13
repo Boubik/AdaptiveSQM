@@ -70,6 +70,48 @@ class NativeIntegrityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.load_snapshot(path)
 
+    def test_bounded_command_success_oversize_failure_and_timeout(self):
+        import subprocess
+        import sys
+        self.assertEqual(audit.bounded_command((sys.executable,'-c','print("ok")'),limit=16),b'ok\n')
+        with self.assertRaisesRegex(ValueError,'exceeds limit'):
+            audit.bounded_command((sys.executable,'-c','import sys; sys.stdout.write("x"*1000000)'),limit=1024)
+        with self.assertRaisesRegex(ValueError,'command failed'):
+            audit.bounded_command((sys.executable,'-c','raise SystemExit(1)'))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            audit.bounded_command((sys.executable,'-c','import time; time.sleep(5)'),timeout=.1)
+
+    def test_snapshot_input_rejects_symlink_fifo_and_oversize(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/'snapshot.json'
+            path.write_bytes(b'{}')
+            link=root/'link'
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                audit.bounded_read(link)
+            fifo=root/'fifo'
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                audit.bounded_read(fifo)
+            with path.open('wb') as out:
+                out.truncate(audit.MAX_BYTES+1)
+            with self.assertRaises(ValueError):
+                audit.bounded_read(path)
+
+    def test_unknown_command_and_failed_section_are_sanitized(self):
+        with self.assertRaisesRegex(ValueError,'unknown'):
+            audit.run_command(('/bin/sh','-c','echo unexpected'))
+        def run(args):
+            if args==audit.COMMANDS['pf_nat']:
+                raise ValueError('private raw output')
+            return LISTEN
+        with self.assertRaises(audit.AuditCheckError) as caught:
+            audit.collect(lambda: CONFIG,run)
+        self.assertEqual(caught.exception.section,'pf_nat')
+        self.assertNotIn('private',str(caught.exception))
+
     def test_no_raw_addresses_or_config_values(self):
         import json
         serialized = json.dumps(capture())
