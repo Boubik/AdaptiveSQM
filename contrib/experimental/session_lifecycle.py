@@ -4,8 +4,6 @@ The caller owns the native writer lease until this function returns. No
 automatic restart, replay or fallback. Faults retain the existing recovery
 journal for the established guarded recovery path, outside this session.
 """
-import math
-
 from broker_evidence import snapshot_fields
 
 
@@ -16,7 +14,7 @@ def restore_clean(backend,initial):
     No untrusted worker reason, rate or acknowledgement authorizes recovery.
     """
     p=backend.policy
-    if backend.prepared is not None or p.pending is not None:
+    if p.closed or backend.prepared is not None or p.pending is not None:
         raise ValueError('Unresolved transaction at clean stop')
     backend.guard()
     evidence=backend.evidence()
@@ -24,7 +22,7 @@ def restore_clean(backend,initial):
     live=backend.snapshot(p.rates)
     row=backend.journal(live)
     if (row['allowed']!=[list(live[1])] or
-            tuple(round(v*1000) for v in row['initial'])!=initial):
+            row['initial']!=[v/1000 for v in initial]):
         raise ValueError('Clean stop recovery state changed')
     # An unconfirmed increase can be restored to the pinned session initial
     # rates, but is never accepted as a successful gain on shutdown.
@@ -33,10 +31,15 @@ def restore_clean(backend,initial):
     p.verify(evidence,p.rates,p.clock())
     if backend.ops.read_recovery(backend.path)!=row:
         raise ValueError('Clean stop journal changed')
-    restored=backend.ops.restore_journal(backend.path)
+    def recovery_guard():
+        backend.guard()
+        if (backend.reader.sources()!=backend.reader.source or
+                backend.reader.route()!=p.route):
+            raise ValueError('Recovery source or route changed')
+    restored=backend.ops.restore_journal(backend.path,guard=recovery_guard,expected=row)
     backend.guard()
-    signature,rates=snapshot_fields(backend.snapshot(initial))
-    if (restored is None or tuple(round(v*1000) for v in restored)!=initial or
+    _,rates=snapshot_fields(backend.snapshot(initial))
+    if (restored is None or tuple(restored)!=tuple(v/1000 for v in initial) or
             rates!=initial or backend.path.exists() or backend.path.is_symlink()):
         raise ValueError('Clean stop restoration not verified')
     backend.ops.checked_route(p.route)
