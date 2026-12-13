@@ -164,4 +164,11 @@ printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
 if [ -f "$rcconf" ]; then cat "$rcconf"; else echo "No local rc fragment; existing system rc settings retained."; fi
 service adaptive_sqm onestatus || true
+if [ "$start" = YES ]; then
+    if "$python" "$base/adaptive_sqm.py" --health --health-wait 15; then
+        echo 'Worker reports fresh metrics, probe quorum and calibrated baseline.'
+    else
+        echo 'Files installed; worker readiness not confirmed. Check service adaptive_sqm health and diagnostics.' >&2
+    fi
+fi
 echo 'Check /var/log/adaptive_sqm/service.jsonl for readiness.'
