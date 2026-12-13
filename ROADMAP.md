@@ -53,9 +53,10 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [ ] InfluxDB integration.
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
 - [ ] Longer sanitized reproducible CPU and loaded benchmarks.
-- [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native integration and access tests pending).
+- [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native configd and administrator API verified; non-admin ACL tests pending).
+- [x] Integrate UI into standard installer, migrate exact legacy files and move menu to Services (1.8.0; native upgrade pending).
 - [ ] Configd service management and validated configuration writes.
-- [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering pending).
+- [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering verified).
 - [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
 - [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
 
