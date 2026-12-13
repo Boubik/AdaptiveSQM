@@ -36,10 +36,18 @@ class SupervisorConfigTests(unittest.TestCase):
         self.assertEqual(cfg.bounds((200000,40000)),((40000,8000),(300000,2000000)))
         self.assertEqual(runtime.Config.decode(cfg.encode()),cfg)
 
+    def test_broker_budget_can_span_multiple_worker_epochs(self):
+        cfg=runtime.from_supervisor(args(),'a'*64,86400)
+        self.assertEqual(runtime.Config.decode(cfg.encode()),cfg)
+        lock=Mock()
+        lock.fileno.return_value=9
+        cmd,_=supervise.isolated_child_spec(args(),'a'*64,86400,lock)
+        self.assertEqual(runtime.Config.decode(cmd[-1]),cfg)
+
     def test_invalid_config_rejected(self):
         cfg=self.config()
         for item in (replace(cfg,binding='legacy'),replace(cfg,interface='auto'),
-                     replace(cfg,count=True),replace(cfg,count=3601),
+                     replace(cfg,count=True),replace(cfg,count=86401),
                      replace(cfg,floor_specs=(0.,8.)),replace(cfg,caps=(float('inf'),None)),
                      replace(cfg,thresholds=(20.,10.,50.))):
             with self.subTest(item=item),self.assertRaises(ValueError):
