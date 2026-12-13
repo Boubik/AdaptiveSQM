@@ -28,6 +28,7 @@ ACTION = next(iter(LEGACY))
 SOURCE = Path(__file__).resolve().parent/'contrib/opnsense'
 BASE = Path('/usr/local/opnsense')
 MANIFEST = BASE/'scripts/adaptive_sqm/ui-manifest.json'
+ACTIVATION = BASE/'scripts/adaptive_sqm/ui-activation-pending.json'
 
 
 def digest(data):
@@ -150,6 +151,28 @@ def invalidate_caches(directories=CACHE_DIRS):
             (directory/name).unlink(missing_ok=True)
 
 
+def activation_receipt(manifest_bytes):
+    return (json.dumps(dict(schema=1,manifest_sha256=digest(manifest_bytes)),sort_keys=True)+'\n').encode()
+
+
+def pending_activation(path,manifest_bytes):
+    raw=existing(path)
+    if raw is not None and raw!=activation_receipt(manifest_bytes):
+        raise ValueError('Invalid UI activation receipt; review installer state')
+    return raw
+
+
+def finish_activation(path,receipt):
+    if receipt is None:
+        return
+    if existing(path)!=receipt:
+        raise ValueError('UI activation receipt changed during activation')
+    path.unlink()
+    fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
@@ -174,14 +197,16 @@ def main():
         expected=(json.dumps(hashes,sort_keys=True)+'\n').encode()
         if changes or existing(MANIFEST)!=expected:
             raise RuntimeError('GUI files or ownership manifest incomplete; rerun install.sh')
+        receipt=pending_activation(ACTIVATION,expected)
         invalidate_caches()
         if args.no_restart:
             print('AdaptiveSQM GUI installed; configd activation deferred.')
         else:
-            if args.reload or not probe():
+            if receipt is not None or args.reload or not probe():
                 subprocess.run(['/usr/sbin/service','configd','restart'],check=True,timeout=60)
             if not probe():
                 raise RuntimeError('configd overview unavailable after installation')
+            finish_activation(ACTIVATION,receipt)
             print('AdaptiveSQM GUI ready: Services > AdaptiveSQM > Overview')
         return 0
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
