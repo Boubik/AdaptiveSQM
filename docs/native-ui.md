@@ -50,3 +50,12 @@ Use independent console access to test the management path. Stop the service, ve
 
 Native verification of the new management API, GUI controls and service transitions is still required. Test with both an administrator and a monitoring-only account, including direct API access denial. Do not stop or restart a production firewall service remotely solely to test a UI.
 
+
+
+## Diagnostics and event log (1.11.0+)
+
+The independent **Services: AdaptiveSQM Diagnostics** privilege grants read-only Diagnostics and Log File pages. Doctor and Setup invoke the existing CLI preflight and preview with configured settings. They return selected statuses, not UUIDs, configuration XML, journal contents or raw errors. Recovery journal presence during active operation is normal. No configuration or rate change is performed.
+
+Log File shows the latest 200 recognized structured events within the last 512 KiB of the current service log. Use the category picker (all, rate changes, faults/warnings) and local text search. Rotated logs and periodic measurement rows are not included. A missing event is not proof that no event occurred. Raw error text, addresses and IDs remain CLI-only. The underlying log retention is unchanged.
+
+Settings uses the native page-header service control slot with the existing guarded management API, confirmation prompts and result messages. This is not yet registration with OPNsense's system-wide service list or dashboard widget. The outer page panel no longer floats; verify footer behavior on the actual theme. All new native pages and ACL behavior require appliance testing.
