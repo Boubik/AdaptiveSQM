@@ -11,6 +11,7 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib/experimental'))
 import service_identity as identity
+import identity_system
 
 SYSTEM=('/etc/master.passwd','/etc/passwd','/etc/group','/etc/pwd.db','/etc/spwd.db')
 UID=987
@@ -139,6 +140,37 @@ def coordinator_fixture(root,checks):
                     identity.lifecycle(*records()[:2],row)=='owned')
 
 
+def native_command_fixture(root,checks):
+    db=root/'native-command-db'
+    state=root/'native-command-state'
+    db.mkdir(mode=0o700)
+    state.mkdir(mode=0o700)
+    seed=db/'seed'
+    seed.write_text('root:*:0:0::0:0:Fixture:/root:/bin/sh\n')
+    seed.chmod(0o600)
+    (db/'group').write_text('wheel:*:0:root\n')
+    command(('/usr/sbin/pwd_mkdb','-d',str(db),'-p',str(seed)))
+    def records():
+        return (*identity_system.local_records((db/'master.passwd').read_bytes(),
+                                               (db/'group').read_bytes()),None)
+    number=identity_system.allocate(*records()[:2],{1999},lambda n:True)
+    checks['native_allocation_excludes_configured_id']=number==1998
+    def group(row):
+        identity_system.run_command(identity_system.commands(row,db)[0])
+    def user(row):
+        identity_system.run_command(identity_system.commands(row,db)[1])
+    with identity.IdentityStore(state) as store:
+        row=identity.provision(store,records,group,user,number,number)
+        checks['native_fixed_commands_owned']=(
+            identity.lifecycle(*records()[:2],row)=='owned' and
+            store.load()==row and row['phase']=='owned')
+    users,groups,_=records()
+    checks['native_fixed_commands_other_accounts_preserved']=(
+        len(users)==2 and len(groups)==2 and
+        ('root',0,0,'/bin/sh','/root','*','Fixture') in users and
+        ('wheel',0,['root']) in groups)
+
+
 def probe():
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root fixture required')
@@ -181,10 +213,13 @@ def probe():
             stage='provisioning_coordinator'
             coordinator_fixture(root,checks)
             checks[stage]=True
+            stage='native_fixed_command_fixture'
+            native_command_fixture(root,checks)
+            checks[stage]=True
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
         checks[stage]=False
     checks['real_account_databases_unchanged']=before==system_fingerprints()
-    return dict(schema=1,ok=len(checks)==22 and all(checks.values()),checks=checks,
+    return dict(schema=1,ok=len(checks)==26 and all(checks.values()),checks=checks,
                 note='Alternate synthetic password/group databases and disposable ownership receipt only; no live account creation or adoption.')
 
 
