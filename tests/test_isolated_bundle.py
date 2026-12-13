@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -105,3 +106,20 @@ class BundleTests(unittest.TestCase):
         with patch.object(worker_runtime,'PINNED_CONTROLLER',pinned), \
                 patch.object(worker_runtime,'read_fixed',side_effect=AssertionError('unexpected read')):
             compile(worker_runtime.child_source(),'<worker>','exec')
+
+
+    def test_complete_pinned_bundle_imports_in_isolated_python(self):
+        # The bootstrap is trusted test code. No runtime main or native I/O.
+        code=("import runpy,sys; from pathlib import Path; "
+              "ns=runpy.run_path(sys.argv[1]); "
+              "sources=ns['pinned_sources'](Path(sys.argv[2]),int(sys.argv[3])); "
+              "sys.meta_path.insert(0,ns['PinnedLoader'](sources)); "
+              "import supervised_runtime,isolated_telemetry,worker_runtime; "
+              "assert supervised_runtime.Config and isolated_telemetry.Publisher; "
+              "worker_runtime.PINNED_CONTROLLER=tuple(sources[n][1].decode('utf-8') "
+              "for n in ('sqm_controller','controller_channel')); "
+              "compile(worker_runtime.child_source(),'<worker>','exec')")
+        result=subprocess.run([sys.executable,'-I','-S','-B','-c',code,
+                str(self.base/'contrib/experimental/supervised_entry.py'),
+                str(self.base),str(self.uid)],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
