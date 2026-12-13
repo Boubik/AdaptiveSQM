@@ -17,7 +17,7 @@ function harness(initial={}) {
                 prop(k,v){this.props[k]=v;return this;},
                 val(v){this.value=v;return this;},
                 text(v){this.label=v;return this;},
-                empty(){return this;},append(){return this;},appendTo(){return this;}};
+                empty(){return this;},append(){return this;},appendTo(){return this;},selectpicker(){return this;}};
             controls.set(selector,c);
         }
         return controls.get(selector);
