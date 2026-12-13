@@ -116,3 +116,9 @@ An upward rate probe is journaled with its pre-probe and tentative rate pair bef
 This is conservative connectivity evidence, not proof that every Internet destination is reachable or that the DSL modem has synchronized. A remote ICMP outage may also trigger suspension. No modem reset, PPPoE reconnect command, interface restart, policy-routing change or second-WAN migration is introduced. Native PPPoE disconnect/reconnect and route-change acceptance remain pending; test only with independent console access.
 
 During a classified reconnect, the overview can now display waiting for WAN/shaper readiness and elapsed reconnect wait even when worker measurements are unavailable. Short quorum interruptions and supervisor reconnect waits are separate observations, not measured end-to-end downtime. See monitoring.md for the exact timing and reset rules.
+
+### Classified readiness and shaper changes (development)
+
+Waiting status reports fixed diagnostic reason codes for interface discovery, shaper/route/counter readiness, missing IPv4, probe route mismatch, route check failure, changing route, or missing/pending quorum. A worker suspension logs a structured reason (including reset interface counters). These codes describe observed failure, not physical modem synchronization or a proven ISP/remote server fault. The existing log view displays these without raw network details.
+
+Verified shaper differences are classified as scheduler ID, signature, or bandwidth changes (in that order). Active mode still stops on unexpected differences; matching UUIDs or an ID change alone cannot prove an authorized reload. No automatic rebind, replay or ownership exception is added. Use the planned shaper-change procedure above. The rc script also defaults a missing active flag to NO; explicit existing active settings are preserved.
