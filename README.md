@@ -20,7 +20,9 @@ See [OPNsense traffic shaping](https://docs.opnsense.org/manual/shaping.html) an
 
 ## Install and test
 
-Review the code first. Transfer the source archive/repository to the firewall using SSH/SCP. As root, from the source directory:
+Download a versioned `.tar.gz` or `.zip` from [GitHub Releases](https://github.com/Boubik/AdaptiveSQM/releases) for a reproducible installation; both contain the full source, installer, service files, tests and license. A standalone `install.sh` is not sufficient. GitHub also provides automatic source archives.
+
+Download `SHA256SUMS` from the same release and compare the appropriate digest with `sha256 AdaptiveSQM-<version>.tar.gz` (FreeBSD) or `sha256sum -c SHA256SUMS` on Linux with both archives available. Extract the verified archive, review the code and README, and transfer the extracted directory to the firewall using SSH/SCP. As root, from the source directory:
 
 ```sh
 sh install.sh --dry-run
@@ -147,6 +149,12 @@ Recovery only writes if the recorded route, scheduler identity and expected rate
 - Per-target baseline (20th percentile during low demand) and cross-target consensus. A three-sample median rejects single spikes; repeated severe spikes and sustained or chronic elevated RTT with matching WAN activity can trigger reductions. 10/30/120-second diagnostic windows survive our own rate changes; control history resets at writes so stale events cannot immediately repeat a cut. Longer-window control checks recent evidence before acting. A 15-minute loaded-traffic P90 is advisory, not a hard capacity cap.
 - Increase probes verify a small real observed gain under continuing load; rollback if unconfirmed or congestion occurs. Failed-capacity retry intervals grow 5→10→20→30 minutes, separately per direction; successful probes reset backoff. No routine cut merely because traffic goes idle. Confirmed rates remain while running, but clean shutdown restores the initial safe rates. Reduction feedback looks for improved delay under comparable demand and pauses repeated ineffective cuts.
 - Persistent state under `/var/db/adaptive_sqm` is mode 0700. `state.json` records baseline samples, last observed stable-state limits, capacity estimate and retry timestamps once per minute and immediately after confirmed gain or delay improvement. Reuse requires matching route/scheduler identity, age ≤24 h, and five fresh idle samples per host agreeing within 5 ms. Cached retry timers only apply when live bandwidth matches. Cached bandwidth is **never automatically written**; after restart the current live shaper remains the starting point. Cache is observational, not proof of capacity. Route fingerprints are hashes; logs and state may still expose network configuration; do not publish raw logs.
+
+## Release process
+
+Maintainers update the controller version, matching changelog section and `RELEASE_VERSION` in the same release change. A push to main changing the marker triggers the [Publish release workflow](.github/workflows/release.yml). It requires all three Python test jobs to pass, builds ZIP and tar.gz from the committed tree, checks both archives, runs tests on extracted sources, calculates SHA-256 digests and creates a versioned GitHub Release. Release candidates are published as prereleases. Existing releases and tags are never overwritten by the workflow. A failed publish can be retried from Actions using the same commit/version. Ordinary development commits do not publish releases.
+
+Build the same package locally on a Linux build machine with Git, Python, tar, unzip and sha256sum using `sh scripts/package_release.sh /absolute/output/directory`. No live firewall changes are performed by the packaging process. Stable releases remain subject to the safety gates in ROADMAP.md.
 
 ## Development
 
