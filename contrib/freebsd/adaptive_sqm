@@ -47,6 +47,11 @@ adaptive_sqm_status() {
     echo "Configured mode: $configured; autostart: $boot"
     echo "Configured profile: $adaptive_sqm_profile"
     echo "WAN interface policy: $adaptive_sqm_interface"
+    if [ -e /var/db/adaptive_sqm/binding.json ] || [ -L /var/db/adaptive_sqm/binding.json ]; then
+        echo "Shaper binding policy: saved UUIDs (validated by worker)"
+    else
+        echo "Shaper binding policy: legacy names"
+    fi
     echo "Minimum policy (down/up Mbps): $adaptive_sqm_min_down / $adaptive_sqm_min_up"
     pid=$(check_pidfile "$pidfile" "$command")
     if [ -z "$pid" ]; then
