@@ -15,7 +15,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 
 - [ ] Verify WAN loss and return, including PPPoE address change, with independent console access; no writes during missing quorum and no replay of stale rates.
 - [ ] Verify same-route shaper reload handling, unexpected external edits, partial writes, recovery journal and watchdog on native FreeBSD. Never overwrite an unrelated shaper.
-- [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–RC3 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
+- [ ] Verify boot, clean shutdown, service stop/start and upgrade recovery; observe service state and fallback rates. RC1–1.3.0 native upgrade, clean service stop/start, fallback restoration and baseline cache reuse have been observed; reboot and fault recovery remain open.
 - [ ] Verify real log rotation and daemon reopen; bounded log and backup retention including old trial logs (explicit opt-in for deletion).
 - [ ] Run a 24–72 hour soak with ordinary traffic, short/long congestion, bidirectional load and a real successful reduction. Native severe-upload reduction observed in RC4 (41 to 34.9 Mbps); effect under continuing load still unverified. Track throughput, P95/P99 excess RTT, loss, CPU, memory and write frequency.
 - [ ] Add native FreeBSD integration tests and CI where feasible; retain offline unit tests and sanitized fixtures. Review default-active installation, dry-run semantics and rollback failure paths.
@@ -30,7 +30,8 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Creation preview with explicit initial rates, empty-shaper checks, exact disabled object payloads and stale-plan confirmation token (1.3.0; offline tests).
 - [ ] Complete first-run planner with broader interface mapping, rule-order analysis and confirmation UI.
 - [x] Experimental native model staging: create two disabled FQ-CoDel pipes, queues and rules only after conservative conflict checks, validate under native config lock and record a receipt (1.3.0; PHP lint and mocked tests, native staging unverified).
-- [ ] Complete provisioning: verified activation/reconfigure, idempotent continuation, ownership-aware rollback and pending receipt recovery. Never auto-create from missing runtime objects alone.
+- [x] Guarded persistent activation and explicit pre-finalization disable, full-model fingerprint, receipt status, live verification and binding finalization (1.4.0; offline tests, native verification pending). Block active startup with incomplete receipts.
+- [ ] Complete provisioning: automatic verified reconfigure, rollback of live configuration, cancellation and pending receipt recovery, native end-to-end validation. Never auto-create from missing runtime objects alone.
 - [x] Fresh installer leaves service and autostart disabled when setup checks fail (1.3.0; native fresh-install verification pending); upgrades preserve existing settings.
 - [ ] Distinct setup-required service status and GUI integration.
 
