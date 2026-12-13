@@ -1348,11 +1348,15 @@ def read_recovery(path):
         raise ValueError('Invalid recovery journal') from exc
 
 
-def restore_journal(path):
+def restore_journal(path, *, guard=None, expected=None):
     """Caller holds the writer lock. Never overwrite unrelated live rules."""
+    check = guard if guard is not None else lambda: None
+    check()
     path = Path(path)
     if not path.exists() and not path.is_symlink(): return None
     j = read_recovery(path)
+    if expected is not None and j!=expected:
+        raise RuntimeError('Recovery refused: journal changed')
     if tuple(j.get('probe_targets',DEFAULT_TARGETS))!=TARGETS:
         raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
     if j.get('binding_token','legacy')!=BINDING_TOKEN:
@@ -1374,8 +1378,19 @@ def restore_journal(path):
             j['suspended']=False
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
+            check()
+            if guard is not None and read_recovery(path)!=j:
+                raise RuntimeError('Recovery refused: prepared journal changed')
             state=write_rate(state,i,initial[i])
             checked_route(j['route'])
+    check()
+    if guard is not None:
+        observed=snapshot()
+        if (normalized((observed[0],observed[2]))!=j['identity'] or
+                not same_rates(observed[1],initial) or read_recovery(path)!=j):
+            raise RuntimeError('Recovery refused: final verification failed')
+        checked_route(j['route'])
+        check()
     path.unlink()
     return state[1]
 
