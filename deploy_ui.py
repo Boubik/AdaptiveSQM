@@ -45,9 +45,9 @@ def existing(path):
 
 
 def check_parents(base,path):
-    for p in [base]+list(reversed(path.relative_to(base).parents))[:-1]:
+    for p in reversed(path.relative_to(base).parents):
         # All relative components are fixed; reject symbolic links in the destination.
-        full=p if p==base else base/p
+        full=base/p
         try:
             info=full.lstat()
         except FileNotFoundError:
@@ -130,7 +130,7 @@ def main():
     if os.geteuid()!=0 or sys.platform!='freebsd':
         parser.error('Run as root on OPNsense')
     try:
-        changes,_=plan(SOURCE,BASE,MANIFEST)
+        plan(SOURCE,BASE,MANIFEST)
         for rel in LEGACY:
             if rel.endswith('.php'):
                 subprocess.run(['/usr/local/bin/php','-l',str(SOURCE/rel)],check=True,stdout=subprocess.DEVNULL)
