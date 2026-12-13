@@ -77,21 +77,25 @@ def project(row):
                 profile=row.get('profile') if isinstance(row.get('profile'),str) and row['profile'] in sqm.PROFILES else None,
                 mode=row.get('mode') if row.get('mode') in ('apply_service','observe') else None)
 
-def overview(state=STATE):
+def overview(state=STATE,range_name='recent'):
+    if range_name!='recent' and range_name not in sqm.ARCHIVE_RANGES:
+        raise ValueError('Unknown overview range')
     sample=sqm.load_metrics(state)
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
-                history_available=True,history=[])
+                history_available=True,history=[],history_range=range_name,
+                history_step_seconds=60 if range_name=='recent' else sqm.ARCHIVE_RANGES[range_name][1])
     try:
-        result['history']=[project(row) for row in sqm.read_history(state,120)]
-    except (OSError,ValueError,TypeError,KeyError):
+        rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
+        result['history']=[project(row) for row in rows]
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):
         result['history_available']=False
     return result
 
 def main():
-    if len(sys.argv)!=1:
+    if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1] not in sqm.ARCHIVE_RANGES):
         return 2
-    print(json.dumps(overview(),allow_nan=False,separators=(',',':')))
+    print(json.dumps(overview(range_name=sys.argv[1] if len(sys.argv)==2 else 'recent'),allow_nan=False,separators=(',',':')))
     return 0
 
 if __name__=='__main__':
