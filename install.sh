@@ -106,7 +106,10 @@ for f in adaptive_sqm.py supervise.py overview.py management.py diagnostics.py s
     fi
 done
 if [ "$copy" = YES ]; then
-    "$python" upgrade.py apply --stamp "$stamp"
+    if ! "$python" upgrade.py apply --stamp "$stamp"; then
+        echo "Core upgrade failed. Check recovery/upgrade receipts and service status before restarting." >&2
+        exit 1
+    fi
     if [ -f "$base/installed.json" ]; then cp -p "$base/installed.json" "$base/installed.json.$stamp.bak"; fi
     commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
     "$python" - "$base" "$candidate" "$installed" "$commit" <<'PY'
@@ -119,7 +122,7 @@ atomic_json(Path(base)/'installed.json',dict(version=new,previous_version=old,so
 PY
 fi
 if [ "$mode" = install-only ]; then
-    if [ ! -f "$rcconf" ]; then sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO; fi
+    if [ "$installed" = none ] && [ ! -f "$rcconf" ]; then sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO; fi
     ui_deploy; echo "Installed $candidate; existing boot settings unchanged."; exit 0
 fi
 # A normal upgrade keeps ALL existing settings, including enable/active.
@@ -135,7 +138,7 @@ if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >
     ui_deploy
     exit 0
 fi
-if [ "$mode" = active ] || [ "$mode" = observe ] || [ ! -f "$rcconf" ]; then
+if [ "$mode" = active ] || [ "$mode" = observe ] || { [ "$installed" = none ] && [ ! -f "$rcconf" ]; }; then
     active=NO; [ "$mode" != active ] || active=YES
     sysrc -f "$rcconf" adaptive_sqm_enable=YES adaptive_sqm_active="$active"
     start=YES
@@ -148,6 +151,6 @@ if [ "$start" = YES ]; then service adaptive_sqm onestart; fi
 ui_deploy
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
-cat "$rcconf"
+if [ -f "$rcconf" ]; then cat "$rcconf"; else echo "No local rc fragment; existing system rc settings retained."; fi
 service adaptive_sqm onestatus || true
 echo 'Check /var/log/adaptive_sqm/service.jsonl for readiness.'
