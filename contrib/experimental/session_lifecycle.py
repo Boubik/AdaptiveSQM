@@ -4,6 +4,8 @@ The caller owns the native writer lease until this function returns. No
 automatic restart, replay or fallback. Faults retain the existing recovery
 journal for the established guarded recovery path, outside this session.
 """
+from contextlib import ExitStack
+
 from broker_evidence import snapshot_fields
 
 
@@ -88,3 +90,73 @@ def run(cycle,*,count,stopping,wait,publish,progress):
                     restored=True)
     finally:
         cycle.close()
+
+
+def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
+                 worker_budget=3600,rotate_at=3500):
+    """Experimental bounded broker run with multiple finite worker epochs.
+
+    worker(rates,holds,budget) is a trusted context-manager factory yielding
+    (client,alive). No worker state deserialization, no replay of old samples
+    or writes. The original journal and writer lease span every rotation.
+    A fault is terminal; no automatic recovery or replacement of a dead worker.
+    """
+    from regulation_cycle import Cycle
+    if (type(count) is not int or not 1<=count<=86400 or
+            type(worker_budget) is not int or not 13<=worker_budget<=3600 or
+            type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
+        raise ValueError('Invalid rotation budget')
+    initial=policy.rates
+    cycle=None
+    steps=commits=gains=rotations=0
+
+    def enter(stack,holds):
+        client,alive=stack.enter_context(worker(list(policy.rates),holds,worker_budget))
+        def checked():
+            if stopping():
+                raise ValueError('Session stop requested before dispatch')
+            alive()
+        return client,checked
+
+    try:
+        with ExitStack() as stack:
+            client,alive=enter(stack,(0.,0.))
+            cycle=Cycle(client,policy,backend,collector,alive)
+            cycle.start()
+            for _ in range(count):
+                if stopping():
+                    break
+                if cycle.client.sequence>=rotate_at:
+                    receipt=cycle.rotation_receipt()
+                    if receipt is not None:
+                        holds=cycle.rotation_holds()
+                        cycle.client.close()
+                        # Reap the old process before starting the next.
+                        stack.close()
+                        if stopping():
+                            break
+                        client,alive=enter(stack,holds)
+                        cycle.replace_worker(client,alive,receipt,holds)
+                        rotations+=1
+                    elif cycle.client.sequence>=worker_budget-1:
+                        raise ValueError('No safe worker rotation boundary')
+                wait()
+                if stopping():
+                    break
+                row=cycle.step()
+                steps+=1
+                commits+=int(row['committed'])
+                gains+=int(row['gain_confirmed'])
+                publish(row)
+                progress()
+            cycle.client.close()
+            stack.close()
+            restore_clean(backend,initial)
+            return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
+                        samples=steps,commits=commits,gain_confirmations=gains,
+                        rotations=rotations,restored=True)
+    finally:
+        if cycle is not None:
+            cycle.close()
+        else:
+            policy.close()
