@@ -491,6 +491,33 @@ class UpgradeTests(unittest.TestCase):
         upgrade.complete_resume(self.root)
         self.assertFalse((self.root/upgrade.STATE/upgrade.RESUME).exists())
 
+    def test_managed_start_does_not_capture_daemon_pipes(self):
+        import subprocess
+        with patch.object(mg.subprocess,'run') as run:
+            mg.run_service('onestart')
+            run.assert_called_once_with(
+                ['/usr/sbin/service','adaptive_sqm','onestart'],
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,text=True,timeout=45,close_fds=True)
+            run.reset_mock()
+            mg.run_service('onestatus')
+            run.assert_called_once_with(
+                ['/usr/sbin/service','adaptive_sqm','onestatus'],
+                stdin=subprocess.DEVNULL,capture_output=True,text=True,
+                timeout=45,close_fds=True)
+
+    def test_start_returns_without_waiting_for_inherited_daemon_output(self):
+        import subprocess
+        import sys
+        # Short-lived synthetic descendant holds inherited stdio open.
+        # The managed start must not wait for its pipe EOF.
+        original=subprocess.run
+        code='import subprocess,sys; subprocess.Popen([sys.executable,"-c","import time; time.sleep(2)"])'
+        def launch(command,**kwargs):
+            return original([sys.executable,'-c',code],**kwargs)
+        with patch.object(mg.subprocess,'run',side_effect=launch):
+            self.assertEqual(mg.run_service('onestart',timeout=1).returncode,0)
+
     def test_resume_never_starts_with_unresolved_recovery(self):
         upgrade.prepare_resume('1.15.1','1.16.0-rc2',self.root)
         upgrade.save(self.root/upgrade.INSTALL_METADATA,(b'{"version":"1.16.0-rc2"}',0o600))
