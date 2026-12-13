@@ -1,0 +1,56 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import overview
+import adaptive_sqm as sqm
+
+class OverviewTests(unittest.TestCase):
+    def test_projection_only_public_fields(self):
+        row=dict(updated_at=42,limit_mbps=[200,41],traffic_mbps=[1,2],
+            excess_rtt_ms=None,baseline_ready=True,probe_quorum=True,probe_replies=3,
+            profile='performance',mode='apply_service',snapshot_interval_seconds=3,
+            worker_pid=123,probe_targets=['secret'],journal='secret')
+        result=overview.project(row)
+        self.assertEqual(result['limit_mbps'],[200,41])
+        self.assertIsNone(result['excess_rtt_ms'])
+        self.assertNotIn('worker_pid',result)
+        self.assertNotIn('probe_targets',result)
+        self.assertNotIn('journal',result)
+        self.assertNotIn('secret',json.dumps(result))
+
+    def test_invalid_values(self):
+        r=overview.project(dict(limit_mbps=[float('nan'),True],traffic_mbps='bad',profile='<script>',mode='invalid',updated_at=float('inf')))
+        self.assertEqual(r['limit_mbps'],[None,None])
+        self.assertEqual(r['traffic_mbps'],[None,None])
+        self.assertIsNone(r['profile'])
+        self.assertIsNone(r['mode'])
+        json.dumps(r,allow_nan=False)
+
+    def test_unavailable_is_not_fake_health(self):
+        with tempfile.TemporaryDirectory() as d:
+            r=overview.overview(Path(d))
+            self.assertFalse(r['available'])
+            self.assertIsNone(r['sample'])
+            self.assertTrue(r['history_available'])
+            self.assertEqual(r['history'],[])
+
+    def test_history_independent_of_live(self):
+        with patch.object(sqm,'load_metrics',return_value=None),patch.object(sqm,'read_history',return_value=[dict(updated_at=1)]) as read:
+            r=overview.overview()
+            self.assertFalse(r['available'])
+            self.assertEqual(r['history'][0]['updated_at'],1)
+            read.assert_called_once_with(overview.STATE,120)
+
+    def test_history_failure_is_explicit(self):
+        with patch.object(sqm,'load_metrics',return_value=dict(updated_at=1)),patch.object(sqm,'read_history',side_effect=OSError('bad')):
+            r=overview.overview()
+            self.assertTrue(r['available'])
+            self.assertFalse(r['history_available'])
+            self.assertEqual(r['history'],[])
+
+    def test_no_arbitrary_arguments(self):
+        with patch.object(overview.sys,'argv',['overview.py','--anything']),patch.object(overview,'overview') as read:
+            self.assertEqual(overview.main(),2)
+            read.assert_not_called()
