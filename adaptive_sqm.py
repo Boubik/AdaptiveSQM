@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.13.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.14.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -31,7 +31,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
@@ -874,7 +874,7 @@ def stage_creation(requested,state_dir,logical,down,up,confirm):
     if Path(state_dir)!=Path('/var/db/adaptive_sqm'):
         raise ValueError('Shaper staging requires the default service state directory')
     state=private_dir(state_dir)
-    with open(state/'supervisor.lock','a') as supervisor_lock, open(WRITER_LOCK,'a') as writer_lock:
+    with open_lock(state/'supervisor.lock') as supervisor_lock, open_lock(WRITER_LOCK) as writer_lock:
         try:
             fcntl.flock(supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -999,7 +999,7 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
     if os.geteuid()!=0 or state!=Path('/var/db/adaptive_sqm'):
         raise ValueError('Setup changes require root and default state directory')
     state=private_dir(state)
-    with open(state/'supervisor.lock','a') as sl, open(WRITER_LOCK,'a') as wl:
+    with open_lock(state/'supervisor.lock') as sl, open_lock(WRITER_LOCK) as wl:
         try:
             fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
             fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1138,7 +1138,7 @@ def change_binding(requested,state_dir,selected=None,clear=False):
     if os.geteuid()!=0:
         raise ValueError('Binding changes require root')
     state=private_dir(state_dir)
-    with open(state/'supervisor.lock','a') as supervisor_lock, open(WRITER_LOCK,'a') as writer_lock:
+    with open_lock(state/'supervisor.lock') as supervisor_lock, open_lock(WRITER_LOCK) as writer_lock:
         try:
             fcntl.flock(supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             fcntl.flock(writer_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1231,6 +1231,20 @@ def route_identity():
             raise ValueError('Probe route does not use shaped WAN')
         routes.append((host, fields.get('gateway','')))
     return hashlib.sha256(json.dumps([IFACE, addresses, routes]).encode()).hexdigest()
+
+
+def open_lock(path):
+    """Accept existing private or read-only-to-others locks, never links or devices."""
+    fd=os.open(path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        info=os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                or info.st_mode&0o022 or info.st_nlink!=1):
+            raise ValueError('Unsafe AdaptiveSQM lock file')
+        return os.fdopen(fd,'r+')
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def private_dir(path):
@@ -1902,7 +1916,7 @@ def main():
     mode='apply_service' if args.service else ('apply_trial' if args.apply else 'observe')
     lock=None
     if args.apply or args.recover or args.persist:
-        lock=open(WRITER_LOCK,'a')
+        lock=open_lock(WRITER_LOCK)
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     state_dir=private_dir(args.state_dir) if args.apply or args.persist or args.recover else None
     journal=state_dir/'recovery.json' if state_dir else None
