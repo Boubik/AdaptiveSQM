@@ -90,3 +90,20 @@ configctl adaptivesqm overview_month
 ```
 
 The day query uses 15-minute buckets; week and month use hourly buckets. An incomplete current bucket is visible and updated on subsequent publications. Archive I/O is best effort and errors do not change control decisions. Native disk and CPU impact remain to be measured.
+
+
+## InfluxDB / Telegraf (1.13.0+)
+
+Run `service adaptive_sqm influx` for local line protocol. Four measurement families expose collector health, general worker metrics, directional rates and per-target RTT. Health is collected at scrape time; other points carry the original observation timestamp (nanoseconds). No stale measurements are emitted when the service is unavailable, and missing fields are omitted. The collector must be able to read the private service state and verify live process identity. Do not relax directory permissions, grant unrestricted sudo, or expose a web endpoint for this purpose.
+
+Example for an already authorized local Telegraf collector (does not install or configure Telegraf automatically):
+
+```toml
+[[inputs.exec]]
+  commands = ["/usr/sbin/service adaptive_sqm influx"]
+  interval = "15s"
+  timeout = "5s"
+  data_format = "influx"
+```
+
+Configure the InfluxDB output and credentials in Telegraf separately. See the [exec input documentation](https://docs.influxdata.com/telegraf/v1/input-plugins/exec/) and [line protocol parser](https://docs.influxdata.com/telegraf/v1/data_formats/input/influx/). Native collector ingestion is not yet verified.
