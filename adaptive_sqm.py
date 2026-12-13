@@ -169,6 +169,10 @@ def resolve_floors(specs, rates):
     return tuple(f if f is not None else min(r, max(.001, round(.20*r,3))) for f,r in zip(specs,rates))
 
 
+def recovery_floor_anchor(saved,route,live_rates):
+    return saved['initial'] if saved is not None and saved['route']==route else live_rates
+
+
 def round_rate(value, reference):
     # Retain the existing 100 Kbit/s granularity on normal links; slow links
     # require finer steps. The underlying write unit is 1 Kbit/s.
@@ -1086,7 +1090,7 @@ def read_setup_receipt(state):
     if not path.exists() and not path.is_symlink():
         return None
     r=bounded_private_json(path,16384)
-    if not isinstance(r,dict) or r.get('schema')!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
+    if not isinstance(r,dict) or type(r.get('schema')) is not int or r['schema']!=1 or r.get('state') not in ('pending','staged','activating','enabled_pending_apply','finalized','rollback_required','rolled_back'):
         raise ValueError('Invalid setup receipt')
     return r
 
@@ -1207,7 +1211,9 @@ def setup_lifecycle(requested,state_dir,action,confirm=None):
         path=state/'setup-receipt.json'
         if action=='reconcile':
             data=config_bytes()
-            live=collect_inventory(requested,binding_rules(binding))
+            live=collect_inventory(requested)
+            if live.get('empty_verified') is not True:
+                live=collect_inventory(requested,binding_rules(binding))
             updated=reconcile_setup(receipt,data,live,old)
             if config_bytes()!=data:
                 raise ValueError('Configuration changed during reconciliation')
@@ -1602,7 +1608,7 @@ def resume_pending_increase(path, route, live, floor_specs=(None,None), caps=(No
             same_rates((before[i],),(after[i],)) or
             not any(same_rates(live[1],r) for r in j['allowed'])):
         raise RuntimeError('Invalid or unexpected pending increase state')
-    floors=resolve_floors(floor_specs,before)
+    floors=resolve_floors(floor_specs,recovery_floor_anchor(j,route,before))
     if any(not f<=r<=(cap if cap is not None else TECH_MAX) for r,f,cap in zip(before,floors,caps)):
         raise RuntimeError('Recovery refused: pending rollback outside configured bounds')
     if not same_rates(live[1],before):
@@ -1667,6 +1673,8 @@ def read_cache(path, route, identity):
     """Cache is advisory; validate route, age, and fresh idle samples first."""
     try:
         data=bounded_private_json(path,65536)
+        if not isinstance(data,dict) or type(data.get('saved_at')) not in (int,float) or type(data.get('schema')) is not int:
+            return None
         age=time.time()-data['saved_at']
         if data['schema']!=1 or data['route']!=route or data['identity']!=identity or not 0<=age<=86400:
             return None
@@ -2081,7 +2089,13 @@ def bounded_private_json(path,limit):
         data=stream.read(limit+1)
     if len(data)>limit:
         raise ValueError('Private JSON exceeds size limit')
-    return json.loads(data)
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError('Duplicate private JSON field')
+            result[key]=value
+        return result
+    return json.loads(data,object_pairs_hook=unique)
 
 
 def availability_document(state):
@@ -2441,8 +2455,7 @@ def main():
     floor_anchor=initial[1]
     if args.apply and continuous and journal_suspended(journal):
         saved=read_recovery(journal)
-        if saved['route']==route:
-            floor_anchor=saved['initial']
+        floor_anchor=recovery_floor_anchor(saved,route,initial[1])
     floors=resolve_floors(floor_specs,floor_anchor)
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
