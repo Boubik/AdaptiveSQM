@@ -1,43 +1,36 @@
-# Experimental native overview (1.7.0)
+# Native read-only overview (1.8.0+)
 
-This is a read-only integration preview, not an official OPNsense package. The normal installer installs only the local overview reader. It does not deploy web files, change privileges, or reload configd.
+This is an experimental integration, not an official OPNsense package. Normal `sh install.sh` installs and updates the overview automatically. Open **Services → AdaptiveSQM → Overview**, or the existing URL `/ui/adaptivesqm`.
 
-The overview calls the authenticated OPNsense API at `/api/adaptivesqm/overview/get`, which calls one fixed configd action with no supplied arguments. The action projects only selected live and historical measurements; it does not return configuration XML, raw logs, recovery journal, probe addresses or internal process IDs. It performs no shaper writes, service control, or configuration edits. The dedicated privilege is **Firewall: AdaptiveSQM Overview**. No new TCP listener is created.
+The authenticated GET API `/api/adaptivesqm/overview/get` invokes a fixed read-only configd action. It returns selected measurements, not configuration XML, raw logs, journals, probe IPs or PIDs. There is no service control or configuration editing from the UI, and no new network listener. The privilege label is now **Services: AdaptiveSQM Overview**; its existing ACL identifier remains unchanged.
 
-## Local check
-
-After installing version 1.7.0:
+## Install and upgrade
 
 ```sh
-/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py
+sh install.sh
 ```
 
-Expect schema 1, available, sample, history_available and up to 120 history rows. A stopped or stale worker has available=false and sample=null, independently of historical samples.
+The installer checks UI files before stopping the controller. It migrates exact 1.7.0 files and tracks SHA-256 hashes of managed files. Locally modified or unrelated files are refused before deployment. File replacements are atomic individually and the deployer attempts to restore replaced files if a later write fails. This is not a crash-atomic package transaction. The controller is restored to its previous service state before UI deployment. If UI deployment fails afterwards, the controller upgrade may still be complete; inspect the error and service status.
 
-## Optional UI installation
-
-Use a test appliance or independent console access. From the reviewed 1.7.0 source tree after the normal installation:
+Configd is restarted only when its action file changes or the action check fails. The shared menu/ACL caches are invalidated. To defer configd activation on a remote appliance:
 
 ```sh
-sh install-ui.sh
+sh install.sh --defer-configd
 ```
 
-The installer copies only the six integration files, refuses conflicting existing files, and does not restart anything. It is not a transactional package installer. Review the paths in its manifest if installation fails partway. To activate the integration, restart configd and invalidate only the documented menu/ACL caches:
+With independent console access, complete activation using `service configd restart` and `configctl adaptivesqm overview`. Do not restart configd during other configuration operations. To skip GUI deployment altogether, use `sh install.sh --no-ui`; this does not remove an existing UI. Install-only mode copies UI files but defers configd activation. The old `sh install-ui.sh` remains a compatibility/repair command but is no longer needed for normal installation.
+
+## Verification
 
 ```sh
-service configd restart
-rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
+service adaptive_sqm status
 configctl adaptivesqm overview
 ```
 
-This restart affects the shared OPNsense configuration daemon, so do not perform it during other configuration operations. Refresh the web interface and open Firewall → AdaptiveSQM → Overview, or navigate to `/ui/adaptivesqm` on the existing authenticated management interface.
+Version 1.7.0 native CLI, configd and administrator GUI rendering were verified on an existing PPPoE installation. The 1.8.0 deployment changes remain offline-tested. Test a dedicated non-admin account with and without the overview privilege; deny access to both page and API without the privilege. Native ACL enforcement remains unverified. Never expose the management UI publicly.
 
-Test with an administrator, then with a dedicated non-admin test account with and without the new privilege. Verify that both the page and API deny access without the privilege. Do not grant broad administrator privileges as a workaround. Native API routing, ACL enforcement, Volt rendering and configd integration remain unverified on an appliance. Do not deploy the UI on an Internet-exposed management interface.
+The page refreshes every 15 seconds, displays four compact summary cards, a bounded-height historical excess RTT graph and scrollable history. Missing samples remain gaps. History does not establish current availability.
 
-The page refreshes every 15 seconds and shows current limits, WAN traffic, probe health, filtered excess RTT and recent history. A graph does not connect missing or widely separated measurements. History is not a live health indicator.
+To remove the preview, inspect the exact paths in deploy_ui.py and remove only AdaptiveSQM-owned files, not shared directories. Restart configd and invalidate /tmp/opnsense_menu_cache.xml and /tmp/opnsense_acl_cache.json with console access. A native package lifecycle remains planned.
 
-## Removal / upgrades
-
-The normal controller upgrade does not manage UI files. To remove the preview, review the six paths in install-ui.sh and remove only the files installed by that script; do not remove shared directories. Restart configd and invalidate the same caches with console access. A subsequent UI installer refuses to overwrite a differing file, so UI upgrades require explicit review until the package lifecycle is implemented.
-
-References: [OPNsense configd](https://docs.opnsense.org/development/backend/configd.html), [module example](https://docs.opnsense.org/development/examples/helloworld.html), [ACL](https://docs.opnsense.org/development/components/acl.html).
+References: [OPNsense configd](https://docs.opnsense.org/development/backend/configd.html), [module example](https://docs.opnsense.org/development/examples/helloworld.html).
