@@ -38,7 +38,7 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 - [x] Discover a single WAN from unanimous probe routes and the dedicated rule pair; explicit override and rejection of ambiguous probe routes (RC4, implementation/offline tests). Native PPPoE discovery and doctor have passed; broader interface and policy-routing validation remains open.
 - [ ] Safely rediscover after a legitimate OPNsense shaper reload; distinguish reload from an external edit or uncertain write.
 - [ ] Improve capacity estimation using delivered traffic/queue evidence where available; no assumption that idle traffic is capacity. Separate physical bottleneck estimate from current shaper rate.
-- [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native 11-sample idle command reduction verified; CPU and loaded benchmarks pending).
+- [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
 - [ ] Broader probe policy, partial failure handling and loss-aware regulation.
@@ -49,11 +49,13 @@ Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The d
 ## P2 — Observability and native OPNsense integration (1.x)
 
 - [x] Local JSON metrics snapshot and Prometheus text export with timestamp, session freshness, quorum, rate/RTT/capacity and overhead counters (1.5.0; native JSON and Prometheus output verified; no network listener).
-- [x] Bounded local history with approximately one sample/minute and read-only JSON query (1.6.0; native test pending).
-- [ ] InfluxDB integration and native configd/API integration.
+- [x] Bounded local history with approximately one sample/minute and read-only JSON query (1.6.0; native PPPoE history sample and one-minute persistence verified).
+- [ ] InfluxDB integration.
 - [x] Grafana example dashboard for the Prometheus export (1.6.0; live import unverified).
 - [ ] Longer sanitized reproducible CPU and loaded benchmarks.
-- [ ] OPNsense configd actions and service management, with validated settings and access controls.
+- [x] Read-only configd overview action, MVC/API controller, scoped ACL and menu definition (1.7.0; native integration and access tests pending).
+- [ ] Configd service management and validated configuration writes.
+- [x] Initial native read-only overview with live metrics, RTT graph and history; opt-in deployment (1.7.0; native rendering pending).
 - [ ] Native GUI: first-run setup wizard (use existing or create dedicated shaper, preview, confirm, verify), persistent UUID selectors, overview, profile selector, WAN/rate bounds, live/history graphs, diagnostics and safe enable/disable. Reuse the same validated backend as CLI; no stored API secrets or raw config.xml edits.
 - [ ] Build, sign and document an installable `os-adaptive-sqm` plugin; test package lifecycle and OPNsense upgrades.
 
