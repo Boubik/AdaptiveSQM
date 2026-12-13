@@ -13,9 +13,9 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## Requirements
 
-OPNsense/FreeBSD, Python 3.11+, single IPv4 WAN, and two dedicated FQ-CoDel pipes and queues. Name the queues `SQM_DOWN_QUEUE` and `SQM_UP_QUEUE`.
+OPNsense/FreeBSD, Python 3.11+, single IPv4 WAN, and two dedicated FQ-CoDel pipes and queues for active operation.
 
-Follow the [shaper setup guide](docs/setup.md) before installation.
+Use the [manual shaper setup](docs/setup.md) or the [experimental first-run setup](docs/setup-wizard.md).
 
 > Active mode is still experimental. Use independent console access. Native WAN reconnect, reboot, fault recovery and log rotation still need validation. This is not an official OPNsense plugin.
 
@@ -34,7 +34,7 @@ sh install.sh && cd && rm -r /tmp/adaptive-sqm-install
 
 No Git, wget or shell change is needed. Downloads are verified; after success the shell returns to your home directory and removes the temporary directory. If a step fails, stop and inspect the staging directory before retrying. For older systems without `sha256sum`, see the [installation guide](docs/setup.md).
 
-Fresh installs enable active regulation and autostart. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip the same version.
+Fresh installs enable active regulation and autostart only after a compatible shaper passes setup checks. Otherwise they leave the service and autostart disabled. For a new appliance, replace `sh install.sh` with `sh install.sh --dry-run` for observe-only mode. Updates preserve your settings and skip the same version.
 
 ## Usage
 
@@ -48,7 +48,7 @@ service adaptive_sqm stop
 service adaptive_sqm restart
 ```
 
-`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); optional [UUID binding](docs/setup-wizard.md) is available in 1.2.0+. Automatic shaper creation is not implemented yet.
+`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); optional [UUID binding](docs/setup-wizard.md) is available in 1.2.0+. Version 1.3.0 adds experimental creation of disabled shaper objects; manual activation and validation are required.
 
 Logs: `/var/log/adaptive_sqm/service.jsonl`
 
@@ -71,7 +71,7 @@ Thresholds are relative to idle RTT, not guaranteed maximum latency.
 ## Documentation
 
 - [Setup and installation](docs/setup.md)
-- [Planned first-run setup and GUI](docs/setup-wizard.md)
+- [First-run setup and GUI design](docs/setup-wizard.md)
 - [Configuration, service and recovery](docs/operations.md)
 - [Controller algorithm](docs/algorithm.md)
 - [Development and releases](docs/development.md)
