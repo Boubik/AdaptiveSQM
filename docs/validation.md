@@ -55,3 +55,7 @@ Operator reported all 12 checks passed with the fixture in checkout 262f8d9: per
 ## Extended native sandbox and IPC acceptance (2026-12-13)
 
 Operator reported all 17 checks true for checkout 96c52a3, including named Unix socket connection denial in Capsicum, parent-observed single baseline connection, excluded inheritable descriptor, actual framed IPC and synthetic commit. No real configd connection or shaper write. The subsequent durable receipt fixture is a separate development step; power loss, production writer integration and full process isolation remain open.
+
+## Native durable broker receipt fixture (2026-12-13)
+
+Operator reported all 19 checks passed at a11957c, including durable receipt reopen and verified removal after the synthetic commit. Existing service unchanged; no native kernel writes, no real configd connection, no power-loss claim. New read-only native evidence adapter and process-local resource-limit fixture require separate native acceptance.
