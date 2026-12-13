@@ -42,7 +42,7 @@ Block production recommendation until native security and recovery acceptance pa
 
 ## Release gates (1.15.0+)
 
-All GitHub Actions references are pinned to full commit IDs. CI and release workflows run a Bandit high-severity scan of privileged Python sources and a regression contract for exact configd commands and pinned workflows. The scanner is version-pinned, not a fully hash-locked dependency environment; medium/low findings, PHP-specific security scanning, secret scanning and independent review remain open. A successful scan does not prove the absence of vulnerabilities. The first scan identified legacy SHA-1 UI adoption hashes; these were replaced with SHA-256 of verified v1.7.0 source files rather than suppressed.
+All GitHub Actions references are pinned to full commit IDs. CI and release workflows run a Bandit high-severity scan of privileged Python sources and a regression contract for exact configd commands and pinned workflows. The scanner is version-pinned, not a fully hash-locked dependency environment; medium/low findings, PHP-specific security scanning and independent review remain open. A successful scan does not prove the absence of vulnerabilities. The first scan identified legacy SHA-1 UI adoption hashes; these were replaced with SHA-256 of verified v1.7.0 source files rather than suppressed.
 
 The main release publish job requires security and functional tests and generates GitHub artifact build provenance for both archives and SHA256SUMS before creating the release. Verify downloaded files on a trusted machine with a current GitHub CLI:
 
@@ -52,8 +52,28 @@ gh attestation verify SHA256SUMS --repo Boubik/AdaptiveSQM
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-The provenance identifies the build repository and workflow, not a human code audit. Native FreeBSD signature-verification integration, package signing and secret scanning remain pending. Existing older releases are not retroactively attested.
+The provenance identifies the build repository and workflow, not a human code audit. Native FreeBSD signature-verification integration and package signing remain pending. Existing older releases are not retroactively attested.
 
 Fresh verified installations default to observe-only instead of active; existing normal upgrades preserve configured mode. Installer preflight checks fixed paths, file types, owner, write permissions, hardlinks and backup conflicts before managed stop. Native verification of the checks remains pending. A root-run source installer still requires a trusted checkout and does not defend against already-compromised root or malicious source.
 
 System-wide service registration is deliberately deferred until the native generic service-control authorization and return/error handling are verified; registering start/stop commands must not introduce an alternate path around Management ACL and recovery guards.
+
+## Native integrity evidence (development)
+
+Use the operator-only script from a reviewed checkout on an **isolated test appliance**. It is not installed as a service or API and does not invoke configd, ipfw writes, reloads or network probes. Run snapshots as root; compare can be run offline without root. Do not publish even the fingerprint files, which are not anonymized evidence and may reveal configuration changes.
+
+```sh
+umask 077
+audit_dir=$(mktemp -d /tmp/adaptive-sqm-audit.XXXXXXXX)
+python3 scripts/native_integrity.py snapshot > "$audit_dir/before.json"
+# Independently verify successful capture before running one controlled test.
+# After the test, from the same checkout:
+python3 scripts/native_integrity.py snapshot > "$audit_dir/after.json"
+python3 scripts/native_integrity.py compare "$audit_dir/before.json" "$audit_dir/after.json"
+```
+
+Check every command's exit status: snapshot 0 means successful capture; 2 means failure. Compare exits 0 if identical, 1 if any fingerprints differ, and 2 on invalid input or failure. Keep the directory private, and remove it manually when no longer needed. Repeat for each lifecycle transition; do not interpret missing/failed capture as success.
+
+The tool hashes main and anchor PF filter/NAT listings, IPv4/IPv6 routing tables, listening Internet sockets (excluding PID/FD but retaining multiplicity, process name, user and endpoint), and configuration sections including the full XML file. A config change during collection aborts capture. A shaper-only change can still change the full XML fingerprint and native revision metadata; investigate every difference and explicitly document allowed changes. Route expiry, dynamic rules, formatting and service changes may legitimately differ. This is a non-atomic before/after observation, not a semantic verifier; it does not validate PF table contents, transient mutations, full interface state, runtime dummynet ownership, Unix sockets or changes outside the inspected data. Native output formats and completeness must be validated on supported OPNsense/FreeBSD before relying on it.
+
+The CI and release security jobs additionally install Gitleaks v8.24.3 using the public Go module checksum database and scan all reachable Git history with redacted findings. A nonzero scanner exit fails the gate. Review findings privately; rotate exposed secrets rather than simply suppressing matches. Version pinning and the Go checksum database are not a complete hash-locked toolchain or independent supply-chain audit. CI execution, native validation and private vulnerability reporting configuration are separate acceptance steps.
