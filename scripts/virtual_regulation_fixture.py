@@ -106,7 +106,7 @@ def trace(virtual,client,alive,outcome):
     confirmed=0
     ready=False
     for i in range(1,33):
-        traffic=(1.,1.) if i<=16 else (195.,1.)
+        traffic=(.5,.5) if i<=16 else (195.,1.)
         rtts=(10.,12.,14.)
         if i>16 and outcome=='decrease':
             rtts=(100.,102.,104.)
