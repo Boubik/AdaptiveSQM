@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.4.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.5.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
+import ipaddress
+import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -19,21 +21,49 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
+DEFAULT_TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
+TARGETS = DEFAULT_TARGETS
+COMMAND_COUNTS = {}
+COMMAND_LOCK = threading.Lock()
 IFACE = 'pppoe0'
 BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 INCREASE_RTT = 20.
 DECREASE_RTT = 30.
 SEVERE_RTT = 50.
 
 
 def run(*args, timeout=2):
+    command=Path(args[0]).name
+    with COMMAND_LOCK:
+        COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
     return subprocess.check_output(args, text=True, timeout=timeout,
                                    stderr=subprocess.PIPE, env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+
+
+def probe_targets(value):
+    try:
+        addresses=tuple(ipaddress.IPv4Address(x.strip()) for x in value.split(','))
+        if len(addresses)!=3 or len(set(addresses))!=3 or any(a.is_unspecified or a.is_multicast or a.is_loopback or a.is_link_local or a.is_reserved for a in addresses):
+            raise ValueError()
+        return tuple(str(a) for a in addresses)
+    except (ValueError,AttributeError):
+        raise argparse.ArgumentTypeError('Specify exactly three distinct usable IPv4 addresses, comma-separated')
+
+
+def add_measurement_arguments(parser):
+    parser.add_argument('--probe-targets',type=probe_targets,default=DEFAULT_TARGETS,
+                        help='three comma-separated IPv4 ICMP targets')
+    parser.add_argument('--snapshot-interval',type=int,choices=range(1,6),default=1,
+                        help='seconds between passive shaper snapshots; writes always reverify')
+
+
+def configure_targets(targets):
+    global TARGETS
+    TARGETS=tuple(targets)
 
 
 def parse_counters(text, iface=None):
@@ -1156,7 +1186,7 @@ def doctor(requested, state_dir, floor_specs, caps, profile, thresholds):
     global IFACE
     checks = {}
     details = dict(version=VERSION, requested_interface=requested, profile=profile,
-                   thresholds_ms=thresholds, checks=checks, binding_policy='uuid' if BINDING else 'legacy_names')
+                   thresholds_ms=thresholds, probe_targets=TARGETS, checks=checks, binding_policy='uuid' if BINDING else 'legacy_names')
     def check(name, fn):
         try:
             result = fn()
@@ -1240,6 +1270,8 @@ def restore_journal(path):
     path = Path(path)
     if not path.exists(): return None
     j = read_json(path)
+    if tuple(j.get('probe_targets',DEFAULT_TARGETS))!=TARGETS:
+        raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
     if j.get('binding_token','legacy')!=BINDING_TOKEN:
         raise RuntimeError('Recovery refused: saved binding identity changed')
     if j.get('schema') != 1 or route_identity() != j['route']:
@@ -1295,6 +1327,8 @@ def begin_journal(path, route, live, resume=False):
         if not resume or not journal_suspended(path):
             raise RuntimeError('Unresolved recovery journal; inspect or run --recover')
         old = read_json(path)
+        if tuple(old.get('probe_targets',DEFAULT_TARGETS))!=TARGETS:
+            raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
         if old.get('binding_token','legacy')!=BINDING_TOKEN:
             raise RuntimeError('Recovery refused: saved binding identity changed')
         if old['route'] == route and old['identity'] == identity:
@@ -1306,7 +1340,7 @@ def begin_journal(path, route, live, resume=False):
             raise RuntimeError('Recovery refused: external shaper change on same WAN')
         atomic_json(path.with_name('last-wan-recovery.json'), old)
     atomic_json(path, {'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
-        'initial':initial,'allowed':[list(live[1])]})
+        'initial':initial,'allowed':[list(live[1])],'probe_targets':TARGETS})
     return initial
 
 
@@ -1324,6 +1358,79 @@ def read_cache(path, route, identity):
     except (OSError,ValueError,TypeError,KeyError,OverflowError): return None
 
 
+def metrics_sample(mode, profile, current, traffic, rtts, bases, delay, raw, ready, ctl, started, samples, writes, missed, interval):
+    times=os.times()
+    with COMMAND_LOCK:
+        commands=dict(COMMAND_COUNTS)
+    elapsed=max(.001,time.monotonic()-started)
+    cpu=times.user+times.system+times.children_user+times.children_system
+    return dict(schema=1,version=VERSION,updated_at=time.time(),worker_pid=os.getpid(),
+        supervisor_pid=int(os.environ['ADAPTIVE_SQM_SUPERVISED']),mode=mode,profile=profile,
+        interface=IFACE,probe_targets=TARGETS,snapshot_interval_seconds=interval,
+        limit_mbps=current[1],traffic_mbps=traffic,rtt_ms=rtts,baseline_ms=bases,
+        excess_rtt_ms=delay,raw_excess_rtt_ms=raw,baseline_ready=ready,
+        probe_replies=sum(v is not None for v in rtts.values()),samples_total=samples,
+        missed_quorum_total=missed,writes_total=writes,subprocess_calls_total=commands,
+        worker_cpu_seconds=cpu,worker_elapsed_seconds=elapsed,
+        latency_windows=ctl.metrics,reason=ctl.reason)
+
+
+def load_metrics(state_dir, now=None):
+    """Only return a fresh snapshot from the currently reported live worker."""
+    state=Path(state_dir)
+    now=time.time() if now is None else now
+    try:
+        status=read_json(state/'status.json')
+        sample=read_json(state/'metrics.json')
+        if (status.get('phase')!='running' or sample.get('schema')!=1 or
+            status.get('version')!=sample.get('version') or
+            status.get('worker_pid')!=sample.get('worker_pid') or
+            status.get('supervisor_pid')!=sample.get('supervisor_pid') or
+            not 0<=now-status['updated_at']<=30 or not 0<=now-sample['updated_at']<=25 or
+            not 0<=now-(state/'heartbeat').stat().st_mtime<=30):
+            return None
+        for key in ('worker_pid','supervisor_pid'):
+            if type(sample[key]) is not int or sample[key]<=1:
+                return None
+            os.kill(sample[key],0)
+        return sample
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return None
+
+
+def prometheus_metrics(sample):
+    lines=['# TYPE adaptive_sqm_up gauge','adaptive_sqm_up '+str(int(sample is not None))]
+    if sample is None:
+        return '\n'.join(lines)+'\n'
+    def add(name,value,labels='',kind='gauge'):
+        if isinstance(value,(int,float)) and math.isfinite(value):
+            metric='adaptive_sqm_'+name
+            declaration='# TYPE '+metric+' '+kind
+            if declaration not in lines: lines.append(declaration)
+            lines.append(metric+labels+' '+str(float(value)))
+    for field in ('limit_mbps','traffic_mbps'):
+        for direction,value in zip(NAMES,sample[field]):
+            add(field,value,'{direction="'+direction+'"}')
+    for field in ('rtt_ms','baseline_ms'):
+        for host in sample['probe_targets']:
+            # Literal validated IPv4 addresses only; no arbitrary label text.
+            host=str(ipaddress.IPv4Address(host))
+            add(field,sample[field].get(host),'{target="'+host+'"}')
+    for field in ('excess_rtt_ms','raw_excess_rtt_ms','probe_replies','snapshot_interval_seconds','worker_elapsed_seconds','updated_at'):
+        add(field,sample.get(field))
+    add('baseline_ready',int(sample['baseline_ready']))
+    for field in ('samples_total','missed_quorum_total','writes_total','worker_cpu_seconds'):
+        add('worker_cpu_seconds_total' if field=='worker_cpu_seconds' else field,sample.get(field),kind='counter')
+    for command in ('ipfw','ping','netstat','route','ifconfig'):
+        add('subprocess_calls_total',sample['subprocess_calls_total'].get(command,0),'{command="'+command+'"}','counter')
+    windows=sample.get('latency_windows',{})
+    for seconds in (10,30,120):
+        add('excess_rtt_p90_ms',windows.get(f'rtt_p90_{seconds}s'),'{window="'+str(seconds)+'s"}')
+    for direction,value in zip(NAMES,windows.get('observed_capacity_p90_15m') or []):
+        add('observed_capacity_p90_mbps',value,'{direction="'+direction+'"}')
+    return '\n'.join(lines)+'\n'
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',action='version',version='AdaptiveSQM '+VERSION)
@@ -1334,11 +1441,13 @@ def main():
     parser.add_argument('--max-down',type=float)
     parser.add_argument('--max-up',type=float)
     add_profile_arguments(parser)
+    add_measurement_arguments(parser)
     run_mode=parser.add_mutually_exclusive_group()
     run_mode.add_argument('--apply',action='store_true',help='explicit temporary active trial; restores initial rates on clean exit if ownership can be verified')
     run_mode.add_argument('--dry-run',action='store_true',help='read-only shaper monitoring (foreground default)')
     parser.add_argument('--interface',default='auto',help='auto or explicit WAN interface')
     diagnostics=parser.add_mutually_exclusive_group()
+    diagnostics.add_argument('--metrics',choices=('json','prometheus'),help='read fresh local service metrics; no network listener')
     diagnostics.add_argument('--doctor',action='store_true',help='read-only route/shaper diagnostics; exit')
     diagnostics.add_argument('--inventory',action='store_true',help='read-only live shaper inventory for setup; exit')
     diagnostics.add_argument('--setup-plan',action='store_true',help='read-only persistent/live shaper setup preview; exit')
@@ -1364,6 +1473,7 @@ def main():
     parser.add_argument('--service',action='store_true',help='experimental continuous mode; use supervise.py')
     parser.add_argument('--recover',action='store_true',help='recover an interrupted active session using its journal')
     args=parser.parse_args()
+    configure_targets(args.probe_targets)
     try:
         args.increase_rtt, args.decrease_rtt, args.severe_rtt = profile_thresholds(
             args.profile, args.increase_rtt, args.decrease_rtt, args.severe_rtt)
@@ -1385,6 +1495,13 @@ def main():
     if args.apply and (os.geteuid()!=0 or (not args.service and not 30<=args.duration<=1800)):
         parser.error('active trial requires root and duration 30–1800 seconds')
     if args.recover and (args.apply or os.geteuid()!=0): parser.error('recover requires root and no --apply')
+    if args.metrics:
+        if args.apply or args.recover or args.persist or args.service or args.dry_run:
+            parser.error('metrics is a separate read-only operation')
+        sample=load_metrics(args.state_dir)
+        if args.metrics=='prometheus': print(prometheus_metrics(sample),end='')
+        else: print(json.dumps({'available':sample is not None,'sample':sample},indent=2,allow_nan=False))
+        return 0 if sample is not None else 1
     lifecycle=next((name for flag,name in [(args.setup_status,'status'),(args.activation_plan,'preview'),(args.enable_staged,'enable'),(args.finalize_setup,'finalize'),(args.rollback_plan,'rollback_preview'),(args.disable_staged,'disable')] if flag),None)
     if lifecycle:
         if args.apply or args.recover or args.persist or args.service or args.dry_run or args.binding_token is not None or any(x is not None for x in (args.logical_interface,args.initial_down,args.initial_up,args.down_rule_uuid,args.up_rule_uuid)):
@@ -1459,6 +1576,11 @@ def main():
     if args.apply:
         fallback=begin_journal(journal,route,initial,resume=continuous)
         initial=(initial[0],tuple(fallback),initial[2])
+        # Retain automatic floors from the original verified fallback on resume.
+        floors=resolve_floors(floor_specs,initial[1])
+    last_snapshot=time.monotonic()
+    last_metrics=-math.inf
+    samples=writes=missed=0
     last_route_check=time.monotonic()
     last_save=0.
     last_log=-math.inf
@@ -1477,7 +1599,7 @@ def main():
     signal.signal(signal.SIGINT,stop_handler)
     emit(event='startup',version=VERSION,mode=mode,interface=IFACE,binding_policy='uuid' if BINDING else 'legacy_names',ids=current[0],limit_mbps=current[1],
          profile=args.profile,bounds_mbps=list(zip(floors,caps)),minimum_policy=['auto' if f is None else 'fixed' for f in floor_specs],thresholds_ms=[args.increase_rtt,args.decrease_rtt,args.severe_rtt],
-         severe_by_direction_ms=ctl.severe, sample_interval_seconds=1)
+         severe_by_direction_ms=ctl.severe, sample_interval_seconds=1, probe_targets=TARGETS, snapshot_interval_seconds=args.snapshot_interval)
     start=time.monotonic()
     try:
         last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
@@ -1499,7 +1621,10 @@ def main():
                             if continuous or args.apply: raise WANInterrupted('WAN route changed')
                             route=checked; cache=None; ctl.reset(); recent.clear()
                             for v in baseline.values(): v.clear()
-                    observed=snapshot()
+                    observed=current
+                    if time.monotonic()-last_snapshot>=args.snapshot_interval:
+                        observed=snapshot()
+                        last_snapshot=time.monotonic()
                     if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
                         if args.apply:
                             if continuous: checked_route(route)
@@ -1517,7 +1642,9 @@ def main():
                         if continuous: raise WANInterrupted('Interface counters reset')
                         raise ValueError('Interface counters reset')
                     rtts=dict(zip(TARGETS,pool.map(ping,TARGETS)))
+                    samples+=1
                     if sum(v is not None for v in rtts.values())<2:
+                        missed+=1
                         failures+=1; recent.clear(); ctl.hist.clear()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
@@ -1577,11 +1704,19 @@ def main():
                         next_rates=list(current[1]); next_rates[i]=new
                         j=read_json(journal); j['allowed']=[list(current[1]),next_rates]; atomic_json(journal,j)
                         current=write_rate(current,i,new)
+                        last_snapshot=time.monotonic()
+                        writes+=1
                         j['allowed']=[list(current[1])]; atomic_json(journal,j)
                         write_in_progress=False
                         ctl.applied(now,rates,decision)
                         # Keep per-target RTT filter across our own writes.
                         emit(event='applied',ids=current[0],limit_mbps=current[1],reason=decision[2])
+                    if continuous and args.persist and now-last_metrics>=10:
+                        last_metrics=now
+                        try:
+                            atomic_json(state_dir/'metrics.json',metrics_sample(mode,args.profile,current,traffic,rtts,bases,delay,raw,ready,ctl,start,samples,writes,missed,args.snapshot_interval))
+                        except (OSError,ValueError,TypeError) as exc:
+                            emit(event='metrics_error',error=str(exc))
                     if args.persist and ready and ctl.probe is None and ctl.feedback is None and (now-last_save>=60 or (args.apply and ctl.last_result and ctl.last_result['outcome']=='gain_observed') or (args.apply and ctl.feedback_result and ctl.feedback_result['outcome']=='delay_improved')):
                         atomic_json(state_dir/'state.json',{'schema':1,'saved_at':time.time(),'route':route,
                             'identity':normalized((current[0],current[2])), 'baseline':{h:list(v)[-60:] for h,v in baseline.items()},
