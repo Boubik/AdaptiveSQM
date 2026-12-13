@@ -22,6 +22,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Experimental durable single-write broker receipt, exclusive lock, strict file checks, read-only uncertainty classification and abrupt-exit test; native synthetic receipt retest pending. Session rollback and actual writer integration remain open.
 - [x] Native durable synthetic receipt fixture: all 19 checks passed on one appliance, no live write or power-loss validation.
 - [x] Experimental read-only native evidence adapter with source/route/quorum/identity bracketing and integer rate validation; bounded binding reader and process-local hard resource-limit fixture (development; native retest pending).
+- [x] Native independent read-only evidence and resource-limit fixture: 25 isolation and six evidence checks passed on one appliance.
+- [x] Experimental sandboxed exact-controller synthetic replay and parity regression tests (native acceptance pending; no live shadow or production worker).
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
