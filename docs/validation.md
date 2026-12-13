@@ -63,3 +63,7 @@ Operator reported all 19 checks passed at a11957c, including durable receipt reo
 ## Native independent evidence and resource-limit fixture (2026-12-13)
 
 Operator reported all 25 isolation checks and six independent native evidence checks passed at de3ac90, including hard process resource limits and refusal to raise a hard limit. Live evidence included trusted local settings, interface, source fingerprint, route-bracketed shaper and quorum evidence, and rate bounds. Existing RC3 remains unchanged. No native writer, effective rc settings verification or production worker acceptance. New sandboxed synthetic controller replay requires native acceptance.
+
+## Native sandboxed synthetic controller replay (2026-12-13)
+
+Operator reported all seven cases matched at 8c50f9b: 83 samples, eight decisions and maximum observed roundtrip 0.420 ms. No actual rate writes. Subsequently moved unchanged computation definitions to a standalone module and added a five-sample read-only live telemetry parity fixture; native retest pending. Published telemetry is sparse and does not reproduce the live controller's internal state or actual decisions.
