@@ -22,6 +22,52 @@ def child_environment(supervisor_pid=None, heartbeat=None):
     return env
 
 
+
+def isolated_child_spec(args,binding,count,lock):
+    """Future explicit supervisor handoff; not selected by the RC4 main loop.
+
+    Pass effective parsed settings and only the already-held supervisor fd.
+    The reserved child validates the exact schema, identity and native lease.
+    """
+    if (not args.active or args.duration!=0 or
+            Path(args.state_dir)!=Path('/var/db/adaptive_sqm') or
+            not isinstance(binding,str) or not sqm.re.fullmatch(r'[0-9a-f]{64}',binding) or
+            type(count) is not int or not 1<=count<=3600):
+        raise ValueError('Isolated launch requires active service and explicit UUID binding')
+    fd=lock.fileno()
+    if fd<3:
+        raise ValueError('Invalid supervisor lock descriptor')
+    cfg=dict(schema=1,interface=args.resolved_interface,binding=binding,
+        targets=list(args.probe_targets),floor_specs=[args.min_down,args.min_up],
+        caps=[args.max_down,args.max_up],
+        thresholds=list(sqm.profile_thresholds(args.profile,args.increase_rtt,
+            args.decrease_rtt,args.severe_rtt)),count=count)
+    data=sqm.json.dumps(cfg,separators=(',',':'),allow_nan=False)
+    if len(data)>2048 or not data.isascii():
+        raise ValueError('Invalid isolated launch configuration')
+    entry=Path('/usr/local/opnsense/scripts/adaptive_sqm/contrib/experimental/supervised_entry.py')
+    cmd=[sys.executable,'-I','-S','-B','-u',str(entry),str(fd),str(os.getpid()),data]
+    return cmd,dict(pass_fds=(fd,),close_fds=True,cwd='/',env=child_environment(),
+                    stdin=subprocess.DEVNULL)
+
+
+def spawn_isolated_child(args,binding,count,lock):
+    """Reserved launch helper; no fallback if the installed bundle is absent."""
+    import stat
+    if os.geteuid()!=0:
+        raise ValueError('Isolated broker launch requires root')
+    cmd,kwargs=isolated_child_spec(args,binding,count,lock)
+    entry=Path(cmd[5])
+    for path in reversed(entry.parents):
+        st=path.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022:
+            raise ValueError('Unsafe isolated broker path')
+    st=entry.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022 or st.st_nlink!=1:
+        raise ValueError('Unsafe isolated broker entry')
+    return subprocess.Popen(cmd,**kwargs)
+
+
 def verified_setup_missing(requested):
     """Diagnostic only; no empty runtime alone can authorize creation."""
     if sqm.BINDING is not None:
