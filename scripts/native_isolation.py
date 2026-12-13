@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import pwd
+import platform
 import socket
 import stat
 import subprocess
@@ -16,7 +17,7 @@ from pathlib import Path
 # Use isolated Python, no user imports, and a single inherited IPC descriptor.
 CHILD = r'''
 import json, os, socket, sys
-uid, gid, fd = map(int, sys.argv[1:])
+uid, gid, fd, capsicum = map(int, sys.argv[1:])
 def denied(call):
     try:
         call()
@@ -38,10 +39,30 @@ report = {
     "trusted_state_write_denied": denied(lambda: open_file("trusted", os.O_WRONLY)),
     "trusted_directory_write_denied": denied(lambda: os.mkdir("unexpected")),
 }
+# Permission observations only; do not read the config or connect to configd.
+observations = {
+    "config_xml_read_access": os.access("/conf/config.xml", os.R_OK),
+    "configd_socket_write_access": os.access("/var/run/configd.socket", os.W_OK),
+    "installed_code_write_access": os.access("/usr/local/opnsense/scripts/adaptive_sqm", os.W_OK),
+}
 s = socket.socket(fileno=fd)
 s.settimeout(2)
+if capsicum:
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    mode = ctypes.c_uint()
+    # Preload the library and Python modules before entering capability mode.
+    open_file("public", os.O_RDONLY)
+    entered = libc.cap_enter() == 0
+    report["capsicum_entered"] = entered and libc.cap_getmode(ctypes.byref(mode)) == 0 and mode.value == 1
+    try:
+        open_file("public", os.O_RDONLY)
+    except OSError:
+        report["capsicum_global_open_denied"] = entered
+    else:
+        report["capsicum_global_open_denied"] = False
 report["private_ipc"] = s.recv(32) == b"probe-v1"
-s.sendall(json.dumps(report, separators=(",", ":")).encode("ascii"))
+s.sendall(json.dumps({"checks": report, "observations": observations}, separators=(",", ":")).encode("ascii"))
 s.close()
 '''
 
@@ -52,7 +73,7 @@ EXPECTED = {
 }
 
 
-def probe(uid, gid):
+def probe(uid, gid, capsicum=False):
     if os.geteuid() != 0 or type(uid) is not int or type(gid) is not int or uid <= 0 or gid <= 0:
         raise ValueError("Root and a non-root fixture identity required")
     # The directory is root-owned and cannot be changed by the child.
@@ -63,11 +84,15 @@ def probe(uid, gid):
         path = root / "trusted"
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
+        public = root / "public"
+        fd = os.open(public, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        os.close(fd)
+        public.chmod(0o644)
         parent, child = socket.socketpair()
         with parent, child:
             parent.settimeout(3)
             proc = subprocess.Popen(
-                [sys.executable, "-I", "-S", "-c", CHILD, str(uid), str(gid), str(child.fileno())],
+                [sys.executable, "-I", "-S", "-c", CHILD, str(uid), str(gid), str(child.fileno()), str(int(capsicum))],
                 cwd=tmp, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                 user=uid, group=gid, extra_groups=[], umask=0o077,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -89,16 +114,24 @@ def probe(uid, gid):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=3)
-        result = json.loads(data)
-        if not isinstance(result, dict) or set(result) != EXPECTED or not all(type(v) is bool for v in result.values()):
+        row = json.loads(data)
+        expected = EXPECTED | ({"capsicum_entered", "capsicum_global_open_denied"} if capsicum else set())
+        observation_names = {"config_xml_read_access", "configd_socket_write_access", "installed_code_write_access"}
+        if (not isinstance(row, dict) or set(row) != {"checks", "observations"} or
+                not isinstance(row["checks"], dict) or set(row["checks"]) != expected or
+                not isinstance(row["observations"], dict) or set(row["observations"]) != observation_names or
+                not all(type(v) is bool for v in (*row["checks"].values(), *row["observations"].values()))):
             raise ValueError("Unexpected fixture response")
+        result = row["checks"]
         # Verify the fixture was not changed, independently of the child report.
         info = path.lstat()
         result["trusted_fixture_unchanged"] = (
             stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 0
             and stat.S_IMODE(info.st_mode) == 0o600
-            and set(p.name for p in root.iterdir()) == {"trusted"})
-        return {"schema": 1, "ok": all(result.values()), "checks": result}
+            and set(p.name for p in root.iterdir()) == {"trusted", "public"})
+        return {"schema": 1, "ok": all(result.values()), "checks": result,
+                "observations": row["observations"],
+                "note": "Temporary fixture only; access observations are not authorization tests."}
 
 
 def main():
@@ -110,7 +143,7 @@ def main():
         user = pwd.getpwnam(args.fixture_user)
         if user.pw_shell not in ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"):
             raise ValueError("Fixture requires a non-login account")
-        result = probe(user.pw_uid, user.pw_gid)
+        result = probe(user.pw_uid, user.pw_gid, capsicum=platform.system() == "FreeBSD")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         print(json.dumps({"schema": 1, "ok": False, "error": "fixture_unavailable"}))
         return 2
