@@ -9,6 +9,7 @@ import fcntl
 import os
 from pathlib import Path
 import platform
+import stat
 
 import adaptive_sqm as sqm
 import install_guard
@@ -123,6 +124,23 @@ class Backend:
 
 
 @contextmanager
+def lease(paths,opener=sqm.open_lock):
+    """Hold the same inode locks as the existing lifecycle for this scope."""
+    with ExitStack() as stack:
+        locks=[]
+        for path in paths:
+            lock=stack.enter_context(opener(path))
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            locks.append(lock)
+        def verify():
+            if any(lock.closed or not os.path.samestat(os.fstat(lock.fileno()),path.lstat())
+                   for path,lock in zip(paths,locks)):
+                raise ValueError('Native broker lock lease lost')
+        verify()
+        yield verify
+
+
+@contextmanager
 def open_backend(policy,reader):
     """Acquire the existing service locks and create a fresh native journal.
 
@@ -134,19 +152,16 @@ def open_backend(policy,reader):
         raise ValueError('Native root backend required')
     install_guard.check()
     info=STATE.lstat()
-    if info.st_uid!=0 or not STATE.is_dir() or STATE.is_symlink() or info.st_mode&0o777!=0o700:
+    if info.st_uid!=0 or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode)!=0o700:
         raise ValueError('Unsafe native broker state')
-    with ExitStack() as stack:
-        paths=(STATE/'management.lock',STATE/'supervisor.lock',Path(sqm.WRITER_LOCK))
-        locks=[]
-        for path in paths:
-            lock=stack.enter_context(sqm.open_lock(path))
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            locks.append(lock)
+    # Standalone test-session lifecycle; a future supervised worker must
+    # inherit its supervisor's ownership rather than hold the installer
+    # lock across normal service lifetime.
+    paths=(STATE/'installer.lock',STATE/'management.lock',STATE/'supervisor.lock',
+           Path(sqm.WRITER_LOCK))
+    with lease(paths) as verify_lease:
         def guard():
-            if any(lock.closed or not os.path.samestat(os.fstat(lock.fileno()),path.lstat())
-                   for path,lock in zip(paths,locks)):
-                raise ValueError('Native broker lock lease lost')
+            verify_lease()
             sqm.require_no_reload(STATE)
             sqm.require_setup_finalized(STATE)
             for name in ('upgrade-pending.json','install-resume.json','broker-pending.json'):
@@ -157,6 +172,7 @@ def open_backend(policy,reader):
                 raise ValueError('Explicit native broker binding required')
         backend=Backend(policy,reader,STATE/'recovery.json',guard)
         try:
+            install_guard.check()
             guard()
             if os.path.lexists(backend.path):
                 raise ValueError('Existing recovery journal')
