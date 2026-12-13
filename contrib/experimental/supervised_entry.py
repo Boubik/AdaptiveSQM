@@ -132,23 +132,30 @@ def main():
             raise ValueError('Native supervisor required')
         config=supervised_runtime.Config.decode(sys.argv[3])
         stopping=False
-        projection=isolated_telemetry.Projection()
+        import time
+        session=os.environ.get('ADAPTIVE_SQM_ISOLATED_SESSION','')
+        profile=os.environ.get('ADAPTIVE_SQM_ISOLATED_PROFILE','')
+        publisher=isolated_telemetry.Publisher(STATE,session,os.getpid(),parent_pid,profile)
         def stop(_signal,_frame):
             nonlocal stopping
             stopping=True
         signal.signal(signal.SIGTERM,stop)
         signal.signal(signal.SIGINT,stop)
-        def publish(row):
-            # Distinct schema/file until legacy GUI integration is validated.
-            # No worker-controlled digests, reasons, paths or configuration.
-            sqm.atomic_json(STATE/'isolated-metrics.json',dict(schema=1,
-                broker_pid=os.getpid(),supervisor_pid=parent_pid,
-                metrics=projection.project(row),observed_rates_kbit=row['observed_rates_kbit'],
-                probe_quality=row['probe_quality']))
-        def progress():
-            sqm.atomic_json(STATE/'heartbeat',dict(schema=1,broker_pid=os.getpid()))
+        # Parent must explicitly select this exact child and session. Allow
+        # bounded startup synchronization, not discovery of an arbitrary run.
+        deadline=time.monotonic()+5
+        while True:
+            if stopping or os.getppid()!=parent_pid:
+                raise ValueError('Supervisor stopped before selection')
+            try:
+                publisher.selected()
+                break
+            except (OSError,ValueError,KeyError,TypeError):
+                if time.monotonic()>=deadline:
+                    raise ValueError('Supervisor did not select broker session')
+                time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
-                                      publish=publish,progress=progress)
+            publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected)
         print(json.dumps(result,sort_keys=True))
         return 0
     except Exception:
