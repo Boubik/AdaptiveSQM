@@ -61,6 +61,8 @@
                     <tr><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
                     <tr><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
                     <tr><th>Increase step scale (DL / UL)</th><td id="asqm-increase-scale">—</td><th>Completed worker quorum interruptions</th><td id="asqm-quorum-episodes">—</td></tr>
+                    <tr><th>WAN observations, 24h</th><td id="asqm-availability-day" colspan="3">—</td></tr>
+                    <tr><th>WAN observations, 7 days</th><td id="asqm-availability-week" colspan="3">—</td></tr>
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
@@ -286,7 +288,13 @@ $(function () {
                 var message=sup && sup.phase==="waiting_wan" ? "Waiting for WAN / shaper readiness" : "";
                 if(reconnect && numeric(reconnect.ongoing_seconds) && sup.phase==="waiting_wan"){message+=" · "+fmt(reconnect.ongoing_seconds)+" s";}
                 if(reconnect && numeric(reconnect.completed) && reconnect.completed>0){message+=(message?" · ":"")+"Completed reconnect waits: "+reconnect.completed+"; last "+fmt(reconnect.last_seconds)+" s";}
+                var reasons={interface_discovery:"Interface discovery",shaper_readiness:"Shaper not ready",route_readiness:"Checking routes",counter_readiness:"Checking counters",probe_quorum_pending:"Checking probe quorum",probe_quorum_lost:"Probe quorum missing",route_changed:"Route changed",wan_no_ipv4:"No WAN IPv4 address",probe_route_mismatch:"Probe route mismatch",route_check_failed:"Route check failed",wan_unverified:"WAN unverified"};
+                if(sup && sup.phase==="waiting_wan" && Object.prototype.hasOwnProperty.call(reasons,sup.wait_reason)){message+=" · "+reasons[sup.wait_reason];}
                 $("#asqm-wan-status").text(message);
+                ["day","week"].forEach(function(key){
+                    var a=data && data.availability_history && data.availability_history[key];
+                    $("#asqm-availability-"+key).text(a ? "Quorum "+fmt(a.quorum)+" · Missing "+fmt(a.missing)+" · Waiting "+fmt(a.waiting)+" · Unknown "+fmt(a.unknown)+" sampled min" : "—");
+                });
                 loadedRange=requested;
                 if(requested===rangeName()){
                     lastRows=data && Array.isArray(data.history) ? data.history.slice(-744) : [];
@@ -296,7 +304,7 @@ $(function () {
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString() : "Refresh failed");
             })
             .fail(function () {
-                $("#asqm-wan-status").text(""); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
+                $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
