@@ -1,0 +1,77 @@
+import contextlib
+import io
+import json
+import unittest
+from unittest.mock import patch
+import adaptive_sqm as sqm
+
+RULES = (
+    '60001 queue 10010 ip from any to any in via igc0 // 12345678-1234-1234-1234-123456789abc SQM_DOWN_QUEUE\n'
+    '60002 queue 10011 ip from any to any out via igc0 // synthetic SQM_UP_QUEUE\n'
+)
+QUEUES = (
+    'q10010 50 sl. 0 flows (1 buckets) sched 10000 weight 100 lmax 0 pri 0 droptail\n'
+    'q10011 50 sl. 0 flows (1 buckets) sched 10001 weight 100 lmax 0 pri 0 droptail\n'
+)
+SCHED = ''.join(
+    f'{sid}: {rate:.3f} Mbit/s    0 ms burst 0\n'
+    f' sched {sid} type FQ_CODEL flags 0x0 0 buckets 1 active\n'
+    ' FQ_CODEL target 5ms interval 100ms quantum 1492 limit 1024 flows 1024 ECN\n'
+    f'   Children flowsets: {qid}\n'
+    for sid, qid, rate in [(10000,10010,200),(10001,10011,41)]
+)
+
+
+class InventoryTests(unittest.TestCase):
+    def inspect(self, rules=RULES, queues=QUEUES, sched=SCHED, requested='auto', routes=('igc0',)*3):
+        return sqm.inventory_from_text(rules,queues,sched,requested,routes)
+
+    def test_distinct_queue_and_scheduler_ids(self):
+        r=self.inspect()
+        self.assertTrue(r['ready'])
+        self.assertEqual(r['state'],'ready')
+        self.assertEqual(r['bindings'][0],dict(direction='down',rule_number=60001,
+            rule_uuid_hint='12345678-1234-1234-1234-123456789abc',queue_id=10010,scheduler_id=10000,limit_mbps=200.))
+        self.assertEqual(r['bindings'][1]['scheduler_id'],10001)
+
+    def test_no_shaper_requires_setup(self):
+        r=self.inspect(rules='',queues='',sched='')
+        self.assertEqual(r['state'],'setup_required')
+        self.assertFalse(r['ready'])
+
+    def test_existing_unmarked_pair_requires_review(self):
+        r=self.inspect(rules=RULES.replace('SQM_DOWN_QUEUE','Custom download'))
+        self.assertEqual(r['state'],'review_required')
+        self.assertEqual(r['rules'][0]['direction'],'down')
+        self.assertFalse(r['bindings'])
+
+    def test_shared_rule_requires_review(self):
+        r=self.inspect(rules=RULES+'60003 queue 10010 ip from any to any in via igc1 // other\n')
+        self.assertFalse(r['ready'])
+
+    def test_wrong_route_requires_review(self):
+        for routes in [('igc0','igc1','igc0'),('igc0',None,'igc0'),()]:
+            self.assertEqual(self.inspect(routes=routes)['state'],'review_required')
+
+    def test_partial_configuration_not_empty(self):
+        self.assertEqual(self.inspect(rules='',queues=QUEUES,sched=SCHED)['state'],'review_required')
+
+    def test_non_fq_codel_rejected(self):
+        self.assertFalse(self.inspect(sched=SCHED.replace('type FQ_CODEL','type FIFO'))['ready'])
+
+    def test_explicit_wan_mismatch(self):
+        self.assertFalse(self.inspect(requested='igc1')['ready'])
+
+    def test_cli_inventory_only_reads(self):
+        outputs=[RULES,QUEUES,SCHED]+[' interface: igc0\n']*3
+        with patch.object(sqm,'run',side_effect=outputs) as run, patch.object(sqm,'write_rate') as write, patch.object(sqm,'atomic_json') as save, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(sqm.inventory('auto'),0)
+            self.assertTrue(json.loads(out.getvalue())['ready'])
+            self.assertEqual(run.call_count,6)
+            write.assert_not_called()
+            save.assert_not_called()
+
+    def test_cli_missing_ipfw(self):
+        with patch.object(sqm,'run',side_effect=OSError('missing')), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(sqm.inventory('auto'),1)
+            self.assertEqual(json.loads(out.getvalue())['state'],'unavailable')
