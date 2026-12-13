@@ -70,7 +70,7 @@ def signature(sample):
 
 
 def child_source():
-    return '\n'.join((native.BOOT.replace('sys.argv[1:])','sys.argv[1:6])'),
+    return '\n'.join((native.BOOT,
         replay.computation_source(native.ROOT/'sqm_controller.py'),
         inspect.getsource(replay.validate_sample),inspect.getsource(replay.advance),
         inspect.getsource(replay.advance_shadow),LOOP))
