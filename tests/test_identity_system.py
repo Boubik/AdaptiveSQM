@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -106,3 +107,45 @@ class SystemIdentityTests(unittest.TestCase):
         with self.assertRaises(s.IdentitySourceError) as ctx:
             s.source_step('config_parse',s.configured_ids,b'<opnsense><system>')
         self.assertEqual(ctx.exception.code,'config_parse:xml_parse')
+
+
+    def test_config_owner_policy_is_specific_and_corroborated(self):
+        users=[('root',0,0,'/bin/sh','/root','*','root'),
+               ('wwwonly',944,944,'/usr/sbin/nologin','/nonexistent','*','fixture')]
+        groups=[('wheel',0,['root']),('wwwonly',944,[])]
+        web=SimpleNamespace(pw_name='wwwonly',pw_uid=944)
+        wheel=SimpleNamespace(gr_name='wheel',gr_gid=0)
+        with patch('pwd.getpwnam',return_value=web),patch('pwd.getpwuid',return_value=web), \
+                patch('grp.getgrnam',return_value=wheel),patch('grp.getgrgid',return_value=wheel):
+            for uid in (0,944):
+                s.check_config_owner(SimpleNamespace(st_uid=uid,st_gid=0),users,groups)
+            for uid,gid in ((999,0),(944,944),(0,944)):
+                with self.subTest(uid=uid,gid=gid),self.assertRaises(s.IdentitySourceError):
+                    s.check_config_owner(SimpleNamespace(st_uid=uid,st_gid=gid),users,groups)
+            with self.assertRaises(s.IdentitySourceError):
+                s.check_config_owner(SimpleNamespace(st_uid=944,st_gid=0),users[:1],groups)
+            with self.assertRaises(s.IdentitySourceError):
+                s.check_config_owner(SimpleNamespace(st_uid=944,st_gid=0),
+                    users+[('alias',944,944,'/bin/sh','/tmp','*','')],groups)
+            with patch('pwd.getpwuid',return_value=SimpleNamespace(pw_name='alias',pw_uid=944)):
+                with self.assertRaisesRegex(s.IdentitySourceError,'config_owner_nss_mismatch'):
+                    s.check_config_owner(SimpleNamespace(st_uid=944,st_gid=0),users,groups)
+
+    def test_config_owner_exception_does_not_bypass_file_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'source'
+            p.write_bytes(b'config')
+            p.chmod(0o640)
+            with patch.object(s.os,'geteuid',return_value=p.stat().st_uid+1):
+                with self.assertRaisesRegex(s.IdentitySourceError,'owner_mismatch'):
+                    s.read_fixed(p)
+                self.assertEqual(s.read_fixed(p,owner_check=lambda st:None),b'config')
+            for mode in (0o660,0o646):
+                p.chmod(mode)
+                with self.assertRaisesRegex(s.IdentitySourceError,'unsafe_mode'):
+                    s.read_fixed(p,owner_check=lambda st:None)
+            p.chmod(0o640)
+            alias=Path(tmp)/'alias'
+            alias.hardlink_to(p)
+            with self.assertRaisesRegex(s.IdentitySourceError,'link_count'):
+                s.read_fixed(p,owner_check=lambda st:None)
