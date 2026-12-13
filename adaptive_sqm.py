@@ -1308,7 +1308,7 @@ def restore_journal(path):
             next_rates = list(state[1]); next_rates[i]=initial[i]
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
-            if route_identity()!=j['route']: raise RuntimeError('Recovery refused: WAN route changed')
+            verify_online(j['route'])
             state=write_rate(state,i,initial[i])
     path.unlink()
     return state[1]
@@ -1331,6 +1331,59 @@ def checked_route(expected=None):
     return route
 
 
+def verify_online(expected):
+    """Fresh quorum bracketed by the same route; never changes shaper state."""
+    checked_route(expected)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        replies=list(pool.map(ping,TARGETS))
+    checked_route(expected)
+    if sum(v is not None for v in replies)<2:
+        raise WANInterrupted('Probe quorum missing during recovery')
+
+
+def resume_pending_increase(path, route, live):
+    """Undo an interrupted upward probe only on the original verified route."""
+    if not journal_suspended(path):
+        return live
+    j=read_json(path)
+    pending=j.get('unconfirmed_increase')
+    if pending is None:
+        return live
+    if (tuple(j.get('probe_targets',DEFAULT_TARGETS))!=TARGETS or
+            j.get('binding_token','legacy')!=BINDING_TOKEN or
+            j['identity']!=normalized((live[0],live[2]))):
+        raise RuntimeError('Recovery refused: pending probe ownership changed')
+    if not isinstance(pending,dict) or set(pending)!={'direction','before','after'}:
+        raise RuntimeError('Invalid pending increase')
+    i=pending['direction']
+    before,after=pending['before'],pending['after']
+    if (type(i) is not int or i not in (0,1) or
+            any(not isinstance(pair,list) or len(pair)!=2 or
+                any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=TECH_MAX for v in pair)
+                for pair in (before,after)) or
+            not same_rates((before[1-i],),(after[1-i],)) or after[i]<=before[i] or
+            same_rates((before[i],),(after[i],)) or
+            not any(same_rates(live[1],r) for r in j['allowed'])):
+        raise RuntimeError('Invalid or unexpected pending increase state')
+    if not same_rates(live[1],before):
+        if j['route']!=route or not same_rates(live[1],after):
+            raise RuntimeError('Recovery refused: unconfirmed increase on changed route or rate')
+        verify_online(route)
+        # Mark uncertain writes before dispatch. The supervisor must not retry
+        # automatically if anything fails between journal and verification.
+        j['suspended']=False
+        j['allowed']=[list(live[1]),before]
+        atomic_json(path,j)
+        live=write_rate(live,i,before[i])
+        checked_route(route)
+        j['suspended']=True
+    j['allowed']=[list(live[1])]
+    j.pop('unconfirmed_increase',None)
+    atomic_json(path,j)
+    emit(event='interrupted_probe_resolved',direction=NAMES[i],limit_mbps=live[1])
+    return live
+
+
 def journal_suspended(path):
     if not Path(path).exists():
         return False
@@ -1350,13 +1403,15 @@ def begin_journal(path, route, live, resume=False):
             raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
         if old.get('binding_token','legacy')!=BINDING_TOKEN:
             raise RuntimeError('Recovery refused: saved binding identity changed')
-        if old['route'] == route and old['identity'] == identity:
+        if old.get('unconfirmed_increase') is not None:
+            raise RuntimeError('Recovery refused: unresolved interrupted increase')
+        if old['identity'] != identity:
+            raise RuntimeError('Recovery refused: external shaper change during WAN interruption')
+        if old['route'] == route:
             if any(same_rates(live[1], r) for r in old['allowed']):
                 initial = old['initial']
             else:
                 raise RuntimeError('Recovery refused: external bandwidth change on same WAN')
-        elif old['route'] == route:
-            raise RuntimeError('Recovery refused: external shaper change on same WAN')
         atomic_json(path.with_name('last-wan-recovery.json'), old)
     atomic_json(path, {'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
         'initial':initial,'allowed':[list(live[1])],'probe_targets':TARGETS})
@@ -1952,6 +2007,8 @@ def main():
         raise RuntimeError('Previous recovery journal exists; run --recover or inspect manually')
     route=checked_route()
     initial=snapshot(); current=initial
+    if args.apply and continuous and journal_suspended(journal):
+        current=initial=resume_pending_increase(journal,route,current)
     floors=resolve_floors(floor_specs,initial[1])
     if args.apply and any(not f<=r<=(c if c is not None else TECH_MAX) for r,f,c in zip(initial[1],floors,caps)):
         raise ValueError('initial rates outside configured bounds')
@@ -1973,6 +2030,7 @@ def main():
     baseline={h:deque(maxlen=600) for h in TARGETS}
     recent=deque(maxlen=3)
     failures=0
+    recovery_streak=0
     stop=False
     suspended=False
     write_in_progress=False
@@ -2031,7 +2089,8 @@ def main():
                     if sum(v is not None for v in rtts.values())<2:
                         missed+=1
                         if publisher is not None: publisher.aggregate.add(traffic,rates)
-                        failures+=1; recent.clear(); ctl.hist.clear()
+                        failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
+                        ctl.feedback=None
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
                             raise WANInterrupted('Probe quorum lost')
@@ -2045,9 +2104,14 @@ def main():
                                 emit(event='metrics_error',error=str(exc))
                         continue  # no decisions, including probe rollback, without quorum
                     if failures:
+                        checked_route(route)
+                        recovery_streak+=1
+                        if recovery_streak<2:
+                            if publisher is not None: publisher.aggregate.add(traffic,rates)
+                            continue  # two consecutive valid cycles before any decision
                         emit(event='probe_quorum_restored', mode=mode, missed_samples=failures)
                         last_metrics=-math.inf
-                    failures=0
+                        failures=0; recovery_streak=0
                     idle=all(t<(.05*r if spec is None else .10*min(r,f)) for t,r,f,spec in zip(traffic,rates,floors,floor_specs))
                     if idle:
                         for h,v in rtts.items():
@@ -2092,20 +2156,27 @@ def main():
                              probe=ctl.probe['i'] if ctl.probe else None)
                         last_log=now
                     if ctl.last_result:
+                        if args.apply and ctl.last_result['outcome']=='gain_observed':
+                            j=read_json(journal); j.pop('unconfirmed_increase',None); atomic_json(journal,j)
                         emit(event='probe_result',**ctl.last_result)
                     if ctl.feedback_result:
                         emit(event='decrease_result',**ctl.feedback_result)
                     if args.apply and decision and not stop:
-                        i,new,_=decision
+                        i,new,reason=decision
                         checked_route(route)
                         write_in_progress=True
                         next_rates=list(current[1]); next_rates[i]=new
-                        j=read_json(journal); j['allowed']=[list(current[1]),next_rates]; atomic_json(journal,j)
+                        j=read_json(journal); j['allowed']=[list(current[1]),next_rates]
+                        if reason.startswith('increase_'):
+                            j['unconfirmed_increase']={'direction':i,'before':list(current[1]),'after':next_rates}
+                        atomic_json(journal,j)
                         current=write_rate(current,i,new)
                         if publisher is not None: publisher.aggregate.limits(current[1])
                         last_snapshot=time.monotonic()
                         writes+=1
-                        j['allowed']=[list(current[1])]; atomic_json(journal,j)
+                        j['allowed']=[list(current[1])]
+                        if reason.startswith('rollback_probe_'): j.pop('unconfirmed_increase',None)
+                        atomic_json(journal,j)
                         write_in_progress=False
                         ctl.applied(now,rates,decision)
                         # Keep per-target RTT filter across our own writes.
@@ -2132,12 +2203,16 @@ def main():
                     last=parse_counters(run('/usr/bin/netstat','-ibn','-I',IFACE))
                     last_at=time.monotonic()
     except WANInterrupted as exc:
-        if not continuous: raise
+        if not continuous and not args.apply: raise
         if args.apply:
             j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
         suspended=True
         emit(event='wan_suspended',mode=mode,error=str(exc))
     finally:
+        if args.apply and not suspended and failures and not write_in_progress:
+            j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
+            suspended=True
+            emit(event='wan_suspended',mode=mode,error='Stopped before quorum recovery')
         if args.apply and not suspended:
             try:
                 restored=restore_journal(journal)
