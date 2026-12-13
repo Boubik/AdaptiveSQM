@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Native full-cycle controller channel fixture: only synthetic virtual rates."""
+import argparse
+import json
+import os
+import platform
+import pwd
+import socket
+import subprocess
+import sys
+import time
+
+import native_controller_replay as native
+import adaptive_sqm as sqm
+import broker_ipc
+import controller_channel as channel
+import controller_client
+import controller_replay as replay
+
+RATES=[200000,41000]
+FLOORS=[40000,8000]
+CAPS=[300000,60000]
+
+LOOP=r'''
+if capsicum:
+    import ctypes
+    libc=ctypes.CDLL(None,use_errno=True)
+    mode=ctypes.c_uint()
+    if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
+        raise RuntimeError("Capsicum required")
+def strict_receive():
+    size,=struct.unpack("!H",exact(2))
+    if not 1<=size<=512: raise ValueError("Invalid frame")
+    return decode(exact(size))
+engine=Engine(Controller((40.,8.),(300.,60.)),[200000,41000],[40000,8000],[300000,60000])
+send({"schema":1,"ready":True,"capsicum":bool(capsicum)})
+for seq in range(1,count+1):
+    send(engine.step(strict_receive()))
+    if engine.pending is not None:
+        send(engine.acknowledge(strict_receive()))
+s.close()
+'''
+
+
+def child_source():
+    return '\n'.join((native.BOOT,
+        (native.ROOT/'sqm_controller.py').read_text(encoding='utf-8'),
+        (native.ROOT/'contrib/experimental/controller_channel.py').read_text(encoding='utf-8'),
+        LOOP))
+
+
+def sample(seq,rates,row,quorum=True):
+    down,up,delay,raw,ready,quality=row
+    return dict(schema=1,kind='sample',sequence=seq,at=float(seq),
+                rates=list(rates),traffic=[down,up],delay=delay if quorum else None,
+                raw=raw if quorum else None,ready=ready if quorum else False,
+                quality=quality if quorum else False,quorum=quorum)
+
+
+def start(child,uid,gid,count,capsicum):
+    return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
+        str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum))],
+        user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
+        env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
+        pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+
+def ready(parent,capsicum):
+    if channel.decode(broker_ipc.read_frame(parent)) != {
+            'schema':1,'ready':True,'capsicum':capsicum}:
+        raise ValueError('Sandbox not ready')
+
+
+def run_case(uid,gid,rows,capsicum,drop=False,missing=()):
+    parent,child=socket.socketpair()
+    with parent,child:
+        proc=start(child,uid,gid,len(rows),capsicum)
+        child.close()
+        client=controller_client.Client(parent,RATES,FLOORS,CAPS)
+        ctl=sqm.Controller((40.,8.),(300.,60.))
+        rates=list(RATES)
+        decisions=acks=0
+        worst=0.
+        misses=recovered=0
+        try:
+            ready(parent,capsicum)
+            for seq,row in enumerate(rows,1):
+                msg=sample(seq,rates,row,seq not in missing)
+                old=tuple(v/1000 for v in rates)
+                d=None
+                if not msg['quorum']:
+                    misses+=1
+                    recovered=0
+                    ctl.hist.clear()
+                    ctl.feedback=None
+                    ctl.capacity_evidence.interrupt()
+                else:
+                    if misses:
+                        recovered+=1
+                        if recovered>=2:
+                            misses=recovered=0
+                    if not misses:
+                        d=ctl.step(msg['at'],old,tuple(msg['traffic']),msg['delay'],
+                                   msg['ready'],msg['raw'],msg['quality'])
+                expected=None if d is None else [d[0],round(d[1]*1000),d[2]]
+                begin=time.monotonic()
+                reply=client.step(msg)
+                worst=max(worst,time.monotonic()-begin)
+                if reply['decision']!=expected or reply['state']!=channel.digest(ctl):
+                    raise ValueError('Proposal parity mismatch')
+                if d is not None:
+                    decisions+=1
+                    if drop:
+                        # Kill only the fixture child, with a pending proposal.
+                        # Never apply its suggested virtual rate.
+                        proc.kill()
+                        proc.wait(timeout=3)
+                        try:
+                            client.step(sample(seq+1,rates,row))
+                        except ValueError:
+                            pass
+                        else:
+                            raise ValueError('Unresolved proposal accepted')
+                        return dict(match=client.closed and rates==RATES and acks==0,
+                                    pending_worker_loss=True,virtual_rates_unchanged=rates==RATES)
+                    rates[d[0]]=expected[1]
+                    # This is a virtual backend acknowledgement, not a live write.
+                    ctl.applied(msg['at'],old,d)
+                    begin=time.monotonic()
+                    result=client.acknowledge_verified(list(rates))
+                    worst=max(worst,time.monotonic()-begin)
+                    if result['state']!=channel.digest(ctl):
+                        raise ValueError('Acknowledgement parity mismatch')
+                    acks+=1
+            if drop or proc.wait(timeout=3)!=0:
+                raise ValueError('Unexpected fixture completion')
+            return dict(match=True,samples=len(rows),decisions=decisions,acknowledgements=acks,
+                        max_roundtrip_ms=round(worst*1000,3))
+        finally:
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=3)
+
+
+def probe(uid,gid,capsicum):
+    if os.geteuid()!=0 or uid<=0 or gid<=0:
+        raise ValueError('Root and non-root fixture required')
+    results={}
+    cases=list(replay.cases())
+    cases.append(('quorum_recovery',[(195.,1.,.5,.5,True,True)]*12))
+    cases.append(('pending_worker_loss',[(195.,1.,.5,.5,True,True)]*8))
+    for name,rows in cases:
+        try:
+            results[name]=run_case(uid,gid,rows,capsicum,
+                drop=name=='pending_worker_loss',missing=(3,4) if name=='quorum_recovery' else ())
+        except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
+            results[name]=dict(match=False)
+            break
+    return dict(schema=1,ok=len(results)==len(cases) and all(v['match'] for v in results.values()),
+                cases=results,note='Full-cycle synthetic protocol and virtual acknowledgements only; no live writes.')
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--fixture-user',required=True)
+    args=p.parse_args()
+    try:
+        user=pwd.getpwnam(args.fixture_user)
+        if platform.system()!='FreeBSD' or user.pw_shell not in (
+                '/usr/sbin/nologin','/sbin/nologin','/bin/false','/usr/bin/false'):
+            raise ValueError('Native non-login fixture required')
+        result=probe(user.pw_uid,user.pw_gid,True)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        result=dict(schema=1,ok=False,error='fixture_unavailable')
+    print(json.dumps(result,sort_keys=True,indent=2))
+    return 0 if result['ok'] else 2
+
+
+if __name__=='__main__':
+    sys.exit(main())
