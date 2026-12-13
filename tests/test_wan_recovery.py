@@ -45,6 +45,52 @@ class WanRecoveryTests(unittest.TestCase):
             write.assert_not_called()
         self.assertTrue(sqm.journal_suspended(self.path))
 
+    def test_changed_rate_even_on_new_route_refused(self):
+        j=sqm.read_json(self.path)
+        j.pop('unconfirmed_increase')
+        sqm.atomic_json(self.path,j)
+        foreign=(AFTER[0],(190.,40.),AFTER[2])
+        with patch.object(sqm,'write_rate') as write:
+            with self.assertRaisesRegex(RuntimeError,'external bandwidth'):
+                sqm.begin_journal(self.path,'new',foreign,resume=True)
+            write.assert_not_called()
+        self.assertTrue(sqm.journal_suspended(self.path))
+
+    def test_pending_rollback_respects_explicit_floor_and_cap(self):
+        original=self.path.read_bytes()
+        for floors,caps in (((201.,None),(None,None)),((None,None),(199.,None))):
+            with self.subTest(floors=floors,caps=caps), patch.object(sqm,'write_rate') as write:
+                with self.assertRaisesRegex(RuntimeError,'outside configured bounds'):
+                    sqm.resume_pending_increase(self.path,'old',AFTER,floors,caps)
+                write.assert_not_called()
+        self.assertEqual(self.path.read_bytes(),original)
+
+    def test_malformed_journal_refused_without_write(self):
+        j=sqm.read_json(self.path)
+        for initial in ([True,41.],[float('inf'),41.],[200.]):
+            with self.subTest(initial=initial):
+                import json
+                self.path.write_text(json.dumps(dict(j,initial=initial)))
+                with patch.object(sqm,'write_rate') as write:
+                    with self.assertRaises(ValueError): sqm.read_recovery(self.path)
+                    write.assert_not_called()
+
+    def test_duplicate_and_linked_journal_refused(self):
+        self.path.write_text('{"schema":1,"schema":1}')
+        with self.assertRaises(ValueError): sqm.read_recovery(self.path)
+        self.path.unlink()
+        target=self.path.with_name('other')
+        target.write_text('{}')
+        self.path.symlink_to(target)
+        with self.assertRaises(OSError): sqm.journal_suspended(self.path)
+        self.assertEqual(target.read_text(),'{}')
+
+    def test_restore_route_change_after_write_retains_journal(self):
+        with patch.object(sqm,'route_identity',return_value='old'),patch.object(sqm,'snapshot',return_value=AFTER),patch.object(sqm,'verify_online'),patch.object(sqm,'checked_route',side_effect=sqm.WANInterrupted('changed')),patch.object(sqm,'write_rate',return_value=BEFORE):
+            with self.assertRaises(sqm.WANInterrupted): sqm.restore_journal(self.path)
+        self.assertTrue(self.path.exists())
+        self.assertFalse(sqm.journal_suspended(self.path))
+
     def test_changed_shaper_even_on_new_route_refused(self):
         j=sqm.read_json(self.path)
         j.pop('unconfirmed_increase')
