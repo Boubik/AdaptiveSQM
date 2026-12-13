@@ -11,17 +11,17 @@ import sys
 import tempfile
 
 LEGACY = {
-    'service/conf/actions.d/actions_adaptivesqm.conf':'7decf1e60fef3cca528276b6179ca46afe5c29f4',
-    'mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php':'375bb57cac29ebf263419b56441e08f8af7abd5a',
-    'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php':'de09b829738c77a733f180ca9ae249ac058abc04',
-    'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml':'74bfe1581bfc5e1337716643419e59fba9246f6c',
-    'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml':'2089f83a630bf6e4897e4c16c85158f4ff3a6724',
+    'service/conf/actions.d/actions_adaptivesqm.conf':'523a162b4c6d003250a34183ffdf60003d520204e19c469aa7f3cc538ea939a1',
+    'mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php':'7a4c9ad32e8e7fa19edf83cc323feb7be9a72edec7d86578ba627953b2d6c698',
+    'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php':'897f3cf50cd355cb9576a8f9ecca59f8465664ab7b5e0a22531cf2b1b3692d20',
+    'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml':'d897a4bad730505ac9d3a6aa3697c673b16923e3416d9d5da7c784f04da6d4e6',
+    'mvc/app/models/OPNsense/AdaptiveSQM/Menu/Menu.xml':'c8874495a6f17d0d88797c6b05f198b3928abb7f15dbc9a64dce0310e4b1222b',
     'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/ManagementController.php':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/settings.volt':None,
     'mvc/app/controllers/OPNsense/AdaptiveSQM/Api/DiagnosticsController.php':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/diagnostics.volt':None,
     'mvc/app/views/OPNsense/AdaptiveSQM/logs.volt':None,
-    'mvc/app/views/OPNsense/AdaptiveSQM/index.volt':'6669e3a81c752031ca25eacc40064ee40dbf6a58',
+    'mvc/app/views/OPNsense/AdaptiveSQM/index.volt':'d88b87f84b725c942c0406f6643c32d90510ff808be2a22fcf5a2123d62a4a57',
 }
 ACTION = next(iter(LEGACY))
 SOURCE = Path(__file__).resolve().parent/'contrib/opnsense'
@@ -31,10 +31,6 @@ MANIFEST = BASE/'scripts/adaptive_sqm/ui-manifest.json'
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def blob(data):
-    return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
 
 
 def existing(path):
@@ -77,7 +73,7 @@ def plan(source,base,manifest):
         hashes[rel]=digest(data)
         if old==data:
             continue
-        if old is not None and digest(old)!=known.get(rel) and blob(old)!=legacy:
+        if old is not None and digest(old)!=known.get(rel) and digest(old)!=legacy:
             raise ValueError('Modified or unrelated UI file: '+str(dst))
         changes[rel]=(old,data)
     return changes,hashes
