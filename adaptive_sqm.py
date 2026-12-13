@@ -298,6 +298,17 @@ class QueueTelemetry:
         return dict(age_seconds=round(now-self.current[0],3),directions=self.current[1])
 
 
+def shaper_change_kind(expected, observed):
+    """Classify verified snapshots, not the origin or authorization of a reload."""
+    if expected[0]!=observed[0]:
+        return 'scheduler_ids_changed'
+    if expected[2]!=observed[2]:
+        return 'scheduler_signature_changed'
+    if not same_rates(expected[1],observed[1]):
+        return 'scheduler_rates_changed'
+    return None
+
+
 def same_rates(a, b):
     return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
 
@@ -1366,18 +1377,24 @@ def doctor(requested, state_dir, floor_specs, caps, profile, thresholds):
     return 0 if details['ok'] else 1
 
 
+class RouteUnavailable(ValueError):
+    def __init__(self,message,reason):
+        super().__init__(message)
+        self.reason=reason
+
+
 def route_identity():
     """Require every probe to use the shaped interface; hash local addressing."""
     interface = run('/sbin/ifconfig', IFACE)
     addresses = sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)', interface))
     if not addresses:
-        raise ValueError('WAN has no IPv4 address')
+        raise RouteUnavailable('WAN has no IPv4 address','wan_no_ipv4')
     routes = []
     for host in TARGETS:
         output = run('/sbin/route', '-n', 'get', '-inet', host)
         fields = dict(re.findall(r'(?m)^\s*(interface|gateway):\s*(\S+)', output))
         if fields.get('interface') != IFACE:
-            raise ValueError('Probe route does not use shaped WAN')
+            raise RouteUnavailable('Probe route does not use shaped WAN','probe_route_mismatch')
         routes.append((host, fields.get('gateway','')))
     return hashlib.sha256(json.dumps([IFACE, addresses, routes]).encode()).hexdigest()
 
@@ -1461,6 +1478,9 @@ def restore_journal(path):
 
 class WANInterrupted(RuntimeError):
     """Known network interruption, never an uncertain IPFW write."""
+    def __init__(self,message,reason='wan_unverified'):
+        super().__init__(message)
+        self.reason=reason
 
 
 WAN_RETRY = 75
@@ -1470,9 +1490,9 @@ def checked_route(expected=None):
     try:
         route = route_identity()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
-        raise WANInterrupted(str(exc)) from exc
+        raise WANInterrupted(str(exc),getattr(exc,'reason','route_check_failed')) from exc
     if expected is not None and route != expected:
-        raise WANInterrupted('WAN route changed')
+        raise WANInterrupted('WAN route changed','route_changed')
     return route
 
 
@@ -1483,7 +1503,7 @@ def verify_online(expected):
         replies=list(pool.map(ping,TARGETS))
     checked_route(expected)
     if sum(v is not None for v in replies)<2:
-        raise WANInterrupted('Probe quorum missing during recovery')
+        raise WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
 
 
 def resume_pending_increase(path, route, live):
@@ -1931,13 +1951,82 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
+AVAILABILITY_SLOTS=7*24*60
+AVAILABILITY_CODES=frozenset('QMW?')
+
+
+def bounded_private_json(path,limit):
+    fd=history_file(path,os.O_RDONLY)
+    with os.fdopen(fd,'rb') as stream:
+        data=stream.read(limit+1)
+    if len(data)>limit:
+        raise ValueError('Private JSON exceeds size limit')
+    return json.loads(data)
+
+
+def availability_document(state):
+    """One bounded file; no routes, targets, identifiers or raw log messages."""
+    try:
+        row=bounded_private_json(Path(state)/'availability.json',16384)
+    except FileNotFoundError:
+        return None
+    if (not isinstance(row,dict) or set(row)!={'schema','scope','first_minute','slots'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            not isinstance(row['scope'],str) or not re.fullmatch(r'[a-f0-9]{64}',row['scope']) or
+            type(row['first_minute']) is not int or not 0<=row['first_minute']<=10**10 or
+            not isinstance(row['slots'],str) or not 1<=len(row['slots'])<=AVAILABILITY_SLOTS or
+            set(row['slots'])-AVAILABILITY_CODES):
+        raise ValueError('Invalid availability history')
+    return row
+
+
+def availability_record(state,scope,now,code):
+    """Supervisor-only writer. Gaps are unknown, never extrapolated."""
+    if (not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope) or
+            type(now) not in (float,int) or not math.isfinite(now) or not 0<=now<60*10**10 or
+            code not in AVAILABILITY_CODES):
+        raise ValueError('Invalid availability observation')
+    minute=int(now//60)
+    row=availability_document(state)
+    if row is not None:
+        last=row['first_minute']+len(row['slots'])-1
+        if minute<=last: return False
+    if row is None or row['scope']!=scope:
+        slots=code
+    else:
+        gap=minute-last-1
+        slots=(row['slots']+'?'*min(gap,AVAILABILITY_SLOTS)+code)[-AVAILABILITY_SLOTS:]
+    atomic_json(Path(state)/'availability.json',
+                dict(schema=1,scope=scope,first_minute=minute-len(slots)+1,slots=slots))
+    return True
+
+
+def availability_summary(state,now=None):
+    """Counts sampled minutes, not estimated downtime or SLA."""
+    now=time.time() if now is None else now
+    row=availability_document(state)
+    if row is None: return None
+    minute=int(now//60)
+    first=row['first_minute']
+    last=first+len(row['slots'])-1
+    if minute<last: return None
+    result={}
+    for name,n in (('day',1440),('week',AVAILABILITY_SLOTS)):
+        start=minute-n+1
+        offset=max(0,start-first)
+        values=row['slots'][offset:]
+        result[name]=dict(quorum=values.count('Q'),missing=values.count('M'),
+                          waiting=values.count('W'),unknown=n-sum(values.count(v) for v in 'QMW'))
+    return result
+
+
 def load_metrics(state_dir, now=None):
     """Only return a fresh snapshot from the currently reported live worker."""
     state=Path(state_dir)
     now=time.time() if now is None else now
     try:
-        status=read_json(state/'status.json')
-        sample=read_json(state/'metrics.json')
+        status=bounded_private_json(state/'status.json',16384)
+        sample=bounded_private_json(state/'metrics.json',65536)
         if (status.get('phase')!='running' or sample.get('schema')!=1 or
             status.get('version')!=VERSION or sample.get('version')!=VERSION or
             status.get('worker_pid')!=sample.get('worker_pid') or
@@ -1950,7 +2039,7 @@ def load_metrics(state_dir, now=None):
                 return None
             os.kill(sample[key],0)
         return sample
-    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return None
 
 
@@ -2276,7 +2365,7 @@ def main():
                     if time.monotonic()-last_route_check>=5:
                         checked=checked_route(); last_route_check=time.monotonic()
                         if checked!=route:
-                            if continuous or args.apply: raise WANInterrupted('WAN route changed')
+                            if continuous or args.apply: raise WANInterrupted('WAN route changed','route_changed')
                             route=checked; cache=None; ctl.reset(); recent.clear(); probe_telemetry.rows.clear(); queue_telemetry.reset()
                             for v in baseline.values(): v.clear()
                     observed=current
@@ -2285,10 +2374,11 @@ def main():
                         observed=snapshot(queue_rows)
                         last_snapshot=time.monotonic()
                         queue_telemetry.observe(last_snapshot,observed,queue_rows)
-                    if observed[0]!=current[0] or observed[2]!=current[2] or not same_rates(observed[1],current[1]):
+                    change=shaper_change_kind(current,observed)
+                    if change is not None:
                         if args.apply:
                             if continuous: checked_route(route)
-                            emit(event='external_change', expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
+                            emit(event='external_change', reason=change, expected_mbps=current[1], observed_mbps=observed[1], observed_ids=observed[0])
                             raise RuntimeError('External shaper change; ending active trial')
                         ctl.reset(); recent.clear(); cache=None; probe_telemetry.rows.clear(); queue_telemetry.reset()
                         current=observed
@@ -2299,7 +2389,7 @@ def main():
                     traffic=tuple((a-b)*8/1e6/(now-last_at) for a,b in zip(counters,last))
                     last,last_at=counters,now
                     if min(traffic)<0:
-                        if continuous: raise WANInterrupted('Interface counters reset')
+                        if continuous: raise WANInterrupted('Interface counters reset','interface_counters_reset')
                         raise ValueError('Interface counters reset')
                     rtts=dict(zip(TARGETS,pool.map(ping,TARGETS)))
                     samples+=1
@@ -2314,7 +2404,7 @@ def main():
                         queue_telemetry.reset()
                         if failures == 1 or failures == 5: emit(event='probe_quorum_missing', consecutive=failures, mode=mode)
                         if failures>=5 and (continuous or args.apply):
-                            raise WANInterrupted('Probe quorum lost')
+                            raise WANInterrupted('Probe quorum lost','probe_quorum_lost')
                         if continuous and args.persist and (failures==1 or now-last_metrics>=10):
                             last_metrics=now
                             try:
@@ -2432,12 +2522,12 @@ def main():
         if args.apply:
             j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
         suspended=True
-        emit(event='wan_suspended',mode=mode,error=str(exc))
+        emit(event='wan_suspended',mode=mode,error=str(exc),reason=exc.reason)
     finally:
         if args.apply and not suspended and failures and not write_in_progress:
             j=read_json(journal); j['suspended']=True; atomic_json(journal,j)
             suspended=True
-            emit(event='wan_suspended',mode=mode,error='Stopped before quorum recovery')
+            emit(event='wan_suspended',mode=mode,error='Stopped before quorum recovery',reason='stop_without_quorum')
         if args.apply and not suspended:
             try:
                 restored=restore_journal(journal)
@@ -2455,7 +2545,7 @@ if __name__=='__main__':
     try:
         sys.exit(main())
     except WANInterrupted as exc:
-        emit(event='wan_unavailable',error=str(exc)); sys.exit(WAN_RETRY if os.environ.get('ADAPTIVE_SQM_SUPERVISED') else 1)
+        emit(event='wan_unavailable',error=str(exc),reason=exc.reason); sys.exit(WAN_RETRY if os.environ.get('ADAPTIVE_SQM_SUPERVISED') else 1)
     except Exception as exc:
         emit(event='fatal',error=str(exc))
         sys.exit(1)
