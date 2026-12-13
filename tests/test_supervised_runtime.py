@@ -44,6 +44,13 @@ class SupervisorConfigTests(unittest.TestCase):
         cmd,_=supervise.isolated_child_spec(args(),'a'*64,86400,lock)
         self.assertEqual(runtime.Config.decode(cmd[-1]),cfg)
 
+    def test_single_worker_mode_refuses_multi_epoch_budget(self):
+        cfg=runtime.from_supervisor(args(),'a'*64,86400)
+        with patch.object(runtime.native_backend,'native_preflight') as preflight:
+            with self.assertRaises(ValueError):
+                runtime.run(cfg,9,2,stopping=lambda:False,publish=Mock(),progress=Mock())
+            preflight.assert_not_called()
+
     def test_invalid_config_rejected(self):
         cfg=self.config()
         for item in (replace(cfg,binding='legacy'),replace(cfg,interface='auto'),
