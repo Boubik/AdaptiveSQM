@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc3 — 2026-12-13 (release candidate)
+- Four latency profiles: low-latency (+5 ms), balanced (+15 ms), performance (+30 ms, unchanged default), throughput (+60 ms).
+- Configurable service profile, validated CLI threshold overrides and effective profile/thresholds in runtime status and startup logs.
+- Add project roadmap and release acceptance criteria. Native outage, rotation and reboot tests remain outstanding.
+
 ## 1.0.0-rc2 — 2026-12-13 (release candidate)
 - Automatic per-direction minimum (20% of starting shaper rate); numeric overrides retained. Finer steps and gain thresholds for slower WANs.
 - Fresh normal installs start active; `--dry-run` installs observe-only; upgrades preserve the existing mode.
