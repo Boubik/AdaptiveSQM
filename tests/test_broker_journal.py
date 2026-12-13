@@ -85,6 +85,29 @@ class BrokerJournalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             with journal.Journal(self.path): pass
 
+    def test_process_exit_after_durable_prepare_leaves_blocker(self):
+        import subprocess
+        code = """
+import json, os, sys
+import broker_journal as j
+import broker_policy as p
+policy=p.Policy('a'*64,'b'*64,'c'*64,(200000,40000),(40000,8000),(300000,60000),
+                active=True,clock=lambda:10.)
+frame=json.dumps(dict(schema=1,session='a'*64,sequence=1,operation='set_rate',
+                      direction='down',rate_kbit=195000)).encode()
+intent=policy.authorize(frame,p.Evidence('b'*64,'c'*64,(200000,40000),10.,True))
+with j.Journal(sys.argv[1]) as store:
+    store.prepare(policy,intent)
+    os._exit(73)
+"""
+        run=subprocess.run([sys.executable,'-c',code,str(self.path)],
+             cwd=Path(journal.__file__).parent,timeout=10)
+        self.assertEqual(run.returncode,73)
+        with journal.Journal(self.path) as j:
+            row=j.load()
+            self.assertEqual(journal.classify(row,self.evidence(),10.),'before')
+            with self.assertRaises(FileExistsError): j.prepare(self.p,self.intent)
+
     def test_reject_unapproved_or_closed_intent(self):
         with journal.Journal(self.path) as j:
             with self.assertRaises(ValueError):
