@@ -68,6 +68,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Add deterministic offline controller comparison for healthy, single/rotating probe failure, quorum outage, upload congestion, mixed congestion and low-speed scenarios (development branch).
 - [x] Compare both directions' demand during reduction feedback and pause repeated cuts after inconclusive mixed-load feedback (development; offline tests added).
 - [ ] Better mixed-direction congestion attribution, packet loss evidence, and native low-speed/variable-capacity tests. Preserve safeguards against runaway reductions.
+- [ ] Compare static FQ-CoDel and AdaptiveSQM under repeatable stable and changing capacity, asymmetric and mixed load, with goodput, P95/P99 excess RTT, loss, CPU and verified write counts. Keep the responsive adaptive controller as the default active strategy; do not impose a daily update cadence or globally slow it for DSL. Consider an optional stable-link strategy only after evidence supports it; maintain fast congestion response and separate measurement cadence from write policy.
+- [ ] Verify native Dummynet queue state, packet loss and connection behavior across bandwidth-only reconfiguration. Check whether a write disturbs FQ-CoDel internal state even when the scheduler signature remains unchanged.
 - [x] Read-only preflight/doctor CLI and service command (RC4, implementation/offline tests).
 - [ ] Further CLI configuration/status commands, remote version check and safe uninstall/rollback. Never fetch and execute unreviewed updates automatically.
 
