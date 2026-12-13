@@ -106,6 +106,12 @@ def commit(state,requested,token,*,lease_check,stopped,preview=native_plan):
     path=state/'binding.json'
     if os.path.lexists(path):
         raise ValueError('Binding already exists')
+    if preview(state,requested)!=result:
+        raise ValueError('Migration pair changed before commit')
+    lease_check()
+    pending(state)
+    if os.path.lexists(path):
+        raise ValueError('Binding appeared before commit')
     sqm.atomic_json(path,result['binding'])
     lease_check()
     if sqm.load_binding(path)!=result['binding']:
@@ -113,11 +119,28 @@ def commit(state,requested,token,*,lease_check,stopped,preview=native_plan):
     return sqm.binding_token(result['binding'])
 
 
-def stopped_commit(requested,token):
+def stopped_commit(requested,targets,token):
     """Reserved native coordinator, deliberately not reachable from CLI."""
     native_backend.native_preflight()
     state=native_backend.STATE
     paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',
            Path(sqm.WRITER_LOCK))
     with native_backend.lease(paths) as guard:
-        return commit(state,requested,token,lease_check=guard,stopped=mg.stopped_clean)
+        # This reserved adapter accepts the explicitly reviewed rc fragment,
+        # not an arbitrary target list or a shell-derived configuration.
+        data=mg.read_rc()
+        if mg.custom_rc_options(data):
+            raise ValueError('Custom rc settings require review')
+        values=mg.service_settings(data)
+        expected=sqm.probe_targets(values['probe_targets'])
+        if requested!=values['interface'] or tuple(targets)!=expected:
+            raise ValueError('Migration settings changed')
+        sqm.configure_targets(expected)
+        def sources():
+            hashes=upgrade.resume_config(Path('/'))
+            if hashes[upgrade.RC]!=mg.revision(data):
+                raise ValueError('Migration rc changed')
+            return hashes
+        def preview(state,requested):
+            return native_plan(state,requested,source=sources)
+        return commit(state,requested,token,lease_check=guard,stopped=mg.stopped_clean,preview=preview)
