@@ -55,7 +55,7 @@ class LifecycleTests(unittest.TestCase):
             token=sqm.activation_preview(r,DISABLED,EMPTY)['confirmation_token']
             # Lifecycle operations require the production state path; map it
             # to an isolated directory after validating that argument.
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',side_effect=lambda _:json.loads((state/'setup-receipt.json').read_text())),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'config_bytes',side_effect=[DISABLED,DISABLED,ENABLED,ENABLED,ENABLED]),patch.object(sqm,'collect_inventory',side_effect=[EMPTY,EMPTY,LIVE]),patch.object(sqm,'native_toggle') as native,patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',side_effect=lambda _:json.loads((state/'setup-receipt.json').read_text())),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'config_bytes',side_effect=[DISABLED,DISABLED,ENABLED,ENABLED,ENABLED]),patch.object(sqm,'collect_inventory',side_effect=[EMPTY,EMPTY,LIVE]),patch.object(sqm,'native_toggle') as native,patch.object(sqm,'write_rate') as write,contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(ValueError,'confirmation'):
                     sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','enable','bad')
                 native.assert_not_called()
@@ -86,7 +86,7 @@ class LifecycleTests(unittest.TestCase):
             r=receipt('enabled_pending_apply')
             altered=json.loads(json.dumps(LIVE))
             altered['bindings'][0]['limit_mbps']=180
-            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=r),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'config_bytes',return_value=ENABLED),patch.object(sqm,'collect_inventory',return_value=altered):
+            with patch.object(sqm.os,'geteuid',return_value=0),patch.object(sqm,'open_lock',side_effect=lambda p:open(p,'a')),patch.object(sqm,'private_dir',return_value=state),patch.object(sqm,'WRITER_LOCK',str(state/'writer.lock')),patch.object(sqm,'read_setup_receipt',return_value=r),patch.object(sqm,'load_binding',return_value=None),patch.object(sqm,'config_bytes',return_value=ENABLED),patch.object(sqm,'collect_inventory',return_value=altered):
                 with self.assertRaisesRegex(ValueError,'Live rates'):
                     sqm.setup_lifecycle('auto','/var/db/adaptive_sqm','finalize')
                 self.assertFalse((state/'binding.json').exists())
