@@ -48,7 +48,7 @@ service adaptive_sqm stop
 service adaptive_sqm restart
 ```
 
-`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); optional [UUID binding](docs/setup-wizard.md) is available in 1.2.0+. Version 1.3.0 adds experimental creation of disabled shaper objects; manual activation and validation are required.
+`inventory` and `setup` are read-only diagnostics (1.1.0+). See the [setup guide](docs/setup-wizard.md); optional [UUID binding](docs/setup-wizard.md) is available in 1.2.0+. Experimental first-run setup (1.3.0+) can stage dedicated objects. 1.4.0 adds guarded activation and finalization; manual GUI apply and native validation are required.
 
 Logs: `/var/log/adaptive_sqm/service.jsonl`
 
