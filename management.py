@@ -106,8 +106,16 @@ def replace_rc(path,data):
 def run_service(action,timeout=45):
     if action not in ('onestatus','onestop','onestart','doctor'):
         raise ValueError('Unknown service operation')
-    return subprocess.run(['/usr/sbin/service','adaptive_sqm',action],
-        capture_output=True,text=True,timeout=timeout)
+    command=['/usr/sbin/service','adaptive_sqm',action]
+    if action=='onestart':
+        # daemon(8) may keep its inherited output descriptors open after
+        # the rc command exits. Waiting for pipe EOF then times out even
+        # when the worker is healthy. Runtime logs go to service.jsonl.
+        return subprocess.run(command,stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            text=True,timeout=timeout,close_fds=True)
+    return subprocess.run(command,stdin=subprocess.DEVNULL,
+        capture_output=True,text=True,timeout=timeout,close_fds=True)
 
 def running():
     p=run_service('onestatus')
