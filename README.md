@@ -103,3 +103,5 @@ License: [MIT](LICENSE).
 ## Security
 
 AdaptiveSQM is experimental privileged firewall software. Review the [security model and mandatory native acceptance tests](docs/security.md) and [roadmap](ROADMAP.md) before production deployment. Offline tests are not a security certification. Keep management access private and use an independent console for disruptive tests.
+
+For a running native test appliance, `/usr/local/bin/python3 scripts/native_smoke.py` from the matching checkout performs local smoke checks and an isolated temporary installer-lock test. See [validation](docs/validation.md); this is not a production acceptance test.
