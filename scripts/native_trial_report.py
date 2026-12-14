@@ -101,6 +101,33 @@ def compact_events(events):
     return [row for row in events if id(row) in keep]
 
 
+def learned_projection(state,now):
+    """Stored advice only; no live scope, current bounds or worker proof."""
+    path=state/'learned-rates.json'
+    result=dict(present=os.path.lexists(path),readable=False,
+                directions=[None,None],note='Stored advice only; live scope and worker use not verified.')
+    if not result['present']:
+        return result
+    row=read(path,4096)
+    if (set(row)!={'schema','identity','route','entries'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            any(type(row[k]) is not str or not re.fullmatch(r'[a-f0-9]{64}',row[k])
+                for k in ('identity','route')) or
+            type(row['entries']) is not list or len(row['entries'])!=2):
+        return result
+    result['readable']=True
+    for i,entry in enumerate(row['entries']):
+        if (type(entry) is not dict or set(entry)!={'rate_kbit','confirmed_at'} or
+                type(entry['rate_kbit']) is not int or not 1<=entry['rate_kbit']<=sqm.TECH_MAX*1000 or
+                type(entry['confirmed_at']) not in (int,float) or
+                not now-10**10<=entry['confirmed_at']<=now):
+            continue
+        seconds=now-entry['confirmed_at']
+        result['directions'][i]=dict(rate_mbps=entry['rate_kbit']/1000,
+            age_seconds=round(seconds,1),within_age_limit=seconds<=6*3600)
+    return result
+
+
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     now=time.time() if now is None else now
     state=Path(state)
@@ -147,6 +174,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,
+                learned_rates=learned_projection(state,now),
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
