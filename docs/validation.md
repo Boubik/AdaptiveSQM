@@ -130,3 +130,5 @@ Post-RC4 e89d6d3 offline CI passed; native tests deferred. Added session-selecte
 Post-RC4 97401ed offline CI completed successfully. Added migration plan/commit tests and bounded residual numeric ownership review; native preflight remains read-only. Native acceptance deferred; no new release or live changes.
 
 Post-RC4 27e4ea6 migration CI passed. Planned worker rotation added with eight unit cases (quiescence, retained journal/baseline, global sequence, replacement failure, external changes, budget, hold enforcement). Native session lifecycle fixture now includes a 64-sample multi-worker scenario with disposable recovery and virtual shaper writes. Native validation deferred; no production activation or installation.
+
+Post-RC4 c227835 offline rotating runtime CI passed. Exact-byte configured-ID and persistent projection reuse added, preserving fresh identity/native checks. CI of the core change (3329ed7) and first eight regressions (36b260f) passed. Extended diagnostics and pathname/benchmark tests require final CI and native validation. No live install, account change or shaper mutation.
