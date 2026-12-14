@@ -233,3 +233,31 @@ settingsReply(2,false,false);
 assert.equal(settingsUI.control("save").props.disabled,false);
 assert.equal(settingsUI.control("apply").props.disabled,true);
 console.log("Settings apply confirmation, status colors and recovery gates passed");
+
+
+const details=harness();
+function detailReply(i,sample){
+    details.requests[i].success({status:"ok",overview:{available:!!sample,sample,
+        history_available:true,history:[]}});
+    details.requests[i].complete();
+}
+detailReply(0,{diagnostics:{writes_total:0,independently_confirmed_gains:0},
+    sustained_decline:[null,null],observed_capacity_mbps:[null,null],
+    queue_stats:{directions:[{queued_packets:null,drop_delta:null},null]}});
+for(const id of ["missed","capacity","sustained","sustained-peak","queue","decline","scale","reg-writes","reg-outcomes","p90"]){
+    assert.equal(details.control("detail-"+id).props.hidden,true,id);
+}
+assert.equal(details.control("writes").label,0);
+assert.equal(details.control("gains").label,0);
+details.event("refresh","click");
+detailReply(1,{diagnostics:{missed_quorum_total:0},
+    queue_stats:{directions:[{queued_packets:0,drop_delta:0},null]},
+    sustained_decline:[false,null],regulation_stats:{writes:{increase:[0,0]}}});
+for(const id of ["missed","queue","decline","reg-writes"]){
+    assert.equal(details.control("detail-"+id).props.hidden,false,id);
+}
+details.event("refresh","click");
+detailReply(2,null);
+assert.equal(details.control("detail-queue").props.hidden,true);
+assert.equal(details.control("detail-reg-writes").props.hidden,true);
+console.log("Runtime diagnostics distinguish missing values from measured zero");
