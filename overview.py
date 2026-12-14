@@ -96,7 +96,8 @@ def supervisor_status(state,now=None):
                           'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4',
                           'probe_route_mismatch','route_check_failed','wan_unverified'): reason=None
         return dict(phase=phase,age_seconds=round(age,1),wait_reason=reason,
-                    reconnect_wait=episode_projection(row.get('reconnect_wait')))
+                    reconnect_wait=episode_projection(row.get('reconnect_wait')),
+                    degraded=sqm.isolated_pause(state,row,now))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return None
 
