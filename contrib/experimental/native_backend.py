@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import stat
+import time
 
 import adaptive_sqm as sqm
 import install_guard
@@ -18,6 +19,65 @@ from broker_policy import DIRECTIONS, Intent, Policy
 from gain_guard import GainGuard
 
 STATE=Path('/var/db/adaptive_sqm')
+
+
+
+class ReloadBoundary(ValueError):
+    """A root-owned vendor lock generation changed between trusted cycles."""
+
+
+class FirewallEpoch:
+    """Short shared lease on OPNsense's existing filter reload lock.
+
+    Never create, truncate, replace or write the vendor file. A changed
+    generation is a boundary, not proof of a successful filter reload.
+    """
+    def __init__(self,path=Path('/tmp/rules.debug'),*,uid=0,clock=time.monotonic,sleep=time.sleep):
+        self.path=Path(path)
+        self.uid,self.clock,self.sleep=uid,clock,sleep
+        self.inode=None
+
+    def generation(self,fd):
+        st=os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=self.uid or st.st_gid!=0 and self.uid==0 or
+                stat.S_IMODE(st.st_mode)!=0o600 or st.st_nlink!=1 or
+                not os.path.samestat(st,self.path.lstat())):
+            raise ValueError('Unsafe vendor reload lock')
+        inode=(st.st_dev,st.st_ino)
+        if self.inode is None:
+            self.inode=inode
+        elif self.inode!=inode:
+            raise ValueError('Vendor reload lock replaced')
+        return inode+(st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+
+    @contextmanager
+    def hold(self,expected=None,*,stopping=lambda:False):
+        parent=self.path.parent.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=self.uid or
+                (parent.st_mode&0o022 and not parent.st_mode&stat.S_ISVTX)):
+            raise ValueError('Unsafe vendor lock directory')
+        fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+        try:
+            self.generation(fd)
+            end=self.clock()+8.
+            while True:
+                if stopping():
+                    raise ValueError('Stop requested before vendor lease')
+                try:
+                    fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if self.clock()>=end:
+                        raise ValueError('Vendor reload lock busy')
+                    self.sleep(.1)
+            stamp=self.generation(fd)
+            if expected is not None and stamp!=expected:
+                raise ReloadBoundary('Vendor generation changed')
+            yield stamp
+            if self.generation(fd)!=stamp:
+                raise ValueError('Vendor generation changed under shared lock')
+        finally:
+            os.close(fd)
 
 
 class Backend:
@@ -283,13 +343,8 @@ def open_backend(policy,reader,*,high):
 
 
 @contextmanager
-def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid,identity_check):
-    """Source-only supervised broker factory. Parent must already own lock.
-
-    Do not hold installer/management locks across service life: they are
-    needed by the normal stop/upgrade path. Inherit the supervisor lease,
-    then acquire the same writer lock as RC4. No resume or automatic replay.
-    """
+def supervised_lease(supervisor_fd,parent_pid,identity_check):
+    """Keep writer and inherited supervisor leases across trusted epochs."""
     native_preflight()
     supervisor=inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
     with lease((Path(sqm.WRITER_LOCK),)) as writer:
@@ -297,5 +352,13 @@ def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid,identity_ch
             supervisor()
             writer()
             identity_check()
+        verify()
+        yield verify
+
+
+@contextmanager
+def supervised_backend(policy,reader,*,high,supervisor_fd,parent_pid,identity_check):
+    """Single-epoch compatibility factory."""
+    with supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
         with begin_backend(policy,reader,high,verify) as backend:
             yield backend
