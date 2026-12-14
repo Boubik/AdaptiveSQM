@@ -32,7 +32,7 @@ def isolated_child_spec(args,binding,count,lock):
     if (not args.active or args.duration!=0 or
             Path(args.state_dir)!=Path('/var/db/adaptive_sqm') or
             not isinstance(binding,str) or not sqm.re.fullmatch(r'[0-9a-f]{64}',binding) or
-            type(count) is not int or not 1<=count<=86400):
+            (count is not None and (type(count) is not int or not 1<=count<=86400))):
         raise ValueError('Isolated launch requires active service and explicit UUID binding')
     fd=lock.fileno()
     if fd<3:
@@ -89,13 +89,15 @@ def isolated_heartbeat(state,session,pid):
 
 
 def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep):
-    """Reserved bounded supervisor monitor. Not selected by main().
+    """Reserved supervisor monitor, finite or explicitly continuous. Not selected by main().
 
     Parent selects the exact child/session before it can start. No restart,
     fallback, journal deletion or recovery write from this monitor. Caller
     retains the supervisor lease and owns any subsequent guarded recovery.
     """
     import secrets
+    if count is not None and (type(count) is not int or not 1<=count<=86400):
+        raise ValueError('Invalid isolated monitor budget')
     if stopping():
         return 0
     state=Path(args.state_dir)
@@ -133,7 +135,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
             if stopping():
                 terminate()
                 break
-            if now-last_progress>30 or now-started>count*3+60:
+            if now-last_progress>30 or (count is not None and now-started>count*3+60):
                 fault=True
                 terminate()
                 break
@@ -141,7 +143,8 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     finally:
         terminate()
     # A success exit cannot authorize disappearance of unresolved recovery.
-    fault=(fault or child.returncode!=0 or journal.exists() or journal.is_symlink())
+    fault=(fault or child.returncode!=0 or journal.exists() or journal.is_symlink() or
+           (count is None and not stopping()))
     status('fault' if fault else 'stopped',runtime='isolated',runtime_session=session)
     return int(fault)
 
