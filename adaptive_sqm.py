@@ -739,8 +739,10 @@ def creation_context(data, logical, physical):
 
 
 def creation_rate(value):
-    if value is None or isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not .001<=value<=TECH_MAX or abs(value*1000-round(value*1000))>1e-6:
-        raise ValueError('Supply both initial rates in Mbps (0.001–2000, Kbit/s resolution)')
+    if (type(value) not in (int,float) or not .001<=value<=TECH_MAX or
+            not math.isfinite(value) or abs(value*1000-round(value*1000))>1e-6 or
+            not observable_rate_kbit(round(value*1000))):
+        raise ValueError('Supply both initial rates in Mbps (0.001–2000; whole Mbps at or above 1000)')
     return round(value*1000)
 
 
