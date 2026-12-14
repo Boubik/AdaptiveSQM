@@ -1,4 +1,4 @@
-"""Stopped, reviewed migration coordinator; no installed activation or CLI.
+"""Stopped, reviewed migration coordinator; no installed activation.
 
 Only cooperating lifecycle locks are claimed. Account creation cannot be
 atomically rolled back with a binding file; preserve valid completed stages
@@ -123,14 +123,15 @@ def commit(store,system,read_pair,save_binding,audit,guard,token,*,scope_reviewe
                 uid=owned['uid'],gid=owned['gid'],activated=False)
 
 
-def native_operation(token=None,*,scope_reviewed=False):
-    """Reserved stopped adapter, no command line and no automatic activation."""
+def native_operation(token=None,*,scope_reviewed=False,bundle_check):
+    """Stopped installed-bundle adapter; never activate or start service."""
     native_backend.native_preflight()
     state=native_backend.STATE
     paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',
            Path(sqm.WRITER_LOCK))
     with native_backend.lease(paths) as lease:
         stopped_guard(state,lease)
+        bundle_check()
         data=mg.read_rc()
         if mg.custom_rc_options(data):
             raise ValueError('Custom rc settings require review')
@@ -150,6 +151,7 @@ def native_operation(token=None,*,scope_reviewed=False):
         with identity.IdentityStore(state) as store:
             def guard():
                 stopped_guard(state,lease)
+                bundle_check()
                 launch_identity.verify_store(store,state)
                 sources()
             def save(value):
