@@ -313,6 +313,35 @@ class PublicationTests(unittest.TestCase):
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
 
+    def test_native_wall_duration_is_session_delta_and_validated(self):
+        with patch.object(sqm,'COMMAND_COUNTS',{'route':40}), \
+                patch.object(sqm,'COMMAND_WALL_SECONDS',{'route':2.,'private':50.}):
+            self.publisher.command_start=self.publisher.command_counts()
+            self.publisher.command_wall_start=self.publisher.command_wall_seconds()
+            sqm.COMMAND_COUNTS.update(route=44,ping=3)
+            sqm.COMMAND_WALL_SECONDS.update(route=2.5,ping=.75)
+            self.clock=1.
+            self.publish(sample(probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            row=sqm.load_metrics(self.state,self.now+1)
+            self.assertEqual(row['subprocess_wall_seconds_total'],
+                dict(route=.5,ping=.75,ifconfig=0.,netstat=0.,ipfw=0.))
+            self.publisher.rebase()
+            sqm.COMMAND_COUNTS['route']+=1
+            sqm.COMMAND_WALL_SECONDS['route']+=.25
+            self.clock=2.
+            self.publish(sample(sequence=2,probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)
+                ['subprocess_wall_seconds_total']['route'],.75)
+            path=self.state/'isolated-metrics.json'
+            env=sqm.bounded_private_json(path,65536)
+            clean=env['metrics']['subprocess_wall_seconds_total'].copy()
+            for invalid in (dict(clean,private=1.),dict(clean,route=True),
+                            dict(clean,route=-1.),dict(clean,netstat=1.),
+                            dict(clean,route=10**400)):
+                env['metrics']['subprocess_wall_seconds_total']=invalid
+                sqm.atomic_json(path,env)
+                self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
     def test_config_pause_reports_unknown_quorum_not_failed_probes(self):
         self.publish()
         self.publisher.rebase()
