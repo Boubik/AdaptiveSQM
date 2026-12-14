@@ -94,6 +94,48 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(self.v.policy.closed)
         self.assertEqual(self.v.writes,[])
 
+    def test_honest_increase_waits_for_five_independently_clean_samples(self):
+        from dataclasses import replace
+        self.cycle.start()
+        original=self.v.collector.poll
+        def poll(rates):
+            sample=original(rates)
+            # Controller history previously retained this low-RTT but
+            # low-quality sample; the independent gain history clears it.
+            return replace(sample,quality=False) if self.v.now==18. else sample
+        self.v.collector.poll=poll
+        for i in range(1,23):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            result=self.cycle.step()
+            self.assertFalse(result['committed'])
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.policy.closed)
+        self.assertEqual(self.v.policy.sequence,0)
+        self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+        self.v.advance((195.,1.))
+        self.assertTrue(self.cycle.step()['committed'])
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
+    def test_trusted_gate_is_not_write_authorization(self):
+        self.cycle.start()
+        for i in range(1,20):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            self.cycle.step()
+        original=self.v.backend.prepare
+        def prepare(intent):
+            self.v.backend.gain.before.clear()
+            original(intent)
+        self.v.backend.prepare=prepare
+        self.v.advance((195.,1.))
+        with self.assertRaisesRegex(ValueError,'Insufficient trusted pre-increase'):
+            self.cycle.step()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+
     def test_telemetry_uses_only_trusted_projection(self):
         self.cycle.start()
         self.v.advance((1.,1.))
