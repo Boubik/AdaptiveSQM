@@ -332,3 +332,79 @@ class SystemIdentityTests(unittest.TestCase):
             self.assertEqual(fault_report(s.IdentitySourceError(code))['reason'],code.replace(':','_'))
         self.assertEqual(fault_report(s.IdentitySourceError('config_read:private_value'))['reason'],
                          'unclassified_fault')
+
+
+    def test_locked_snapshot_cache_reuses_bytes_only_for_same_file_stamp(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'config.xml'
+            data=b'<opnsense><system/></opnsense>'
+            path.write_bytes(data)
+            first=s.read_fixed(path,shared_lock=True,snapshot=True)
+            with patch.object(s,'file_stamp',wraps=s.file_stamp) as stamp:
+                second=s.read_fixed(path,shared_lock=True,snapshot=True,cached=first)
+                self.assertIs(second[1],first[1])
+                self.assertEqual(stamp.call_count,2)
+            with path.open('r+b') as writer:
+                fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with self.assertRaisesRegex(s.IdentitySourceError,'config_lock_busy'):
+                    s.read_fixed(path,shared_lock=True,snapshot=True,cached=first)
+                writer.seek(0)
+                writer.truncate(0)
+                writer.write(data.replace(b'<system/>',b'<system><x/></system>'))
+                writer.flush()
+                fcntl.flock(writer.fileno(),fcntl.LOCK_UN)
+            third=s.read_fixed(path,shared_lock=True,snapshot=True,cached=first)
+            self.assertNotEqual(third[0],first[0])
+            self.assertNotEqual(third[1],first[1])
+            # Even unchanged bytes cannot bypass permissions.
+            path.chmod(0o666)
+            with self.assertRaisesRegex(s.IdentitySourceError,'unsafe_mode'):
+                s.read_fixed(path,shared_lock=True,snapshot=True,cached=third)
+
+    def test_observation_cache_is_local_to_sample_and_strict_reads_remain(self):
+        data=b'<opnsense><system/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        stamp=(1,2,3)
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',return_value=data) as strict, \
+                patch.object(s,'read_config_snapshot',return_value=(stamp,data)) as observed, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)) as nss:
+            system.records()
+            with system.observation():
+                system.records()
+                system.records()
+                self.assertEqual([c.args[1] for c in observed.call_args_list],
+                                 [None,None,(stamp,data),(stamp,data)])
+                with self.assertRaisesRegex(ValueError,'Invalid configuration observation scope'):
+                    with system.observation():
+                        pass
+            self.assertIsNone(system._observation_cache)
+            system.records()
+            self.assertEqual(strict.call_count,4)
+            with system.observation():
+                system.records()
+            self.assertEqual([c.args[1] for c in observed.call_args_list[-2:]],[None,None])
+            self.assertEqual(nss.call_count,5)
+            self.assertFalse(system._observing)
+
+    def test_observation_detects_changed_scope_and_discards_cache_on_failure(self):
+        data=b'<opnsense><system/></opnsense>'
+        changed=data.replace(b'<system/>',b'<system></system>')
+        system=s.System(configuration_scope=lambda b:('a'*64 if b==data else 'b'*64,{}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',side_effect=[
+                    ((1,),data),((1,),data),((2,),changed)]), \
+                patch.object(s.identity,'system_records',return_value=([],[],None)):
+            with self.assertRaisesRegex(s.IdentitySourceError,'runtime_scope_changed'):
+                with system.observation():
+                    system.records()
+                    system.records()
+            self.assertFalse(system._observing)
+            self.assertIsNone(system._observation_cache)
+            self.assertEqual(system.config,data)
+            self.assertEqual(system.scope,'a'*64)
