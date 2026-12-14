@@ -333,7 +333,7 @@ class System:
         # Fresh reads and NSS observations remain mandatory.
         # Scope mode is read-only and never mutates the cached records.
         source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
-        if self.configuration_scope is not None and self._local_bytes==source:
+        if self.configuration_scope is not None and self._local_digest==source:
             from copy import deepcopy
             local=deepcopy(self._local_records)
         else:
@@ -358,10 +358,10 @@ class System:
                 source_step('group_recheck',read_fixed,GROUP)!=group or
                 source_step('config_recheck',read_config,local)!=before):
             raise IdentitySourceError('account_sources_changed')
-        if self.configuration_scope is not None and self._local_bytes!=source:
+        if self.configuration_scope is not None and self._local_digest!=source:
             from copy import deepcopy
             self._local_records=deepcopy(local)
-            self._local_bytes=source
+            self._local_digest=source
         self.config=before
         self.configured=frozenset(configured)
         self.scope,self.projection=scope,projection
