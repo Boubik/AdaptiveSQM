@@ -98,9 +98,10 @@ def supervisor_status(state,now=None):
         if reason not in ('setup_required','interface_discovery','shaper_readiness','route_readiness','counter_readiness',
                           'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4',
                           'probe_route_mismatch','route_check_failed','wan_unverified'): reason=None
-        return dict(phase=phase,age_seconds=round(age,1),wait_reason=reason,
+        pause_reason=sqm.isolated_pause_reason(state,row,now)
+        return dict(phase=phase,age_seconds=round(age,1),wait_reason=pause_reason or reason,
                     reconnect_wait=episode_projection(row.get('reconnect_wait')),
-                    degraded=sqm.isolated_pause(state,row,now))
+                    degraded=pause_reason is not None)
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return None
 
