@@ -293,7 +293,7 @@ class PublicationTests(unittest.TestCase):
             sqm.COMMAND_COUNTS.update(route=55,ping=63,ipfw=2)
             self.clock=1.
             self.publish(sample(probe_replies_ms=[10.,12.,14.],probe_quality=False))
-            row=sqm.load_metrics(self.state,self.now)
+            row=sqm.load_metrics(self.state,self.now+1)
             self.assertEqual(row['subprocess_calls_total'],dict(route=5,ping=3,ipfw=2,ifconfig=0,netstat=0))
             self.assertEqual(sqm.read_history(self.state,10)[0]['subprocess_calls_total'],
                              row['subprocess_calls_total'])
@@ -301,13 +301,13 @@ class PublicationTests(unittest.TestCase):
             sqm.COMMAND_COUNTS['route']+=3
             self.clock=2.
             self.publish(sample(sequence=2,probe_replies_ms=[10.,12.,14.],probe_quality=False))
-            self.assertEqual(sqm.load_metrics(self.state,self.now)['subprocess_calls_total']['route'],8)
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)['subprocess_calls_total']['route'],8)
             path=self.state/'isolated-metrics.json'
             envelope=sqm.bounded_private_json(path,65536)
             envelope['metrics']['subprocess_calls_total']['private']=1
             sqm.atomic_json(path,envelope)
-            self.assertIsNone(sqm.load_metrics(self.state,self.now))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
             del envelope['metrics']['subprocess_calls_total']['private']
             envelope['metrics']['subprocess_calls_total']['route']=True
             sqm.atomic_json(path,envelope)
-            self.assertIsNone(sqm.load_metrics(self.state,self.now))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
