@@ -48,6 +48,26 @@ class ProjectionTests(unittest.TestCase):
             self.cache.read()
         self.assertEqual(self.parse.call_count,1)
 
+    def test_verified_metadata_change_reuses_projection_only_after_lease_proof(self):
+        data=self.data.replace(b'</opnsense>',b'<revision><time>1</time><username>admin</username><description>old</description></revision></opnsense>')
+        updated=data.replace(b'<time>1',b'<time>2')
+        read=Mock(return_value=data)
+        proof=Mock(side_effect=lambda candidate: identity.revision_only_change(data,candidate))
+        cache=PinnedPersistent(read,self.parse,hashlib.sha256(data).hexdigest(),sqm.CONFIG_LIMIT,
+                               matches_config=proof)
+        original=cache.read()
+        proof.assert_not_called()
+        read.return_value=updated
+        self.assertEqual(cache.read(),original)
+        proof.assert_called_once_with(updated)
+        self.assertEqual(self.parse.call_count,1)
+        read.return_value=updated.replace(b'<bandwidth>200</bandwidth>',b'<bandwidth>201</bandwidth>')
+        with self.assertRaisesRegex(ValueError,'Pinned configuration changed'):
+            cache.read()
+        read.return_value=updated
+        with self.assertRaisesRegex(ValueError,'invalidated'):
+            cache.read()
+
     def test_read_failure_never_returns_cached_projection(self):
         self.cache.read()
         self.read.side_effect=OSError('fixture')
