@@ -547,8 +547,7 @@ def runtime_shaper_scope(data,binding):
     model=wrappers[0].find('TrafficShaper')
     if model is None:
         raise ValueError('Missing persistent shaper scope')
-    if type(binding) is not dict or type(binding.get('pairs')) is not list or len(binding['pairs'])!=2:
-        raise ValueError('Invalid scoped binding')
+    binding=validate_binding(binding)
     def shape(node):
         # Ignore indentation-only text between children, not leaf values or
         # meaningful mixed text. Attribute ordering has no XML semantics.
