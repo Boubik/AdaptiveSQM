@@ -130,6 +130,19 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn(key,invalid)
 
 
+    def test_rate_bounds_are_strict_and_redact_configuration(self):
+        row=dict(ts=STAMP,event='isolated_rate_bounds',limit_mbps=[155.,30.],
+                 floor_mbps=[31.,6.],cap_mbps=[2000.,41.],cap_auto=[True,False],
+                 private='secret')
+        result=d.project_event(row)
+        self.assertEqual(result['cap_auto'],[True,False])
+        self.assertEqual(result['cap_mbps'],[2000.,41.])
+        self.assertNotIn('private',result)
+        for invalid in (dict(row,cap_auto=[1,False]),dict(row,cap_mbps=[200.,41.]),
+                        dict(row,floor_mbps=[160.,6.]),dict(row,limit_mbps=[10**400,30.]),
+                        dict(row,event=[])):
+            self.assertIsNone(d.project_event(invalid))
+
     def test_learned_rate_event_is_bounded_and_does_not_export_scope(self):
         row=dict(ts=STAMP,event='isolated_learned_rates',outcome='available',
                  learned_mbps=[174.3,None],identity='a'*64,route='b'*64)
