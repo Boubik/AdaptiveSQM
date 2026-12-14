@@ -143,6 +143,84 @@ def configured_ids(data):
     return used
 
 
+def revision_neutral(data):
+    """Mask only a unique, strictly shaped root revision metadata block.
+
+    All other bytes, including whitespace, comments, rules, identities and
+    unknown plugin data, must remain identical. No DTD or external entities.
+    This is used only on a changed byte snapshot, not every read.
+    """
+    from xml.parsers import expat
+    if type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data:
+        raise ValueError('Unsupported revision document')
+    parser=expat.ParserCreate()
+    path=[]
+    fields=set()
+    span=[]
+    seen=0
+    def refuse(*args):
+        raise ValueError('Unsupported revision document')
+    def inside():
+        return path[:2]==['opnsense','revision']
+    def start(name,attrs):
+        nonlocal seen
+        path.append(name)
+        if len(path)==1 and name!='opnsense':
+            refuse()
+        if not inside():
+            return
+        if attrs:
+            refuse()
+        if len(path)==2:
+            seen+=1
+            index=parser.CurrentByteIndex
+            if seen!=1 or data[index:index+10]!=b'<revision>':
+                refuse()
+            span.append(index+10)
+        elif len(path)==3:
+            if name not in ('time','username','description') or name in fields:
+                refuse()
+            fields.add(name)
+        else:
+            refuse()
+    def end(name):
+        if inside() and len(path)==2:
+            index=parser.CurrentByteIndex
+            if data[index:index+11]!=b'</revision>' or fields!={'time','username','description'}:
+                refuse()
+            span.append(index)
+        path.pop()
+    def text(value):
+        if inside() and len(path)==2 and value.strip():
+            refuse()
+    def markup(*args):
+        if inside():
+            refuse()
+    parser.StartElementHandler=start
+    parser.EndElementHandler=end
+    parser.CharacterDataHandler=text
+    parser.CommentHandler=markup
+    parser.ProcessingInstructionHandler=markup
+    parser.StartCdataSectionHandler=markup
+    parser.StartDoctypeDeclHandler=refuse
+    parser.EntityDeclHandler=refuse
+    parser.ExternalEntityRefHandler=refuse
+    try:
+        parser.Parse(data,True)
+    except expat.ExpatError as exc:
+        raise ValueError('Unsupported revision document') from exc
+    if seen!=1 or len(span)!=2 or span[1]<span[0]:
+        refuse()
+    return data[:span[0]]+data[span[1]:]
+
+
+def revision_only_change(before,after):
+    try:
+        return revision_neutral(before)==revision_neutral(after)
+    except (ValueError,TypeError,OverflowError):
+        return False
+
+
 def local_records(master,group):
     text=master.decode('utf-8')
     users,groups=identity.parse_fixture(text,group.decode('utf-8'))
@@ -219,7 +297,10 @@ def run_command(args):
 
 class System:
     """Fixed real source adapter, no account mutation unless explicitly called."""
-    def __init__(self):
+    def __init__(self,*,allow_revision_changes=False):
+        if type(allow_revision_changes) is not bool:
+            raise ValueError('Invalid revision policy')
+        self.allow_revision_changes=allow_revision_changes
         self.config=None
         self.configured=set()
 
@@ -230,9 +311,11 @@ class System:
         group=source_step('group_read',read_fixed,GROUP)
         local=source_step('local_parse',local_records,master,group)
         before=source_step('config_read',read_config,local)
-        if self.config is not None and self.config!=before:
+        if (self.config is not None and self.config!=before and
+                not (self.allow_revision_changes and revision_only_change(self.config,before))):
             raise IdentitySourceError('config_changed')
-        # Reuse only the parsed configured IDs, after a fresh exact-byte read.
+        # Reuse parsed IDs only after a fresh exact-byte read or proof that
+        # every byte outside the strictly validated root revision is identical.
         # Local/NSS reconciliation, ownership and second reads remain mandatory.
         configured=(source_step('config_parse',configured_ids,before)
                     if self.config is None else self.configured)
