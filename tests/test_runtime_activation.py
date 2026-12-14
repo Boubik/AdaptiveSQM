@@ -65,6 +65,12 @@ class ActivationTests(unittest.TestCase):
                 capture_output=True,text=True,timeout=5)
             self.assertEqual(p.returncode,2)
 
+    def test_complete_shell_scripts_parse_before_early_exit_tests(self):
+        for script in ('install.sh','contrib/freebsd/adaptive_sqm'):
+            result=subprocess.run(['/bin/sh','-n',str(ROOT/script)],
+                capture_output=True,text=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr)
+
     def test_invalid_installer_migration_options_fail_before_native_checks(self):
         for argv in (['--migration-commit='+'a'*64],
                      ['--migration-commit=bad','--reviewed-ownership-scope'],
