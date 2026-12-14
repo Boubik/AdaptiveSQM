@@ -8,8 +8,7 @@ import json
 import math
 import time
 
-from broker_policy import Evidence, MAX_KBIT, token
-from sqm_controller import observable_rate_kbit
+from broker_policy import Evidence, MAX_KBIT, token, observable_rate_kbit
 
 
 def fingerprint(value):
