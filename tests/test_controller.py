@@ -147,3 +147,29 @@ class AutoMinimumTests(unittest.TestCase):
         self.assertTrue(sqm.same_rates((.1,),(.10000001,)))
 
 if __name__=='__main__': unittest.main(verbosity=2)
+
+
+class LearnedCooldownTests(unittest.TestCase):
+    def test_hint_only_shortens_successful_gain_below_target(self):
+        for hint,expected in ((None,20),(205.,20),(210.,5)):
+            s=Sim()
+            s.ctl.learned_hint[0]=hint
+            for _ in range(5): s.sample((195.,1.),10)
+            self.assertEqual(s.actions[-1],(0,205.,'increase_down'))
+            for _ in range(4): s.sample((205.,1.),10)
+            self.assertEqual(s.results[-1]['outcome'],'gain_observed')
+            self.assertEqual(s.results[-1]['retry_seconds'],expected)
+
+    def test_hint_cannot_override_calibration_demand_or_failed_probe(self):
+        s=Sim()
+        s.ctl.learned_hint[0]=220.
+        for _ in range(10): s.sample((195.,1.),10,ready=False)
+        self.assertEqual(s.actions,[])
+        for _ in range(10): s.sample((.1,.1),10)
+        self.assertEqual(s.actions,[])
+        for _ in range(5): s.sample((195.,1.),10)
+        for _ in range(8): s.sample((195.,1.),10)
+        self.assertEqual(s.rates,(200.,41.))
+        self.assertEqual(s.results[-1]['outcome'],'no_confirmed_gain')
+        self.assertEqual(s.results[-1]['retry_seconds'],300)
+        self.assertIsNone(s.ctl.learned_hint[0])
