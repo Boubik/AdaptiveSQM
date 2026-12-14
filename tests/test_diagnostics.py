@@ -114,3 +114,17 @@ class DiagnosticsTests(unittest.TestCase):
                          outcome='completed',reason='sample_budget',pid=123)),
                          dict(ts=STAMP,event='isolated_worker_rotation',outcome='completed',
                               reason='sample_budget'))
+
+
+    def test_rate_event_context_validated_and_bounded(self):
+        row=dict(ts=STAMP,event='applied',reason='verified_increase',samples_total=20,
+                 traffic_mbps=[154.,1.],excess_rtt_ms=0.,probe_replies=3,
+                 raw_probe_replies=[1,2,3],worker_reason='private')
+        projected=d.project_event(row)
+        self.assertEqual(projected['traffic_mbps'],[154.,1.])
+        self.assertEqual(projected['excess_rtt_ms'],0.)
+        self.assertEqual(projected['probe_replies'],3)
+        self.assertNotIn('raw_probe_replies',projected)
+        invalid=d.project_event(dict(row,traffic_mbps=[True,1],excess_rtt_ms=-1,probe_replies=4))
+        for key in ('traffic_mbps','excess_rtt_ms','probe_replies'):
+            self.assertNotIn(key,invalid)
