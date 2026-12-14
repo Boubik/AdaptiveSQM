@@ -57,13 +57,26 @@ def performance_projection(row):
     if type(calls) is dict and set(calls)==set(COMMANDS) and all(
             type(v) is int and 0<=v<=2**53-1 for v in calls.values()):
         counts={k:calls[k] for k in COMMANDS}
+    durations=row.get('subprocess_wall_seconds_total')
+    wall=None
+    if (counts is not None and type(durations) is dict and set(durations)==set(COMMANDS) and
+            all(number(v,10**10) is not None and (counts[k]>0 or v==0)
+                for k,v in durations.items())):
+        wall={k:round(durations[k],3) for k in COMMANDS}
+    samples=row.get('samples_total')
+    valid_samples=type(samples) is int and 0<samples<=2**53-1
     return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
                 average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
                 native_command_counts=counts,
                 native_commands_per_second=round(sum(counts.values())/elapsed,2)
                     if counts is not None and elapsed and elapsed>=1 else None,
-                note='Session averages from last sample; excludes supervisor and unreaped child CPU.')
+                native_calls_per_sample={k:round(counts[k]/samples,3) for k in COMMANDS}
+                    if counts is not None and valid_samples else None,
+                native_command_wall_seconds=wall,
+                native_mean_command_ms={k:round(durations[k]*1000/counts[k],3) if counts[k] else None
+                                        for k in COMMANDS} if wall is not None else None,
+                note='Session averages; command wall times include waits and may overlap. CPU excludes supervisor and unreaped children.')
 
 
 def sample_projection(row,now):
