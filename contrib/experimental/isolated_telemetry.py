@@ -93,8 +93,15 @@ class Publisher:
         self.probes=sqm.ProbeTelemetry()
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
+        self.command_start=self.command_counts()
         self.baseline_state=None
         self.paused=False
+
+    @staticmethod
+    def command_counts():
+        with sqm.COMMAND_LOCK:
+            return {name:sqm.COMMAND_COUNTS.get(name,0)
+                    for name in ('route','ifconfig','netstat','ping','ipfw')}
 
     @staticmethod
     def cpu_time():
@@ -121,7 +128,10 @@ class Publisher:
             self.probes.add(dict(zip(sqm.TARGETS,replies)))
             elapsed=self.clock()-self.started
             cpu=self.cpu_time()-self.cpu_start
-            metrics.update(probe_replies=sum(v is not None for v in replies),
+            commands=self.command_counts()
+            metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
+                                                   for name in commands},
+                           probe_replies=sum(v is not None for v in replies),
                            probe_stats=self.probes.summary(),
                            worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
                            worker_cpu_seconds=cpu if number(cpu,10**10) else None,
@@ -161,7 +171,7 @@ class Publisher:
         if at-self.last_history>=sqm.HISTORY_PERIOD:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 profile=self.profile,missed_quorum_total=None,
-                subprocess_calls_total={},aggregate=self.aggregate.summary())
+                subprocess_calls_total=metrics.get('subprocess_calls_total',{}),aggregate=self.aggregate.summary())
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at
