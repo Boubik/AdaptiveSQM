@@ -31,7 +31,8 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_worker_rotation.py','test_pinned_measurements.py',
        'test_regulation_cycle.py','test_native_backend.py','test_broker_ipc.py',
        'test_runtime_activation.py','test_native_rc5_acceptance.py',
-       'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py')
+       'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py',
+       'test_worker_runtime.py','test_diagnostics.py','test_management.py')
 
 
 def commands(user,live):
@@ -98,7 +99,7 @@ def stopped_state():
             if os.path.lexists(state/'broker-pending.json'):
                 raise ValueError('Pending broker transaction')
             rc=mg.read_rc()
-            if mg.custom_rc_options(rc):
+            if mg.diagnostic_rc_options(rc):
                 raise ValueError('Custom rc settings')
             values=mg.service_settings(rc)
             sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
