@@ -395,7 +395,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 lifecycle_notice=sqm.emit if config.count is None else None,
                                 extended_quorum_wait=quorum_wait if config.count is None else None,
                                 recover_worker_exit=config.count is None,
-                                observation=verify_identity.observation if config.count is None else nullcontext)
+                                observation=verify_identity.observation if config.count is None else nullcontext,
+                                config_wait=quorum_wait if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
