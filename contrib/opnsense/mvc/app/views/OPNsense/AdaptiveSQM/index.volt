@@ -344,7 +344,7 @@ $(function () {
                 if(reconnect && numeric(reconnect.completed) && reconnect.completed>0){message+=(message?" · ":"")+"Completed reconnect waits: "+reconnect.completed+"; last "+fmt(reconnect.last_seconds)+" s";}
                 var reasons={setup_required:"Setup required: no configured or live shaper",interface_discovery:"Interface discovery",shaper_readiness:"Shaper not ready",route_readiness:"Checking routes",counter_readiness:"Checking counters",probe_quorum_pending:"Checking probe quorum",probe_quorum_lost:"Probe quorum missing",route_changed:"Route changed",wan_no_ipv4:"No WAN IPv4 address",probe_route_mismatch:"Probe route mismatch",route_check_failed:"Route check failed",wan_unverified:"WAN unverified"};
                 if(sup && sup.phase==="waiting_wan" && Object.prototype.hasOwnProperty.call(reasons,sup.wait_reason)){message+=" · "+reasons[sup.wait_reason];}
-                if(sup && sup.degraded===true){message="Degraded — regulation paused; waiting for probe quorum. No new rates are applied.";}
+                if(sup && sup.degraded===true){message=sup.wait_reason==="config_lock_busy"?"Degraded — regulation paused; waiting for OPNsense configuration save. No new rates are applied.":"Degraded — regulation paused; waiting for probe quorum. No new rates are applied.";}
                 $("#asqm-wan-status").text(message);
                 ["day","week"].forEach(function(key){
                     var a=data && data.availability_history && data.availability_history[key];
