@@ -7,7 +7,7 @@ import math
 
 import controller_bridge
 from broker_policy import DIRECTIONS
-from trusted_measurements import CounterTimingFault
+from trusted_measurements import CounterTimingFault,ProbeQuorumFault
 
 
 class Cycle:
@@ -66,6 +66,33 @@ class Cycle:
             raise ValueError('Rotation recovery journal changed')
         return row
 
+    def pause_receipt(self,initial):
+        """Verify exact settled ownership without requiring Internet quorum.
+
+        Caller owns the writer and vendor leases. Never use this weaker
+        observation to authorize a write or replace a worker.
+        """
+        p=self.policy
+        if (self.closed or p.closed or p.pending is not None or
+                self.client.pending is not None or self.backend.prepared is not None or
+                self.backend.gain.probe is not None or tuple(self.client.rates)!=p.rates):
+            raise ValueError('Quorum pause requires settled state')
+        self.backend.guard()
+        self.collector.state(p.rates)
+        live=self.backend.snapshot(p.rates)
+        row=self.backend.journal(live)
+        fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+        if (set(row)-fields-{'suspended'} or not fields<=set(row) or
+                row.get('suspended',False) is not False or
+                row['initial']!=[v/1000 for v in initial] or
+                row['allowed']!=[list(live[1])]):
+            raise ValueError('Quorum pause recovery state unresolved')
+        self.collector.state(p.rates)
+        self.backend.guard()
+        if self.backend.ops.read_recovery(self.backend.path)!=row:
+            raise ValueError('Quorum pause recovery journal changed')
+        return row
+
     def rotation_holds(self):
         # Do not trust a departing worker's retry/backoff state. Retain the
         # conservative maximum controller retry and feedback cooldown from
@@ -76,7 +103,7 @@ class Cycle:
         return (max(self.holds[0],last-self.origin+1800.),
                 max(self.holds[1],last-self.origin+30.))
 
-    def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False):
+    def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False,minimum_counters=None):
         """Switch IPC only; preserve policy, lease, baseline and original journal."""
         try:
             if (not self.started or not self.client.closed or receipt is None or
@@ -89,14 +116,17 @@ class Cycle:
                 raise ValueError('Replacement worker recovery mismatch')
             if reset_measurements:
                 self.collector.discard_calibration()
-            self.collector.prime(self.policy.rates)
+            if minimum_counters is None:
+                self.collector.prime(self.policy.rates)
+            else:
+                self.collector.prime(self.policy.rates,minimum_counters=minimum_counters)
             self.backend.gain.reset()
         except BaseException:
             self.close()
             raise
 
-    def step(self,*,allow_timing_resync=False):
-        local_timing_fault=False
+    def step(self,*,allow_timing_resync=False,allow_quorum_pause=False):
+        local_measurement_fault=False
         try:
             if not self.started:
                 raise ValueError('Regulation cycle not started')
@@ -104,8 +134,8 @@ class Cycle:
             p=self.policy
             try:
                 sample=self.collector.poll(p.rates)
-            except CounterTimingFault:
-                local_timing_fault=True
+            except (CounterTimingFault,ProbeQuorumFault):
+                local_measurement_fault=True
                 raise
             p.verify(sample.evidence,p.rates,p.clock())
             self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
@@ -156,10 +186,11 @@ class Cycle:
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
                         committed=committed,gain_confirmed=confirmed)
-        except CounterTimingFault:
-            # Only the trusted collector can raise this before worker dispatch.
-            # The caller must prove quiescence or close the session.
-            if not (allow_timing_resync and local_timing_fault):
+        except (CounterTimingFault,ProbeQuorumFault) as exc:
+            # Only the local poll before dispatch is eligible.
+            allowed=(allow_timing_resync if isinstance(exc,CounterTimingFault)
+                     else allow_quorum_pause)
+            if not (allowed and local_measurement_fault):
                 self.close()
             raise
         except BaseException:
