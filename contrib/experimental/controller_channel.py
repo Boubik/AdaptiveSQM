@@ -169,6 +169,21 @@ class Engine:
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
                         row['raw'],row['quality'])
+            # The shared legacy controller rounds normal rates to 100 Kbit/s.
+            # At some starting rates this rounds beyond the broker's exact
+            # integer safety envelope (e.g. 155000 -> 159700 > 159650).
+            # Bound honest worker proposals before publishing them; the
+            # independent broker continues to reject out-of-envelope requests.
+            # Feed the actual bounded rate into applied() on verified ACK.
+            if d is not None:
+                i,new,reason=d
+                old=self.rates[i]
+                rate=round(new*1000)
+                if reason.startswith('increase_'):
+                    rate=min(rate,old+min(5000,max(1,old*3//100)))
+                elif reason.startswith('decrease_'):
+                    rate=max(rate,old-max(1,old*15//100))
+                d=(i,rate/1000,reason)
             decision=None if d is None else [d[0],round(d[1]*1000),d[2]]
             response=dict(schema=1,kind='proposal',sequence=self.sequence,
                           decision=decision,state=digest(self.ctl))
