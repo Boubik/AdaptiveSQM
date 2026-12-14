@@ -2103,6 +2103,12 @@ def runtime_health(state_dir,now=None):
         path=state/name
         if path.exists() or path.is_symlink():
             return dict(result,state=label)
+    # A recovery receipt is normal during active regulation. Only use this
+    # diagnostic when we cannot establish a fresh status, never to authorize
+    # restoration, discard a receipt, or declare the supervisor stopped.
+    recovery=state/'recovery.json'
+    if recovery.exists() or recovery.is_symlink():
+        result['state']='recovery_present'
     try:
         row=bounded_private_json(state/'status.json',16384)
         phase=row.get('phase')
