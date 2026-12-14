@@ -112,10 +112,35 @@ def verify_bundle():
     return sources
 
 
+def migration_request(args):
+    """Fixed administrator-only commands. No mutation without reviewed token."""
+    import re
+    if args==['--migration-review']:
+        return None,False
+    if (len(args)==3 and args[0]=='--migration-commit' and
+            re.fullmatch(r'[0-9a-f]{64}',args[1]) and
+            args[2]=='--reviewed-ownership-scope'):
+        return args[1],True
+    raise ValueError('Invalid migration command')
+
+
 def main():
     # Import no project code before verifying protected installed paths.
     try:
         sources=verify_bundle()
+        if sys.argv[1:2] in (['--migration-review'],['--migration-commit']):
+            token,reviewed=migration_request(sys.argv[1:])
+            sys.meta_path.insert(0,PinnedLoader(sources))
+            import migration_coordinator
+            def check():
+                for path in reversed(ENTRY.parents):
+                    protected(path,True)
+                if pinned_sources(BASE)!=sources:
+                    raise ValueError('Installed migration bundle changed')
+            result=migration_coordinator.native_operation(token,scope_reviewed=reviewed,
+                                                         bundle_check=check)
+            print(json.dumps(result,sort_keys=True))
+            return 0
         if len(sys.argv)!=4 or not all(v.isascii() and v.isdigit() and len(v)<=10
                                      for v in sys.argv[1:3]):
             raise ValueError('Invalid supervisor handoff')
