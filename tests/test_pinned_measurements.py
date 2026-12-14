@@ -2,11 +2,13 @@
 import hashlib
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
+sys.path.insert(0,str(ROOT/'scripts'))
 import adaptive_sqm as sqm
 import identity_system as identity
 from trusted_measurements import PinnedPersistent
@@ -14,6 +16,7 @@ from test_setup import config
 from test_binding import plan
 from test_selection import CUSTOM
 from test_inventory import QUEUES,SCHED
+import native_trusted_measurements as diagnostic
 
 
 class ProjectionTests(unittest.TestCase):
@@ -120,3 +123,41 @@ class IdentityParseTests(unittest.TestCase):
             system.records()
             with self.assertRaisesRegex(ValueError,'nss_lookup'):
                 system.records()
+
+
+    def test_replaced_source_path_during_read_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'original'
+            other=Path(tmp)/'replacement'
+            for item in (path,other):
+                item.write_bytes(b'identical')
+                item.chmod(0o600)
+            replacement=other.stat()
+            with patch.object(identity.os,'lstat',return_value=replacement):
+                with self.assertRaisesRegex(ValueError,'source_changed'):
+                    identity.read_fixed(path,private=True)
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_projection_benchmark_checks_equivalent_outputs_without_commands(self):
+        with patch.object(diagnostic,'bounded_read',return_value=config()), \
+                patch.object(sqm,'run') as command,patch.object(sqm,'ping') as ping:
+            result=diagnostic.projection_benchmark()
+            self.assertEqual(result['samples_per_mode'],8)
+            self.assertIn('median_ms',result['full_parse_cpu'])
+            self.assertIn('max_ms',result['pinned_projection_wall'])
+            command.assert_not_called()
+            ping.assert_not_called()
+
+    def test_projection_only_does_not_enter_live_collector(self):
+        with patch.object(diagnostic,'projection_benchmark',return_value={'samples_per_mode':8}), \
+                patch.object(diagnostic,'identity_benchmark',return_value={'samples_per_mode':4}), \
+                patch.object(diagnostic,'collect') as live:
+            self.assertTrue(diagnostic.benchmark_only()['ok'])
+            live.assert_not_called()
+
+    def test_failed_benchmark_does_not_export_source_details(self):
+        with patch.object(diagnostic,'projection_benchmark',side_effect=ValueError('fixture private data')):
+            row=diagnostic.benchmark_only()
+        self.assertFalse(row['ok'])
+        self.assertNotIn('private data',str(row))
