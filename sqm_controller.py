@@ -78,7 +78,12 @@ class Controller:
     All delay values are *excess* RTT, not absolute RTT. A single ICMP outlier
     never causes a reduction. Traffic is aggregate WAN throughput, not goodput.
     """
-    def __init__(self, floors, caps, low=20, high=30, severe=50):
+    def __init__(self, floors, caps, low=20, high=30, severe=50, *, gain_retry=20):
+        # Next-release experiment: only successful upward probes may use
+        # a shorter hold. Legacy and installed worker defaults stay at 20s.
+        if type(gain_retry) is not int or gain_retry not in (8,20):
+            raise ValueError('Unsupported successful gain retry')
+        self.gain_retry=gain_retry
         self.floors, self.caps = floors, caps
         self.low, self.high = low, high
         self.severe = (severe+10, severe)
@@ -261,7 +266,7 @@ class Controller:
             if (n>=3 and elapsed>=3 and gain>=needed and
                     sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
                     max(p['delays'])<self.high):
-                return self.finish_probe(now,'gain_observed',20,False)
+                return self.finish_probe(now,'gain_observed',self.gain_retry,False)
             if p['low_load']>=2 or elapsed>=8:
                 if n>=3 and gain<needed: return self.finish_probe(now,'no_confirmed_gain',300)
                 if p['low_load']>=2: return self.finish_probe(now,'load_ended',20)
