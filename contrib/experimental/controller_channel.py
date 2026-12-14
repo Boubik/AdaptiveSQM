@@ -81,7 +81,7 @@ def sample(row,sequence):
         fields+=('gain_state',)
     header(row,'sample',sequence,fields)
     if 'gain_state' in row and (type(row['gain_state']) is not str or
-            row['gain_state'] not in ('idle','hold','wait','confirm','rollback')):
+            row['gain_state'] not in ('idle','hold','wait','confirm','rollback','no_gain')):
         raise ValueError('Invalid trusted gain state')
     # Legacy source-only replay fixtures omit this field. The trusted native
     # cycle always supplies it; it is a hint, never write authorization.
