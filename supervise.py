@@ -107,6 +107,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     session=secrets.token_hex(32)
     child=spawn_isolated_child(args,binding,count,lock,session)
     fault=False
+    requested_stop=False
     seen=None
     started=last_progress=last_status=clock()
     def selected():
@@ -133,6 +134,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 selected()
                 last_status=now
             if stopping():
+                requested_stop=True
                 terminate()
                 break
             if now-last_progress>30 or (count is not None and now-started>count*3+60):
@@ -144,7 +146,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
         terminate()
     # A success exit cannot authorize disappearance of unresolved recovery.
     fault=(fault or child.returncode!=0 or journal.exists() or journal.is_symlink() or
-           (count is None and not stopping()))
+           (count is None and not requested_stop))
     status('fault' if fault else 'stopped',runtime='isolated',runtime_session=session)
     return int(fault)
 
