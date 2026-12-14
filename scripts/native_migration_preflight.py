@@ -30,7 +30,7 @@ def collect():
         install_guard.check()
         stage='settings'
         data=mg.read_rc()
-        if mg.custom_rc_options(data):
+        if mg.diagnostic_rc_options(data):
             raise ValueError('Custom rc settings')
         values=mg.service_settings(data)
         sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
