@@ -172,6 +172,9 @@ FAULT_CODES={
     'Native snapshot changed':'native_snapshot_changed',
     'Session stop requested before dispatch':'stop_during_dispatch',
     'config_changed':'configuration_changed',
+    'runtime_scope_changed':'bound_shaper_configuration_changed',
+    'runtime_scope:invalid_or_inconsistent':'bound_shaper_configuration_invalid',
+    'runtime_scope_invalid':'bound_shaper_configuration_invalid',
     'account_sources_changed':'account_sources_changed',
 }
 
