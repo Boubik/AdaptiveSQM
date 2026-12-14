@@ -34,7 +34,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_runtime_activation.py','test_native_rc5_acceptance.py',
        'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py',
        'test_native_config_change_review.py','test_setup.py',
-       'test_worker_runtime.py','test_diagnostics.py','test_management.py','test_native_trial_report.py')
+       'test_controller.py','test_worker_runtime.py','test_diagnostics.py','test_management.py','test_native_trial_report.py')
 
 
 def commands(user,live):
@@ -49,6 +49,8 @@ def commands(user,live):
     yield 'migration_review',py+('scripts/native_migration_preflight.py',),True,90
     yield 'measurement_profile',py+('scripts/native_trusted_measurements.py',)+(
         () if live else ('--projection-only',)),True,90
+    if live:
+        yield 'measurement_profile_compact',py+('scripts/native_trusted_measurements.py','--compact-poll'),True,90
 
 
 def run_one(argv,report_json,timeout):
@@ -70,6 +72,7 @@ def run_one(argv,report_json,timeout):
                 for key in ('binding','identity','blockers','candidate_uid','candidate_gid',
                             'ownership_audit','projection_benchmark','identity_benchmark',
                             'collection_timing','measurement_cpu_ms','measurement_commands',
+                            'measurement_mode','measurement_combined_cpu_ms','measurement_elapsed_seconds',
                             'samples','baseline_ready_samples','probe_quality_samples',
                             'failed_stage','error'):
                     if key in row:
