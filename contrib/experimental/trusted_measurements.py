@@ -89,6 +89,14 @@ class Collector:
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
 
+    def discard_calibration(self):
+        """Do not use any pre-discontinuity sample or RTT calibration."""
+        self.previous=None
+        for baseline in self.baseline:
+            baseline.clear()
+        self.recent.clear()
+        self.quality.clear()
+
     def state(self,rates):
         r=self.reader
         if r.sources()!=r.source or r.route()!=self.route:
