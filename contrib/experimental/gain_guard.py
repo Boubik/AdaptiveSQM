@@ -109,6 +109,18 @@ class GainGuard:
         self.probe=(intent,self.policy.clock(),baseline)
         self.last=max(self.last,self.probe[1])
 
+    def probe_state(self):
+        """Trusted observation only; does not authorize any journal mutation."""
+        if self.policy.closed or self.policy.pending is not None:
+            raise ValueError('Gain state outside verified epoch')
+        if self.probe is None:
+            return 'idle'
+        intent,start,_=self.probe
+        # Reserve half a second before the absolute confirmation deadline.
+        if self.failed or self.policy.clock()-start>=7.5:
+            return 'rollback'
+        return 'confirm' if self.confirmed(intent) else 'wait'
+
     def confirmed(self,intent):
         if self.failed or self.probe is None or self.probe[0]!=intent:
             return False
