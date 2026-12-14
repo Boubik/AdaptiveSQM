@@ -8,7 +8,6 @@ import json
 import math
 import re
 import time
-from sqm_controller import observable_rate_kbit
 
 MAX_FRAME = 512
 MAX_KBIT = 2_000_000
@@ -18,6 +17,11 @@ DIRECTIONS = ('down', 'up')
 
 def integer(value, lo, hi):
     return type(value) is int and lo <= value <= hi
+
+
+def observable_rate_kbit(rate):
+    # Independent broker guard. Do not import the unprivileged controller.
+    return integer(rate,1,MAX_KBIT) and (rate<1000000 or rate%1000==0)
 
 
 def token(value):
