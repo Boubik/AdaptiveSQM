@@ -209,17 +209,20 @@ class LearnedRates:
     verified rates invalidate higher hints. Do not import historical GUI logs.
     """
     MAX_AGE=6*3600
+    REFRESH_INTERVAL=300.
 
-    def __init__(self,path,policy,*,clock=time.time):
+    def __init__(self,path,policy,*,clock=time.time,low=20.):
         self.path,self.policy,self.clock=Path(path),policy,clock
         self.entries=[None,None]
         self.pending=None
+        self.low=low
+        self.loaded=[None,None]
         self.writable=True
         try:
             row=sqm.bounded_private_json(self.path,4096)
         except FileNotFoundError:
             return
-        except (OSError,ValueError,TypeError,KeyError,OverflowError):
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
             self.writable=False
             return
         if (type(row) is not dict or set(row)!={'schema','identity','route','entries'} or
@@ -234,8 +237,8 @@ class LearnedRates:
     def valid(self,i,entry):
         return (type(entry) is dict and set(entry)=={'rate_kbit','confirmed_at'} and
                 broker_policy.integer(entry['rate_kbit'],self.policy.floors[i],self.policy.caps[i]) and
-                type(entry['confirmed_at']) in (int,float) and math.isfinite(entry['confirmed_at']) and
-                0<=self.clock()-entry['confirmed_at']<=self.MAX_AGE)
+                type(entry['confirmed_at']) in (int,float) and
+                self.clock()-self.MAX_AGE<=entry['confirmed_at']<=self.clock())
 
     def hints(self):
         return tuple(e['rate_kbit'] if self.valid(i,e) else None
@@ -253,7 +256,9 @@ class LearnedRates:
 
     def observe(self,row):
         if not (row.get('committed') or row.get('gain_confirmed')):
+            self.refresh(row)
             return
+        self.loaded=[None,None]
         before=tuple(row['observed_rates_kbit'])
         after=tuple(row['verified_rates_kbit'])
         if after!=self.policy.rates:
@@ -274,6 +279,50 @@ class LearnedRates:
             if after[i]==rate:
                 self.entries[i]=dict(rate_kbit=rate,confirmed_at=self.clock())
                 self.save()
+
+
+    def refresh(self,row):
+        """Revalidate an already confirmed exact rate with sustained fresh load.
+
+        Idle time, calibration, opposite-direction load and unconfirmed
+        probes never renew a hint. No new rate is learned from this path.
+        """
+        if (self.pending is not None or self.policy.closed or self.policy.pending is not None or
+                row.get('baseline_ready') is not True or row.get('probe_quality') is not True or
+                tuple(row.get('observed_rates_kbit',()))!=self.policy.rates or
+                tuple(row.get('verified_rates_kbit',()))!=self.policy.rates):
+            self.loaded=[None,None]
+            return
+        raw,delay=row.get('raw_excess_ms'),row.get('excess_ms')
+        traffic=row.get('traffic_mbps')
+        if (any(type(v) not in (int,float) or not 0<=v<=self.low for v in (raw,delay)) or
+                type(traffic) not in (list,tuple) or len(traffic)!=2 or
+                any(type(v) not in (int,float) or not 0<=v<=100000 for v in traffic)):
+            self.loaded=[None,None]
+            return
+        now=self.policy.clock()
+        wall=self.clock()
+        updated=False
+        for i,entry in enumerate(self.entries):
+            rates=self.policy.rates
+            if (entry is None or entry['rate_kbit']!=rates[i] or
+                    not 0<=entry['confirmed_at']<=wall or
+                    traffic[i]<(.90,.85)[i]*rates[i]/1000 or
+                    traffic[1-i]>=.60*rates[1-i]/1000):
+                self.loaded[i]=None
+                continue
+            previous=self.loaded[i]
+            if previous is None or not 0<now-previous[1]<=2.5:
+                self.loaded[i]=(now,now,1)
+                continue
+            start,_,count=previous
+            self.loaded[i]=(start,now,min(count+1,10))
+            if (count+1>=10 and now-start>=8. and
+                    wall-entry['confirmed_at']>=self.REFRESH_INTERVAL):
+                self.entries[i]=dict(rate_kbit=rates[i],confirmed_at=wall)
+                updated=True
+        if updated:
+            self.save()
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
@@ -354,7 +403,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         initial=evidence.rates
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify))
-                    learned=LearnedRates(STATE/'learned-rates.json',policy) if config.count is None else None
+                    learned=LearnedRates(STATE/'learned-rates.json',policy,low=config.thresholds[0]) if config.count is None else None
                     with ThreadPoolExecutor(max_workers=3) as pool:
                         collector=trusted_measurements.Collector(reader,
                             lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
