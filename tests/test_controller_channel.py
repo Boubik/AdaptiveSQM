@@ -45,6 +45,19 @@ class ChannelTests(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 c.sample(dict(self.sample(1),increase_allowed=value),1)
 
+    def test_trusted_gain_state_shape_is_strict(self):
+        for value in (None,True,1,[],{},'confirmed','arbitrary'):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                c.sample(dict(self.sample(1),gain_state=value),1)
+
+    def test_trusted_gain_state_cannot_invent_worker_probe(self):
+        e=self.engine()
+        with self.assertRaisesRegex(ValueError,'gain epoch mismatch'):
+            e.step(dict(self.sample(1),gain_state='confirm'))
+        self.assertTrue(e.closed)
+        self.assertIsNone(e.pending)
+        self.assertIsNone(e.ctl.probe)
+
     def test_no_probe_until_verified_acknowledgement(self):
         e,p=self.pending()
         d=p['decision']
