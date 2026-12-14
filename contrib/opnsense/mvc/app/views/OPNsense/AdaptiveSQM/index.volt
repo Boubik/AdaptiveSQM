@@ -1,9 +1,24 @@
 <style>
-    #asqm-overview { padding: 16px; }
+    #asqm-overview { padding: 16px; padding-bottom: 48px; }
+    #asqm-overview [hidden] { display:none !important; }
     #asqm-overview .asqm-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
     #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
     #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
     #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
+    /* Keep native details/summary keyboard and accessibility semantics.
+       OPNsense themes can hide the browser's default disclosure marker. */
+    #asqm-overview .asqm-disclosure { border:1px solid rgba(128,128,128,.45); border-radius:5px; margin-bottom:16px; }
+    #asqm-overview .asqm-disclosure > summary { display:flex; align-items:center; gap:10px; padding:12px 14px; cursor:pointer; font-weight:600; list-style:none; background:rgba(128,128,128,.08); border-radius:4px; }
+    #asqm-overview .asqm-disclosure > summary::-webkit-details-marker { display:none; }
+    #asqm-overview .asqm-disclosure > summary::marker { content:""; }
+    #asqm-overview .asqm-disclosure > summary:hover { background:rgba(128,128,128,.18); }
+    #asqm-overview .asqm-disclosure > summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+    #asqm-overview .asqm-disclosure > summary::before { content:""; display:block; flex:0 0 8px; width:8px; height:8px; border-right:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(-45deg); }
+    #asqm-overview .asqm-disclosure[open] > summary::before { transform:rotate(45deg); }
+    #asqm-overview .asqm-disclosure[open] > summary { border-bottom:1px solid rgba(128,128,128,.35); }
+    #asqm-overview .asqm-disclosure > summary::after { content:"Expand"; margin-left:auto; font-size:12px; font-weight:400; }
+    #asqm-overview .asqm-disclosure[open] > summary::after { content:"Collapse"; }
+    #asqm-overview .asqm-disclosure-body { padding:12px; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
 </style>
 <div class="tab-content content-box __mb" id="asqm-overview">
@@ -44,15 +59,16 @@
                 <div>ICMP targets</div>
             </div></div>
         </div>
-        <details id="asqm-runtime" style="margin-bottom:16px"><summary>Runtime diagnostics</summary>
+        <details id="asqm-runtime" class="asqm-disclosure"><summary>Runtime diagnostics</summary>
+            <div class="asqm-disclosure-body">
         <div class="row" style="margin-top:12px">
-            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div><div id="asqm-probe-quality">—</div></div></div>
+            <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (recorded cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div><div id="asqm-probe-quality">—</div></div></div>
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
         </div>
 
             <div class="table-responsive"><table class="table table-condensed">
                 <tbody>
-                    <tr><th>Worker + child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
+                    <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Missed quorum samples</th><td id="asqm-missed">—</td><th>Bandwidth writes</th><td id="asqm-writes">—</td></tr>
                     <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
@@ -68,7 +84,8 @@
                     <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
-            <p class="text-muted">Counters reset on worker restart. Missed quorum is not a packet loss percentage. Observed throughput is not physical line capacity.</p>
+            <p class="text-muted">Counters and timing depend on the runtime. Missing metrics are not zero. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
+                    </div>
         </details>
         <h3>Connection history</h3>
         <div class="form-inline">
@@ -93,24 +110,25 @@
             </div></div>
         </div>
         <p id="asqm-history-status" class="text-muted"></p>
-        <details id="asqm-advanced" style="margin-bottom:16px"><summary>Advanced graphs and history</summary>
+        <details id="asqm-advanced" class="asqm-disclosure"><summary>Advanced graphs and history</summary>
+            <div class="asqm-disclosure-body">
         <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
         <div class="row">
-            <div class="col-md-6"><div class="asqm-card">
-                <h4>Worker CPU (% of one core)</h4><p>Average since worker startup</p>
-                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Worker CPU average"></svg>
+            <div class="col-md-6" id="asqm-cpu-panel" hidden><div class="asqm-card">
+                <h4>Measurement CPU (% of one core)</h4><p>Average since measurement process startup, including reaped child processes</p>
+                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Measurement CPU average"></svg>
             </div></div>
+            <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history"></svg></div></div>
+            <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history"></svg></div></div>
         </div>
-        <div class="row">
-            <div class="col-md-6"><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Rolling 120-cycle window</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history"></svg></div></div>
-            <div class="col-md-6"><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history"></svg></div></div>
-        </div>
+        <p id="asqm-advanced-empty" class="text-muted" hidden>No advanced measurements in this range. Earlier samples may not include these metrics.</p>
         <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
                 <thead><tr><th>Time</th><th>DL limit</th><th>UL limit</th><th>DL traffic (last)</th><th>UL traffic (last)</th><th>DL peak</th><th>UL peak</th><th>Excess RTT (ms)</th><th>Probe quorum</th></tr></thead>
                 <tbody id="asqm-history"></tbody>
             </table>
         </div>
+                    </div>
         </details>
         <p class="text-muted">Live measurements are read-only. Settings and service actions are on the Settings page.</p>
     </div>
@@ -252,6 +270,12 @@ $(function () {
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
+    function optionalChart(panel,id,rows,get) {
+        var present=rows.some(function(r){var v=get(r);return numeric(v) && v>=0;});
+        $("#asqm-"+panel).prop("hidden",!present);
+        if(present){draw(id,rows,[{color:"#428bca",get:get}]);}
+        return present;
+    }
     function history(rows, available) {
         var body = $("#asqm-history").empty();
         $("#asqm-history-status").text(available ? rows.length+" historical samples (latest 12 shown)" : "History unavailable");
@@ -265,9 +289,10 @@ $(function () {
         if(advancedOpen()){latency.push({color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}});}
         draw("asqm-chart",rows,latency);
         if(!advancedOpen()){return;}
-        draw("asqm-cpu-chart",rows,[{color:"#428bca",get:function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;}}]);
-        draw("asqm-loss-chart",rows,[{color:"#428bca",get:function(r){return r.probe_no_reply_pct;}}]);
-        draw("asqm-variation-chart",rows,[{color:"#428bca",get:function(r){return r.rtt_variation_ms;}}]);
+        var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;});
+        var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;});
+        var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;});
+        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
