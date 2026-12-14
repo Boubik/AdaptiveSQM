@@ -135,7 +135,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             return broker_evidence.fingerprint([identity,upgrade.resume_config(Path('/')),
                 sqm.binding_token(sqm.load_binding(STATE/'binding.json')),config.interface,
                 config.targets,config.floor_specs,config.caps,config.thresholds])
-        reader=broker_evidence.Reader(sources,sqm.snapshot,sqm.route_identity,sqm.verify_online)
+        projection=trusted_measurements.PinnedPersistent(sqm.config_bytes,sqm.persistent_shaper,
+            identity_check(),sqm.CONFIG_LIMIT)
+        def observed_snapshot():
+            return sqm.snapshot(persistent_reader=projection.read)
+        reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         evidence=reader.collect()
         floors,caps=config.bounds(evidence.rates)
         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
