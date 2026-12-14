@@ -26,6 +26,8 @@ from sqm_controller import Controller, CapacityEvidence, TECH_MAX, NAMES, round_
 DEFAULT_TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 TARGETS = DEFAULT_TARGETS
 COMMAND_COUNTS = {}
+COMMAND_WALL_SECONDS = {}
+NATIVE_COMMANDS = ('route','ifconfig','netstat','ping','ipfw')
 COMMAND_LOCK = threading.Lock()
 IFACE = 'pppoe0'
 BINDING = None
@@ -42,8 +44,15 @@ def run(*args, timeout=2):
     command=Path(args[0]).name
     with COMMAND_LOCK:
         COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
-    return subprocess.check_output(args, text=True, timeout=timeout,
-                                   stderr=subprocess.PIPE, env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+    started=time.monotonic()
+    try:
+        return subprocess.check_output(args, text=True, timeout=timeout,
+                                       stderr=subprocess.PIPE, env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+    finally:
+        if command in NATIVE_COMMANDS:
+            elapsed=max(0.,time.monotonic()-started)
+            with COMMAND_LOCK:
+                COMMAND_WALL_SECONDS[command]=COMMAND_WALL_SECONDS.get(command,0.)+elapsed
 
 
 def probe_targets(value):
@@ -2161,7 +2170,8 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row) not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'}) or
+    if (type(row) is not dict or set(row) not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+                keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
             not number(row['updated_at'],2**53) or not 0<=now-row['updated_at']<=25 or
@@ -2180,6 +2190,12 @@ def isolated_metrics(state,status,now):
         calls=row['subprocess_calls_total']
         if (type(calls) is not dict or set(calls)!={'route','ifconfig','netstat','ping','ipfw'} or
                 any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX for v in calls.values())):
+            return None
+    if 'subprocess_wall_seconds_total' in row:
+        durations=row['subprocess_wall_seconds_total']
+        if (type(durations) is not dict or set(durations)!=set(NATIVE_COMMANDS) or
+                any(not number(v,10**10) for v in durations.values()) or
+                any(row['subprocess_calls_total'][k]==0 and v!=0 for k,v in durations.items())):
             return None
     if extra<=set(row):
         stats=row['probe_stats']
