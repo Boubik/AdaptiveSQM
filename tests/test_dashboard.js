@@ -200,6 +200,12 @@ degraded.requests[0].success({status:"ok",overview:{available:false,history_avai
 degraded.requests[0].complete();
 assert.match(degraded.control("wan-status").label,/Degraded.*regulation paused/);
 assert.equal(degraded.control("down-limit").label,"—","no stale limits during pause");
+const wanPause=harness();
+wanPause.requests[0].success({status:"ok",overview:{available:false,history_available:true,
+    history:[],supervisor:{phase:"running",degraded:true,wait_reason:"wan_route_unavailable"}}});
+wanPause.requests[0].complete();
+assert.match(wanPause.control("wan-status").label,/original WAN route/);
+assert.equal(wanPause.control("down-limit").label,"—");
 console.log("Verified degraded status and unavailable live metrics");
 
 const settingsUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
