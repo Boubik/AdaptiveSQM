@@ -792,7 +792,7 @@ class RotationTests(unittest.TestCase):
         return lost
 
     def test_wan_pause_same_route_resumes_after_two_fresh_quorums(self):
-        for reason in ('wan_no_ipv4','probe_route_mismatch'):
+        for reason in ('wan_no_ipv4','probe_route_mismatch','wan_interface_missing'):
             with self.subTest(reason=reason):
                 self.setUp()
                 lost=self.wan_loss_fixture(reason)
