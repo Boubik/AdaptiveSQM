@@ -184,3 +184,12 @@ seriesTest.event("advanced","toggle");
 assertMainColors();
 assert.equal(seriesTest.requests.length,1);
 console.log("Main chart legends match rendered colors in both disclosure states");
+
+
+const degraded=harness();
+degraded.requests[0].success({status:"ok",overview:{available:false,history_available:true,
+    history:[],supervisor:{phase:"running",degraded:true}}});
+degraded.requests[0].complete();
+assert.match(degraded.control("wan-status").label,/Degraded.*regulation paused/);
+assert.equal(degraded.control("down-limit").label,"—","no stale limits during pause");
+console.log("Verified degraded status and unavailable live metrics");
