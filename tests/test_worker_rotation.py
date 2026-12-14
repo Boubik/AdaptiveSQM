@@ -554,7 +554,13 @@ class RotationTests(unittest.TestCase):
                 self.assertEqual(self.v.writes,[])
 
     def test_sigkill_during_pending_gain_is_terminal(self):
-        self.exit_fixture(-signal.SIGKILL,lambda c:self.v.backend.gain.probe is not None)
+        armed=[False]
+        original=self.wait
+        def wait():
+            original()
+            armed[0]=self.v.backend.gain.probe is not None
+        self.wait=wait
+        self.exit_fixture(-signal.SIGKILL,lambda c:armed[0])
         notices=[]
         with self.assertRaisesRegex(ValueError,'requires settled state'):
             self.run_cycle(count=40,recover_worker_exit=True,
