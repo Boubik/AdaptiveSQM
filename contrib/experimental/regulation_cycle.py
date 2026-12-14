@@ -96,12 +96,17 @@ class Cycle:
             raise
 
     def step(self,*,allow_timing_resync=False):
+        local_timing_fault=False
         try:
             if not self.started:
                 raise ValueError('Regulation cycle not started')
             self.check()
             p=self.policy
-            sample=self.collector.poll(p.rates)
+            try:
+                sample=self.collector.poll(p.rates)
+            except CounterTimingFault:
+                local_timing_fault=True
+                raise
             p.verify(sample.evidence,p.rates,p.clock())
             self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
                                       sample.delay,sample.ready,sample.quality)
@@ -154,7 +159,7 @@ class Cycle:
         except CounterTimingFault:
             # Only the trusted collector can raise this before worker dispatch.
             # The caller must prove quiescence or close the session.
-            if not allow_timing_resync:
+            if not (allow_timing_resync and local_timing_fault):
                 self.close()
             raise
         except BaseException:
