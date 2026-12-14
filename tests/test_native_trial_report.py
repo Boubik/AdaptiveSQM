@@ -67,3 +67,28 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('private-command',str(projected))
         self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':0})['average_cpu_percent_of_one_core'])
         self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':10,'worker_cpu_seconds':True})['average_cpu_percent_of_one_core'])
+
+
+    def test_compact_keeps_fault_and_rotation_amid_routine_events(self):
+        rows=[dict(event='isolated_runtime_fault',ts='old',reason='fixture'),
+              dict(event='isolated_worker_ready',ts='start'),
+              dict(event='isolated_baseline',ts='ready')]
+        rows.extend(dict(event='applied',ts=str(i)) for i in range(50))
+        rows.append(dict(event='isolated_worker_rotation',ts='rotation',outcome='completed'))
+        rows.extend(dict(event='probe_result',ts=str(i)) for i in range(50,70))
+        compact=trial.compact_events(rows)
+        self.assertEqual([r['ts'] for r in compact],['old','ready','rotation','68','69'])
+        self.assertEqual(trial.compact_events([]),[])
+        self.assertEqual(len(rows),74)
+
+    def test_compact_report_preserves_health_sample_and_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            rows=[dict(event='isolated_runtime_fault',ts='old')]
+            rows.extend(dict(event='applied',ts=str(i)) for i in range(12))
+            with patch.object(trial.diagnostics,'read_events',return_value={'events':rows}):
+                full=trial.report(state,state/'installed.json',1000.)
+                compact=trial.report(state,state/'installed.json',1000.,compact=True)
+            self.assertEqual(len(full.pop('events')),10)
+            self.assertEqual([r['ts'] for r in compact.pop('events')],['old','10','11'])
+            self.assertEqual(full,compact)
