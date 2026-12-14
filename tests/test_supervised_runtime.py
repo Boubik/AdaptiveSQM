@@ -240,3 +240,75 @@ class LearnedRatesTests(unittest.TestCase):
         self.assertFalse(restored.writable)
         restored.save()
         self.assertEqual(self.path.read_text(),'not-json')
+
+
+    def refresh_fixture(self):
+        self.policy.clock=lambda:self.now
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        self.now+=self.learned.REFRESH_INTERVAL
+        return dict(observed_rates_kbit=list(self.policy.rates),
+                    verified_rates_kbit=list(self.policy.rates),
+                    committed=False,gain_confirmed=False,baseline_ready=True,
+                    probe_quality=True,raw_excess_ms=4.,excess_ms=3.,
+                    traffic_mbps=[155.,1.])
+
+    def feed_refresh(self,row,count):
+        for _ in range(count):
+            self.learned.observe(row)
+            self.now+=1
+
+    def test_confirmed_capacity_is_renewed_only_under_sustained_clean_load(self):
+        row=self.refresh_fixture()
+        before=self.path.read_bytes()
+        self.feed_refresh(row,9)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.feed_refresh(row,1)
+        self.assertNotEqual(self.path.read_bytes(),before)
+        confirmed_at=self.learned.entries[0]['confirmed_at']
+        self.assertEqual(confirmed_at,self.now-1)
+        self.assertEqual(self.learned.hints(),(159650,None))
+        with patch.object(runtime.sqm,'atomic_json') as save:
+            self.feed_refresh(row,40)
+            save.assert_not_called()
+        self.now=confirmed_at+self.learned.MAX_AGE-1
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),
+                         (159650,None))
+
+    def test_idle_mixed_load_gap_and_bad_quality_cannot_renew_hint(self):
+        row=self.refresh_fixture()
+        before=self.path.read_bytes()
+        for invalid in (dict(traffic_mbps=[.1,.1]),dict(traffic_mbps=[155.,25.]),
+                        dict(baseline_ready=False),dict(probe_quality=False),
+                        dict(raw_excess_ms=21.),dict(excess_ms=None),
+                        dict(verified_rates_kbit=[155000,30000])):
+            self.feed_refresh(row,9)
+            self.feed_refresh(dict(row,**invalid),1)
+            self.assertEqual(self.path.read_bytes(),before)
+        self.feed_refresh(row,9)
+        self.now+=3
+        self.feed_refresh(row,1)
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_no_new_hint_without_independent_gain_and_pending_probe_never_refreshes(self):
+        row=self.refresh_fixture()
+        self.learned.entries=[None,None]
+        self.feed_refresh(row,20)
+        self.assertEqual(self.learned.hints(),(None,None))
+        row=self.refresh_fixture()
+        before=self.path.read_bytes()
+        self.learned.pending=(0,159650)
+        self.feed_refresh(row,20)
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_extreme_timestamp_and_nested_json_do_not_break_advisory_load(self):
+        row=self.refresh_fixture()
+        stored=runtime.sqm.bounded_private_json(self.path,4096)
+        stored['entries'][0]['confirmed_at']=10**400
+        runtime.sqm.atomic_json(self.path,stored)
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),
+                         (None,None))
+        self.path.write_text('['*1500+'0'+']'*1500)
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now)
+        self.assertEqual(restored.hints(),(None,None))
+        self.assertFalse(restored.writable)
