@@ -306,7 +306,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 wait=lambda:wait_next(collector,stopping),publish=publish_row,
                                 progress=progress,boundary=lambda:gate.hold(epoch),
                                 resync_notice=resync_notice if config.count is None else None,
-                                quorum_wait=quorum_wait if config.count is None else None)
+                                quorum_wait=quorum_wait if config.count is None else None,
+                                lifecycle_notice=sqm.emit if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
