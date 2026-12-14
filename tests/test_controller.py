@@ -146,7 +146,7 @@ class AutoMinimumTests(unittest.TestCase):
         self.assertFalse(sqm.same_rates((.1,),(.101,)))
         self.assertTrue(sqm.same_rates((.1,),(.10000001,)))
 
-if __name__=='__main__': unittest.main(verbosity=2)
+
 
 
 class LearnedCooldownTests(unittest.TestCase):
@@ -216,3 +216,5 @@ class LearnedCooldownTests(unittest.TestCase):
         self.assertEqual(s.rates,(200.,41.))
         self.assertEqual(s.results[-1]['outcome'],'no_confirmed_gain')
         self.assertIsNone(s.ctl.learned_hint[1])
+
+if __name__=='__main__': unittest.main(verbosity=2)
