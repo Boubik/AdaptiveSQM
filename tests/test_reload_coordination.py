@@ -1,5 +1,5 @@
 """Vendor-lock and configured-reset boundary tests; no live shaper operations."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import os
 from pathlib import Path
@@ -189,3 +189,66 @@ class ResetTests(unittest.TestCase):
                 runtime.settle_reset(SimpleNamespace(hold=hold),'old',self.backend,
                     self.cfg,self.initial,stopping=lambda:False,progress=Mock())
         archive.assert_not_called()
+
+
+class RuntimeRestartTests(unittest.TestCase):
+    def exercise(self,wrong=False):
+        cfg=runtime.Config('igc0','a'*64,tuple(sqm.DEFAULT_TARGETS),
+                           (None,None),(None,None),(20.,30.,50.),None)
+        first=SimpleNamespace(identity='b'*64,route='c'*64,rates=(205000,41000))
+        second=SimpleNamespace(identity=first.identity,route=first.route,
+                               rates=(199000 if wrong else 200000,41000))
+        reader=Mock()
+        reader.collect.side_effect=[first,second]
+        gate=Mock()
+        gate.hold.side_effect=lambda expected=None,**kw:nullcontext(
+            'first' if expected is None else expected)
+        policies=[]
+        def begin(policy,*args):
+            policies.append(policy)
+            return nullcontext(Mock(policy=policy))
+        rows=[]
+        rebase=Mock()
+        def rotating(*args,**kw):
+            kw['publish']({'sequence':1})
+            if len(policies)==1:
+                raise native.ReloadBoundary('fixture generation')
+            return {'ok':True}
+        with patch.object(runtime.native_backend,'native_preflight'), \
+                patch.object(runtime.native_backend,'inherited_supervisor',return_value=Mock()), \
+                patch.object(runtime.native_backend,'lifecycle_guard'), \
+                patch.object(runtime.native_backend,'supervised_lease',
+                             return_value=nullcontext(Mock())) as lease, \
+                patch.object(runtime.native_backend,'FirewallEpoch',return_value=gate), \
+                patch.object(runtime.native_backend,'begin_backend',side_effect=begin), \
+                patch.object(runtime.launch_identity,'authorized_identity',
+                             return_value=nullcontext((1998,1998,lambda:'d'*64))), \
+                patch.object(runtime.broker_evidence,'Reader',return_value=reader), \
+                patch.object(runtime.trusted_measurements,'Collector',return_value=Mock()), \
+                patch.object(runtime.sqm,'configure_targets'), \
+                patch.object(runtime.sqm,'configure_binding'), \
+                patch.object(runtime.sqm,'IFACE','fixture'), \
+                patch.object(runtime,'settle_reset',return_value=('second',(200000,41000))), \
+                patch.object(runtime.session_lifecycle,'run_rotating',side_effect=rotating), \
+                patch.object(runtime.sqm,'emit'):
+            if wrong:
+                with self.assertRaisesRegex(ValueError,'restart evidence changed'):
+                    runtime.run(cfg,9,2,stopping=lambda:False,publish=rows.append,
+                                progress=Mock(),rotate_workers=True,rebase=rebase)
+            else:
+                result=runtime.run(cfg,9,2,stopping=lambda:False,publish=rows.append,
+                                   progress=Mock(),rotate_workers=True,rebase=rebase)
+                self.assertTrue(result['ok'])
+        lease.assert_called_once()
+        rebase.assert_called_once()
+        self.assertEqual(len(policies),1 if wrong else 2)
+        self.assertEqual([r['sequence'] for r in rows],[1] if wrong else [1,2])
+        if not wrong:
+            self.assertEqual(policies[1].rates,(200000,41000))
+            self.assertNotEqual(policies[0].session,policies[1].session)
+
+    def test_verified_reset_starts_fresh_policy_under_same_lease(self):
+        self.exercise()
+
+    def test_changed_rates_before_new_journal_fail_closed(self):
+        self.exercise(wrong=True)
