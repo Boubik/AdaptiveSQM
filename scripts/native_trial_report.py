@@ -110,7 +110,8 @@ def compact_events(events):
     significant=[row for row in events if row['event'] not in ROUTINE_EVENTS|START_EVENTS]
     routine=[row for row in events if row['event'] in ROUTINE_EVENTS]
     startup=[row for row in events if row['event'] in START_EVENTS]
-    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]}
+    bounds=[row for row in events if row['event']=='isolated_rate_bounds']
+    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]}
     return [row for row in events if id(row) in keep]
 
 
