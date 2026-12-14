@@ -138,8 +138,9 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
     with parent,child:
         proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds)
         child.close()
-        client=controller_client.Client(parent,rates,floors,caps)
+        client=None
         try:
+            client=controller_client.Client(parent,rates,floors,caps)
             ready(parent,True)
             def alive():
                 if proc.poll() is not None or client.closed:
@@ -147,7 +148,8 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
             alive()
             yield client,alive
         finally:
-            client.close()
+            if client is not None:
+                client.close()
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=3)
