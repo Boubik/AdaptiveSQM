@@ -175,7 +175,7 @@ def emit(**fields):
                       **fields}, separators=(',', ':'), allow_nan=False), flush=True)
 
 
-def snapshot(queue_stats=None):
+def snapshot(queue_stats=None,*,persistent_reader=None):
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
@@ -189,7 +189,8 @@ def snapshot(queue_stats=None):
     # the physical interface match and the persistent relationship on every read.
     selected=binding_rules(BINDING)
     live=inventory_from_text(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
-    plan=setup_plan(read_persistent(),live,selected)
+    persistent=(read_persistent if persistent_reader is None else persistent_reader)()
+    plan=setup_plan(persistent,live,selected)
     verify_binding(BINDING,plan)
     ids,rates,signatures=snapshot_from_text(rules,queues,sched,IFACE,selected)
     # Journal/cache identity includes persistent UUIDs for explicit bindings.
