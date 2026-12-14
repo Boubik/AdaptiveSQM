@@ -729,3 +729,47 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(notices,[])
         self.assertEqual(self.v.writes,[])
         self.assertTrue(self.v.path.exists())
+
+
+    def test_config_pause_wait_releases_vendor_boundary_and_stop_never_restores_blindly(self):
+        busy=self.config_contention_fixture()
+        held=[False]
+        @contextmanager
+        def boundary():
+            self.assertFalse(held[0])
+            held[0]=True
+            try:
+                yield
+            finally:
+                held[0]=False
+        def config_wait(seconds):
+            self.assertFalse(held[0])
+            self.assertTrue(busy[0])
+            self.assertTrue(self.clients[0].closed)
+            self.stop=True
+        with self.assertRaisesRegex(ValueError,'Config pause interrupted by stop'):
+            self.run_cycle(count=5,boundary=boundary,config_wait=config_wait,
+                           resync_notice=lambda *r:None)
+        self.assertFalse(held[0])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_config_contention_with_pending_gain_never_pauses(self):
+        from identity_system import IdentitySourceError
+        busy=[False]
+        source=self.v.reader.sources
+        original=self.wait
+        def sources():
+            if busy[0]:
+                raise IdentitySourceError('config_recheck:config_lock_busy')
+            return source()
+        self.v.reader.sources=sources
+        def wait():
+            original()
+            busy[0]=self.v.backend.gain.probe is not None
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'Config pause requires settled state'):
+            self.run_cycle(count=40,config_wait=lambda _:self.fail('unexpected wait'),
+                           resync_notice=lambda *r:self.fail('unexpected recovery'))
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
