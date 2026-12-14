@@ -61,8 +61,9 @@ def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:No
         def matches_config(data):
             # A changed projection may only be reused after full account,
             # ownership and double-read verification by this same lease.
-            verify()
-            return data==system.config
+            if data!=last_verified:
+                verify()
+            return data==last_verified
         verify.matches_config=matches_config
         verify()
         yield row['uid'],row['gid'],verify
