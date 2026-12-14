@@ -4,6 +4,7 @@ No usermod, userdel, groupmod or groupdel. The caller owns the installer
 and identity locks. Configuration and account readers are not atomic
 against unrelated privileged writers.
 """
+from contextlib import contextmanager
 import errno
 import fcntl
 import time
@@ -47,7 +48,15 @@ def source_step(stage,operation,*args,**kwargs):
         raise IdentitySourceError(stage+':invalid_or_inconsistent') from exc
 
 
-def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=False):
+def file_stamp(st):
+    return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns,
+            st.st_uid,st.st_gid,st.st_mode,st.st_nlink)
+
+
+def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=False,
+               snapshot=False,cached=None):
+    if (snapshot or cached is not None) and not shared_lock:
+        raise ValueError('Configuration snapshot requires shared lock')
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
         if shared_lock:
@@ -74,14 +83,16 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
             raise IdentitySourceError('link_count')
         if st.st_size>limit:
             raise IdentitySourceError('size_limit')
-        data=stream.read(limit+1)
+        stamp=file_stamp(st)
+        # Only the private, read-only observation context supplies a cached
+        # snapshot. Even a cache hit opens, locks and validates the file.
+        data=cached[1] if cached is not None and cached[0]==stamp else stream.read(limit+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
-                (st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_uid,st.st_gid,st.st_mode,st.st_nlink)!=
-                (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_uid,after.st_gid,after.st_mode,after.st_nlink) or
+                stamp!=file_stamp(after) or
                 not os.path.samestat(after,os.lstat(path))):
             raise IdentitySourceError('source_changed')
-    return data
+    return (stamp,data) if snapshot else data
 
 
 def check_config_owner(st,users,groups):
@@ -116,6 +127,12 @@ def check_config_owner(st,users,groups):
 def read_config(local):
     users,groups=local
     return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups),shared_lock=True)
+
+
+def read_config_snapshot(local,cached=None):
+    users,groups=local
+    return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups),
+                      shared_lock=True,snapshot=True,cached=cached)
 
 
 def configured_ids(data):
@@ -322,6 +339,25 @@ class System:
         self.projection=None
         self._local_digest=None
         self._local_records=None
+        self._observing=False
+        self._observation_cache=None
+
+    @contextmanager
+    def observation(self):
+        """Reuse bytes only within a single trusted read-only measurement.
+
+        No cache survives dispatch, failure, recovery or even the next sample.
+        All non-observation calls keep the original two full locked reads.
+        """
+        if self.configuration_scope is None or self._observing:
+            raise ValueError('Invalid configuration observation scope')
+        self._observing=True
+        self._observation_cache=None
+        try:
+            yield
+        finally:
+            self._observation_cache=None
+            self._observing=False
 
     def records(self):
         # Scoped reads may collide with an ordinary OPNsense config save.
@@ -336,6 +372,7 @@ class System:
             try:
                 return self._records()
             except IdentitySourceError as exc:
+                self._observation_cache=None
                 if attempt==len(delays) or exc.code not in transient:
                     raise
                 time.sleep(delays[attempt])
@@ -354,7 +391,10 @@ class System:
             local=deepcopy(self._local_records)
         else:
             local=source_step('local_parse',local_records,master,group)
-        before=source_step('config_read',read_config,local)
+        if self._observing:
+            before_stamp,before=source_step('config_read',read_config_snapshot,local,self._observation_cache)
+        else:
+            before=source_step('config_read',read_config,local)
         changed=self.config!=before
         if self.config is not None and changed and self.configuration_scope is None:
             raise IdentitySourceError('config_changed')
@@ -371,8 +411,13 @@ class System:
         nss=source_step('nss_lookup',identity.system_records)
         result=source_step('local_nss_reconcile',reconcile,local,nss)
         if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
-                source_step('group_recheck',read_fixed,GROUP)!=group or
-                source_step('config_recheck',read_config,local)!=before):
+                source_step('group_recheck',read_fixed,GROUP)!=group):
+            raise IdentitySourceError('account_sources_changed')
+        if self._observing:
+            after_stamp,after=source_step('config_recheck',read_config_snapshot,local,self._observation_cache)
+            if before_stamp!=after_stamp or before!=after:
+                raise IdentitySourceError('account_sources_changed')
+        elif source_step('config_recheck',read_config,local)!=before:
             raise IdentitySourceError('account_sources_changed')
         if self.configuration_scope is not None and self._local_digest!=source:
             from copy import deepcopy
@@ -381,6 +426,8 @@ class System:
         self.config=before
         self.configured=frozenset(configured)
         self.scope,self.projection=scope,projection
+        if self._observing:
+            self._observation_cache=(before_stamp,before)
         return result
 
     def verify_row(self,row):
