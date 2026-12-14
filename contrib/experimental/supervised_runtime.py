@@ -227,8 +227,13 @@ class LearnedRates:
             return
         if (type(row) is not dict or set(row)!={'schema','identity','route','entries'} or
                 type(row['schema']) is not int or row['schema']!=1 or
-                row['identity']!=policy.identity or row['route']!=policy.route or
+                not broker_policy.token(row['identity']) or not broker_policy.token(row['route']) or
                 type(row['entries']) is not list or len(row['entries'])!=2):
+            # Unknown or malformed schema: ignore, but do not overwrite.
+            self.writable=False
+            return
+        if row['identity']!=policy.identity or row['route']!=policy.route:
+            # A valid old epoch may be replaced by new confirmed evidence.
             return
         for i,entry in enumerate(row['entries']):
             if self.valid(i,entry):
