@@ -148,7 +148,13 @@ const logRows=[
     {ts:"2026-12-14T08:24:00+00:00",event:"isolated_measurement_resync",outcome:"completed"},
     {ts:"2026-12-14T08:25:00+00:00",event:"isolated_runtime_fault",reason:"counter_regressed"}
 ];
-logHarness.requests[0].success({available:true,events:logRows});
+logHarness.requests[0].success({available:true,events:logRows,pause_history:{reasons:{
+    wan_route_unavailable:{completed:2,total_seconds:12.5,incomplete:1},
+    probe_quorum_lost:{completed:0,total_seconds:0,incomplete:0},
+    config_lock_busy:{completed:1,total_seconds:3,incomplete:0}
+}}});
+assert.match(logHarness.control("pause-summary").label,/WAN route: 2 completed, 12\.5 s, 1 unpaired/);
+assert.match(logHarness.control("pause-summary").label,/Configuration save: 1 completed, 3\.0 s/);
 logHarness.requests[0].complete();
 for(const [kind,count] of [["all",5],["writes",1],["faults",1],["lifecycle",2],["recovery",1]]){
     logHarness.control("log-type").val(kind);
