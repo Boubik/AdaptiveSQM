@@ -10,7 +10,7 @@ $(function(){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
             var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery"].indexOf(r.event)<0){return;}
-            if(type==="faults" && !/fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event)){return;}
+            if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event)){return;}
             if(query && [r.ts,r.event,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
             var tr=$("<tr>");
             [r.ts,r.event,rate,details||"—"].forEach(function(v){$("<td>").text(v).appendTo(tr);});
