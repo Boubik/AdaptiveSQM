@@ -674,8 +674,7 @@ def setup_plan(persistent, live, selected=None):
 
 
 def read_persistent(config_path='/conf/config.xml'):
-    with open(config_path,'rb') as stream:
-        return persistent_shaper(stream.read(CONFIG_LIMIT+1))
+    return persistent_shaper(config_bytes(config_path))
 
 
 def creation_context(data, logical, physical):
@@ -746,9 +745,40 @@ def creation_plan(data, live, logical, down, up):
                 note='Disabled objects only. No shaper reload, no service start. Native model assigns IDs and validates before saving.')
 
 
-def config_bytes():
-    with open('/conf/config.xml','rb') as stream:
-        return stream.read(CONFIG_LIMIT+1)
+def config_bytes(config_path='/conf/config.xml'):
+    """Read a coherent vendor-locked snapshot, including on write/recovery paths.
+
+    Do not block on a vendor writer while holding a lifecycle lock. Retry
+    only short read contention or replacement, and never use old data.
+    """
+    for attempt,delay in enumerate((.05,.10,.20,None)):
+        try:
+            fd=os.open(config_path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as stream:
+                before=os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1:
+                    raise ValueError('Unsafe configuration file')
+                fcntl.flock(stream.fileno(),fcntl.LOCK_SH|fcntl.LOCK_NB)
+                before=os.fstat(stream.fileno())
+                if before.st_nlink!=1 or not os.path.samestat(before,os.lstat(config_path)):
+                    raise BlockingIOError('Configuration source changed')
+                if before.st_size>CONFIG_LIMIT:
+                    raise ValueError('Unsupported or oversized configuration XML')
+                data=stream.read(CONFIG_LIMIT+1)
+                after=os.fstat(stream.fileno())
+                if (len(data)!=before.st_size or
+                        (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_mode,
+                         before.st_uid,before.st_gid,before.st_nlink)!=
+                        (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_mode,
+                         after.st_uid,after.st_gid,after.st_nlink) or
+                        not os.path.samestat(after,os.lstat(config_path))):
+                    raise BlockingIOError('Configuration source changed')
+                return data
+        except (BlockingIOError,FileNotFoundError):
+            if delay is None:
+                raise ValueError('Configuration read contention exhausted') from None
+            time.sleep(delay)
+
 
 
 def staged_identity(data, binding, enabled):
@@ -775,8 +805,7 @@ def staged_identity(data, binding, enabled):
 
 
 def read_creation_plan(requested, logical, down, up, config_path='/conf/config.xml'):
-    with open(config_path,'rb') as stream:
-        data=stream.read(CONFIG_LIMIT+1)
+    data=config_bytes(config_path)
     return creation_plan(data,collect_inventory(requested),logical,down,up)
 
 
