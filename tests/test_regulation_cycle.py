@@ -327,3 +327,11 @@ class CycleTests(unittest.TestCase):
             self.v.backend.evidence()
             self.assertEqual(route.call_count,2)
         self.assertEqual(self.v.writes,[])
+
+
+    def test_compact_poll_preserves_full_gain_rollback_and_congestion_traces(self):
+        for scenario in ('gain','rollback','decrease'):
+            with self.subTest(scenario=scenario):
+                self.setUp()
+                self.v.collector.compact_poll=True
+                self.assertTrue(trace(self.v,self.client,lambda:None,scenario)['match'])
