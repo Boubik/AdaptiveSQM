@@ -171,3 +171,39 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.publish(sample(sequence=6,committed=True))
             emit.assert_not_called()
+
+
+    def test_advanced_metrics_reach_live_overview_and_history_without_extra_probes(self):
+        with patch.object(self.publisher,'cpu_time',return_value=self.publisher.cpu_start+1.):
+            self.clock=10.
+            self.publish(sample(probe_replies_ms=[10.,12.,None],probe_quality=False))
+            self.clock=70.
+            self.publish(sample(sequence=2,probe_replies_ms=[12.,16.,None],probe_quality=False))
+        public=overview.overview(self.state)
+        row=public['sample']
+        self.assertEqual(row['probe_replies'],2)
+        self.assertAlmostEqual(row['probe_no_reply_pct'],100/3)
+        self.assertEqual(row['rtt_variation_ms'],3.)
+        self.assertAlmostEqual(row['diagnostics']['cpu_core_fraction'],1/70)
+        self.assertEqual(row['snapshot_interval_seconds'],1)
+        history=sqm.read_history(self.state,10)[-1]
+        self.assertEqual(overview.project(history)['rtt_variation_ms'],3.)
+        self.assertAlmostEqual(overview.project(history)['diagnostics']['cpu_core_fraction'],1/70)
+        archive=sqm.read_archive(self.state,'day',now=self.now+1)[-1]
+        self.assertIn('probe_stats',archive)
+        envelope=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)
+        self.assertNotIn('probe_replies_ms',str(envelope))
+        for bad in (dict(probe_replies=4),dict(probe_stats=dict(envelope['metrics']['probe_stats'],probe_attempts=361)),
+                    dict(worker_cpu_seconds=-1),dict(probe_stats=dict(envelope['metrics']['probe_stats'],extra='untrusted'))):
+            forged=dict(envelope,metrics=dict(envelope['metrics'],**bad))
+            sqm.atomic_json(self.state/'isolated-metrics.json',forged)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+    def test_probe_window_cleared_after_rebase(self):
+        self.publish(sample(probe_replies_ms=[10.,12.,None],probe_quality=False))
+        self.publisher.rebase()
+        self.publish(sample(sequence=2,probe_replies_ms=[20.,22.,24.],probe_quality=False))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['probe_stats']['probe_attempts'],3)
+        self.assertEqual(row['probe_stats']['probe_no_reply_pct'],0.)
+        self.assertIsNone(row['probe_stats']['rtt_variation_ms'])
