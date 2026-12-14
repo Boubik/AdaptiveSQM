@@ -106,6 +106,132 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[(0,205.)])
         self.assertTrue(self.v.path.exists())
 
+    def test_timing_gap_replaces_live_worker_and_discards_calibration(self):
+        notices=[]
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5))
+            if calls[0]==17:
+                self.v.now+=2.
+        self.wait=wait
+        result=self.run_cycle(count=20,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[('started','counter_interval_long'),
+                                  ('completed','counter_interval_long')])
+        self.assertEqual(len(self.clients),2)
+        self.assertEqual(self.exits,[16,4])
+        self.assertTrue(self.rows[15]['baseline_ready'])
+        self.assertFalse(self.rows[16]['baseline_ready'])
+        self.assertEqual([row['sequence'] for row in self.rows],list(range(1,21)))
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_gap_with_counter_regression_is_not_resynchronized(self):
+        notices=[]
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5))
+            if calls[0]==2:
+                self.v.now+=2.
+                self.v.counts=(0,0)
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'counter_regressed'):
+            self.run_cycle(count=4,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_gap_during_pending_gain_remains_terminal(self):
+        notices=[]
+        original=self.wait
+        def wait():
+            original()
+            if self.v.backend.gain.probe is not None:
+                self.v.now+=2.
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'resync requires settled state'):
+            self.run_cycle(count=40,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_consecutive_timing_faults_stop_without_loop(self):
+        notices=[]
+        def wait():
+            self.v.advance((.5,.5))
+            self.v.now+=2.
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'resync budget exhausted'):
+            self.run_cycle(count=3,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(len(notices),2)
+        self.assertEqual(len(self.clients),2)
+        self.assertEqual(self.rows,[])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_three_resyncs_per_five_minutes_are_maximum(self):
+        notices=[]
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5))
+            if calls[0]%2:
+                self.v.now+=2.
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'resync budget exhausted'):
+            self.run_cycle(count=10,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(len(notices),6)
+        self.assertEqual(len(self.clients),4)
+        self.assertEqual(len(self.rows),3)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_resync_keeps_confirmed_gain_and_trusted_cooldowns(self):
+        notices=[]
+        injected=[False]
+        original=self.wait
+        def wait():
+            original()
+            if self.v.writes and self.v.backend.gain.probe is None and not injected[0]:
+                injected[0]=True
+                self.v.now+=2.
+        result=session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
+            self.worker,count=40,stopping=lambda:False,wait=wait,
+            publish=self.rows.append,progress=lambda:None,worker_budget=64,rotate_at=50,
+            resync_notice=lambda *row:notices.append(row))
+        self.assertTrue(injected[0])
+        self.assertEqual(result['gain_confirmations'],1)
+        self.assertEqual(len(self.clients),2)
+        self.assertEqual(self.starts[1][1],(205000,40000))
+        self.assertGreaterEqual(self.starts[1][2][0],1800.)
+        self.assertEqual(self.starts[1][3]['allowed'],[[205.,40.]])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.path.exists())
+
+    def test_resync_refuses_changed_native_pair_on_replacement(self):
+        notices=[]
+        original=self.worker
+        @contextmanager
+        def changed(rates,holds,budget):
+            with original(rates,holds,budget) as pair:
+                if len(self.clients)>1:
+                    self.v.live=(self.v.live[0],(207.,40.),self.v.live[2])
+                yield pair
+        self.worker=changed
+        def wait():
+            self.v.advance((.5,.5))
+            self.v.now+=2.
+        self.wait=wait
+        with self.assertRaises(ValueError):
+            self.run_cycle(count=3,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[('started','counter_interval_long')])
+        self.assertEqual(self.rows,[])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
     def test_bad_rotation_budget_refused(self):
         with self.assertRaises(ValueError):
             session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
