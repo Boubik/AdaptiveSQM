@@ -221,6 +221,123 @@ def revision_only_change(before,after):
         return False
 
 
+def nginx_ban_neutral(data):
+    """Remove only validated direct Nginx ban records and their indentation.
+
+    Preserve all other bytes, including the Nginx model version, general
+    configuration, TLS, WAF, aliases and all unknown plugin fields.
+    """
+    import ipaddress
+    import re
+    from xml.parsers import expat
+    # The revision parser also rejects DTDs and unsupported revision shapes.
+    data=revision_neutral(data)
+    parser=expat.ParserCreate()
+    path=[]
+    spans=[]
+    current=None
+    values={}
+    uuids=set()
+    roots=0
+    models=0
+    ban_path=['opnsense','OPNsense','Nginx','ban']
+    def refuse(*args):
+        raise ValueError('Unsupported Nginx ban structure')
+    def inside():
+        return path[:4]==ban_path
+    def start(name,attrs):
+        nonlocal current,values,roots,models
+        path.append(name)
+        if path==['opnsense','OPNsense']:
+            roots+=1
+        if path==ban_path[:3]:
+            models+=1
+        if not inside():
+            return
+        if len(path)==4:
+            uid=attrs.get('uuid','')
+            if (set(attrs)!={'uuid'} or
+                    not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',uid) or
+                    uid.lower() in uuids or len(uuids)>=100000):
+                refuse()
+            uuids.add(uid.lower())
+            current=parser.CurrentByteIndex
+            values={}
+        elif len(path)==5:
+            if attrs or name not in ('ip','time') or name in values:
+                refuse()
+            values[name]=''
+        else:
+            refuse()
+    def chars(value):
+        if inside():
+            if len(path)==4:
+                if value.strip():
+                    refuse()
+            elif len(path)==5:
+                name=path[-1]
+                values[name]+=value
+                if len(values[name])>128:
+                    refuse()
+        elif path==ban_path[:3] and value.strip():
+            refuse()
+    def end(name):
+        nonlocal current
+        if path==ban_path:
+            if set(values)!={'ip','time'}:
+                refuse()
+            address=values['ip']
+            when=values['time']
+            if (address!=address.strip() or '%' in address or
+                    not re.fullmatch(r'[0-9]{1,19}',when) or int(when)>2**63-1):
+                refuse()
+            ipaddress.ip_network(address,strict=False)
+            end_at=parser.CurrentByteIndex
+            if data[end_at:end_at+6]!=b'</ban>':
+                refuse()
+            while current>0 and data[current-1] in b' \t\r\n':
+                current-=1
+            spans.append((current,end_at+6))
+            current=None
+        path.pop()
+    def markup(*args):
+        if inside():
+            refuse()
+    parser.StartElementHandler=start
+    parser.EndElementHandler=end
+    parser.CharacterDataHandler=chars
+    parser.CommentHandler=markup
+    parser.ProcessingInstructionHandler=markup
+    parser.StartCdataSectionHandler=markup
+    parser.StartDoctypeDeclHandler=refuse
+    parser.EntityDeclHandler=refuse
+    parser.ExternalEntityRefHandler=refuse
+    try:
+        parser.Parse(data,True)
+    except expat.ExpatError as exc:
+        raise ValueError('Unsupported Nginx ban structure') from exc
+    if roots!=1 or models!=1:
+        refuse()
+    parts=[]
+    previous=0
+    for start_at,end_at in spans:
+        if start_at<previous:
+            refuse()
+        parts.append(data[previous:start_at])
+        previous=end_at
+    parts.append(data[previous:])
+    return b''.join(parts)
+
+
+def nginx_ban_only_change(before,after):
+    if before==after or revision_only_change(before,after):
+        return False
+    try:
+        return nginx_ban_neutral(before)==nginx_ban_neutral(after)
+    except (ValueError,TypeError,OverflowError):
+        return False
+
+
 def local_records(master,group):
     text=master.decode('utf-8')
     users,groups=identity.parse_fixture(text,group.decode('utf-8'))
@@ -297,10 +414,12 @@ def run_command(args):
 
 class System:
     """Fixed real source adapter, no account mutation unless explicitly called."""
-    def __init__(self,*,allow_revision_changes=False):
-        if type(allow_revision_changes) is not bool:
+    def __init__(self,*,allow_revision_changes=False,allow_nginx_ban_changes=False):
+        if type(allow_revision_changes) is not bool or type(allow_nginx_ban_changes) is not bool:
             raise ValueError('Invalid revision policy')
         self.allow_revision_changes=allow_revision_changes
+        self.allow_nginx_ban_changes=allow_nginx_ban_changes
+        self.last_change=None
         self.config=None
         self.configured=set()
 
@@ -311,11 +430,16 @@ class System:
         group=source_step('group_read',read_fixed,GROUP)
         local=source_step('local_parse',local_records,master,group)
         before=source_step('config_read',read_config,local)
-        if (self.config is not None and self.config!=before and
-                not (self.allow_revision_changes and revision_only_change(self.config,before))):
-            raise IdentitySourceError('config_changed')
+        change=None
+        if self.config is not None and self.config!=before:
+            if self.allow_revision_changes and revision_only_change(self.config,before):
+                change='revision'
+            elif self.allow_nginx_ban_changes and nginx_ban_only_change(self.config,before):
+                change='nginx_bans'
+            else:
+                raise IdentitySourceError('config_changed')
         # Reuse parsed IDs only after a fresh exact-byte read or proof that
-        # every byte outside the strictly validated root revision is identical.
+        # every byte outside validated revision/ban records is identical.
         # Local/NSS reconciliation, ownership and second reads remain mandatory.
         configured=(source_step('config_parse',configured_ids,before)
                     if self.config is None else self.configured)
@@ -326,6 +450,7 @@ class System:
                 source_step('config_recheck',read_config,local)!=before):
             raise IdentitySourceError('account_sources_changed')
         self.config=before
+        self.last_change=change
         self.configured=frozenset(configured)
         return result
 
