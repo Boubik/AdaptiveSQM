@@ -7,7 +7,7 @@ const view = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/vi
 const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function harness(initial={},script=source) {
-    let seq=0, requests=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), nodes=new Map(), window={};
+    let seq=0, requests=[], posts=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), nodes=new Map(), window={confirm:()=>true};
     function node() {
         return {children:[],attrs:{},textContent:"",
             get firstChild(){return this.children[0]||null;},
@@ -18,7 +18,10 @@ function harness(initial={},script=source) {
     function $(selector) {
         if (typeof selector==="function") {selector();return;}
         if (!controls.has(selector)) {
-            let c={events:{},props:{},value:"",label:"",
+            let c={events:{},props:{},classes:new Set(),attrs:{},value:"",label:"",
+                addClass(v){v.split(" ").forEach(k=>this.classes.add(k));return this;},
+                removeClass(v){v.split(" ").forEach(k=>this.classes.delete(k));return this;},
+                attr(k,v){this.attrs[k]=v;return this;},detach(){return this;},
                 on(k,fn){this.events[k]=fn;return this;},
                 prop(k,v){this.props[k]=v;return this;},
                 val(v){if(arguments.length===0){return this.value;}this.value=v;return this;},
@@ -34,11 +37,12 @@ function harness(initial={},script=source) {
         return req;
     };
     vm.runInNewContext(script,{$,window,Date,Number,JSON,Math,
+        ajaxCall:(url,payload,callback)=>posts.push({url,payload,callback}),
         document:{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node},
         localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
         setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
         clearTimeout:id=>timers.delete(id)});
-    return {requests,timers,storage,controls,nodes,window,
+    return {requests,posts,timers,storage,controls,nodes,window,
         control(id){return controls.get("#asqm-"+id);},
         event(id,k,context){this.control(id).events[k].call(context);},
         fire(){const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();},
@@ -193,3 +197,39 @@ degraded.requests[0].complete();
 assert.match(degraded.control("wan-status").label,/Degraded.*regulation paused/);
 assert.equal(degraded.control("down-limit").label,"—","no stale limits during pause");
 console.log("Verified degraded status and unavailable live metrics");
+
+const settingsUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const settingsValues={enable:"NO",active:"YES",interface:"auto",profile:"performance",
+    probe_targets:"1.1.1.1,8.8.8.8,9.9.9.9",snapshot_interval:"1",
+    min_down:"auto",min_up:"auto",max_down:"200",max_up:"41"};
+function settingsReply(i,running,recovery){
+    settingsUI.requests[i].success({status:"ok",revision:"revision",running,
+        recovery_pending:recovery,reload_pending:false,setup_state:"no_pending_receipt",settings:settingsValues});
+    settingsUI.requests[i].complete();
+}
+settingsReply(0,true,true);
+assert.equal(settingsUI.control("apply").props.disabled,false);
+assert.equal(settingsUI.control("save").props.disabled,true);
+assert.equal(settingsUI.control("setting-profile").props.disabled,false);
+assert.ok(settingsUI.control("start").classes.has("btn-success"));
+settingsUI.control("setting-profile").val("balanced");
+settingsUI.window.confirm=()=>false;
+settingsUI.event("apply","click");
+assert.equal(settingsUI.posts.length,0);
+settingsUI.window.confirm=()=>true;
+settingsUI.event("apply","click");
+assert.equal(settingsUI.posts.length,1);
+assert.equal(settingsUI.posts[0].payload.operation,"apply_restart");
+assert.equal(settingsUI.posts[0].payload.settings.profile,"balanced");
+settingsUI.event("apply","click");
+assert.equal(settingsUI.posts.length,1);
+settingsUI.posts[0].callback({status:"failed",message:"Journal retained"});
+settingsReply(1,false,true);
+assert.equal(settingsUI.control("apply").props.disabled,true);
+assert.equal(settingsUI.control("save").props.disabled,true);
+assert.ok(settingsUI.control("stop").classes.has("btn-danger"));
+settingsUI.event("load","click");
+settingsReply(2,false,false);
+assert.equal(settingsUI.control("save").props.disabled,false);
+assert.equal(settingsUI.control("apply").props.disabled,true);
+console.log("Settings apply confirmation, status colors and recovery gates passed");
