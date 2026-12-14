@@ -21,12 +21,11 @@ class PinnedPersistent:
     permanently invalidates this instance. The trusted caller supplies the
     config digest from full identity verification.
     """
-    def __init__(self,read_config,parse,expected_digest,limit,*,matches_config=None):
+    def __init__(self,read_config,parse,expected_digest,limit):
         if not token(expected_digest) or type(limit) is not int or limit<=0:
             raise ValueError('Invalid trusted persistent projection')
         self.read_config,self.parse=read_config,parse
         self.expected_digest,self.limit=expected_digest,limit
-        self.matches_config=matches_config
         self.projection=None
         self.closed=False
 
@@ -36,8 +35,7 @@ class PinnedPersistent:
         try:
             data=self.read_config()
             if (type(data) is not bytes or not 0<len(data)<=self.limit or
-                    (hashlib.sha256(data).hexdigest()!=self.expected_digest and
-                     (self.matches_config is None or self.matches_config(data) is not True))):
+                    hashlib.sha256(data).hexdigest()!=self.expected_digest):
                 raise ValueError('Pinned configuration changed')
             if self.projection is None:
                 self.projection=self.parse(data)
