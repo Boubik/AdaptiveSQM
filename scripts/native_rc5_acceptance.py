@@ -32,7 +32,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_regulation_cycle.py','test_native_backend.py','test_broker_ipc.py',
        'test_runtime_activation.py','test_native_rc5_acceptance.py',
        'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py',
-       'test_worker_runtime.py','test_diagnostics.py','test_management.py')
+       'test_worker_runtime.py','test_diagnostics.py','test_management.py','test_native_trial_report.py')
 
 
 def commands(user,live):
