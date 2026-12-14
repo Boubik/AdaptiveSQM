@@ -142,3 +142,16 @@ class ManagementTests(unittest.TestCase):
             with mg.sqm.open_lock(p) as f:
                 self.assertEqual(p.stat().st_mode&0o777,0o600)
             self.assertEqual(target.read_bytes(),BASE)
+
+
+    def test_diagnostic_rc_inspection_does_not_relax_model_equivalence(self):
+        for runtime in ('legacy','isolated'):
+            data=BASE+b'adaptive_sqm_runtime="'+runtime.encode()+b'"\n'
+            self.assertFalse(mg.diagnostic_rc_options(data))
+            self.assertTrue(mg.custom_rc_options(data))
+        for extra in (b'adaptive_sqm_runtime=unknown\n',
+                      b'adaptive_sqm_python=/tmp/python\n',
+                      b'adaptive_sqm_unknown=YES\n'):
+            self.assertTrue(mg.diagnostic_rc_options(BASE+extra))
+        with self.assertRaises(ValueError):
+            mg.diagnostic_rc_options(BASE+b'adaptive_sqm_enable=NO\n')
