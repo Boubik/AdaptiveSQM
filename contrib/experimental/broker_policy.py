@@ -8,6 +8,7 @@ import json
 import math
 import re
 import time
+from sqm_controller import observable_rate_kbit
 
 MAX_FRAME = 512
 MAX_KBIT = 2_000_000
@@ -115,7 +116,7 @@ class Policy:
                 raise ValueError('Stale broker request')
             i = DIRECTIONS.index(row['direction'])
             rate, old = row['rate_kbit'], self.rates[i]
-            if not self.floors[i] <= rate <= self.caps[i] or rate == old:
+            if not self.floors[i] <= rate <= self.caps[i] or rate == old or not observable_rate_kbit(rate):
                 raise ValueError('Broker rate outside approved bounds')
             if now-self.last_write < 1:
                 raise ValueError('Broker write cooldown')
