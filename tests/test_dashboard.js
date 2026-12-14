@@ -143,21 +143,25 @@ const logView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/v
 const logHarness=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const logRows=[
     {ts:"2026-12-14T08:22:22+00:00",event:"isolated_worker_ready",limit_mbps:[155,30]},
+    {ts:"2026-12-14T08:22:21+00:00",event:"isolated_learned_rates",outcome:"available",learned_mbps:[174.3,30.5]},
     {ts:"2026-12-14T08:23:00+00:00",event:"applied",reason:"verified_rollback"},
     {ts:"2026-12-14T08:24:00+00:00",event:"isolated_measurement_resync",outcome:"completed"},
     {ts:"2026-12-14T08:25:00+00:00",event:"isolated_runtime_fault",reason:"counter_regressed"}
 ];
 logHarness.requests[0].success({available:true,events:logRows});
 logHarness.requests[0].complete();
-for(const [kind,count] of [["all",4],["writes",1],["faults",1],["lifecycle",1],["recovery",1]]){
+for(const [kind,count] of [["all",5],["writes",1],["faults",1],["lifecycle",2],["recovery",1]]){
     logHarness.control("log-type").val(kind);
     logHarness.event("log-type","change");
-    assert.equal(logHarness.control("log-count").label,count+" / 4 events");
+    assert.equal(logHarness.control("log-count").label,count+" / 5 events");
 }
 logHarness.control("log-type").val("all");
 logHarness.control("log-filter").val("worker ready");
 logHarness.event("log-filter","input");
-assert.equal(logHarness.control("log-count").label,"1 / 4 events");
+assert.equal(logHarness.control("log-count").label,"1 / 5 events");
+logHarness.control("log-filter").val("learned capacity hints");
+logHarness.event("log-filter","input");
+assert.equal(logHarness.control("log-count").label,"1 / 5 events");
 assert.equal(logHarness.requests.length,1,"local filters do not make network requests");
 console.log("Log categories and human-readable search passed");
 
