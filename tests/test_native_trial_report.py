@@ -92,3 +92,27 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(len(full.pop('events')),10)
             self.assertEqual([r['ts'] for r in compact.pop('events')],['old','10','11'])
             self.assertEqual(full,compact)
+
+
+    def test_learned_projection_redacts_scope_and_distinguishes_expired_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            self.assertFalse(trial.learned_projection(state,30000.)['present'])
+            path=state/'learned-rates.json'
+            stored=dict(schema=1,identity='a'*64,route='b'*64,
+                        entries=[dict(rate_kbit=174300,confirmed_at=29000.),
+                                 dict(rate_kbit=30500,confirmed_at=1000.)])
+            sqm.atomic_json(path,stored)
+            result=trial.learned_projection(state,30000.)
+            self.assertTrue(result['readable'])
+            self.assertEqual(result['directions'],[
+                dict(rate_mbps=174.3,age_seconds=1000.,within_age_limit=True),
+                dict(rate_mbps=30.5,age_seconds=29000.,within_age_limit=False)])
+            self.assertNotIn('a'*64,str(result))
+            self.assertNotIn('b'*64,str(result))
+            stored['entries']=[dict(rate_kbit=True,confirmed_at=29000.),
+                               dict(rate_kbit=30500,confirmed_at=10**400)]
+            sqm.atomic_json(path,stored)
+            self.assertEqual(trial.learned_projection(state,30000.)['directions'],[None,None])
+            path.chmod(0o666)
+            self.assertFalse(trial.learned_projection(state,30000.)['readable'])
