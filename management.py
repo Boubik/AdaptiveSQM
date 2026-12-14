@@ -279,6 +279,51 @@ def stopped_clean(state):
     if recovery_pending(state):
         raise ValueError('Unresolved recovery journal')
 
+def apply_restart(payload,state,rc=RC):
+    """One management-locked operation: validate, clean stop, save, start.
+
+    No automatic journal recovery, forced kill, rollback or start retry.
+    Caller holds the same management lock used by other GUI actions.
+    """
+    if (type(payload) is not dict or set(payload)!={'revision','settings','operation'} or
+            payload['operation']!='apply_restart'):
+        raise ValueError('Invalid apply request')
+    values=validate(payload['settings'])
+    data=read_rc(rc)
+    if payload['revision']!=revision(data):
+        raise ValueError('Settings changed; reload the page')
+    service_settings(data)
+    if diagnostic_rc_options(data):
+        raise ValueError('Custom service settings require CLI management')
+    parsed=parse_rc(data)
+    if parsed.get(PREFIX+'runtime','legacy')=='isolated' and (
+            values['active']!='YES' or values['snapshot_interval']!='1'):
+        raise ValueError('Isolated runtime requires active mode and a one-second interval')
+    render(data,values)
+    sqm.require_no_reload(state)
+    sqm.require_setup_finalized(state)
+    for name in ('install-resume.json','upgrade-pending.json'):
+        path=Path(state)/name
+        if path.exists() or path.is_symlink():
+            raise ValueError('Incomplete installation; review before applying')
+    if not running():
+        raise ValueError('Service is no longer running; reload before applying')
+    if read_rc(rc)!=data:
+        raise ValueError('Settings changed; reload the page')
+    stop(state)
+    # A normal stop may intentionally retain an unresolved receipt.
+    # Existing save() rechecks state, receipt, revision and writer locks.
+    try:
+        save(dict(revision=payload['revision'],settings=values),state,rc)
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+        return dict(status='failed',message='Service stopped; settings not confirmed saved. Check recovery and CLI status before retrying.')
+    try:
+        start(state)
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+        return dict(status='failed',message='Settings saved; start not confirmed. Inspect CLI status and recovery before retrying.')
+    return dict(status='ok',message='Settings saved; start requested. Check Overview for readiness.')
+
+
 def save(payload,state,rc=RC):
     if not isinstance(payload,dict) or set(payload)!= {'revision','settings'}:
         raise ValueError('Invalid request')
@@ -362,7 +407,12 @@ def main():
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                if args.action=='save': result=save(decode(args.payload),state)
+                if args.action=='save':
+                    payload=decode(args.payload)
+                    if type(payload) is dict and 'operation' in payload:
+                        result=apply_restart(payload,state)
+                    else:
+                        result=save(payload,state)
                 elif args.action=='stop': result=stop(state)
                 else:
                     if args.action=='restart': stop(state)
