@@ -258,3 +258,72 @@ class CycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'fixture'):
                 self.cycle.step()
         self.assertFalse(active[0])
+
+
+    def test_compact_poll_two_fresh_routes_and_two_native_snapshots(self):
+        self.v.collector.compact_poll=True
+        self.cycle.start()
+        self.v.advance((1.,1.))
+        calls=[]
+        route=self.v.reader.route
+        snapshot=self.v.reader.snapshot
+        sources=self.v.reader.sources
+        probes=self.v.collector.probes
+        def trace(name,fn):
+            def wrapped():
+                calls.append(name)
+                return fn()
+            return wrapped
+        with patch.object(self.v.reader,'route',side_effect=trace('route',route)), \
+                patch.object(self.v.reader,'snapshot',side_effect=trace('snapshot',snapshot)), \
+                patch.object(self.v.reader,'sources',side_effect=trace('source',sources)), \
+                patch.object(self.v.collector,'probes',side_effect=trace('probes',probes)):
+            self.cycle.step()
+        self.assertEqual(calls,['source','route','snapshot','source',
+                                'probes','source','snapshot','route','source'])
+        self.assertEqual(self.v.writes,[])
+
+    def test_compact_poll_route_change_during_probes_fails_before_dispatch(self):
+        self.v.collector.compact_poll=True
+        self.cycle.start()
+        self.v.advance((1.,1.))
+        def probes():
+            self.v.route='d'*64
+            return self.v.rtts
+        self.v.collector.probes=probes
+        with self.assertRaisesRegex(ValueError,'route changed'):
+            self.cycle.step()
+        self.assertEqual(self.client.sequence,0)
+        self.assertEqual(self.v.writes,[])
+
+    def test_compact_poll_native_or_source_change_during_probes_refused(self):
+        for change in ('native','source'):
+            with self.subTest(change=change):
+                self.setUp()
+                self.v.collector.compact_poll=True
+                self.cycle.start()
+                self.v.advance((1.,1.))
+                def probes():
+                    if change=='native':
+                        self.v.live=(self.v.live[0],(199.,41.),self.v.live[2])
+                    else:
+                        self.v.source='d'*64
+                    return self.v.rtts
+                self.v.collector.probes=probes
+                with self.assertRaises(ValueError):
+                    self.cycle.step()
+                self.assertEqual(self.client.sequence,0)
+                self.assertEqual(self.v.writes,[])
+
+    def test_compact_poll_does_not_reduce_prime_recovery_or_backend_evidence(self):
+        self.v.collector.compact_poll=True
+        with patch.object(self.v.reader,'route',wraps=self.v.reader.route) as route:
+            self.cycle.start()
+            self.assertEqual(route.call_count,4)
+            route.reset_mock()
+            self.v.collector.quorum_check(self.v.policy.rates,self.v.counts)
+            self.assertEqual(route.call_count,4)
+            route.reset_mock()
+            self.v.backend.evidence()
+            self.assertEqual(route.call_count,2)
+        self.assertEqual(self.v.writes,[])
