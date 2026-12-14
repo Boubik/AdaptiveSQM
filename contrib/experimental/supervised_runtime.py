@@ -289,11 +289,16 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             identity_check()
                             return worker_runtime.session(uid,gid,budget,rates,
                                 list(floors),list(caps),config.thresholds,holds=holds)
+                        def resync_notice(outcome,reason):
+                            if outcome=='started':
+                                rebase()
+                            sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
                         try:
                             return session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
                                 wait=lambda:wait_next(collector,stopping),publish=publish_row,
-                                progress=progress,boundary=lambda:gate.hold(epoch))
+                                progress=progress,boundary=lambda:gate.hold(epoch),
+                                resync_notice=resync_notice if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
