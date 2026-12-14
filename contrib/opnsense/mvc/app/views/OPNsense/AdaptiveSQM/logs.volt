@@ -31,12 +31,27 @@ $(function(){
         });
         $("#asqm-log-count").text(count+" / "+rows.length+" events");
     }
+    function showPauses(summary){
+        var reasons=summary&&summary.reasons,parts=[];
+        [["wan_route_unavailable","WAN route"],["probe_quorum_lost","Probe quorum"],
+         ["config_lock_busy","Configuration save"]].forEach(function(pair){
+            var r=reasons&&reasons[pair[0]];
+            if(!r||!Number.isInteger(r.completed)||r.completed<0||r.completed>200||
+                !Number.isFinite(r.total_seconds)||r.total_seconds<0||r.total_seconds>518400000||
+                !Number.isInteger(r.incomplete)||r.incomplete<0||r.incomplete>200){return;}
+            if(r.completed||r.incomplete){
+                parts.push(pair[1]+": "+r.completed+" completed, "+r.total_seconds.toFixed(1)+" s"+
+                    (r.incomplete?", "+r.incomplete+" unpaired":""));
+            }
+        });
+        $("#asqm-pause-summary").text(parts.length?"Observed regulation pauses (log tail): "+parts.join(" · "):"");
+    }
     function refresh(){
         if(busy){return;}busy=true;$("#asqm-log-refresh").prop("disabled",true);
-        $("#asqm-log-status").text("Loading…");
+        $("#asqm-log-status").text("Loading…");showPauses(null);
         $.ajax({url:"/api/adaptivesqm/diagnostics/events",method:"GET",dataType:"json",cache:false,timeout:15000})
           .done(function(r){rows=r&&r.available&&Array.isArray(r.events)?r.events:[];
-            $("#asqm-log-status").text(r&&r.available?"Current log tail only"+(r.tail_truncated?" (bounded)":""):"Unavailable");render();})
+            $("#asqm-log-status").text(r&&r.available?"Current log tail only"+(r.tail_truncated?" (bounded)":""):"Unavailable");showPauses(r&&r.available?r.pause_history:null);render();})
           .fail(function(){rows=[];render();$("#asqm-log-status").text("Unavailable");})
           .always(function(){busy=false;$("#asqm-log-refresh").prop("disabled",false);});
     }
@@ -55,6 +70,7 @@ $(function(){
             <span id="asqm-log-status" role="status"></span>
         </div>
         <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded. Verified changes are logged as events; missing historical events cannot be reconstructed.</p>
+        <p id="asqm-pause-summary" class="help-block"></p>
         <p id="asqm-log-count"></p>
         <div class="table-responsive"><table class="table table-striped table-condensed">
             <thead><tr><th>Time (UTC)</th><th>Event</th><th>DL / UL (Mbit/s)</th><th>Details</th></tr></thead>
