@@ -5,6 +5,8 @@ and identity locks. Configuration and account readers are not atomic
 against unrelated privileged writers.
 """
 import errno
+import fcntl
+import time
 import hashlib
 import os
 import stat
@@ -45,10 +47,20 @@ def source_step(stage,operation,*args,**kwargs):
         raise IdentitySourceError(stage+':invalid_or_inconsistent') from exc
 
 
-def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None):
+def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=False):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
+        if shared_lock:
+            # OPNsense Config::save holds LOCK_EX on this same inode while
+            # truncating/writing/flushing/backing up. Never read mid-write.
+            # Nonblocking avoids lock-order deadlocks with the vendor reload lock.
+            try:
+                fcntl.flock(stream.fileno(),fcntl.LOCK_SH|fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise IdentitySourceError('config_lock_busy') from exc
         st=os.fstat(stream.fileno())
+        if shared_lock and (st.st_nlink==0 or not os.path.samestat(st,os.lstat(path))):
+            raise IdentitySourceError('source_changed')
         if not stat.S_ISREG(st.st_mode):
             raise IdentitySourceError('not_regular')
         if owner_check is None:
@@ -103,7 +115,7 @@ def check_config_owner(st,users,groups):
 
 def read_config(local):
     users,groups=local
-    return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups))
+    return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups),shared_lock=True)
 
 
 def configured_ids(data):
@@ -312,17 +324,21 @@ class System:
         self._local_records=None
 
     def records(self):
-        attempts=3 if self.configuration_scope is not None else 1
-        for attempt in range(attempts):
+        # Scoped reads may collide with an ordinary OPNsense config save.
+        # Only explicitly transient read-only conditions retry. No cached
+        # proof is accepted on failure; the total extra sleep is at most .35 s.
+        delays=(.05,.10,.20) if self.configuration_scope is not None else ()
+        transient={'account_sources_changed'}
+        transient.update(stage+':'+reason
+                         for stage in ('config_read','config_recheck')
+                         for reason in ('source_changed','missing','config_lock_busy'))
+        for attempt in range(len(delays)+1):
             try:
                 return self._records()
             except IdentitySourceError as exc:
-                # Retry only an unstable read-only source observation, before
-                # changing the cached proof or performing any privileged action.
-                if (attempt+1==attempts or exc.code not in
-                        ('config_read:source_changed','config_recheck:source_changed',
-                         'account_sources_changed')):
+                if attempt==len(delays) or exc.code not in transient:
                     raise
+                time.sleep(delays[attempt])
 
     def _records(self):
         if os.path.lexists(identity.HOME):
