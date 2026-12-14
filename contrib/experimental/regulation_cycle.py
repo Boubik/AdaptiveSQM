@@ -192,6 +192,7 @@ class Cycle:
                                           sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
             row['increase_allowed']=self.backend.gain.eligible()
+            row['gain_state']=self.backend.gain.probe_state()
             self.client.step(row)
             committed=False
             confirmed=False
@@ -205,6 +206,8 @@ class Cycle:
                 rollback=(pending is not None and
                     DIRECTIONS[i]==pending[0].direction and
                     rate==pending[0].previous[i])
+                if row['gain_state']=='rollback' and not rollback:
+                    raise ValueError('Required gain rollback not proposed')
                 if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
                     raise ValueError('Proposal violates rotation cooldown')
                 if rate>p.rates[i] and not row['increase_allowed'][i]:
@@ -227,10 +230,15 @@ class Cycle:
                 # Discard the counter interval spanning the native write.
                 self.collector.prime(p.rates)
             elif pending is not None:
-                confirmed=self.backend.confirm_gain()
+                if row['gain_state']=='rollback':
+                    raise ValueError('Required gain rollback not proposed')
+                if row['gain_state']=='confirm':
+                    confirmed=self.backend.confirm_gain()
+                    if not confirmed:
+                        # Worker was told confirmation was possible. Never
+                        # continue with divergent epochs or clear the marker.
+                        raise ValueError('Independent gain confirmation changed')
                 if not confirmed and p.clock()-pending[1]>8:
-                    # No automatic replay/rollback on behalf of a dead or
-                    # unresponsive worker. Preserve journal for recovery.
                     raise ValueError('Unresolved upward probe expired')
             # Only local measurements and verified rates leave this boundary.
             # Worker reason strings and state digests are not telemetry.
