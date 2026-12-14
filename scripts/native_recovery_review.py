@@ -25,13 +25,14 @@ import native_backend
 import upgrade
 
 
-def assess(journal,evidence,snapshot):
+def assess(journal,evidence,snapshot,*,changed_route=False):
     """A settled external reset can be reviewed, not automatically adopted."""
     required={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
     if (set(journal)-required-{'suspended'} or not required<=set(journal) or
             journal.get('suspended',False) is not False or len(journal['allowed'])!=1):
         raise ValueError('unsettled_or_unknown_receipt')
-    if (journal['route']!=evidence['route'] or
+    route_matches=journal['route']==evidence['route']
+    if ((not route_matches and not changed_route) or
             journal['binding_token']!=evidence['binding_token'] or
             journal['probe_targets']!=evidence['probe_targets']):
         raise ValueError('route_binding_or_targets_changed')
@@ -40,6 +41,17 @@ def assess(journal,evidence,snapshot):
     current=list(snapshot[1])
     if [sqm.creation_rate(v) for v in current]!=[sqm.creation_rate(v) for v in evidence['rates_mbps']]:
         raise ValueError('snapshot_not_configured_rates')
+    if changed_route:
+        # Explicit review only: no adoption of adapted live rates across WAN
+        # epochs. Require saved UUID binding and the original initial pair.
+        if route_matches or journal['binding_token']=='legacy':
+            raise ValueError('changed_route_review_requires_new_route_and_uuid_binding')
+        if not sqm.same_rates(current,journal['initial']):
+            raise ValueError('changed_route_requires_original_configured_rates')
+        return dict(initial_mbps=journal['initial'],last_authorized_mbps=journal['allowed'][0],
+                    configured_mbps=evidence['rates_mbps'],current_mbps=current,
+                    interface=evidence['interface'],binding_policy='explicit_uuid',
+                    identity_matches=True,route_matches=False,recovery_kind='changed_route_initial')
     settled=sqm.same_rates(current,journal['allowed'][0])
     if settled and not sqm.same_rates(current,journal['initial']):
         raise ValueError('normal_recovery_still_applicable')
@@ -55,10 +67,10 @@ def review_token(observation):
                                     allow_nan=False).encode()).hexdigest()
 
 
-def stable_review(read,guard,online,wait=time.sleep,*,retire=None):
+def stable_review(read,guard,online,wait=time.sleep,*,retire=None,changed_route=False):
     guard()
     journal,evidence,snapshot,sources=read()
-    result=assess(journal,evidence,snapshot)
+    result=assess(journal,evidence,snapshot,changed_route=changed_route)
     # No implication that 30 seconds proves the absence of a later reload.
     wait(30)
     guard()
@@ -82,7 +94,7 @@ def sync_directory(path):
         os.close(fd)
 
 
-def retire_reviewed(state,observation,token,confirmation,read,guard):
+def retire_reviewed(state,observation,token,confirmation,read,guard,*,changed_route=False):
     """Durable private archive first, then remove only the reviewed active receipt.
 
     An interruption before removal retains the active receipt and may leave an
@@ -95,7 +107,7 @@ def retire_reviewed(state,observation,token,confirmation,read,guard):
     state=Path(state)
     path=state/'recovery.json'
     journal,evidence,snapshot,sources=observation
-    kind=assess(journal,evidence,snapshot)['recovery_kind']
+    kind=assess(journal,evidence,snapshot,changed_route=changed_route)['recovery_kind']
     guard()
     if read()!=observation:
         raise ValueError('review_state_changed')
@@ -104,7 +116,8 @@ def retire_reviewed(state,observation,token,confirmation,read,guard):
     sync_directory(state)
     sqm.atomic_json(archive/'recovery.json',journal)
     sqm.atomic_json(archive/'review.json',dict(schema=1,confirmation_token=token,
-        reason=('administrator_accepted_settled_initial' if kind=='settled_initial'
+        reason=('administrator_accepted_changed_route_initial' if kind=='changed_route_initial'
+                else 'administrator_accepted_settled_initial' if kind=='settled_initial'
                 else 'administrator_accepted_configured_rates'),evidence=evidence,
         retired_at=time.time(),automatic=False))
     if sqm.read_recovery(archive/'recovery.json')!=journal:
@@ -120,7 +133,7 @@ def retire_reviewed(state,observation,token,confirmation,read,guard):
     return archive.name
 
 
-def native_review(confirmation=None):
+def native_review(confirmation=None,*,changed_route=False):
     native_backend.native_preflight()
     state=native_backend.STATE
     path=state/'recovery.json'
@@ -166,9 +179,10 @@ def native_review(confirmation=None):
                 raise ValueError('observation_changed')
             return journal,evidence,snapshot,sources
         def retire(observation,token):
-            return retire_reviewed(state,observation,token,confirmation,read,guard)
+            return retire_reviewed(state,observation,token,confirmation,read,guard,
+                                   changed_route=changed_route)
         return stable_review(read,guard,sqm.verify_online,
-                             retire=retire if confirmation is not None else None)
+                             retire=retire if confirmation is not None else None,changed_route=changed_route)
 
 
 def main():
@@ -176,15 +190,20 @@ def main():
              shaper_written=False,service_started=False)
     try:
         args=sys.argv[1:]
+        changed_route=bool(args and args[0]=='--changed-route')
+        if changed_route:
+            args=args[1:]
         confirmation=None
         if args:
             if len(args)!=2 or args[0]!='--retire-confirmed' or not re.fullmatch(r'[0-9a-f]{64}',args[1]):
                 raise ValueError('invalid_arguments')
             confirmation=args[1]
-        row.update(native_review(confirmation))
+        row.update(native_review(confirmation,changed_route=changed_route))
         row['ok']=True
         row['journal_changed']=confirmation is not None
-        if row['recovery_kind']=='settled_initial':
+        if row['recovery_kind']=='changed_route_initial':
+            row['state']='changed_route_session_retired' if confirmation is not None else 'changed_route_initial_reviewed'
+        elif row['recovery_kind']=='settled_initial':
             row['state']='settled_session_retired' if confirmation is not None else 'settled_initial_rates_reviewed'
         else:
             row['state']='external_session_retired' if confirmation is not None else 'external_configured_rates_reviewed'
@@ -196,7 +215,9 @@ def main():
                'normal_recovery_still_applicable','review_state_changed','service_running',
                'pending_transaction','custom_rc_options','settings_changed',
                'inventory_not_ready','observation_changed','invalid_arguments',
-               'confirmation_changed','archive_verification_failed'}
+               'confirmation_changed','archive_verification_failed',
+               'changed_route_review_requires_new_route_and_uuid_binding',
+               'changed_route_requires_original_configured_rates'}
         row['reason']=str(exc) if str(exc) in codes else 'native_verification_refused'
     if '--retire-confirmed' in sys.argv[1:]:
         if not row['ok']:
