@@ -116,6 +116,10 @@ class GainGuard:
         if self.probe is None:
             return 'idle'
         intent,start,_=self.probe
+        # A valid counter sample can arrive before the broker's minimum
+        # interval between writes. Keep measuring, never request a write.
+        if self.policy.clock()-self.policy.last_write<1:
+            return 'hold'
         # Reserve half a second before the absolute confirmation deadline.
         if self.failed or self.policy.clock()-start>=7.5:
             return 'rollback'
