@@ -173,3 +173,46 @@ class LearnedCooldownTests(unittest.TestCase):
         self.assertEqual(s.results[-1]['outcome'],'no_confirmed_gain')
         self.assertEqual(s.results[-1]['retry_seconds'],300)
         self.assertIsNone(s.ctl.learned_hint[0])
+
+
+    def test_warm_upload_uses_existing_three_percent_envelope_and_exact_target(self):
+        for hint,expected in ((None,41.5),(45.,42.2),(41.75,41.75),(41.001,41.001)):
+            s=Sim()
+            s.ctl.learned_hint[1]=hint
+            for _ in range(5): s.sample((1.,40.),10)
+            self.assertEqual(s.actions[-1],(1,expected,'increase_up'))
+            self.assertLessEqual(round(expected*1000)-41000,1230)
+            if hint is not None:
+                self.assertLessEqual(expected,hint)
+
+    def test_warm_download_does_not_overshoot_confirmed_target(self):
+        s=Sim()
+        s.ctl.learned_hint[0]=202.347
+        for _ in range(5): s.sample((195.,1.),10)
+        self.assertEqual(s.actions[-1],(0,202.347,'increase_down'))
+
+    def test_warm_upload_requires_clean_measurement_and_honors_cap_and_scale(self):
+        for raw,filtered,hint,cap,scale,expected in (
+                (25.,25.,45.,None,1.,41.4),
+                (10.,25.,45.,None,1.,41.5),
+                (10.,10.,45.,41.6,1.,41.5),
+                (10.,10.,45.,None,.5,41.6)):
+            s=Sim()
+            s.ctl.caps=(None,cap)
+            s.ctl.learned_hint[1]=hint
+            s.ctl.increase_scale[1]=scale
+            for _ in range(5): s.sample((1.,40.),raw,filtered=filtered)
+            self.assertEqual(s.actions[-1],(1,expected,'increase_up'))
+
+    def test_warm_hint_never_bypasses_current_demand_or_failed_gain(self):
+        s=Sim()
+        s.ctl.learned_hint[1]=45.
+        for _ in range(10): s.sample((1.,40.),10,ready=False)
+        for _ in range(10): s.sample((195.,40.),10)
+        self.assertEqual(s.actions,[])
+        for _ in range(5): s.sample((1.,40.),10)
+        self.assertEqual(s.actions[-1],(1,42.2,'increase_up'))
+        for _ in range(8): s.sample((1.,40.),10)
+        self.assertEqual(s.rates,(200.,41.))
+        self.assertEqual(s.results[-1]['outcome'],'no_confirmed_gain')
+        self.assertIsNone(s.ctl.learned_hint[1])
