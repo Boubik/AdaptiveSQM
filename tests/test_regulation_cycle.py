@@ -143,3 +143,50 @@ class CycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cycle.step()
         self.assertTrue(self.v.policy.closed)
+
+
+    def test_realistic_155_30_start_gain_and_rollback_respect_exact_envelope(self):
+        rates=(155000,30000)
+        floors=(31000,6000)
+        caps=(200000,41000)
+        for outcome in ('gain','rollback'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp,rates=rates,floors=floors,caps=caps)
+                client=LocalClient(rates=rates,floors=floors,caps=caps)
+                cycle=v.cycle(client,lambda:None)
+                cycle.start()
+                confirmed=0
+                for i in range(1,33):
+                    traffic=(.5,.5) if i<=16 else (150.,1.)
+                    if outcome=='gain' and v.live[1][0]>155.:
+                        traffic=(155.,1.)
+                    v.advance(traffic)
+                    result=cycle.step()
+                    confirmed+=int(result['gain_confirmed'])
+                expected=[(0,159.65)] if outcome=='gain' else [(0,159.65),(0,155.)]
+                self.assertEqual(v.writes,expected)
+                self.assertEqual(confirmed,int(outcome=='gain'))
+                self.assertEqual(v.journal()['allowed'],[list(v.live[1])])
+                self.assertNotIn('unconfirmed_increase',v.journal())
+                self.assertFalse(v.policy.closed)
+
+    def test_forged_rounded_over_envelope_proposal_still_refused(self):
+        rates=(155000,30000)
+        floors=(31000,6000)
+        caps=(200000,41000)
+        with tempfile.TemporaryDirectory() as tmp:
+            v=Virtual(tmp,rates=rates,floors=floors,caps=caps)
+            client=LocalClient(rates=rates,floors=floors,caps=caps)
+            cycle=v.cycle(client,lambda:None)
+            cycle.start()
+            for i in range(1,21):
+                v.advance((.5,.5) if i<=16 else (150.,1.))
+                cycle.step()
+            v.advance((150.,1.))
+            reply=dict(schema=1,kind='proposal',sequence=21,
+                       decision=[0,159700,'increase_down'],state='a'*64)
+            with patch.object(client,'exchange',return_value=reply):
+                with self.assertRaisesRegex(ValueError,'envelope'):
+                    cycle.step()
+            self.assertEqual(v.writes,[])
+            self.assertTrue(v.policy.closed)
