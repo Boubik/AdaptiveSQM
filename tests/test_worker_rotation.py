@@ -395,6 +395,20 @@ class RotationTests(unittest.TestCase):
         self.assertTrue(self.v.policy.closed)
         self.assertTrue(self.v.path.exists())
 
+    def test_rotation_holds_do_not_extend_without_new_verified_write(self):
+        client=LocalClient()
+        cycle=self.v.cycle(client,lambda:None)
+        self.v.now=5.*365*86400
+        self.v.policy.last_write=self.v.now-10.
+        holds=cycle.rotation_holds()
+        self.assertEqual(holds,(self.v.now+1790.,self.v.now+20.))
+        cycle.holds=holds
+        for _ in range(100):
+            self.v.now+=3500.
+            self.assertEqual(cycle.rotation_holds(),holds)
+        self.assertLess(holds[0],self.v.now)
+        cycle.close()
+
     def test_holds_strictly_validated(self):
         self.assertEqual(worker_runtime.validate_holds((1800.,30.)),[1800.,30.])
         for value in ((0.,30.),(float('inf'),0.),(True,0.),(0.,),(-1.,0.)):
