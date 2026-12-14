@@ -66,6 +66,10 @@ class Measurement:
                     quality=self.quality,quorum=self.evidence.quorum)
 
 
+class CounterTimingFault(ValueError):
+    """Trusted local timing discontinuity; never emitted by worker IPC."""
+
+
 class Collector:
     """Bracket each counter/RTT acquisition with fixed source and native state.
 
@@ -127,17 +131,23 @@ class Collector:
         reason=None
         if rates!=rates_before:
             reason='rate_epoch'
-        elif not math.isfinite(gap):
+        elif any(a<b for a,b in zip(counters,old)):
+            # Never mask a reset with an accompanying timing fault.
+            reason='counter_regressed'
+        elif not math.isfinite(gap) or gap<0:
             reason='invalid_interval'
         elif gap<.5:
             reason='short_interval'
         elif gap>2.5:
             reason='long_interval'
-        elif any(a<b for a,b in zip(counters,old)):
-            reason='counter_regressed'
         if reason is not None:
             self.previous=None
-            raise ValueError('Counter epoch changed or measurement gap: '+reason)
+            message='Counter epoch changed or measurement gap: '+reason
+            # Only finite nonnegative timing faults with nonregressing
+            # counters are candidates for a trusted session resynchronization.
+            if reason in ('short_interval','long_interval') and gap<=8:
+                raise CounterTimingFault(message)
+            raise ValueError(message)
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
