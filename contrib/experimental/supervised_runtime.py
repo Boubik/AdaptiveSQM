@@ -406,6 +406,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
                             evidence.rates,floors,caps,active=True)
                         initial=evidence.rates
+                        sqm.emit(event='isolated_rate_bounds',limit_mbps=[v/1000 for v in initial],
+                                 floor_mbps=[v/1000 for v in floors],cap_mbps=[v/1000 for v in caps],
+                                 cap_auto=[v is None for v in config.caps])
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,low=config.thresholds[0]) if config.count is None else None
