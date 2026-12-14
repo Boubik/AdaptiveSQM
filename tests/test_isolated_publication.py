@@ -313,6 +313,34 @@ class PublicationTests(unittest.TestCase):
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
 
+    def test_ephemeral_publications_are_atomic_but_not_durable_transactions(self):
+        with patch.object(sqm.os,'fsync') as sync:
+            sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',{'old':True})
+            sqm.publish_ephemeral_json(self.state,'heartbeat',{'old':True})
+            sync.assert_not_called()
+            for name in ('recovery.json','binding.json','status.json','../heartbeat',
+                         'isolated-pause.json','learned-rates.json','/tmp/heartbeat'):
+                with self.subTest(name=name),self.assertRaises(ValueError):
+                    sqm.publish_ephemeral_json(self.state,name,{'unsafe':True})
+            with self.assertRaises(ValueError):
+                sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',{'x':float('nan')})
+            self.assertEqual(sqm.read_json(self.state/'isolated-metrics.json'),{'old':True})
+            self.assertFalse(list(self.state.glob('.sqm-*')))
+            sqm.atomic_json(self.state/'recovery.json',{'durable':True})
+            self.assertEqual(sync.call_count,2)
+            self.assertEqual(sqm.read_json(self.state/'recovery.json'),{'durable':True})
+
+    def test_ephemeral_publication_rejects_untrusted_directory(self):
+        other=self.state/'public'
+        other.mkdir(mode=0o755)
+        with self.assertRaises(ValueError):
+            sqm.publish_ephemeral_json(other,'heartbeat',{})
+        self.assertFalse((other/'heartbeat').exists())
+        link=self.state/'link'
+        link.symlink_to(self.state,target_is_directory=True)
+        with self.assertRaises(ValueError):
+            sqm.publish_ephemeral_json(link,'heartbeat',{})
+
     def test_native_wall_duration_is_session_delta_and_validated(self):
         with patch.object(sqm,'COMMAND_COUNTS',{'route':40}), \
                 patch.object(sqm,'COMMAND_WALL_SECONDS',{'route':2.,'private':50.}):
