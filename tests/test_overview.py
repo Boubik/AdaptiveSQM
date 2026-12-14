@@ -95,3 +95,13 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual(r['history'][0]['bucket_start'],3600)
             read.assert_called_once_with(overview.STATE,'week')
         with self.assertRaises(ValueError): overview.overview(range_name='invalid')
+
+
+    def test_native_command_rate_requires_all_measured_counters(self):
+        row=dict(worker_elapsed_seconds=10,subprocess_calls_total=dict(
+            route=120,ifconfig=40,netstat=10,ping=30,ipfw=60))
+        self.assertEqual(overview.diagnostics(row)['native_calls_per_second'],26)
+        del row['subprocess_calls_total']['route']
+        self.assertIsNone(overview.diagnostics(row)['native_calls_per_second'])
+        row['subprocess_calls_total']['route']=True
+        self.assertIsNone(overview.diagnostics(row)['native_calls_per_second'])
