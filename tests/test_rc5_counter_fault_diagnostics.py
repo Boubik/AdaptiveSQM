@@ -90,8 +90,7 @@ class WanRouteDiagnosticsTests(unittest.TestCase):
         import subprocess
         from unittest.mock import patch
         failure=subprocess.CalledProcessError(1,['/sbin/ifconfig','pppoe0'])
-        for listing in ('lo0 pppoe0 igb0','', 'igb0','lo0 lo0','lo0 unexpected
-,
+        for listing in ('lo0 pppoe0 igb0','', 'igb0','lo0 lo0','lo0 unexpected!',
                         subprocess.CalledProcessError(1,['/sbin/ifconfig','-l']),
                         subprocess.TimeoutExpired('ifconfig',2),PermissionError('denied')):
             with self.subTest(listing=listing):
