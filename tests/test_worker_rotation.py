@@ -773,3 +773,135 @@ class RotationTests(unittest.TestCase):
                            resync_notice=lambda *r:self.fail('unexpected recovery'))
         self.assertEqual(self.v.writes,[(0,205.)])
         self.assertIn('unconfirmed_increase',self.v.journal())
+
+
+    def wan_loss_fixture(self,reason='wan_no_ipv4'):
+        from adaptive_sqm import RouteUnavailable
+        lost=[False]
+        route=self.v.reader.route
+        def read_route():
+            if lost[0]:
+                raise RouteUnavailable('fixture WAN unavailable',reason)
+            return route()
+        self.v.reader.route=read_route
+        def wait():
+            self.v.advance((.5,.5))
+            if len(self.clients)==1 and self.clients[0].sequence==2:
+                lost[0]=True
+        self.wait=wait
+        return lost
+
+    def test_wan_pause_same_route_resumes_after_two_fresh_quorums(self):
+        for reason in ('wan_no_ipv4','probe_route_mismatch'):
+            with self.subTest(reason=reason):
+                self.setUp()
+                lost=self.wan_loss_fixture(reason)
+                notices=[]
+                waits=[]
+                def wan_wait(seconds):
+                    self.assertTrue(self.clients[0].closed)
+                    self.assertEqual(self.v.writes,[])
+                    waits.append(seconds)
+                    self.v.advance((.5,.5))
+                    self.v.now+=seconds-1
+                    if len(waits)==3:
+                        lost[0]=False
+                result=self.run_cycle(count=5,wan_wait=wan_wait,resync_notice=lambda *r:notices.append(r))
+                self.assertEqual(result['rotations'],1)
+                self.assertEqual(waits,[2.]*4)
+                self.assertEqual(notices,[('started','wan_route_unavailable'),
+                                          ('completed','wan_route_unavailable')])
+                self.assertEqual(self.exits,[2,3])
+                self.assertEqual(self.v.writes,[])
+                self.assertFalse(self.v.path.exists())
+
+    def test_wan_pause_never_accepts_changed_route_counter_or_native_rate(self):
+        for kind in ('route','counter','rate','source','journal'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                lost=self.wan_loss_fixture()
+                def wan_wait(seconds):
+                    self.v.now+=seconds
+                    lost[0]=False
+                    if kind=='route':
+                        self.v.route='d'*64
+                    elif kind=='counter':
+                        self.v.counts=(0,0)
+                    elif kind=='rate':
+                        self.v.live=(self.v.live[0],(199.,40.),self.v.live[2])
+                    elif kind=='source':
+                        self.v.source='d'*64
+                    else:
+                        self.v.path.unlink()
+                with self.assertRaises((ValueError,OSError)):
+                    self.run_cycle(count=5,wan_wait=wan_wait,resync_notice=lambda *r:None)
+                self.assertEqual(len(self.clients),1)
+                self.assertEqual(self.v.writes,[])
+                if kind!='journal':
+                    self.assertTrue(self.v.path.exists())
+
+    def test_wan_pause_timeout_and_stop_never_write(self):
+        for stop in (False,True):
+            with self.subTest(stop=stop):
+                self.setUp()
+                self.wan_loss_fixture()
+                held=[False]
+                @contextmanager
+                def boundary():
+                    self.assertFalse(held[0])
+                    held[0]=True
+                    try:
+                        yield
+                    finally:
+                        held[0]=False
+                def wan_wait(seconds):
+                    self.assertFalse(held[0])
+                    self.assertTrue(self.clients[0].closed)
+                    self.v.now+=seconds
+                    self.stop=stop
+                message='WAN pause interrupted by stop' if stop else 'WAN pause deadline exceeded'
+                with self.assertRaisesRegex(ValueError,message):
+                    self.run_cycle(count=5,boundary=boundary,wan_wait=wan_wait,resync_notice=lambda *r:None)
+                self.assertFalse(held[0])
+                self.assertEqual(self.v.writes,[])
+                self.assertTrue(self.v.path.exists())
+
+    def test_wan_pause_refuses_unknown_reason_and_pending_gain(self):
+        self.wan_loss_fixture('unclassified')
+        with self.assertRaisesRegex(ValueError,'fixture WAN unavailable'):
+            self.run_cycle(count=5,wan_wait=lambda _:self.fail('unexpected wait'),resync_notice=lambda *r:None)
+        self.assertEqual(self.v.writes,[])
+        self.setUp()
+        from adaptive_sqm import RouteUnavailable
+        route=self.v.reader.route
+        busy=[False]
+        original=self.wait
+        def read():
+            if busy[0]:
+                raise RouteUnavailable('fixture WAN unavailable','wan_no_ipv4')
+            return route()
+        def wait():
+            original()
+            busy[0]=self.v.backend.gain.probe is not None
+        self.wait=wait
+        self.v.reader.route=read
+        with self.assertRaisesRegex(ValueError,'WAN pause requires settled state'):
+            self.run_cycle(count=40,wan_wait=lambda _:self.fail('unexpected wait'),resync_notice=lambda *r:None)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
+    def test_wan_error_after_dispatch_does_not_pause_or_replay(self):
+        from adaptive_sqm import RouteUnavailable
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                def exchange(row):
+                    raise RouteUnavailable('fixture WAN unavailable','wan_no_ipv4')
+                client.exchange=exchange
+                yield client,alive
+        self.worker=worker
+        with self.assertRaisesRegex(ValueError,'WAN pause requires settled state'):
+            self.run_cycle(count=5,wan_wait=lambda _:self.fail('unexpected wait'),resync_notice=lambda *r:None)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
