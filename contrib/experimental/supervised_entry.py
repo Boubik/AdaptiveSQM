@@ -134,6 +134,7 @@ FAULT_CODES={
     'No trusted reduction evidence':'reduction_evidence',
     'Unresolved upward probe expired':'gain_probe_expired',
     'Required gain rollback not proposed':'gain_rollback_missing',
+    'Broker write cooldown':'broker_write_cooldown',
     'Independent gain confirmation changed':'gain_confirmation_changed',
     'Controller gain epoch mismatch':'gain_epoch_mismatch',
     'Unconfirmed increase must be resolved':'gain_probe_unresolved',
