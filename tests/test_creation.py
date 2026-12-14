@@ -91,9 +91,10 @@ class CreationTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.plan(live=live)
 
     def test_rate_validation(self):
-        for rate in [None,0,-1,2001,float('nan'),float('inf'),0.0001,True]:
+        for rate in [None,0,-1,2001,float('nan'),float('inf'),0.0001,True,1000.5]:
             with self.assertRaises(ValueError): self.plan(down=rate)
         self.assertEqual(self.plan(down=.001)['spec']['down_kbit'],1)
+        self.assertEqual(self.plan(down=1500.)['spec']['down_kbit'],1500000)
 
     def test_inventory_empty_evidence(self):
         for rules,queues,sched,expected in [
