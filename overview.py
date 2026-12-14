@@ -32,7 +32,10 @@ def diagnostics(row):
     elapsed=nonnegative(row.get('worker_elapsed_seconds'))
     calls=row.get('subprocess_calls_total')
     calls=calls if isinstance(calls,dict) else {}
-    return dict(worker_elapsed_seconds=elapsed,
+    names=('route','ifconfig','netstat','ping','ipfw')
+    measured=(all(type(calls.get(k)) is int and 0<=calls[k]<=2**53-1 for k in names))
+    return dict(native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
+                worker_elapsed_seconds=elapsed,
                 cpu_core_fraction=ratio(row.get('worker_cpu_seconds'),elapsed),
                 ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),
                 samples_total=nonnegative(row.get('samples_total')),
