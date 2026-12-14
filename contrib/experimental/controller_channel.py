@@ -29,10 +29,22 @@ def unique(pairs):
     return result
 
 
+def reject_constant(_value):
+    raise ValueError('Non-finite channel number')
+
+
+def finite_float(value):
+    result=float(value)
+    if not math.isfinite(result):
+        raise ValueError('Non-finite channel number')
+    return result
+
+
 def decode(data):
     if type(data) is not bytes or not 1<=len(data)<=512:
         raise ValueError('Invalid channel frame')
-    return json.loads(data.decode('ascii'),object_pairs_hook=unique)
+    return json.loads(data.decode('ascii'),object_pairs_hook=unique,
+                      parse_constant=reject_constant,parse_float=finite_float)
 
 
 def encode(row):
@@ -47,7 +59,7 @@ def integer(v,lo,hi):
 
 
 def number(v,lo,hi):
-    return type(v) in (int,float) and math.isfinite(v) and lo<=v<=hi
+    return type(v) in (int,float) and lo<=v<=hi and math.isfinite(v)
 
 
 def pair(v):
