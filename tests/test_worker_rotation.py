@@ -454,3 +454,13 @@ class RotationTests(unittest.TestCase):
         self.assertTrue(self.v.policy.closed)
         self.assertTrue(all(c.closed for c in self.clients))
         self.assertEqual(len(self.exits),1)
+
+
+    def test_lifecycle_notices_after_verified_rotation_and_stop(self):
+        notices=[]
+        result=self.run_cycle(count=64,lifecycle_notice=lambda **row:notices.append(row))
+        self.assertEqual(notices[0],dict(event='isolated_worker_ready',limit_mbps=[200.,40.]))
+        rotations=[r for r in notices if r['event']=='isolated_worker_rotation']
+        self.assertEqual([r['outcome'] for r in rotations],['started','completed']*result['rotations'])
+        self.assertEqual(notices[-1],dict(event='restored',reason='isolated_clean_stop',limit_mbps=[200.,40.]))
+        self.assertFalse(self.v.path.exists())
