@@ -20,7 +20,8 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset',
-    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline'))
+    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
+    'isolated_learned_rates'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -57,6 +58,12 @@ def project_event(row):
         replies=row.get('probe_replies')
         if type(replies) is int and 0<=replies<=3:
             out['probe_replies']=replies
+    if row['event']=='isolated_learned_rates':
+        hints=row.get('learned_mbps')
+        if (type(hints) is list and len(hints)==2 and all(
+                v is None or (type(v) in (int,float) and .001<=v<=sqm.TECH_MAX)
+                for v in hints)):
+            out['learned_mbps']=hints
     if row['event']=='isolated_worker_exit' and type(row.get('exit_status')) is int and -128<=row['exit_status']<=255:
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
