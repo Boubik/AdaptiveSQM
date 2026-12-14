@@ -147,7 +147,7 @@ class Publisher:
             if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
                 metrics['subprocess_wall_seconds_total']=durations
-        sqm.atomic_json(self.state/'isolated-metrics.json',dict(schema=1,
+        sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
             probe_quality=row['probe_quality']))
@@ -226,5 +226,5 @@ class Publisher:
 
     def progress(self):
         self.selected()
-        sqm.atomic_json(self.state/'heartbeat',dict(schema=1,session=self.session,
+        sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,
                                                     broker_pid=self.broker_pid))
