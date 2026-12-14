@@ -13,6 +13,7 @@ import platform
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import native_integrity
 
@@ -23,7 +24,8 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_identity_system.py','test_identity_ownership_audit.py',
        'test_binding_migration.py','test_migration_coordinator.py',
        'test_worker_rotation.py','test_pinned_measurements.py',
-       'test_regulation_cycle.py','test_native_backend.py','test_broker_ipc.py')
+       'test_regulation_cycle.py','test_native_backend.py','test_broker_ipc.py',
+       'test_runtime_activation.py','test_native_rc5_acceptance.py')
 
 
 def commands(user,live):
@@ -78,7 +80,7 @@ def collect(user,live=False):
                 live_measurements=live,checks={})
     try:
         before=native_integrity.collect()
-    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+    except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
         result['error']='initial_integrity_capture_failed'
         return result
     result['checks']['health_before']=health()
@@ -94,7 +96,7 @@ def collect(user,live=False):
         try:
             delta=native_integrity.compare(before,native_integrity.collect())
             result['integrity']=dict(unchanged=not any(delta.values()),**delta)
-        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
             result['integrity']=dict(unchanged=False,error='final_capture_failed')
     result['ok']=bool(all(row['ok'] for row in result['checks'].values()) and
                       result['integrity']['unchanged'])
