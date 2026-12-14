@@ -44,6 +44,7 @@ if not 1<=count<=3600:
     raise RuntimeError('Invalid worker budget')
 rates,floors,caps,thresholds=json.loads(sys.argv[6])
 holds=json.loads(sys.argv[7])
+learned=json.loads(sys.argv[8]) if len(sys.argv)>8 else [None,None]
 if (uid<=0 or gid<=0 or os.getresuid()!=(uid,uid,uid) or
         os.getresgid()!=(gid,gid,gid) or set(os.getgroups())-{gid}):
     raise RuntimeError("Worker identity mismatch")
@@ -82,6 +83,7 @@ def receive():
     if not 1<=size<=512: raise ValueError("Invalid frame")
     return decode(exact(size))
 ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds)
+ctl.learned_hint=[v/1000 if v is not None else None for v in learned]
 ctl.blocked_until=[holds[0]]*2
 ctl.down_until=[holds[1]]*2
 engine=Engine(ctl,rates,floors,caps,holds=holds)
@@ -121,7 +123,15 @@ def validate_holds(holds):
     return list(holds)
 
 
-def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.)):
+def validate_learned(learned,floors,caps):
+    if (type(learned) not in (tuple,list) or len(learned)!=2 or any(
+            v is not None and not channel.integer(v,lo,hi)
+            for v,lo,hi in zip(learned,floors,caps))):
+        raise ValueError('Invalid advisory learned rates')
+    return list(learned)
+
+
+def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None)):
     if (os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
             not channel.integer(gid,1,2**32-2) or
             not channel.integer(count,1,MAX_SAMPLES) or type(capsicum) is not bool or
@@ -132,7 +142,8 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
     return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
         str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum)),
         json.dumps(config,separators=(',',':'),allow_nan=False),
-        json.dumps(validate_holds(holds),separators=(',',':'),allow_nan=False)],
+        json.dumps(validate_holds(holds),separators=(',',':'),allow_nan=False),
+        json.dumps(validate_learned(learned,floors,caps),separators=(',',':'),allow_nan=False)],
         user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
         env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
         pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
@@ -146,13 +157,13 @@ def ready(parent,capsicum):
 
 
 @contextmanager
-def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.)):
+def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None)):
     """FreeBSD-only bounded worker lifecycle, no service account creation."""
     if platform.system()!='FreeBSD':
         raise ValueError('Native Capsicum required')
     parent,child=socket.socketpair()
     with parent,child:
-        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds)
+        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned)
         child.close()
         client=None
         try:
