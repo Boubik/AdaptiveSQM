@@ -57,6 +57,7 @@ class Measurement:
     delay: float | None
     ready: bool
     quality: bool
+    replies: tuple | None = None
 
     def frame(self,sequence,origin):
         return dict(schema=1,kind='sample',sequence=sequence,
@@ -163,7 +164,7 @@ class Collector:
             self.recent.append(raw)
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
         return Measurement(Evidence(self.identity,self.route,rates,at,True),
-                           traffic,raw,delay,ready,quality)
+                           traffic,raw,delay,ready,quality,replies)
 
     @staticmethod
     def base(values):
