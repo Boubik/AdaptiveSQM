@@ -123,9 +123,21 @@ class Collector:
         at=self.clock()
         old_at,old,rates_before=self.previous
         gap=at-old_at
-        if rates!=rates_before or not .5<=gap<=2.5 or any(a<b for a,b in zip(counters,old)):
+        # Keep the exact fail-closed bounds; distinguish the trusted cause.
+        reason=None
+        if rates!=rates_before:
+            reason='rate_epoch'
+        elif not math.isfinite(gap):
+            reason='invalid_interval'
+        elif gap<.5:
+            reason='short_interval'
+        elif gap>2.5:
+            reason='long_interval'
+        elif any(a<b for a,b in zip(counters,old)):
+            reason='counter_regressed'
+        if reason is not None:
             self.previous=None
-            raise ValueError('Counter epoch changed or measurement gap')
+            raise ValueError('Counter epoch changed or measurement gap: '+reason)
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
