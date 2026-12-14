@@ -2,6 +2,16 @@
 $(function(){
     "use strict";
     var rows=[],busy=false;
+    var labels={isolated_worker_ready:"Worker ready",isolated_worker_rotation:"Worker rotation",
+        isolated_baseline:"RTT calibration",isolated_measurement_resync:"Measurement recovery",
+        isolated_configured_reset:"Verified configured reset",isolated_runtime_fault:"Runtime fault",
+        isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
+        probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready"};
+    var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_finished","active_finished",
+        "observe_finished","isolated_worker_ready","isolated_worker_rotation","isolated_baseline"];
+    var recovery=["isolated_measurement_resync","isolated_configured_reset","recovery","restored",
+        "restore_failed","wan_suspended","wan_wait_retry","wan_reconnect_wait","wan_readiness_restored",
+        "probe_quorum_missing","probe_quorum_restored","watchdog_timeout","watchdog_recovery_timeout"];
     function render(){
         var query=String($("#asqm-log-filter").val()||"").toLowerCase();
         var type=$("#asqm-log-type").val();
@@ -10,10 +20,13 @@ $(function(){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
             var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery"].indexOf(r.event)<0){return;}
+            if(type==="lifecycle" && lifecycle.indexOf(r.event)<0){return;}
+            if(type==="recovery" && recovery.indexOf(r.event)<0){return;}
             if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event)){return;}
-            if(query && [r.ts,r.event,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
+            var label=Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
+            if(query && [r.ts,r.event,label,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
             var tr=$("<tr>");
-            [r.ts,r.event,rate,details||"—"].forEach(function(v){$("<td>").text(v).appendTo(tr);});
+            [r.ts,label===r.event?label:label+" ("+r.event+")",rate,details||"—"].forEach(function(v){$("<td>").text(v).appendTo(tr);});
             body.append(tr);count++;
         });
         $("#asqm-log-count").text(count+" / "+rows.length+" events");
@@ -36,12 +49,12 @@ $(function(){
 <div class="content-box __mb">
     <div class="content-box-main" style="padding:12px">
         <div class="form-inline">
-            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option></select>
+            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
             <input id="asqm-log-filter" class="form-control" type="search" placeholder="Filter events" aria-label="Filter events">
             <button id="asqm-log-refresh" class="btn btn-default"><i class="fa fa-refresh"></i> Refresh</button>
             <span id="asqm-log-status" role="status"></span>
         </div>
-        <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded.</p>
+        <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded. Verified changes are logged as events; missing historical events cannot be reconstructed.</p>
         <p id="asqm-log-count"></p>
         <div class="table-responsive"><table class="table table-striped table-condensed">
             <thead><tr><th>Time (UTC)</th><th>Event</th><th>DL / UL (Mbit/s)</th><th>Details</th></tr></thead>
