@@ -108,7 +108,7 @@ class LocalClient(controller_client.Client):
         ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS)
         ctl.blocked_until=[holds[0]]*2
         ctl.down_until=[holds[1]]*2
-        self.engine=controller_channel.Engine(ctl,list(rates),list(FLOORS),list(CAPS),holds=holds)
+        self.engine=controller_channel.Engine(ctl,list(rates),list(floors),list(caps),holds=holds)
 
     def exchange(self,row):
         return self.engine.step(row) if row['kind']=='sample' else self.engine.acknowledge(row)
