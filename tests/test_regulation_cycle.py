@@ -191,3 +191,70 @@ class CycleTests(unittest.TestCase):
                     cycle.step()
             self.assertEqual(v.writes,[])
             self.assertTrue(v.policy.closed)
+
+
+    def test_observation_scope_ends_before_worker_and_native_write(self):
+        from contextlib import contextmanager
+        active=[False]
+        scopes=[]
+        @contextmanager
+        def observation():
+            self.assertFalse(active[0])
+            active[0]=True
+            scopes.append('enter')
+            try:
+                yield
+            finally:
+                active[0]=False
+                scopes.append('exit')
+        self.cycle.observation=observation
+        poll=self.v.collector.poll
+        step=self.client.step
+        prepare=self.v.backend.prepare
+        write=self.v.backend.write
+        confirm=self.v.backend.confirm_gain
+        def measured(*a,**kw):
+            self.assertTrue(active[0])
+            return poll(*a,**kw)
+        def outside(fn):
+            def wrapped(*a,**kw):
+                self.assertFalse(active[0])
+                return fn(*a,**kw)
+            return wrapped
+        with patch.object(self.v.collector,'poll',side_effect=measured), \
+                patch.object(self.client,'step',side_effect=outside(step)), \
+                patch.object(self.v.backend,'prepare',side_effect=outside(prepare)) as prepared, \
+                patch.object(self.v.backend,'write',side_effect=outside(write)) as written, \
+                patch.object(self.v.backend,'confirm_gain',side_effect=outside(confirm)) as confirmed:
+            self.cycle.start()
+            for i in range(1,26):
+                self.v.advance((.5,.5) if i<=16 else (195.,1.))
+                self.cycle.step()
+            self.assertGreater(prepared.call_count,0)
+            self.assertGreater(written.call_count,0)
+            self.assertGreater(confirmed.call_count,0)
+        self.assertEqual(scopes,['enter','exit']*25)
+        self.assertFalse(active[0])
+
+    def test_observation_scope_closes_before_fault_cleanup(self):
+        from contextlib import contextmanager
+        active=[False]
+        @contextmanager
+        def observation():
+            active[0]=True
+            try:
+                yield
+            finally:
+                active[0]=False
+        self.cycle.observation=observation
+        self.cycle.start()
+        self.v.advance((1.,1.))
+        close=self.client.close
+        def closed():
+            self.assertFalse(active[0])
+            close()
+        with patch.object(self.v.collector,'poll',side_effect=ValueError('fixture')), \
+                patch.object(self.client,'close',side_effect=closed):
+            with self.assertRaisesRegex(ValueError,'fixture'):
+                self.cycle.step()
+        self.assertFalse(active[0])
