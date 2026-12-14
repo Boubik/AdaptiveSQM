@@ -96,7 +96,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
                  extended_quorum_wait=None, recover_worker_exit=False,
-                 observation=nullcontext):
+                 observation=nullcontext,config_wait=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -106,7 +106,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     at a settled boundary. Unknown faults and ambiguous worker exits stay terminal. An opt-in
     kernel-observed SIGKILL before dispatch may use the settled proof.
     """
-    from regulation_cycle import Cycle
+    from regulation_cycle import Cycle,config_lock_busy
+    from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
     from trusted_measurements import CounterTimingFault,ProbeQuorumFault
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
@@ -121,6 +122,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     quorum_enabled=resync_notice is not None and quorum_wait is not None
     if type(recover_worker_exit) is not bool or (recover_worker_exit and resync_notice is None):
         raise ValueError('Invalid worker exit recovery policy')
+    if config_wait is not None and (resync_notice is None or not callable(config_wait)):
+        raise ValueError('Config pause requires recovery callbacks')
     if extended_quorum_wait is not None and not quorum_enabled:
         raise ValueError('Extended quorum pause requires recovery callbacks')
 
@@ -178,6 +181,42 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 progress()
         raise ValueError('Quorum pause deadline exceeded')
 
+    def recover_config(stack,receipt,counters,holds,started):
+        # A finite no-write pause. Never hold the vendor boundary while
+        # sleeping, and never authorize from the pre-pause receipt alone.
+        for _ in range(30):
+            if stopping():
+                raise ValueError('Config pause interrupted by stop')
+            config_wait(2.)
+            if stopping():
+                raise ValueError('Config pause interrupted by stop')
+            if policy.clock()-started>=60.:
+                break
+            with boundary():
+                try:
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('Config pause journal changed')
+                    available,fresh=collector.quorum_check(policy.rates,counters)
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('Config pause journal changed')
+                except IdentitySourceError as exc:
+                    if not config_lock_busy(exc):
+                        raise
+                    progress()
+                    continue
+                if not available:
+                    raise ValueError('Config pause quorum unavailable')
+                if stopping() or policy.clock()-started>=60.:
+                    break
+                # Launch/replacement is outside the contention catch.
+                client,alive=enter(stack,holds)
+                cycle.replace_worker(client,alive,receipt,holds,
+                    reset_measurements=True,minimum_counters=fresh)
+                resync_notice('completed','config_lock_busy')
+                progress()
+                return
+        raise ValueError('Config pause deadline exceeded')
+
     try:
         with ExitStack() as stack:
             client,alive=enter(stack,(0.,0.))
@@ -211,6 +250,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 if stopping():
                     break
                 pause=None
+                config_pause=None
                 with boundary():
                     # Only a kernel-observed exit before any sample collection
                     # or IPC dispatch is eligible. Never catch exit from step(),
@@ -253,7 +293,27 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             continue
                     try:
                         row=cycle.step(allow_timing_resync=resync_notice is not None,
-                                       allow_quorum_pause=quorum_enabled)
+                                       allow_quorum_pause=quorum_enabled,
+                                       allow_config_pause=config_wait is not None)
+                    except IdentitySourceError as exc:
+                        if config_wait is None or not config_lock_busy(exc):
+                            raise
+                        now=policy.clock()
+                        resync_times=[t for t in resync_times if now-t<300.]
+                        if awaiting_sample or len(resync_times)>=3:
+                            raise ValueError('Config pause budget exhausted') from exc
+                        receipt=cycle.config_pause_candidate(initial)
+                        previous=collector.previous
+                        if previous is None or previous[2]!=policy.rates:
+                            raise ValueError('Config pause counter epoch unavailable')
+                        holds=cycle.rotation_holds()
+                        resync_notice('started','config_lock_busy')
+                        cycle.client.close()
+                        stack.close()
+                        collector.discard_calibration()
+                        backend.gain.reset()
+                        config_pause=(receipt,previous[1],holds,now)
+                        resync_times.append(now)
                     except ProbeQuorumFault as exc:
                         if not quorum_enabled:
                             raise
@@ -309,6 +369,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         gains+=int(row['gain_confirmed'])
                         publish(row)
                         progress()
+                if config_pause is not None:
+                    recover_config(stack,*config_pause)
+                    awaiting_sample=True
+                    rotations+=1
                 if pause is not None:
                     recover_quorum(stack,*pause)
                     awaiting_sample=True
