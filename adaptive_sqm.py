@@ -1996,6 +1996,9 @@ def availability_summary(state,now=None):
     return result
 
 
+ISOLATED_COUNTER_MAX=2**53-1  # exact integer range for JSON/JavaScript readers
+
+
 def isolated_metrics(state,status,now):
     """Select only a matching broker session, never fall back to stale legacy data."""
     if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
@@ -2042,7 +2045,7 @@ def isolated_metrics(state,status,now):
                 for k in ('excess_rtt_ms','raw_excess_rtt_ms')) or
             type(row['baseline_ready']) is not bool or row['probe_quorum'] is not True or
             type(envelope['probe_quality']) is not bool or
-            any(type(row[k]) is not int or not 0<=row[k]<=86400
+            any(type(row[k]) is not int or not 0<=row[k]<=ISOLATED_COUNTER_MAX
                 for k in ('samples_total','writes_total','independently_confirmed_gains')) or
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
