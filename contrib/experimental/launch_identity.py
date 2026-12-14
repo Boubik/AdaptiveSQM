@@ -33,7 +33,7 @@ def verify_store(store,directory):
 
 
 @contextmanager
-def authorized_identity():
+def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:None):
     """Hold the ownership lock throughout a bounded native worker session.
 
     No live account creation. The existing installer and supervisor guards
@@ -45,12 +45,24 @@ def authorized_identity():
     install_guard.check()
     with service_identity.IdentityStore(STATE) as store:
         verify_store(store,STATE)
-        system=identity_system.System()
+        system=identity_system.System(allow_revision_changes=allow_revision_changes)
         row=owned_record(store,system)
+        stable_digest=hashlib.sha256(system.config).hexdigest()
+        last_verified=system.config
         def verify():
+            nonlocal last_verified
             verify_store(store,STATE)
             owned_record(store,system,row)
             verify_store(store,STATE)
-            return hashlib.sha256(system.config).hexdigest()
+            if system.config!=last_verified:
+                last_verified=system.config
+                revision_notice()
+            return stable_digest
+        def matches_config(data):
+            # A changed projection may only be reused after full account,
+            # ownership and double-read verification by this same lease.
+            verify()
+            return data==system.config
+        verify.matches_config=matches_config
         verify()
         yield row['uid'],row['gid'],verify
