@@ -118,3 +118,35 @@ class ActivationTests(unittest.TestCase):
                     legacy.assert_not_called()
                     self.assertTrue(all(call.args[1]['runtime']=='isolated'
                                         for call in status.call_args_list))
+
+
+    def test_onestatus_reports_persistent_autostart_not_one_prefix_override(self):
+        source=(ROOT/'contrib/freebsd/adaptive_sqm').read_text()
+        # Substitute rc.subr only in this test. No native service or filesystem
+        # changes. FreeBSD's one* prefix temporarily forces rcvar to YES.
+        shim="""load_rc_config() {
+    adaptive_sqm_enable=$FIXTURE_ENABLE
+    adaptive_sqm_active=YES
+    adaptive_sqm_python=/bin/true
+}
+checkyesno() {
+    case "$1" in
+        adaptive_sqm_active) [ "$adaptive_sqm_active" = YES ] ;;
+        adaptive_sqm_enable) [ "$adaptive_sqm_enable" = YES ] ;;
+        adaptive_sqm_configured_enable) [ "$adaptive_sqm_configured_enable" = YES ] ;;
+        *) return 1 ;;
+    esac
+}
+check_pidfile() { return 1; }
+run_rc_command() {
+    adaptive_sqm_enable=YES
+    adaptive_sqm_status
+}
+"""
+        for flag,label in (('NO','disabled'),('YES','enabled')):
+            with self.subTest(flag=flag):
+                script='FIXTURE_ENABLE='+flag+'\n'+source.replace('. /etc/rc.subr',shim,1)
+                result=subprocess.run(['/bin/sh','-s','onestatus'],input=script,
+                    capture_output=True,text=True,timeout=5)
+                self.assertEqual(result.returncode,1,result.stderr)
+                self.assertIn('Configured mode: active; autostart: '+label,result.stdout)
