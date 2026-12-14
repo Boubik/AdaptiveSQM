@@ -33,7 +33,8 @@ def verify_store(store,directory):
 
 
 @contextmanager
-def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:None):
+def authorized_identity(*,allow_revision_changes=False,allow_nginx_ban_changes=False,
+                        revision_notice=lambda:None,ban_notice=lambda:None):
     """Hold the ownership lock throughout a bounded native worker session.
 
     No live account creation. The existing installer and supervisor guards
@@ -45,7 +46,8 @@ def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:No
     install_guard.check()
     with service_identity.IdentityStore(STATE) as store:
         verify_store(store,STATE)
-        system=identity_system.System(allow_revision_changes=allow_revision_changes)
+        system=identity_system.System(allow_revision_changes=allow_revision_changes,
+                                      allow_nginx_ban_changes=allow_nginx_ban_changes)
         row=owned_record(store,system)
         stable_digest=hashlib.sha256(system.config).hexdigest()
         last_verified=system.config
@@ -56,7 +58,12 @@ def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:No
             verify_store(store,STATE)
             if system.config!=last_verified:
                 last_verified=system.config
-                revision_notice()
+                if system.last_change=='nginx_bans':
+                    ban_notice()
+                elif system.last_change=='revision':
+                    revision_notice()
+                else:
+                    raise ValueError('Unclassified configuration update')
             return stable_digest
         def matches_config(data):
             # A changed projection may only be reused after full account,
