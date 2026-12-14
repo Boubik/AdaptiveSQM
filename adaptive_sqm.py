@@ -1416,9 +1416,14 @@ def route_identity():
     routes = []
     for host in TARGETS:
         output = run('/sbin/route', '-n', 'get', '-inet', host)
-        rows=re.findall(r'(?m)^[ \t]*(interface|gateway):[ \t]*(\S+)[ \t]*$',output)
-        fields=dict(rows)
-        if len(fields)!=len(rows) or 'interface' not in fields:
+        rows=re.findall(r'(?m)^[ \t]*(interface|gateway):[ \t]*([^\r\n]*)',output)
+        fields={}
+        for key,value in rows:
+            words=value.split()
+            if key in fields or len(words)!=1:
+                raise ValueError('Ambiguous or missing native route fields')
+            fields[key]=words[0]
+        if 'interface' not in fields:
             raise ValueError('Ambiguous or missing native route fields')
         if fields['interface'] != IFACE:
             raise RouteUnavailable('Probe route does not use shaped WAN','probe_route_mismatch')
