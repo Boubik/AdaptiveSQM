@@ -193,6 +193,32 @@ class CycleTests(unittest.TestCase):
         self.assertNotIn('unconfirmed_increase',self.v.journal())
         self.assertFalse(self.v.policy.closed)
 
+    def test_independent_confirmation_does_not_override_local_disagreement(self):
+        self.start_upward_probe()
+        # The worker's baseline can be higher than the independent baseline.
+        # Even valid independent gain evidence must not force local success.
+        self.client.engine.ctl.probe['before']=202.
+        for _ in range(3):
+            self.v.advance((202.,1.))
+            row=self.cycle.step()
+        self.assertTrue(row['verified_rollback'])
+        self.assertFalse(row['gain_confirmed'])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+        self.assertFalse(self.v.policy.closed)
+
+    def test_failed_confirmation_deadline_requests_exact_rollback(self):
+        self.start_upward_probe()
+        guard=self.v.backend.gain
+        with patch.object(guard,'confirmed',return_value=False):
+            for _ in range(8):
+                self.v.advance((202.,1.))
+                row=self.cycle.step()
+        self.assertTrue(row['verified_rollback'])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+        self.assertFalse(self.v.policy.closed)
+
     def test_required_rollback_cannot_be_ignored_by_worker(self):
         self.start_upward_probe()
         self.v.advance((1.,1.))
@@ -351,11 +377,15 @@ class CycleTests(unittest.TestCase):
                 patch.object(self.v.backend,'confirm_gain',side_effect=outside(confirm)) as confirmed:
             self.cycle.start()
             for i in range(1,26):
-                self.v.advance((.5,.5) if i<=16 else (195.,1.))
+                traffic=(.5,.5) if i<=16 else (195.,1.)
+                if self.v.live[1][0]>200.:
+                    traffic=(202.,1.)
+                self.v.advance(traffic)
                 self.cycle.step()
             self.assertGreater(prepared.call_count,0)
             self.assertGreater(written.call_count,0)
-            self.assertGreater(confirmed.call_count,0)
+            self.assertEqual(confirmed.call_count,1)
+            self.assertEqual(self.v.writes,[(0,205.)])
         self.assertEqual(scopes,['enter','exit']*25)
         self.assertFalse(active[0])
 
