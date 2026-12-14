@@ -297,28 +297,50 @@ def run_command(args):
 
 class System:
     """Fixed real source adapter, no account mutation unless explicitly called."""
-    def __init__(self,*,allow_revision_changes=False):
-        if type(allow_revision_changes) is not bool:
-            raise ValueError('Invalid revision policy')
-        self.allow_revision_changes=allow_revision_changes
+    def __init__(self,*,configuration_scope=None):
+        # Provisioning/migration keep their original strict byte pin. Runtime
+        # supplies a trusted projection of its actual configuration dependencies.
+        if configuration_scope is not None and not callable(configuration_scope):
+            raise ValueError('Invalid runtime configuration scope')
+        self.configuration_scope=configuration_scope
         self.config=None
         self.configured=set()
+        self.scope=None
+        self.projection=None
 
     def records(self):
+        attempts=3 if self.configuration_scope is not None else 1
+        for attempt in range(attempts):
+            try:
+                return self._records()
+            except IdentitySourceError as exc:
+                # Retry only an unstable read-only source observation, before
+                # changing the cached proof or performing any privileged action.
+                if (attempt+1==attempts or exc.code not in
+                        ('config_read:source_changed','config_recheck:source_changed',
+                         'account_sources_changed')):
+                    raise
+
+    def _records(self):
         if os.path.lexists(identity.HOME):
             raise IdentitySourceError('service_home_exists')
         master=source_step('master_read',read_fixed,MASTER,private=True)
         group=source_step('group_read',read_fixed,GROUP)
         local=source_step('local_parse',local_records,master,group)
         before=source_step('config_read',read_config,local)
-        if (self.config is not None and self.config!=before and
-                not (self.allow_revision_changes and revision_only_change(self.config,before))):
+        changed=self.config!=before
+        if self.config is not None and changed and self.configuration_scope is None:
             raise IdentitySourceError('config_changed')
-        # Reuse parsed IDs only after a fresh exact-byte read or proof that
-        # every byte outside the strictly validated root revision is identical.
-        # Local/NSS reconciliation, ownership and second reads remain mandatory.
         configured=(source_step('config_parse',configured_ids,before)
-                    if self.config is None else self.configured)
+                    if changed else self.configured)
+        scope,projection=self.scope,self.projection
+        if changed and self.configuration_scope is not None:
+            scope,projection=source_step('runtime_scope',self.configuration_scope,before)
+            if (type(scope) is not str or len(scope)!=64 or
+                    any(c not in '0123456789abcdef' for c in scope) or type(projection) is not dict):
+                raise IdentitySourceError('runtime_scope_invalid')
+            if self.scope is not None and scope!=self.scope:
+                raise IdentitySourceError('runtime_scope_changed')
         nss=source_step('nss_lookup',identity.system_records)
         result=source_step('local_nss_reconcile',reconcile,local,nss)
         if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
@@ -327,6 +349,7 @@ class System:
             raise IdentitySourceError('account_sources_changed')
         self.config=before
         self.configured=frozenset(configured)
+        self.scope,self.projection=scope,projection
         return result
 
     def verify_row(self,row):
