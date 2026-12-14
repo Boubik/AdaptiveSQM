@@ -7,6 +7,8 @@ acknowledgement terminates the session rather than replaying a mutation.
 import hashlib
 import json
 import math
+if 'observable_step' not in globals():
+    from sqm_controller import observable_step
 
 MAX_SEQUENCE = 2**31-1
 MAX_RATE = 2_000_000
@@ -217,7 +219,9 @@ class Engine:
                     rate=min(rate,old+min(5000,max(1,old*3//100)))
                 elif reason.startswith('decrease_'):
                     rate=max(rate,old-max(1,old*15//100))
-                d=(i,rate/1000,reason)
+                if reason.startswith(('increase_','decrease_')):
+                    rate=observable_step(old,rate,reason.startswith('increase_'))
+                d=None if rate==old else (i,rate/1000,reason)
             decision=None if d is None else [d[0],round(d[1]*1000),d[2]]
             response=dict(schema=1,kind='proposal',sequence=self.sequence,
                           decision=decision,state=digest(self.ctl))
