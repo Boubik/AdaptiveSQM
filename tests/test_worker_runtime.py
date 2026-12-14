@@ -48,3 +48,19 @@ class WorkerRuntimeTests(unittest.TestCase):
 
     def test_fixed_child_source_compiles(self):
         compile(runtime.child_source(),'<worker>','exec')
+
+
+    def test_cpu_ceiling_scales_with_bounded_worker_sample_budget(self):
+        import ast
+        import resource
+        tree=ast.parse(runtime.BOOT)
+        limits=next(node.iter for node in tree.body if isinstance(node,ast.For)
+                    and isinstance(node.target,ast.Tuple))
+        # Evaluate only the literal trusted bootstrap's arithmetic, no process
+        # or actual resource changes in the test runner.
+        entry=next(item.elts[1] for item in limits.elts
+                   if isinstance(item.elts[0],ast.Attribute)
+                   and item.elts[0].attr=='RLIMIT_CPU')
+        code=compile(ast.Expression(entry),'<cpu-budget>','eval')
+        for count,expected in ((1,6),(60,6),(61,7),(688,17),(3500,64),(3600,65)):
+            self.assertEqual(eval(code,{'__builtins__':{}},{'count':count}),expected)
