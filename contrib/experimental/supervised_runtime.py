@@ -436,7 +436,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 rebase()
                             if reason=='probe_quorum_lost':
                                 pause_notice(outcome)
-                            elif reason=='config_lock_busy':
+                            elif reason in ('config_lock_busy','wan_route_unavailable'):
                                 pause_notice(outcome,reason)
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
                         def quorum_wait(seconds=2.):
@@ -457,7 +457,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 extended_quorum_wait=quorum_wait if config.count is None else None,
                                 recover_worker_exit=config.count is None,
                                 observation=verify_identity.observation if config.count is None else nullcontext,
-                                config_wait=quorum_wait if config.count is None else None)
+                                config_wait=quorum_wait if config.count is None else None,
+                                wan_wait=quorum_wait if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
