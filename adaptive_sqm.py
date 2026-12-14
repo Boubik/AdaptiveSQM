@@ -2226,7 +2226,7 @@ def isolated_pause_reason(state,status,now):
                 type(row['schema']) is not int or row['schema']!=1 or
                 row['session']!=session or type(row['broker_pid']) is not int or
                 row['broker_pid']!=broker or type(row['supervisor_pid']) is not int or
-                row['supervisor_pid']!=supervisor or row['reason'] not in ('probe_quorum_lost','config_lock_busy') or
+                row['supervisor_pid']!=supervisor or row['reason'] not in ('probe_quorum_lost','config_lock_busy','wan_route_unavailable') or
                 type(row['started_at']) not in (int,float) or not 0<=now-row['started_at']<=10**10 or
                 type(heartbeat.get('schema')) is not int or type(heartbeat.get('broker_pid')) is not int or
                 heartbeat!=dict(schema=1,session=session,broker_pid=broker) or
