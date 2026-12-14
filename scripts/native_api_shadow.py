@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Explicit stopped-service shadow check; never install or use as authority."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import stat
+import subprocess
+import tempfile
+import time
+
+import native_rc5_acceptance as acceptance
+import adaptive_sqm as sqm
+
+ROOT=Path(__file__).resolve().parents[1]
+SOURCE=ROOT/'contrib/experimental/native_read_probe.c'
+ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
+
+
+def integer(v,lo,hi):
+    return type(v) is int and lo<=v<=hi
+
+
+def pair(v,lo,hi):
+    return type(v) is list and len(v)==2 and all(integer(x,lo,hi) for x in v)
+
+
+def decode(data):
+    if type(data) is not bytes or not 1<=len(data)<=1024:
+        raise ValueError('Invalid native shadow response size')
+    def unique(items):
+        result={}
+        for k,v in items:
+            if k in result:
+                raise ValueError('Duplicate shadow field')
+            result[k]=v
+        return result
+    row=json.loads(data.decode('ascii'),object_pairs_hook=unique)
+    if type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1:
+        raise ValueError('Invalid native shadow schema')
+    return row
+
+
+def counters(row,before,after):
+    if (set(row)!={'schema','ifindex','counters'} or
+            not integer(row['ifindex'],1,2**32-1) or
+            not pair(row['counters'],0,2**64-1) or
+            not all(type(p) is tuple and pair(list(p),0,2**64-1)
+                    for p in (before,after))):
+        raise ValueError('Invalid native counter evidence')
+    if not all(lo<=v<=hi for lo,v,hi in zip(before,row['counters'],after)):
+        raise ValueError('Native counters disagree with CLI bracket')
+    return row['ifindex']
+
+
+def bandwidth(row,ids,rates):
+    if (set(row)!={'schema','ids','bps','bandwidth_bits'} or
+            not pair(row['ids'],1,65535) or tuple(row['ids'])!=ids or
+            type(row['bandwidth_bits']) is not int or row['bandwidth_bits'] not in (32,64) or
+            not pair(row['bps'],1,2**row['bandwidth_bits']-1)):
+        raise ValueError('Invalid native bandwidth evidence')
+    differences=[]
+    for exact,rate in zip(row['bps'],rates):
+        cli=round(rate*1000000)
+        # ipfw prints three decimals of the selected unit. Allow only
+        # that display rounding, never treat it as exact equality.
+        tolerance=.5*(1000000 if exact>=10**9 else 1000 if exact>=10**6 else 1)
+        difference=abs(exact-cli)
+        if difference>tolerance:
+            raise ValueError('Native bandwidth disagrees with CLI')
+        differences.append(difference)
+    return dict(bandwidth_bits=row['bandwidth_bits'],cli_exact=not any(differences),
+                maximum_rounding_bps=max(differences))
+
+
+def invoke(helper,*args):
+    started=time.monotonic()
+    p=subprocess.run([str(helper),*args],env=ENV,stdin=subprocess.DEVNULL,
+                     capture_output=True,timeout=3,check=True,close_fds=True)
+    return decode(p.stdout),round((time.monotonic()-started)*1000,3)
+
+
+def collect(count):
+    if type(count) is not int or not 1<=count<=20:
+        raise ValueError('Invalid shadow count')
+    result=dict(schema=1,ok=False,production_authorization=False,
+                native_backend_active=False)
+    before=acceptance.stopped_state()
+    if not before['ok']:
+        return dict(result,error='stopped_state_not_verified')
+    try:
+        info=SOURCE.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or
+                info.st_mode&0o022 or info.st_nlink!=1 or info.st_size>32768):
+            raise ValueError('Unsafe native shadow source')
+        live=sqm.snapshot()
+        ids,rates=live[:2]
+        index=None
+        counter_times=[]
+        rate_times=[]
+        exact=True
+        maximum_rounding=0
+        bits=None
+        with tempfile.TemporaryDirectory(prefix='asqm-native-shadow-') as tmp:
+            helper=Path(tmp)/'probe'
+            subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra',
+                '-Werror',str(SOURCE),'-o',str(helper)],env=ENV,
+                stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
+                check=True,close_fds=True)
+            for _ in range(count):
+                if sqm.snapshot()!=live:
+                    raise ValueError('Live snapshot changed before shadow')
+                first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
+                row,ms=invoke(helper,'counters',sqm.IFACE)
+                last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
+                observed=counters(row,first,last)
+                if index is not None and index!=observed:
+                    raise ValueError('Native interface index changed')
+                index=observed
+                counter_times.append(ms)
+                row,ms=invoke(helper,'bandwidth',*(str(v) for v in ids))
+                check=bandwidth(row,ids,rates)
+                if bits is not None and bits!=check['bandwidth_bits']:
+                    raise ValueError('Native ABI changed')
+                bits=check['bandwidth_bits']
+                exact=exact and check['cli_exact']
+                maximum_rounding=max(maximum_rounding,check['maximum_rounding_bps'])
+                rate_times.append(ms)
+                if sqm.snapshot()!=live:
+                    raise ValueError('Live snapshot changed during shadow')
+        if acceptance.stopped_state()!=before:
+            raise ValueError('Stopped configuration changed')
+        return dict(result,ok=True,samples=count,bandwidth_bits=bits,
+                    cli_exact=exact,maximum_rounding_bps=maximum_rounding,
+                    counter_mean_ms=round(sum(counter_times)/count,3),
+                    bandwidth_mean_ms=round(sum(rate_times)/count,3))
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,OverflowError,
+            RecursionError,subprocess.SubprocessError):
+        return dict(result,error='native_shadow_refused_or_incomplete')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--samples',type=int,default=5)
+    args=parser.parse_args()
+    if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=20:
+        parser.error('Requires root on FreeBSD and 1–20 samples; service must be stopped')
+    result=collect(args.samples)
+    print(json.dumps(result,sort_keys=True,allow_nan=False))
+    return 0 if result['ok'] else 2
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
