@@ -96,7 +96,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
                  extended_quorum_wait=None, recover_worker_exit=False,
-                 observation=nullcontext,config_wait=None):
+                 observation=nullcontext,config_wait=None,wan_wait=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -106,7 +106,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     at a settled boundary. Unknown faults and ambiguous worker exits stay terminal. An opt-in
     kernel-observed SIGKILL before dispatch may use the settled proof.
     """
-    from regulation_cycle import Cycle,config_lock_busy
+    from regulation_cycle import Cycle,config_lock_busy,wan_route_missing
+    from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
     from trusted_measurements import CounterTimingFault,ProbeQuorumFault
@@ -124,6 +125,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Invalid worker exit recovery policy')
     if config_wait is not None and (resync_notice is None or not callable(config_wait)):
         raise ValueError('Config pause requires recovery callbacks')
+    if wan_wait is not None and (resync_notice is None or not callable(wan_wait)):
+        raise ValueError('WAN pause requires recovery callbacks')
     if extended_quorum_wait is not None and not quorum_enabled:
         raise ValueError('Extended quorum pause requires recovery callbacks')
 
@@ -217,6 +220,47 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 return
         raise ValueError('Config pause deadline exceeded')
 
+    def recover_wan(stack,receipt,counters,holds,started):
+        # Only resume the exact original route, with nonregressed counters.
+        # A different route token or other security failure is terminal.
+        consecutive=0
+        deadline=started+120.
+        for _ in range(60):
+            if stopping():
+                raise ValueError('WAN pause interrupted by stop')
+            wan_wait(2.)
+            if stopping():
+                raise ValueError('WAN pause interrupted by stop')
+            if policy.clock()>=deadline:
+                break
+            with boundary():
+                try:
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('WAN pause journal changed')
+                    available,counters=collector.quorum_check(policy.rates,counters)
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('WAN pause journal changed')
+                except RouteUnavailable as exc:
+                    if not wan_route_missing(exc):
+                        raise
+                    consecutive=0
+                    progress()
+                    continue
+                consecutive=consecutive+1 if available else 0
+                if stopping():
+                    raise ValueError('WAN pause interrupted by stop')
+                if policy.clock()>=deadline:
+                    break
+                if consecutive>=2:
+                    client,alive=enter(stack,holds)
+                    cycle.replace_worker(client,alive,receipt,holds,
+                        reset_measurements=True,minimum_counters=counters)
+                    resync_notice('completed','wan_route_unavailable')
+                    progress()
+                    return
+                progress()
+        raise ValueError('WAN pause deadline exceeded')
+
     try:
         with ExitStack() as stack:
             client,alive=enter(stack,(0.,0.))
@@ -251,6 +295,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     break
                 pause=None
                 config_pause=None
+                wan_pause=None
                 with boundary():
                     # Only a kernel-observed exit before any sample collection
                     # or IPC dispatch is eligible. Never catch exit from step(),
@@ -294,7 +339,27 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     try:
                         row=cycle.step(allow_timing_resync=resync_notice is not None,
                                        allow_quorum_pause=quorum_enabled,
-                                       allow_config_pause=config_wait is not None)
+                                       allow_config_pause=config_wait is not None,
+                                       allow_wan_pause=wan_wait is not None)
+                    except RouteUnavailable as exc:
+                        if wan_wait is None or not wan_route_missing(exc):
+                            raise
+                        now=policy.clock()
+                        resync_times=[t for t in resync_times if now-t<300.]
+                        if awaiting_sample or len(resync_times)>=3:
+                            raise ValueError('WAN pause budget exhausted') from exc
+                        receipt=cycle.config_pause_candidate(initial,kind='WAN')
+                        previous=collector.previous
+                        if previous is None or previous[2]!=policy.rates:
+                            raise ValueError('WAN pause counter epoch unavailable')
+                        holds=cycle.rotation_holds()
+                        resync_notice('started','wan_route_unavailable')
+                        cycle.client.close()
+                        stack.close()
+                        collector.discard_calibration()
+                        backend.gain.reset()
+                        wan_pause=(receipt,previous[1],holds,now)
+                        resync_times.append(now)
                     except IdentitySourceError as exc:
                         if config_wait is None or not config_lock_busy(exc):
                             raise
@@ -369,6 +434,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         gains+=int(row['gain_confirmed'])
                         publish(row)
                         progress()
+                if wan_pause is not None:
+                    recover_wan(stack,*wan_pause)
+                    awaiting_sample=True
+                    rotations+=1
                 if config_pause is not None:
                     recover_config(stack,*config_pause)
                     awaiting_sample=True
