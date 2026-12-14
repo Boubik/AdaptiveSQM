@@ -44,7 +44,10 @@ def assess(journal,evidence,snapshot,*,changed_route=False):
     if changed_route:
         # Explicit review only: no adoption of adapted live rates across WAN
         # epochs. Require saved UUID binding and the original initial pair.
-        if route_matches or journal['binding_token']=='legacy':
+        if (route_matches or type(journal['binding_token']) is not str or
+                not re.fullmatch(r'[0-9a-f]{64}',journal['binding_token']) or
+                any(type(v) is not str or not re.fullmatch(r'[0-9a-f]{64}',v)
+                    for v in (journal['route'],evidence['route']))):
             raise ValueError('changed_route_review_requires_new_route_and_uuid_binding')
         if not sqm.same_rates(current,journal['initial']):
             raise ValueError('changed_route_requires_original_configured_rates')
@@ -160,7 +163,8 @@ def native_review(confirmation=None,*,changed_route=False):
         def config():
             system.records()
             return system.config
-        def read():
+        gate=native_backend.FirewallEpoch() if changed_route else None
+        def read_under_lease(stamp=None):
             journal=sqm.read_recovery(path)
             sources=upgrade.resume_config(Path('/'))
             if sources[upgrade.RC]!=mg.revision(rc):
@@ -173,14 +177,33 @@ def native_review(confirmation=None,*,changed_route=False):
             route=sqm.route_identity()
             evidence=sqm.reload_evidence(data,live,sqm.BINDING,route)
             snapshot=sqm.snapshot()
+            if gate is not None:
+                # Fresh quorum on the newly observed route under the vendor
+                # boundary, never from the old receipt or GUI telemetry.
+                sqm.verify_online(route)
+                if sqm.snapshot()!=snapshot:
+                    raise ValueError('observation_changed')
             if (config()!=data or sqm.route_identity()!=route or
                     sqm.binding_token(sqm.load_binding(state/'binding.json'))!=token or
                     sqm.read_recovery(path)!=journal or upgrade.resume_config(Path('/'))!=sources):
                 raise ValueError('observation_changed')
+            if gate is not None:
+                sources=dict(sources,vendor_generation=stamp)
             return journal,evidence,snapshot,sources
+        def read():
+            if gate is None:
+                return read_under_lease()
+            with gate.hold() as stamp:
+                return read_under_lease(stamp)
         def retire(observation,token):
-            return retire_reviewed(state,observation,token,confirmation,read,guard,
-                                   changed_route=changed_route)
+            if gate is None:
+                return retire_reviewed(state,observation,token,confirmation,read,guard)
+            # Pin the generation from the confirmed observation and keep
+            # the shared vendor lease through the final archive/unlink.
+            # The 30-second quiet interval happens OUTSIDE this lease.
+            with gate.hold(observation[3]['vendor_generation']) as stamp:
+                return retire_reviewed(state,observation,token,confirmation,
+                    lambda:read_under_lease(stamp),guard,changed_route=True)
         return stable_review(read,guard,sqm.verify_online,
                              retire=retire if confirmation is not None else None,changed_route=changed_route)
 
