@@ -179,11 +179,12 @@ class CycleTests(unittest.TestCase):
             client=LocalClient(rates=rates,floors=floors,caps=caps)
             cycle=v.cycle(client,lambda:None)
             cycle.start()
-            for i in range(1,21):
+            for i in range(1,20):
                 v.advance((.5,.5) if i<=16 else (150.,1.))
                 cycle.step()
+            self.assertEqual(v.writes,[])
             v.advance((150.,1.))
-            reply=dict(schema=1,kind='proposal',sequence=21,
+            reply=dict(schema=1,kind='proposal',sequence=20,
                        decision=[0,159700,'increase_down'],state='a'*64)
             with patch.object(client,'exchange',return_value=reply):
                 with self.assertRaisesRegex(ValueError,'envelope'):
