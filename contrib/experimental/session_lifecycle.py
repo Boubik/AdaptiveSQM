@@ -170,6 +170,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             'Counter epoch changed or measurement gap: short_interval',)
                             else 'counter_interval_long')
                         resync_notice('started',reason)
+                        cycle.check()
                         cycle.client.close()
                         stack.close()
                         if stopping():
