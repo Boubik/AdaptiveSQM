@@ -33,7 +33,7 @@ class Config:
     floor_specs: tuple
     caps: tuple
     thresholds: tuple
-    count: int
+    count: int | None
 
     def validate(self):
         if (type(self.interface) is not str or
@@ -42,7 +42,7 @@ class Config:
                 type(self.targets) is not tuple or len(self.targets)!=3 or
                 any(type(v) is not str for v in self.targets) or
                 tuple(sqm.probe_targets(','.join(self.targets)))!=self.targets or
-                type(self.count) is not int or not 1<=self.count<=86400):
+                (self.count is not None and (type(self.count) is not int or not 1<=self.count<=86400))):
             raise ValueError('Invalid trusted supervisor configuration')
         for pair in (self.floor_specs,self.caps):
             if (type(pair) is not tuple or len(pair)!=2 or
@@ -102,7 +102,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,rotate_workers=False):
-    """Run one bounded native session while the parent retains its lock.
+    """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
     only trusted local cycle projection; no existing GUI compatibility claim.
@@ -110,7 +110,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     """
     config.validate()
     if (type(rotate_workers) is not bool or
-            (not rotate_workers and config.count>worker_runtime.MAX_SAMPLES)):
+            (not rotate_workers and (config.count is None or config.count>worker_runtime.MAX_SAMPLES))):
         raise ValueError('Invalid trusted rotation mode or budget')
     selection_check()
     native_backend.native_preflight()
