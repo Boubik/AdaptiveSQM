@@ -77,3 +77,38 @@ class ActivationTests(unittest.TestCase):
         source=(ROOT/'contrib/freebsd/adaptive_sqm').read_text()
         self.assertIn('${adaptive_sqm_runtime:=legacy}',source)
         self.assertIn('if [ "$adaptive_sqm_runtime" = isolated ]; then set -- "$@" --runtime isolated; fi',source)
+
+
+    def test_main_isolated_launch_failure_never_spawns_legacy_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            for outcome in (1,OSError('fixture launch failure')):
+                with self.subTest(outcome=outcome), \
+                        patch.object(supervise.sys,'argv',['supervise.py','--active',
+                            '--runtime','isolated','--state-dir',tmp]), \
+                        patch.object(supervise,'validate_runtime'), \
+                        patch.object(supervise.os,'geteuid',return_value=0), \
+                        patch.object(supervise,'private_dir',return_value=state), \
+                        patch.object(supervise.sqm,'open_lock',return_value=Mock(
+                            __enter__=Mock(return_value=Mock()),__exit__=Mock(return_value=False))), \
+                        patch.object(supervise.fcntl,'flock'), \
+                        patch.object(supervise.sqm,'configure_binding',return_value='a'*64), \
+                        patch.object(supervise.sqm,'require_no_reload'), \
+                        patch.object(supervise.sqm,'require_setup_finalized'), \
+                        patch.object(supervise.signal,'signal'), \
+                        patch.object(supervise,'wait_for_shaper',return_value=True), \
+                        patch.object(supervise,'wait_online',return_value=True), \
+                        patch.object(supervise.sqm,'atomic_json') as status, \
+                        patch.object(supervise.sqm,'availability_record'), \
+                        patch.object(supervise.sqm,'load_metrics',return_value=None), \
+                        patch.object(supervise.subprocess,'Popen') as legacy, \
+                        patch.object(supervise,'run_isolated_child') as isolated:
+                    if isinstance(outcome,Exception):
+                        isolated.side_effect=outcome
+                    else:
+                        isolated.return_value=outcome
+                    self.assertEqual(supervise.main(),1)
+                    isolated.assert_called_once()
+                    legacy.assert_not_called()
+                    self.assertTrue(all(call.args[1]['runtime']=='isolated'
+                                        for call in status.call_args_list))
