@@ -217,3 +217,43 @@ class ManagementTests(unittest.TestCase):
                     mg.apply_restart(req,state,rc)
                 start.assert_not_called()
             self.assertEqual(rc.read_bytes(),BASE)
+
+
+    def test_apply_restart_failed_start_reports_saved_config_without_retry(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            req=dict(revision=mg.revision(BASE),settings=dict(mg.settings(BASE),profile='balanced'))
+            active=[True]
+            def stop(s):
+                active[0]=False
+            with patch.object(mg,'running',side_effect=lambda:active[0]), \
+                    patch.object(mg,'stop',side_effect=stop), \
+                    patch.object(mg,'start',side_effect=RuntimeError('start failed')) as start, \
+                    patch.object(mg.sqm,'require_setup_finalized'), \
+                    patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')):
+                result=mg.apply_restart(req,state,rc)
+            self.assertEqual(result['status'],'failed')
+            self.assertTrue(result['settings_saved'])
+            self.assertFalse(result['start_confirmed'])
+            start.assert_called_once()
+            self.assertEqual(mg.settings(rc.read_bytes())['profile'],'balanced')
+
+    def test_apply_restart_late_revision_change_leaves_external_edit_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            req=dict(revision=mg.revision(BASE),settings=dict(mg.settings(BASE),profile='balanced'))
+            changed=BASE+b'# external edit\n'
+            def stop(s):
+                rc.write_bytes(changed)
+            with patch.object(mg,'running',side_effect=[True,False]), \
+                    patch.object(mg,'stop',side_effect=stop), \
+                    patch.object(mg,'start') as start, \
+                    patch.object(mg.sqm,'require_setup_finalized'):
+                with self.assertRaisesRegex(ValueError,'changed'):
+                    mg.apply_restart(req,state,rc)
+                start.assert_not_called()
+            self.assertEqual(rc.read_bytes(),changed)
