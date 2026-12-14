@@ -225,6 +225,8 @@ class Controller:
         if self.probe and trusted_gain=='hold':
             self.reason='trusted_write_cooldown'
             return None
+        if self.probe and trusted_gain=='no_gain':
+            return self.finish_probe(now,'no_confirmed_gain',300)
         if self.probe and trusted_gain=='rollback':
             return self.finish_probe(now,'trusted_evidence_lost',30)
         raw=delay if raw is None else raw
