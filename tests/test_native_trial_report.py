@@ -103,6 +103,14 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(trial.compact_events([]),[])
         self.assertEqual(len(rows),74)
 
+    def test_compact_keeps_latest_rate_bounds_amid_later_events(self):
+        rows=[dict(event='isolated_rate_bounds',ts='first'),
+              dict(event='isolated_rate_bounds',ts='latest')]
+        rows.extend(dict(event='isolated_worker_rotation',ts=str(i)) for i in range(20))
+        compact=trial.compact_events(rows)
+        self.assertIn(rows[1],compact)
+        self.assertNotIn(rows[0],compact)
+
     def test_compact_report_preserves_health_sample_and_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
