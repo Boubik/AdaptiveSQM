@@ -118,6 +118,20 @@ class MonitoringTests(unittest.TestCase):
             sqm.run('/sbin/ping','-n')
             self.assertEqual(sqm.COMMAND_COUNTS,{'ipfw':2,'ping':1})
 
+    def test_native_command_wall_time_includes_failed_attempts(self):
+        import subprocess
+        with patch.object(sqm,'COMMAND_COUNTS',{}), \
+                patch.object(sqm,'COMMAND_WALL_SECONDS',{}), \
+                patch.object(sqm.time,'monotonic',side_effect=[1.,1.125,2.,2.5,3.,4.]), \
+                patch.object(sqm.subprocess,'check_output',side_effect=[
+                    'ok',subprocess.TimeoutExpired('ping',.5),'ok']):
+            sqm.run('/sbin/ipfw','list')
+            with self.assertRaises(subprocess.TimeoutExpired):
+                sqm.run('/sbin/ping','-n')
+            sqm.run('/usr/bin/unknown')
+            self.assertEqual(sqm.COMMAND_WALL_SECONDS,{'ipfw':.125,'ping':.5})
+            self.assertEqual(sqm.COMMAND_COUNTS,{'ipfw':1,'ping':1,'unknown':1})
+
     def test_influx_local_export(self):
         sample=dict(updated_at=1700000000.25,limit_mbps=[200,41],traffic_mbps=[180,35],
             probe_targets=sqm.DEFAULT_TARGETS,rtt_ms={'1.1.1.1':8,'8.8.8.8':None},
