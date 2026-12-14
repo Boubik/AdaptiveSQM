@@ -49,7 +49,7 @@ COMMANDS=('route','ifconfig','netstat','ping','ipfw')
 
 def performance_projection(row):
     def number(value,cap):
-        return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=cap else None
+        return value if type(value) in (int,float) and 0<=value<=cap and math.isfinite(value) else None
     elapsed=number(row.get('worker_elapsed_seconds'),10**10)
     cpu=number(row.get('worker_cpu_seconds'),10**10)
     calls=row.get('subprocess_calls_total')
