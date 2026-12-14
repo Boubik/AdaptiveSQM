@@ -109,9 +109,10 @@ def benchmark_only():
     return row
 
 
-def collect():
+def collect(*,compact_poll=False):
     stage='trusted_state'
-    result=dict(schema=1,ok=False,samples=0,baseline_ready_samples=0,
+    result=dict(schema=1,ok=False,measurement_mode='compact' if compact_poll else 'strict',
+                samples=0,baseline_ready_samples=0,
                 probe_quality_samples=0,max_collection_ms=0.)
     try:
         info=STATE.lstat()
@@ -159,12 +160,18 @@ def collect():
         stage='measurement_epoch'
         durations=[]
         cpu_start=time.process_time()
+        def total_cpu():
+            t=os.times()
+            return t.user+t.system+t.children_user+t.children_system
+        combined_start=total_cpu()
+        wall_start=time.monotonic()
         command_start=dict(sqm.COMMAND_COUNTS)
         with ThreadPoolExecutor(max_workers=3) as pool:
             collector=trusted_measurements.Collector(reader,
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
                 lambda:tuple(pool.map(sqm.ping,sqm.TARGETS)),
-                evidence.identity,evidence.route,tuple(round(v*1000) for v in floors))
+                evidence.identity,evidence.route,tuple(round(v*1000) for v in floors),
+                compact_poll=compact_poll)
             collector.prime(evidence.rates)
             next_at=time.monotonic()+1.
             for _ in range(COUNT):
@@ -180,23 +187,25 @@ def collect():
                 next_at+=1.
         result['collection_timing']=timing(durations)
         result['measurement_cpu_ms']=round((time.process_time()-cpu_start)*1000,3)
+        result['measurement_combined_cpu_ms']=round((total_cpu()-combined_start)*1000,3)
+        result['measurement_elapsed_seconds']=round(time.monotonic()-wall_start,3)
         result['measurement_commands']={name:count-command_start.get(name,0)
             for name,count in sqm.COMMAND_COUNTS.items() if count>command_start.get(name,0)}
         result['ok']=result['samples']==COUNT
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError):
         result['failed_stage']=stage
-    result['note']='Read-only live observations, extra ICMP probes and isolated XML projection benchmark; not effective rc configuration, write authorization or full-cycle benchmark. CPU time excludes child processes.'
+    result['note']='Read-only live observations, extra ICMP probes and isolated XML projection benchmark; not effective rc configuration, write authorization or full-cycle benchmark. Measurement CPU excludes child processes; combined CPU includes reaped children.'
     return result
 
 
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
-    report=benchmark_only() if sys.argv[1:] else collect()
+    report=benchmark_only() if sys.argv[1:]==['--projection-only'] else collect(compact_poll=sys.argv[1:]==['--compact-poll'])
     print(json.dumps(report,sort_keys=True,indent=2))
     return 0 if report['ok'] else 2
 
