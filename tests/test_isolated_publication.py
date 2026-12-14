@@ -207,3 +207,30 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(row['probe_stats']['probe_attempts'],3)
         self.assertEqual(row['probe_stats']['probe_no_reply_pct'],0.)
         self.assertIsNone(row['probe_stats']['rtt_variation_ms'])
+
+
+    def test_baseline_events_only_on_transition_and_after_rebase(self):
+        with patch.object(sqm,'emit') as emit:
+            for seq,ready in enumerate((False,False,True,True),1):
+                self.publish(sample(sequence=seq,baseline_ready=ready,
+                                    probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            self.publisher.rebase()
+            self.publish(sample(sequence=5,baseline_ready=False,
+                                probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            baseline=[c.kwargs for c in emit.call_args_list if c.kwargs.get('event')=='isolated_baseline']
+            self.assertEqual([(r['outcome'],r['samples_total']) for r in baseline],
+                             [('calibrating',1),('ready',3),('calibrating',5)])
+
+    def test_verified_rollback_has_distinct_event(self):
+        with patch.object(sqm,'emit') as emit:
+            self.publish(sample(verified_rates_kbit=[205000,40000],committed=True))
+            emit.reset_mock()
+            self.publish(sample(sequence=2,observed_rates_kbit=[205000,40000],
+                                verified_rates_kbit=[200000,40000],committed=True,verified_rollback=True))
+            emit.assert_called_once_with(event='applied',reason='verified_rollback',
+                direction='down',limit_mbps=[200.,40.],before_mbps=205.,after_mbps=200.)
+            emit.reset_mock()
+            with self.assertRaises(ValueError):
+                self.publish(sample(sequence=3,verified_rates_kbit=[205000,40000],
+                                    committed=True,verified_rollback=True))
+            emit.assert_not_called()
