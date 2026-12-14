@@ -70,19 +70,20 @@
                 <tbody>
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
-                    <tr><th>Missed quorum samples</th><td id="asqm-missed">—</td><th>Bandwidth writes</th><td id="asqm-writes">—</td></tr>
-                    <tr><th>Independently confirmed gains</th><td id="asqm-gains">—</td><td colspan="2"></td></tr>
-                    <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
-                    <tr><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
-                    <tr><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
-                    <tr><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
-                    <tr><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
-                    <tr><th>Increase step scale (DL / UL)</th><td id="asqm-increase-scale">—</td><th>Completed worker quorum interruptions</th><td id="asqm-quorum-episodes">—</td></tr>
-                    <tr><th>Verified writes (DL / UL)</th><td id="asqm-regulation-writes" colspan="3">—</td></tr>
-                    <tr><th>Observed regulation outcomes (DL / UL)</th><td id="asqm-regulation-outcomes" colspan="3">—</td></tr>
+                    <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
+                    <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
+                    <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><td colspan="2"></td></tr>
+                    <tr id="asqm-detail-capacity"><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity" colspan="3">—</td></tr>
+                    <tr id="asqm-detail-sustained"><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
+                    <tr id="asqm-detail-sustained-peak"><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
+                    <tr id="asqm-detail-queue"><th>Queued packets (DL / UL)</th><td id="asqm-queued">—</td><th>Scheduler drops / last interval (DL / UL)</th><td id="asqm-drops">—</td></tr>
+                    <tr id="asqm-detail-decline"><th>Sustained throughput decline (DL / UL)</th><td id="asqm-decline" colspan="3">—</td></tr>
+                    <tr id="asqm-detail-scale"><th>Increase step scale (DL / UL)</th><td id="asqm-increase-scale">—</td><th>Completed worker quorum interruptions</th><td id="asqm-quorum-episodes">—</td></tr>
+                    <tr id="asqm-detail-reg-writes"><th>Verified writes (DL / UL)</th><td id="asqm-regulation-writes" colspan="3">—</td></tr>
+                    <tr id="asqm-detail-reg-outcomes"><th>Observed regulation outcomes (DL / UL)</th><td id="asqm-regulation-outcomes" colspan="3">—</td></tr>
                     <tr><th>WAN observations, 24h</th><td id="asqm-availability-day" colspan="3">—</td></tr>
                     <tr><th>WAN observations, 7 days</th><td id="asqm-availability-week" colspan="3">—</td></tr>
-                    <tr><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
+                    <tr id="asqm-detail-p90"><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
             <p class="text-muted">Counters and timing depend on the runtime. Missing metrics are not zero. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
@@ -268,6 +269,25 @@ $(function () {
         $("#asqm-regulation-writes").text(reg ? "Increase "+counts("writes","increase")+" · Decrease "+counts("writes","decrease")+" · Rollback "+counts("writes","rollback") : "—");
         $("#asqm-regulation-outcomes").text(reg ? "Gain "+counts("probes","gain_observed")+" · Delay improved "+counts("feedback","delay_improved")+" · No clear delay gain "+counts("feedback","no_clear_delay_gain") : "—");
         $("#asqm-p90").text(sample && Array.isArray(sample.latency_p90_ms) ? sample.latency_p90_ms.map(fmt).join(" / ") : "—");
+        // Availability, not truthiness: measured zero must remain visible.
+        function hasNumbers(v){return Array.isArray(v) && v.some(numeric);}
+        function hasNestedNumbers(v){
+            return !!v && Object.keys(v).some(function(k){
+                return numeric(v[k]) || hasNumbers(v[k]) ||
+                    (v[k] && typeof v[k]==="object" && hasNestedNumbers(v[k]));
+            });
+        }
+        function optional(id,available){$("#asqm-detail-"+id).prop("hidden",!available);}
+        optional("missed",numeric(d.missed_quorum_total));
+        optional("capacity",sample && hasNumbers(sample.observed_capacity_mbps));
+        optional("sustained",sample && (hasNumbers(sample.sustained_latest_mbps)||hasNumbers(sample.sustained_age_seconds)));
+        optional("sustained-peak",sample && (hasNumbers(sample.sustained_peak_15m_mbps)||hasNumbers(sample.sustained_windows_15m)));
+        optional("queue",queue && Array.isArray(queue.directions) && queue.directions.some(function(q){return q && (numeric(q.queued_packets)||numeric(q.drop_delta));}));
+        optional("decline",sample && Array.isArray(sample.sustained_decline) && sample.sustained_decline.some(function(v){return typeof v==="boolean";}));
+        optional("scale",sample && (hasNumbers(sample.increase_scale) || (sample.quorum_episodes && numeric(sample.quorum_episodes.completed))));
+        optional("reg-writes",reg && hasNestedNumbers(reg.writes));
+        optional("reg-outcomes",reg && (hasNestedNumbers(reg.probes)||hasNestedNumbers(reg.feedback)));
+        optional("p90",sample && hasNumbers(sample.latency_p90_ms));
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
     function optionalChart(panel,id,rows,get) {
