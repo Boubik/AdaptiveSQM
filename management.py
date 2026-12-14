@@ -104,7 +104,7 @@ def replace_rc(path,data):
         if os.path.exists(tmp): os.unlink(tmp)
 
 def run_service(action,timeout=45):
-    if action not in ('onestatus','onestop','onestart','doctor'):
+    if action not in ('onestatus','onestop','onestart','onedoctor'):
         raise ValueError('Unknown service operation')
     command=['/usr/sbin/service','adaptive_sqm',action]
     if action=='onestart':
@@ -288,7 +288,7 @@ def start(state):
     stopped_clean(state)
     sqm.require_setup_finalized(state)
     validate(settings(read_rc()))
-    if run_service('doctor').returncode!=0:
+    if run_service('onedoctor').returncode!=0:
         raise ValueError('Doctor did not pass; check setup before starting')
     if run_service('onestart').returncode!=0:
         raise RuntimeError('Start failed; inspect service status')
