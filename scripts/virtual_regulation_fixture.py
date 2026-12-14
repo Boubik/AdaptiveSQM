@@ -29,19 +29,19 @@ ROUTE='b'*64
 
 
 class Virtual:
-    def __init__(self,directory):
+    def __init__(self,directory,rates=RATES,floors=FLOORS,caps=CAPS):
         self.now=0.
         self.route=ROUTE
         self.source=SOURCE
-        self.live=((10,20),(200.,40.),(('virtual-down',),('virtual-up',)))
+        self.live=((10,20),tuple(v/1000 for v in rates),(('virtual-down',),('virtual-up',)))
         self.counts=(0,0)
         self.rtts=(10.,12.,14.)
         self.writes=[]
         self.reader=broker_evidence.Reader(lambda:self.source,self.snapshot,
                     lambda:self.route,self.online,clock=lambda:self.now)
         evidence=self.reader.collect()
-        self.policy=broker_policy.Policy('c'*64,evidence.identity,ROUTE,RATES,
-                                         FLOORS,CAPS,active=True,clock=lambda:self.now)
+        self.policy=broker_policy.Policy('c'*64,evidence.identity,ROUTE,rates,
+                                         floors,caps,active=True,clock=lambda:self.now)
         self.path=Path(directory)/'recovery.json'
         sqm.begin_journal(self.path,ROUTE,self.live)
         # Deliberately no native command function in this namespace.
@@ -53,7 +53,7 @@ class Virtual:
             DEFAULT_TARGETS=sqm.DEFAULT_TARGETS)
         self.backend=native_backend.Backend(self.policy,self.reader,self.path,lambda:None,ops=ops)
         self.collector=trusted_measurements.Collector(self.reader,lambda:self.counts,
-                            lambda:self.rtts,evidence.identity,ROUTE,FLOORS)
+                            lambda:self.rtts,evidence.identity,ROUTE,floors)
 
     def snapshot(self):
         return self.live
@@ -100,12 +100,12 @@ class Virtual:
 
 class LocalClient(controller_client.Client):
     """In-process transport for unit tests; same client/worker protocol."""
-    def __init__(self,rates=RATES,holds=(0.,0.)):
+    def __init__(self,rates=RATES,holds=(0.,0.),*,floors=FLOORS,caps=CAPS):
         class Socket:
             def close(self):
                 pass
-        super().__init__(Socket(),list(rates),list(FLOORS),list(CAPS))
-        ctl=sqm.Controller((40.,8.),(300.,60.),*THRESHOLDS)
+        super().__init__(Socket(),list(rates),list(floors),list(caps))
+        ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS)
         ctl.blocked_until=[holds[0]]*2
         ctl.down_until=[holds[1]]*2
         self.engine=controller_channel.Engine(ctl,list(rates),list(FLOORS),list(CAPS),holds=holds)
