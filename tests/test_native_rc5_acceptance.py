@@ -52,3 +52,42 @@ class AcceptanceTests(unittest.TestCase):
             result=gate.collect('nobody')
         self.assertFalse(result['ok'])
         self.assertFalse(result['integrity']['unchanged'])
+
+
+    def test_stopped_mode_checks_state_without_health_or_start(self):
+        state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={
+                    'added':[],'removed':[],'changed':[]}), \
+                patch.object(gate,'stopped_state',return_value=state) as check, \
+                patch.object(gate,'health') as health, \
+                patch.object(gate,'run_one',return_value={'ok':True}) as run:
+            result=gate.collect('nobody',stopped=True)
+        self.assertTrue(result['ok'])
+        self.assertFalse(result['production_authorization'])
+        self.assertEqual(result['service_mode'],'stopped')
+        self.assertEqual(check.call_count,run.call_count+2)
+        self.assertNotIn('fingerprint',result['checks']['stopped_before'])
+        health.assert_not_called()
+
+    def test_stopped_mode_refuses_uncertain_initial_state(self):
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate,'stopped_state',return_value={'ok':False}), \
+                patch.object(gate,'run_one') as run:
+            result=gate.collect('nobody',stopped=True)
+        self.assertFalse(result['ok'])
+        run.assert_not_called()
+
+    def test_stopped_mode_aborts_on_native_drift(self):
+        state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        changed=dict(state,fingerprint='b'*64)
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={
+                    'added':[],'removed':[],'changed':[]}), \
+                patch.object(gate,'stopped_state',side_effect=[state,state,changed,changed]), \
+                patch.object(gate,'run_one',return_value={'ok':True}) as run:
+            result=gate.collect('nobody',stopped=True)
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['checks']['stopped_after']['ok'])
+        self.assertFalse(result['checks']['stopped_drift']['ok'])
+        run.assert_called_once()
