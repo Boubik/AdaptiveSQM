@@ -6,7 +6,6 @@ are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 import os
-import tempfile
 from dataclasses import dataclass,asdict
 import json
 import math
@@ -149,15 +148,22 @@ def archive_reset(backend,observation,read):
     if read()!=observation:
         raise ValueError('Reload evidence changed before archive')
     state=backend.path.parent
-    archive=Path(tempfile.mkdtemp(prefix='recovery-retired-',dir=state))
-    sync_dir(state)
-    sqm.atomic_json(archive/'recovery.json',journal)
-    sqm.atomic_json(archive/'review.json',dict(schema=1,
-        reason='configured_reset_after_vendor_generation_change',
-        automatic=True,evidence=configured,retired_at=time.time()))
-    if sqm.read_recovery(archive/'recovery.json')!=journal:
+    # Bound automatic disk use: retain the most recent verified automatic
+    # archive only. Administrator-created recovery-retired-* archives are
+    # never touched. Never adopt or overwrite an unrecognized file.
+    archive=state/'last-reload-recovery.json'
+    if archive.exists() or archive.is_symlink():
+        previous=sqm.bounded_private_json(archive,131072)
+        if (type(previous) is not dict or
+                set(previous)!={'schema','reason','automatic','evidence','retired_at','journal'} or
+                previous['schema']!=1 or previous['automatic'] is not True or
+                previous['reason']!='configured_reset_after_vendor_generation_change'):
+            raise ValueError('Unrecognized automatic reload archive')
+    record=dict(schema=1,reason='configured_reset_after_vendor_generation_change',
+                automatic=True,evidence=configured,retired_at=time.time(),journal=journal)
+    sqm.atomic_json(archive,record)
+    if sqm.bounded_private_json(archive,131072)!=record:
         raise ValueError('Reload archive verification failed')
-    sync_dir(archive)
     if read()!=observation:
         raise ValueError('Reload evidence changed after archive')
     backend.guard()
