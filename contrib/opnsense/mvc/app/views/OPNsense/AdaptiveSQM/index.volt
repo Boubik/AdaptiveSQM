@@ -107,13 +107,13 @@
             </div></div>
             <div class="col-xs-12"><div class="asqm-card">
                 <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span> · <span style="color:#d16b80">■ Raw peak</span></p>
-                <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Excess RTT and P90"></svg>
+                <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Filtered excess RTT and raw peak"></svg>
             </div></div>
         </div>
         <p id="asqm-history-status" class="text-muted"></p>
         <details id="asqm-advanced" class="asqm-disclosure"><summary>Advanced graphs and history</summary>
             <div class="asqm-disclosure-body">
-        <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
+        <p class="text-muted">Additional diagnostics do not change the main connection charts.</p>
         <div class="row">
             <div class="col-md-6" id="asqm-cpu-panel" hidden><div class="asqm-card">
                 <h4>Measurement CPU (% of one core)</h4><p>Average since measurement process startup, including reaped child processes</p>
@@ -225,8 +225,6 @@ $(function () {
         var series=[{color:"#428bca",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
                       {color:"#38a89d",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
                       {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}}];
-        if(advancedOpen()){series.push({color:"#a78bfa",get:function(r){return r.aggregate && item(r.aggregate,"limit_max_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_max_mbps",i) : null;}},
-                      {color:"#d16b80",get:function(r){return r.aggregate && item(r.aggregate,"limit_min_mbps",i)!==item(r,"limit_mbps",i) ? item(r.aggregate,"limit_min_mbps",i) : null;}});}
         draw(id,rows,series);
     }
     function live(sample) {
@@ -288,7 +286,6 @@ $(function () {
         rateChart("asqm-up-chart",rows,1);
         var latency=[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
                      {color:"#d16b80",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}];
-        if(advancedOpen()){latency.push({color:"#dc963c",get:function(r){return r.probe_quorum ? item(r,"latency_p90_ms",2) : null;}});}
         draw("asqm-chart",rows,latency);
         if(!advancedOpen()){return;}
         var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;});
