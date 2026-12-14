@@ -28,6 +28,18 @@ class BrokerPolicyTests(unittest.TestCase):
         row.update(changes)
         return broker.Evidence(**row)
 
+    def test_high_rate_fractional_proposal_refused_before_authorization(self):
+        for rate in (1500001,1504500,2000001):
+            p=broker.Policy(SESSION,IDENTITY,ROUTE,(1500000,40000),
+                            (300000,8000),(2000000,60000),active=True,clock=lambda:self.now)
+            with self.assertRaises(ValueError):
+                p.precheck(self.frame(rate_kbit=rate))
+            self.assertTrue(p.closed)
+            self.assertIsNone(p.pending)
+        p=broker.Policy(SESSION,IDENTITY,ROUTE,(1500000,40000),
+                        (300000,8000),(2000000,60000),active=True,clock=lambda:self.now)
+        self.assertEqual(p.precheck(self.frame(rate_kbit=1505000))['rate_kbit'],1505000)
+
     def test_valid_intent_and_verified_commit(self):
         p=self.policy()
         i=p.authorize(self.frame(),self.evidence())
