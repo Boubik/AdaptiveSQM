@@ -85,10 +85,13 @@ class Collector:
     The extra snapshots are conservative and must be benchmarked before use.
     Quorum loss never produces a measurement or authorizes a write.
     """
-    def __init__(self,reader,counters,probes,identity,route,floors):
+    def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
                 len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
             raise ValueError('Invalid trusted measurement epoch')
+        if type(compact_poll) is not bool:
+            raise ValueError('Invalid measurement route policy')
+        self.compact_poll=compact_poll
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -106,13 +109,17 @@ class Collector:
         self.quality.clear()
 
     def state(self,rates):
+        # Strict standalone observation, also used by recovery/prime.
+        return self._state(rates,route_before=True,route_after=True)
+
+    def _state(self,rates,*,route_before,route_after):
         r=self.reader
-        if r.sources()!=r.source or r.route()!=self.route:
+        if r.sources()!=r.source or (route_before and r.route()!=self.route):
             raise ValueError('Measurement source or route changed')
         signature,observed=snapshot_fields(r.snapshot())
         if observed!=rates or fingerprint([r.source,signature])!=self.identity:
             raise ValueError('Measurement shaper epoch changed')
-        if r.route()!=self.route or r.sources()!=r.source:
+        if (route_after and r.route()!=self.route) or r.sources()!=r.source:
             raise ValueError('Measurement source or route changed during snapshot')
 
     def read_counters(self):
@@ -161,7 +168,13 @@ class Collector:
         if self.previous is None:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
-        self.state(rates)
+        # The read-only sample has a single outer route bracket. Both
+        # independent native snapshots and both source brackets remain.
+        # Never reuse a previous route result or skip a write/recovery check.
+        if self.compact_poll:
+            self._state(rates,route_before=True,route_after=False)
+        else:
+            self.state(rates)
         counters=self.read_counters()
         at=self.clock()
         old_at,old,rates_before=self.previous
@@ -191,7 +204,10 @@ class Collector:
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
         replies=self.probe_replies()
-        self.state(rates)
+        if self.compact_poll:
+            self._state(rates,route_before=False,route_after=True)
+        else:
+            self.state(rates)
         end=self.clock()
         if not 0<=at-start<=end-start<=2:
             raise ValueError('Measurement collection deadline exceeded')
