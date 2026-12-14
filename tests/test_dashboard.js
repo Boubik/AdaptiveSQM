@@ -15,7 +15,7 @@ function harness(initial={},script=source) {
             let c={events:{},props:{},value:"",label:"",
                 on(k,fn){this.events[k]=fn;return this;},
                 prop(k,v){this.props[k]=v;return this;},
-                val(v){this.value=v;return this;},
+                val(v){if(arguments.length===0){return this.value;}this.value=v;return this;},
                 text(v){this.label=v;return this;},
                 empty(){return this;},append(){return this;},appendTo(){return this;},selectpicker(){return this;}};
             controls.set(selector,c);
