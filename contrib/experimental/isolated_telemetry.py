@@ -94,6 +94,7 @@ class Publisher:
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
         self.command_start=self.command_counts()
+        self.command_wall_start=self.command_wall_seconds()
         self.baseline_state=None
         self.paused=False
 
@@ -102,6 +103,11 @@ class Publisher:
         with sqm.COMMAND_LOCK:
             return {name:sqm.COMMAND_COUNTS.get(name,0)
                     for name in ('route','ifconfig','netstat','ping','ipfw')}
+
+    @staticmethod
+    def command_wall_seconds():
+        with sqm.COMMAND_LOCK:
+            return {name:sqm.COMMAND_WALL_SECONDS.get(name,0.) for name in sqm.NATIVE_COMMANDS}
 
     @staticmethod
     def cpu_time():
@@ -129,6 +135,8 @@ class Publisher:
             elapsed=self.clock()-self.started
             cpu=self.cpu_time()-self.cpu_start
             commands=self.command_counts()
+            wall=self.command_wall_seconds()
+            durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
                            probe_replies=sum(v is not None for v in replies),
@@ -136,6 +144,9 @@ class Publisher:
                            worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
                            worker_cpu_seconds=cpu if number(cpu,10**10) else None,
                            snapshot_interval_seconds=1)
+            if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
+                   for k,v in durations.items()):
+                metrics['subprocess_wall_seconds_total']=durations
         sqm.atomic_json(self.state/'isolated-metrics.json',dict(schema=1,
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
