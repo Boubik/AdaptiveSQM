@@ -146,3 +146,28 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(row['writes_total'],1)
         self.assertEqual(row['limit_mbps'],[155.,30.])
         self.assertFalse(row['baseline_ready'])
+
+
+    def test_only_verified_changes_and_confirmed_gains_emit_events(self):
+        with patch.object(sqm,'emit') as emit:
+            self.publish()
+            emit.assert_not_called()
+            self.publish(sample(sequence=2,verified_rates_kbit=[205000,40000],committed=True))
+            emit.assert_called_once_with(event='applied',reason='verified_increase',
+                direction='down',limit_mbps=[205.,40.],before_mbps=200.,after_mbps=205.)
+            emit.reset_mock()
+            self.publish(sample(sequence=3,observed_rates_kbit=[205000,40000],
+                verified_rates_kbit=[205000,40000],gain_confirmed=True))
+            emit.assert_called_once_with(event='probe_result',outcome='independently_confirmed_gain',
+                                         limit_mbps=[205.,40.])
+            emit.reset_mock()
+            self.publish(sample(sequence=4,observed_rates_kbit=[205000,40000],
+                verified_rates_kbit=[200000,40000],committed=True))
+            emit.assert_called_once_with(event='applied',reason='verified_reduction',
+                direction='down',limit_mbps=[200.,40.],before_mbps=205.,after_mbps=200.)
+            emit.reset_mock()
+            self.publish(sample(sequence=5))
+            emit.assert_not_called()
+            with self.assertRaises(ValueError):
+                self.publish(sample(sequence=6,committed=True))
+            emit.assert_not_called()
