@@ -94,7 +94,7 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
                  worker_budget=3600,rotate_at=3500):
-    """Experimental bounded broker run with multiple finite worker epochs.
+    """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
     (client,alive). No worker state deserialization, no replay of old samples
@@ -102,7 +102,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     A fault is terminal; no automatic recovery or replacement of a dead worker.
     """
     from regulation_cycle import Cycle
-    if (type(count) is not int or not 1<=count<=86400 or
+    if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
         raise ValueError('Invalid rotation budget')
@@ -123,7 +123,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             client,alive=enter(stack,(0.,0.))
             cycle=Cycle(client,policy,backend,collector,alive)
             cycle.start()
-            for _ in range(count):
+            while count is None or steps<count:
                 if stopping():
                     break
                 if cycle.client.sequence>=rotate_at:
