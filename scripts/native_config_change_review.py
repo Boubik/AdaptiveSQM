@@ -51,7 +51,7 @@ FIELD_NAMES={name.casefold():name for name in (
     'certificates','certificate','certs','cert','actions','action','automations','automation',
     'validations','validation','challenges','challenge','domains','domain','hosts','host',
     'clients','client','connections','connection','servers','server','entries','entry',
-    'rules','rule','pipes','pipe','queues','queue','aliases','alias','jobs','job',
+    'rules','rule','pipes','pipe','queues','queue','aliases','alias','jobs','job','ban',
     'status','state','enabled','enable','lastRun','lastUpdate','lastUpdated','lastCheck',
     'lastRenewal','lastStatus','lastResult','lastSuccess','lastFailure','lastIP',
     'lastIP4','lastIP6','currentIP','cachedIP','lastIPUpdate','lastAttempt',
@@ -183,6 +183,16 @@ def compare(before,after):
                 note='Structural categories only; empty categories do not prove byte equality.')
     if 'OPNsense' in changed:
         result['opnsense_models']=model_changes(before,after)
+        result['nginx_ban_only']=identity.nginx_ban_only_change(before,after)
+        old=document(before).findall('OPNsense/Nginx')
+        new=document(after).findall('OPNsense/Nginx')
+        if len(old)==len(new)==1:
+            a,b=old[0],new[0]
+            result['nginx_ban_review']=dict(
+                before_count=len(a.findall('ban')),after_count=len(b.findall('ban')),
+                model_version_changed=a.get('version')!=b.get('version'),
+                model_other_attributes_changed={k:v for k,v in a.attrib.items() if k!='version'}!=
+                    {k:v for k,v in b.attrib.items() if k!='version'})
     return result
 
 
