@@ -51,7 +51,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertTrue(r['recovery_journal_present'])
             self.assertNotIn('secret',json.dumps(r))
             self.assertNotIn('ids',r)
-            run.assert_called_once_with(['/usr/sbin/service','adaptive_sqm','doctor'],capture_output=True,text=True,timeout=25)
+            run.assert_called_once_with(['/usr/sbin/service','adaptive_sqm','onedoctor'],capture_output=True,text=True,timeout=25)
     def test_setup_does_not_export_uuid(self):
         row=dict(state='ready',ready=True,proposed_action='reuse_existing_pair',bindings=[{'rule_uuid':'secret'}])
         with patch.object(d.subprocess,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(row),'')):
@@ -86,3 +86,14 @@ class DiagnosticsTests(unittest.TestCase):
         p.add(dict.fromkeys(sqm.TARGETS,None))
         for i in range(120): p.add(dict.fromkeys(sqm.TARGETS,8))
         self.assertEqual(p.summary(),dict(probe_attempts=360,probe_no_reply_pct=0,rtt_variation_ms=0,increase_allowed=True))
+
+    def test_isolated_fault_and_worker_exit_are_visible_without_raw_error(self):
+        fault=dict(ts=STAMP,event='isolated_runtime_fault',reason='probe_quorum_lost',
+                   module='trusted_measurements',error='secret',traceback='private')
+        self.assertEqual(d.project_event(fault),dict(ts=STAMP,event='isolated_runtime_fault',
+                         reason='probe_quorum_lost',module='trusted_measurements'))
+        self.assertNotIn('module',d.project_event(dict(fault,module='/conf/config.xml')))
+        row=dict(ts=STAMP,event='isolated_worker_exit',exit_status=-9,stderr='private')
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_worker_exit',exit_status=-9))
+        self.assertNotIn('exit_status',d.project_event(dict(row,exit_status=True)))
+        self.assertIsNotNone(d.project_event(dict(ts=STAMP,event='isolated_configured_reset')))
