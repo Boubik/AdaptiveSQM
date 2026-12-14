@@ -22,7 +22,8 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'gain_guard.py','identity_system.py','service_identity.py',
          'launch_identity.py','native_backend.py','regulation_cycle.py',
          'session_lifecycle.py','supervised_runtime.py','trusted_measurements.py',
-         'worker_runtime.py','isolated_telemetry.py','supervised_entry.py')
+         'worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
+    'migration_coordinator.py','supervised_entry.py')
 
 
 def protected(path,directory):
