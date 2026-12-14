@@ -208,7 +208,7 @@ class Cycle:
                     rate==pending[0].previous[i])
                 if row['gain_state']=='hold':
                     raise ValueError('Broker write cooldown')
-                if row['gain_state']=='rollback' and not rollback:
+                if row['gain_state'] in ('rollback','no_gain') and not rollback:
                     raise ValueError('Required gain rollback not proposed')
                 if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
                     raise ValueError('Proposal violates rotation cooldown')
@@ -232,7 +232,7 @@ class Cycle:
                 # Discard the counter interval spanning the native write.
                 self.collector.prime(p.rates)
             elif pending is not None:
-                if row['gain_state']=='rollback':
+                if row['gain_state'] in ('rollback','no_gain'):
                     raise ValueError('Required gain rollback not proposed')
                 if row['gain_state']=='confirm':
                     confirmed=self.backend.confirm_gain()
