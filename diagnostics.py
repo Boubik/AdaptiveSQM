@@ -20,7 +20,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset',
-    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline','isolated_revision_verified'))
+    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline','isolated_revision_verified','isolated_nginx_bans_verified'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
