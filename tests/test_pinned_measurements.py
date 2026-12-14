@@ -161,3 +161,59 @@ class BenchmarkTests(unittest.TestCase):
             row=diagnostic.benchmark_only()
         self.assertFalse(row['ok'])
         self.assertNotIn('private data',str(row))
+
+
+class ScopedProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.binding=sqm.binding_from_plan(plan())
+        self.base=config(extra='<system/><revision><time>1</time></revision>')
+        self.digest,self.projection=sqm.runtime_shaper_scope(self.base,self.binding)
+
+    def scope(self,data):
+        return sqm.runtime_shaper_scope(data,self.binding)[0]
+
+    def test_unknown_plugins_and_unrelated_accounts_are_not_pinned(self):
+        for plugin in ('Nginx','AcmeClient','FutureUnknownPlugin'):
+            changed=self.base.replace(b'</OPNsense>',
+                ('<'+plugin+' arbitrary="new"><data><ip>192.0.2.1</ip>'
+                 '<unknown>new value</unknown></data></'+plugin+'></OPNsense>').encode())
+            changed=changed.replace(b'<time>1',b'<time>2').replace(b'<system/>',
+                b'<system><user><name>other</name><uid>1997</uid></user></system>')
+            self.assertEqual(self.scope(changed),self.digest)
+
+    def test_selected_fields_and_unknown_selected_fields_are_pinned(self):
+        for changed in (self.base.replace(b'<bandwidth>200',b'<bandwidth>201'),
+                        self.base.replace(b'<scheduler>fq_codel',b'<scheduler>other'),
+                        self.base.replace(b'<interface>wan',b'<interface>opt1'),
+                        self.base.replace(b'1.0.3',b'1.0.4'),
+                        self.base.replace(b'</pipe>',b'<futureSetting>1</futureSetting></pipe>',1)):
+            self.assertNotEqual(self.scope(changed),self.digest)
+
+    def test_independent_shaper_changes_refresh_projection_not_fingerprint(self):
+        from test_setup import P1,Q1
+        other=b'77777777-7777-4777-8777-777777777777'
+        changed=self.base.replace(b'</pipes>',b'<pipe uuid="'+other+
+            b'"><number>10002</number><enabled>1</enabled><bandwidth>100</bandwidth></pipe></pipes>')
+        digest,projection=sqm.runtime_shaper_scope(changed,self.binding)
+        self.assertEqual(digest,self.digest)
+        self.assertEqual(len(projection['pipes']),3)
+        self.assertEqual(len(self.projection['pipes']),2)
+        shared=self.base.replace(b'</queues>',b'<queue uuid="'+other+
+            b'"><number>10012</number><enabled>0</enabled><pipe>'+P1.encode()+b'</pipe></queue></queues>')
+        self.assertNotEqual(self.scope(shared),self.digest)
+        external=self.base.replace(b'</opnsense>',b'<UnknownPlugin><target>'+Q1.encode()+
+            b'</target></UnknownPlugin></opnsense>')
+        self.assertNotEqual(self.scope(external),self.digest)
+
+    def test_xml_indentation_and_attribute_order_are_not_configuration_changes(self):
+        changed=self.base.replace(b'><',b'>\n  <')
+        self.assertEqual(self.scope(changed),self.digest)
+
+    def test_missing_duplicate_or_malformed_binding_is_refused(self):
+        for bad in (self.base.replace(b'<pipes>',b'<pipes/><pipes>'),
+                    self.base.replace(b'</opnsense>',b'<OPNsense/></opnsense>'),
+                    self.base.replace(b'<TrafficShaper',b'<OtherModel',1).replace(b'</TrafficShaper>',b'</OtherModel>')):
+            with self.assertRaises(ValueError):
+                self.scope(bad)
+        with self.assertRaises(ValueError):
+            sqm.runtime_shaper_scope(self.base,None)
