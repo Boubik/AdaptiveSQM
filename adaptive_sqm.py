@@ -530,6 +530,63 @@ def persistent_shaper(data):
     return result
 
 
+def runtime_shaper_scope(data,binding):
+    """Project the configured bound objects and their exclusive relationships.
+
+    Unrelated plugin XML, revision metadata, other independent shapers and
+    unrelated user settings are not part of the runtime fingerprint. All
+    fields of the selected objects (including unknown fields), model metadata
+    and references to their pipe/queue UUIDs remain protected. The full
+    validated projection is returned for fresh live binding checks.
+    """
+    persistent=persistent_shaper(data)
+    root=ET.fromstring(data)
+    wrappers=root.findall('OPNsense')
+    if len(wrappers)!=1:
+        raise ValueError('Ambiguous persistent shaper scope')
+    model=wrappers[0].find('TrafficShaper')
+    if model is None:
+        raise ValueError('Missing persistent shaper scope')
+    if type(binding) is not dict or type(binding.get('pairs')) is not list or len(binding['pairs'])!=2:
+        raise ValueError('Invalid scoped binding')
+    def shape(node):
+        # Ignore indentation-only text between children, not leaf values or
+        # meaningful mixed text. Attribute ordering has no XML semantics.
+        text=node.text or ''
+        if len(node) and not text.strip():
+            text=''
+        return [node.tag,sorted(node.attrib.items()),text,
+                [[shape(c),c.tail if c.tail and c.tail.strip() else ''] for c in node]]
+    selected={}
+    targets=set()
+    for plural,key in (('pipes','pipe_uuid'),('queues','queue_uuid'),('rules','rule_uuid')):
+        ids={p[key] for p in binding['pairs']}
+        if len(ids)!=2:
+            raise ValueError('Shared scoped shaper object')
+        collection=model.find(plural)
+        if collection is None:
+            raise ValueError('Missing scoped shaper collection')
+        nodes={n.get('uuid','').lower():n for n in collection}
+        if not ids<=nodes.keys():
+            raise ValueError('Missing scoped shaper object')
+        selected[plural]=[sorted(collection.attrib.items()),
+                          collection.text if collection.text and collection.text.strip() else '',
+                          [shape(nodes[uid]) for uid in sorted(ids)]]
+        if plural!='rules':
+            targets.update(ids)
+    references={
+        'queues': sorted((q['uuid'],q['pipe']) for q in persistent['queues'] if q['pipe'] in targets),
+        'rules': sorted((r['uuid'],r['target']) for r in persistent['rules'] if r['target'] in targets),
+        'external': sorted(targets.intersection(persistent['external_target_references'])),
+    }
+    payload=[sorted(model.attrib.items()),model.text if model.text and model.text.strip() else '',
+             [shape(c) for c in model if c.tag not in ('pipes','queues','rules')],
+             selected,references]
+    digest=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':'),
+                                     ensure_ascii=True).encode('ascii')).hexdigest()
+    return digest,persistent
+
+
 def setup_plan(persistent, live, selected=None):
     """Preview only. No ownership, writes, service changes or guessed rates."""
     result=dict(schema=1,version=VERSION,state='review_required',ready=False,
