@@ -227,12 +227,14 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     native_backend.lifecycle_guard()
     with launch_identity.authorized_identity(
             allow_revision_changes=rotate_workers and config.count is None,
-            revision_notice=lambda:sqm.emit(event='isolated_revision_verified',outcome='metadata_only')) as (uid,gid,verify_identity):
+            allow_nginx_ban_changes=rotate_workers and config.count is None,
+            revision_notice=lambda:sqm.emit(event='isolated_revision_verified',outcome='metadata_only'),
+            ban_notice=lambda:sqm.emit(event='isolated_nginx_bans_verified',outcome='ban_records_only')) as (uid,gid,verify_identity):
         def identity_check():
             selection_check()
             return verify_identity()
-        # Pin the full source except an explicitly proven root revision-only
-        # update; every other byte change and all account guards remain strict.
+        # Pin the full source except proven root revision / direct Nginx ban
+        # updates. Every other byte change and all account guards remain strict.
         def sources():
             parent()
             identity=identity_check()
