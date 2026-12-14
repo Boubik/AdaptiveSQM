@@ -91,3 +91,13 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(result['checks']['stopped_after']['ok'])
         self.assertFalse(result['checks']['stopped_drift']['ok'])
         run.assert_called_once()
+
+
+    def test_compact_live_profile_is_explicit_and_not_used_by_projection_only(self):
+        default={r[0]:r[1] for r in gate.commands('nobody',False)}
+        live={r[0]:r[1] for r in gate.commands('nobody',True)}
+        self.assertNotIn('measurement_profile_compact',default)
+        self.assertIn('test_controller.py',default)
+        self.assertEqual(live['measurement_profile_compact'][-1],'--compact-poll')
+        self.assertNotIn('--compact-poll',live['measurement_profile'])
+        self.assertIn('--projection-only',default['measurement_profile'])
