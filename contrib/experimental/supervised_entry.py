@@ -174,6 +174,8 @@ FAULT_CODES={
     'Native recovery ownership changed':'recovery_ownership_changed',
     'Native snapshot changed':'native_snapshot_changed',
     'Session stop requested before dispatch':'stop_during_dispatch',
+    'Configuration read contention exhausted':'configuration_read_contention',
+    'Unsafe configuration file':'configuration_file_unsafe',
     'config_changed':'configuration_changed',
     'runtime_scope_changed':'bound_shaper_configuration_changed',
     'runtime_scope:invalid_or_inconsistent':'bound_shaper_configuration_invalid',
