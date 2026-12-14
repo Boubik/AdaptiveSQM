@@ -130,6 +130,7 @@ FAULT_CODES={
     'Broker step exceeds approved envelope':'proposal_step_envelope',
     'Insufficient trusted pre-increase evidence':'increase_evidence',
     'Insufficient trusted increase demand':'increase_demand',
+    'Proposal without trusted increase eligibility':'increase_ineligible_proposal',
     'No trusted reduction evidence':'reduction_evidence',
     'Unresolved upward probe expired':'gain_probe_expired',
     'Unconfirmed increase must be resolved':'gain_probe_unresolved',
