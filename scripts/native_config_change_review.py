@@ -25,6 +25,48 @@ KNOWN={'revision','system','interfaces','filter','nat','OPNsense','aliases',
        'virtualip','openvpn','ipsec','wireguard','cron','schedules','shaper',
        'load_balancer','hasync','syslog','cert','ca','monit','ntpd','vlans'}
 MAX_ENTRIES=4096
+# Fixed structural labels only. Unknown plugin and field names are never
+# exported; the local operator can inspect them in the vendor backup diff.
+MODELS={
+    'acmeclient':'AcmeClient','acme':'ACME','dyndns':'DynDNS','ddclient':'DDclient',
+    'dynamicdns':'DynamicDNS','trafficshaper':'TrafficShaper','firewall':'Firewall',
+    'filter':'Filter','nat':'NAT','interfaces':'Interfaces','routing':'Routing',
+    'gateways':'Gateways','aliases':'Aliases','nginx':'Nginx','caddy':'Caddy',
+    'haproxy':'HAProxy','crowdsec':'CrowdSec','suricata':'Suricata','ids':'IDS',
+    'monit':'Monit','cron':'Cron','syslog':'Syslog','unbound':'Unbound',
+    'dnsmasq':'Dnsmasq','kea':'Kea','dhcp':'DHCP','wireguard':'Wireguard',
+    'openvpn':'OpenVPN','ipsec':'IPsec','trust':'Trust','system':'System',
+    'proxy':'Proxy','captiveportal':'CaptivePortal','bind':'Bind','freeradius':'FreeRADIUS',
+    'netflow':'Netflow','insight':'Insight','hostwatch':'Hostwatch','ntpd':'NTPd',
+    'zenarmor':'Zenarmor','squid':'Squid','acme_client':'ACMEClient',
+    'quagga':'Quagga','frr':'FRR','qemuguestagent':'QemuGuestAgent',
+    'firmware':'Firmware','mvc':'MVC','webgui':'WebGUI','auth':'Auth',
+    'ntopng':'Ntopng','wol':'WOL','backup':'Backup','tinc':'Tinc',
+    'swanctl':'Swanctl','upnp':'UPnP','smart':'SMART','siproxd':'Siproxd',
+    'radvd':'Radvd','openconnect':'OpenConnect','zabbixagent':'ZabbixAgent',
+    'ddclientaccount':'DDclientAccount','adaptive_sqm':'AdaptiveSQM',
+}
+FIELD_NAMES={name.casefold():name for name in (
+    'general','settings','config','configuration','accounts','account','services','service',
+    'certificates','certificate','certs','cert','actions','action','automations','automation',
+    'validations','validation','challenges','challenge','domains','domain','hosts','host',
+    'clients','client','connections','connection','servers','server','entries','entry',
+    'rules','rule','pipes','pipe','queues','queue','aliases','alias','jobs','job',
+    'status','state','enabled','enable','lastRun','lastUpdate','lastUpdated','lastCheck',
+    'lastRenewal','lastStatus','lastResult','lastSuccess','lastFailure','lastIP',
+    'lastIP4','lastIP6','currentIP','cachedIP','lastIPUpdate','lastAttempt',
+    'updated','updated_at','timestamp','time','mtime','date','last_change','last_updated',
+    'last_update','last_run','last_check','last_status','last_ip','last_success',
+    'ip','ipaddr','address','username','password','token','secret','key','description',
+    'uuid','version','provider','interface','type','name','result','error','message',
+    'certificateRef','certRef','statusCode','statusMessage','renewal','renewals',
+    'renewalDate','expiry','expires','validFrom','validTo','cache','runtime','data',
+    'dns','dns01','http01','settings','accountlist','certlist','automationlist',
+    'validationlist','serviceSettings','acme','ddclient','dyndns','accountId',
+)}
+MAX_MODEL_ROWS=64
+MAX_DIFF_DEPTH=10
+MAX_DIFF_VISITS=20000
 
 
 def checked(stage,operation,*args,**kwargs):
@@ -35,13 +77,18 @@ def stamp(value):
     return datetime.fromtimestamp(value,timezone.utc).isoformat(timespec='seconds')
 
 
-def sections(data):
+def document(data):
     if type(data) is not bytes or not 0<len(data)<=identity.LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
         raise ValueError('Unsupported config')
     root=ET.fromstring(data,parser=ET.XMLParser(target=ET.TreeBuilder(
         insert_comments=True,insert_pis=True)))
     if root.tag!='opnsense':
         raise ValueError('Unexpected root')
+    return root
+
+
+def sections(data):
+    root=document(data)
     result={}
     for node in root:
         key=node.tag if isinstance(node.tag,str) and node.tag in KNOWN else 'other'
@@ -49,13 +96,94 @@ def sections(data):
     return result
 
 
+def model_changes(before,after):
+    """Bounded structural comparison, never export raw tags, values or IDs.
+
+    Ordering within repeated fields is significant. Unknown fields collapse
+    to a fixed label; this result is diagnostic only, not an approval proof.
+    """
+    left=document(before).findall('OPNsense')
+    right=document(after).findall('OPNsense')
+    if len(left)!=1 or len(right)!=1:
+        return dict(models=[],complete=False,reason='model_root_not_unique')
+    def groups(node):
+        result={}
+        for child in node:
+            result.setdefault(child.tag,[]).append(child)
+        return result
+    def same(a,b):
+        return ET.tostring(a,encoding='utf-8')==ET.tostring(b,encoding='utf-8')
+    def label(tag,known):
+        return known.get(tag.casefold(),'other') if isinstance(tag,str) else 'other'
+    rows={}
+    complete=True
+    visits=0
+    def record(path,kind):
+        nonlocal complete
+        if path not in rows and len(rows)>=MAX_MODEL_ROWS:
+            complete=False
+            return
+        rows.setdefault(path,set()).add(kind)
+    def walk(a,b,path,depth):
+        nonlocal complete,visits
+        visits+=1
+        if visits>MAX_DIFF_VISITS or depth>MAX_DIFF_DEPTH:
+            complete=False
+            record(path,'comparison_limit')
+            return
+        if same(a,b):
+            return
+        if a.attrib!=b.attrib:
+            record(path,'attributes_changed')
+        if a.text!=b.text:
+            record(path,'text_changed')
+        if a.tail!=b.tail:
+            record(path,'tail_changed')
+        ag,bg=groups(a),groups(b)
+        if [c.tag for c in a]!=[c.tag for c in b]:
+            record(path,'child_structure_changed')
+        # Sorting is unnecessary: report ordering is normalized below, and
+        # XML comments have non-string tags that cannot be sorted with strings.
+        for tag in dict.fromkeys(list(ag)+list(bg)):
+            aa,bb=ag.get(tag,[]),bg.get(tag,[])
+            child_path=path+'/'+label(tag,FIELD_NAMES)
+            if len(aa)!=len(bb):
+                record(child_path,'count_changed')
+            for x,y in zip(aa,bb):
+                walk(x,y,child_path,depth+1)
+                if visits>MAX_DIFF_VISITS:
+                    return
+    ag,bg=groups(left[0]),groups(right[0])
+    for tag in dict.fromkeys(list(ag)+list(bg)):
+        aa,bb=ag.get(tag,[]),bg.get(tag,[])
+        path=label(tag,MODELS)
+        if len(aa)!=len(bb):
+            record(path,'count_changed')
+        for x,y in zip(aa,bb):
+            walk(x,y,path,0)
+            if visits>MAX_DIFF_VISITS:
+                break
+        if visits>MAX_DIFF_VISITS:
+            break
+    if (left[0].attrib!=right[0].attrib or left[0].text!=right[0].text or
+            left[0].tail!=right[0].tail or
+            [c.tag for c in left[0]]!=[c.tag for c in right[0]]):
+        record('model_root','structure_or_metadata_changed')
+    models=sorted({path.split('/')[0] for path in rows})
+    return dict(models=models,complete=complete,
+                changes=[dict(path=path,kinds=sorted(kinds)) for path,kinds in sorted(rows.items())])
+
+
 def compare(before,after):
     left,right=sections(before),sections(after)
     changed=sorted(k for k in left.keys()|right.keys() if left.get(k)!=right.get(k))
-    return dict(exact_bytes_equal=before==after,
+    result=dict(exact_bytes_equal=before==after,
                 revision_only=before!=after and identity.revision_only_change(before,after),
                 changed_sections=changed,
-                note='Top-level categories only; empty categories do not prove byte equality.')
+                note='Structural categories only; empty categories do not prove byte equality.')
+    if 'OPNsense' in changed:
+        result['opnsense_models']=model_changes(before,after)
+    return result
 
 
 def candidates(directory,at,*,owner_check=None):
@@ -138,7 +266,7 @@ def main():
     except identity.IdentitySourceError as exc:
         print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable',reason=exc.code)))
         return 2
-    except (OSError,ValueError,TypeError,OverflowError,ET.ParseError,KeyError):
+    except (OSError,ValueError,TypeError,OverflowError,ET.ParseError,KeyError,RecursionError):
         print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable',reason='invalid_request_or_source')))
         return 2
     print(json.dumps(result,indent=2,sort_keys=True))
