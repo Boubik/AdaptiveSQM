@@ -144,6 +144,7 @@ class Cycle:
             self.client.step(row)
             committed=False
             confirmed=False
+            rollback=False
             pending=self.backend.gain.probe
             if self.client.pending is not None:
                 i,rate,_=self.client.pending
@@ -186,7 +187,8 @@ class Cycle:
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
                         committed=committed,gain_confirmed=confirmed,
-                        probe_replies_ms=list(sample.replies) if sample.replies is not None else None)
+                        probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
+                        verified_rollback=committed and rollback)
         except (CounterTimingFault,ProbeQuorumFault) as exc:
             # Only the local poll before dispatch is eligible.
             allowed=(allow_timing_resync if isinstance(exc,CounterTimingFault)
