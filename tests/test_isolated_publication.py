@@ -244,3 +244,44 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(applied,[dict(event='applied',reason='verified_increase',
                 direction='down',limit_mbps=[205.,40.],before_mbps=200.,after_mbps=205.,
                 samples_total=1,traffic_mbps=[195.,1.],excess_rtt_ms=4.,probe_replies=2)])
+
+
+    def test_degraded_state_requires_matching_live_broker_and_fresh_heartbeat(self):
+        import os
+        self.publish()
+        self.publisher.rebase()
+        self.publisher.pause_notice('started')
+        self.publisher.progress()
+        now=time.time()
+        health=sqm.runtime_health(self.state,now)
+        self.assertEqual(health['state'],'degraded')
+        self.assertFalse(health['ready'])
+        self.assertFalse(health['probe_quorum'])
+        self.assertIsNone(sqm.load_metrics(self.state,now))
+        self.assertTrue(overview.overview(self.state)['supervisor']['degraded'])
+        path=self.state/'isolated-pause.json'
+        row=sqm.bounded_private_json(path,4096)
+        for changed in (dict(session='b'*64),dict(broker_pid=102),
+                        dict(supervisor_pid=103),dict(reason='unknown'),dict(schema=True)):
+            sqm.atomic_json(path,dict(row,**changed))
+            self.assertEqual(sqm.runtime_health(self.state,now)['state'],'waiting_metrics')
+        sqm.atomic_json(path,row)
+        os.utime(self.state/'heartbeat',(now-31,now-31))
+        self.assertEqual(sqm.runtime_health(self.state,now)['state'],'waiting_metrics')
+        self.publisher.progress()
+        self.publisher.pause_notice('completed')
+        self.assertFalse(path.exists())
+        self.publish(sample(sequence=2,baseline_ready=False))
+        self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'calibrating')
+        self.assertFalse(overview.overview(self.state)['supervisor']['degraded'])
+
+    def test_pause_marker_cannot_survive_rebase_or_terminal_status(self):
+        self.publisher.pause_notice('started')
+        self.publisher.progress()
+        self.publisher.rebase()
+        self.assertFalse((self.state/'isolated-pause.json').exists())
+        self.publisher.pause_notice('started')
+        self.publisher.progress()
+        self.status['phase']='fault'
+        sqm.atomic_json(self.state/'status.json',self.status)
+        self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
