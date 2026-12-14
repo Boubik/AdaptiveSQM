@@ -464,3 +464,47 @@ class RotationTests(unittest.TestCase):
         self.assertEqual([r['outcome'] for r in rotations],['started','completed']*result['rotations'])
         self.assertEqual(notices[-1],dict(event='restored',reason='isolated_clean_stop',limit_mbps=[200.,40.]))
         self.assertFalse(self.v.path.exists())
+
+
+    def test_extended_quorum_pause_recovers_after_minutes_without_writes(self):
+        notices=[]
+        intervals=[]
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if calls[0]==1 else (10.,12.,14.))
+        def paused(seconds):
+            intervals.append(seconds)
+            self.assertTrue(self.clients[-1].closed)
+            self.assertEqual(self.v.writes,[])
+            self.v.advance((.5,.5),(None,None,14.) if self.v.now<180. else (10.,12.,14.))
+            self.v.now+=seconds
+        self.wait=wait
+        result=self.run_cycle(count=4,resync_notice=lambda *r:notices.append(r),
+                              quorum_wait=lambda:self.fail('short pause used'),
+                              extended_quorum_wait=paused)
+        self.assertEqual(result['samples'],4)
+        self.assertEqual(notices,[('started','probe_quorum_lost'),('completed','probe_quorum_lost')])
+        self.assertGreater(self.v.now,180.)
+        self.assertIn(5.,intervals)
+        self.assertEqual(intervals[0],2.)
+        self.assertEqual(len(self.clients),2)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_mixed_fault_types_share_automatic_recovery_budget(self):
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if calls[0] in (3,7) else (10.,12.,14.))
+            if calls[0] in (1,5):
+                self.v.now+=2.
+        self.wait=wait
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'Quorum pause budget exhausted'):
+            self.run_cycle(count=10,resync_notice=lambda *r:notices.append(r),
+                           quorum_wait=lambda:self.v.advance((.5,.5)))
+        self.assertEqual(len(notices),6)
+        self.assertEqual(len(self.clients),4)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
