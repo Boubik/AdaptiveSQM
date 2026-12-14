@@ -108,6 +108,9 @@ def collect(count):
                 '-Werror',str(SOURCE),'-o',str(helper)],env=ENV,
                 stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
                 check=True,close_fds=True)
+            check,_=invoke(helper,'selftest')
+            if set(check)!={'schema','ok'} or check['ok'] is not True:
+                raise ValueError('Native decoder self-test failed')
             for _ in range(count):
                 if sqm.snapshot()!=live:
                     raise ValueError('Live snapshot changed before shadow')
