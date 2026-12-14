@@ -4,6 +4,7 @@ No installed entry point. Only the local collector supplies measurements; the
 worker can propose rates, never supply measurements, evidence or telemetry.
 """
 import math
+from contextlib import nullcontext
 
 import controller_bridge
 from broker_policy import DIRECTIONS
@@ -11,9 +12,10 @@ from trusted_measurements import CounterTimingFault,ProbeQuorumFault
 
 
 class Cycle:
-    def __init__(self,client,policy,backend,collector,alive):
+    def __init__(self,client,policy,backend,collector,alive,*,observation=nullcontext):
         self.client,self.policy,self.backend=client,policy,backend
         self.collector,self.alive=collector,alive
+        self.observation=observation
         self.origin=policy.clock()
         self.closed=False
         self.started=False
@@ -130,16 +132,19 @@ class Cycle:
         try:
             if not self.started:
                 raise ValueError('Regulation cycle not started')
-            self.check()
-            p=self.policy
-            try:
-                sample=self.collector.poll(p.rates)
-            except (CounterTimingFault,ProbeQuorumFault):
-                local_measurement_fault=True
-                raise
-            p.verify(sample.evidence,p.rates,p.clock())
-            self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
-                                      sample.delay,sample.ready,sample.quality)
+            # Cache eligibility ends before any worker dispatch, proposal,
+            # journal mutation, gain confirmation or privileged write.
+            with self.observation():
+                self.check()
+                p=self.policy
+                try:
+                    sample=self.collector.poll(p.rates)
+                except (CounterTimingFault,ProbeQuorumFault):
+                    local_measurement_fault=True
+                    raise
+                p.verify(sample.evidence,p.rates,p.clock())
+                self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
+                                          sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
             self.client.step(row)
             committed=False
