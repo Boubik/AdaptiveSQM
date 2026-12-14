@@ -234,3 +234,13 @@ class PublicationTests(unittest.TestCase):
                 self.publish(sample(sequence=3,verified_rates_kbit=[205000,40000],
                                     committed=True,verified_rollback=True))
             emit.assert_not_called()
+
+
+    def test_verified_change_log_includes_local_measurement_context(self):
+        with patch.object(sqm,'emit') as emit:
+            self.publish(sample(verified_rates_kbit=[205000,40000],committed=True,
+                                probe_replies_ms=[10.,12.,None],probe_quality=False))
+            applied=[c.kwargs for c in emit.call_args_list if c.kwargs.get('event')=='applied']
+            self.assertEqual(applied,[dict(event='applied',reason='verified_increase',
+                direction='down',limit_mbps=[205.,40.],before_mbps=200.,after_mbps=205.,
+                samples_total=1,traffic_mbps=[195.,1.],excess_rtt_ms=4.,probe_replies=2)])
