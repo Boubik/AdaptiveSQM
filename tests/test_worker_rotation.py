@@ -875,7 +875,7 @@ class RotationTests(unittest.TestCase):
         from adaptive_sqm import RouteUnavailable
         route=self.v.reader.route
         busy=[False]
-        original=self.wait
+        original=lambda:RotationTests.wait(self)
         def read():
             if busy[0]:
                 raise RouteUnavailable('fixture WAN unavailable','wan_no_ipv4')
