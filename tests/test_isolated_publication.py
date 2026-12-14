@@ -285,3 +285,29 @@ class PublicationTests(unittest.TestCase):
         self.status['phase']='fault'
         sqm.atomic_json(self.state/'status.json',self.status)
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
+
+
+    def test_native_command_counts_are_session_deltas_and_bounded(self):
+        with patch.object(sqm,'COMMAND_COUNTS',{'route':50,'ping':60,'private':1}):
+            self.publisher.command_start=self.publisher.command_counts()
+            sqm.COMMAND_COUNTS.update(route=55,ping=63,ipfw=2)
+            self.clock=1.
+            self.publish(sample(probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            row=sqm.load_metrics(self.state,self.now)
+            self.assertEqual(row['subprocess_calls_total'],dict(route=5,ping=3,ipfw=2,ifconfig=0,netstat=0))
+            self.assertEqual(sqm.read_history(self.state,10)[0]['subprocess_calls_total'],
+                             row['subprocess_calls_total'])
+            self.publisher.rebase()
+            sqm.COMMAND_COUNTS['route']+=3
+            self.clock=2.
+            self.publish(sample(sequence=2,probe_replies_ms=[10.,12.,14.],probe_quality=False))
+            self.assertEqual(sqm.load_metrics(self.state,self.now)['subprocess_calls_total']['route'],8)
+            path=self.state/'isolated-metrics.json'
+            envelope=sqm.bounded_private_json(path,65536)
+            envelope['metrics']['subprocess_calls_total']['private']=1
+            sqm.atomic_json(path,envelope)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now))
+            del envelope['metrics']['subprocess_calls_total']['private']
+            envelope['metrics']['subprocess_calls_total']['route']=True
+            sqm.atomic_json(path,envelope)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now))
