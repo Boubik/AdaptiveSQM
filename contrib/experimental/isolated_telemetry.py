@@ -100,6 +100,18 @@ class Publisher:
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
             probe_quality=row['probe_quality']))
+        # Only verified broker observations, not worker-supplied reason
+        # strings. No extra native calls, probes or per-sample log output.
+        if row['committed']:
+            before=row['observed_rates_kbit']
+            after=row['verified_rates_kbit']
+            i=next(i for i in range(2) if before[i]!=after[i])
+            sqm.emit(event='applied',reason='verified_increase' if after[i]>before[i] else 'verified_reduction',
+                     direction=('down','up')[i],limit_mbps=metrics['limit_mbps'],
+                     before_mbps=before[i]/1000,after_mbps=after[i]/1000)
+        elif row['gain_confirmed']:
+            sqm.emit(event='probe_result',outcome='independently_confirmed_gain',
+                     limit_mbps=metrics['limit_mbps'])
         # Account for the actual measured interval, not just its end rate.
         self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
                            row['excess_ms'],row['raw_excess_ms'])
