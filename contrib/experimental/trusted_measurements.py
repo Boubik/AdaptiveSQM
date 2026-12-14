@@ -70,12 +70,19 @@ class CounterTimingFault(ValueError):
     """Trusted local timing discontinuity; never emitted by worker IPC."""
 
 
+class ProbeQuorumFault(ValueError):
+    """Only a validated, bracketed local probe set can signal this fault."""
+    def __init__(self,counters):
+        super().__init__('Measurement quorum unavailable')
+        self.counters=counters
+
+
 class Collector:
     """Bracket each counter/RTT acquisition with fixed source and native state.
 
     Baseline is learned locally from idle traffic, never from worker telemetry.
     The extra snapshots are conservative and must be benchmarked before use.
-    No quorum is a session-ending error at the current experimental boundary.
+    Quorum loss never produces a measurement or authorizes a write.
     """
     def __init__(self,reader,counters,probes,identity,route,floors):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
@@ -114,12 +121,35 @@ class Collector:
             raise ValueError('Invalid interface counters')
         return values
 
-    def prime(self,rates):
+    def probe_replies(self):
+        replies=self.probes()
+        if (type(replies) is not tuple or len(replies)!=3 or
+                any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
+                    or not 0<=v<=60000) for v in replies)):
+            raise ValueError('Invalid trusted probe replies')
+        return replies
+
+    def quorum_check(self,rates,previous_counters):
+        """Read-only recovery observation; no sample or policy evidence."""
+        start=self.clock()
+        self.state(rates)
+        counters=self.read_counters()
+        if any(a<b for a,b in zip(counters,previous_counters)):
+            raise ValueError('Counter regressed during quorum pause')
+        replies=self.probe_replies()
+        self.state(rates)
+        if not 0<=self.clock()-start<=2:
+            raise ValueError('Measurement collection deadline exceeded')
+        return sum(v is not None for v in replies)>=2,counters
+
+    def prime(self,rates,*,minimum_counters=None):
         """Start a new rate interval after commit; retain RTT calibration."""
         self.previous=None
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
+        if minimum_counters is not None and any(a<b for a,b in zip(counters,minimum_counters)):
+            raise ValueError('Counter regressed during quorum pause')
         at=self.clock()
         self.state(rates)
         if not 0<=at-start<=self.clock()-start<=2:
@@ -159,11 +189,7 @@ class Collector:
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
-        replies=self.probes()
-        if (type(replies) is not tuple or len(replies)!=3 or
-                any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
-                    or not 0<=v<=60000) for v in replies)):
-            raise ValueError('Invalid trusted probe replies')
+        replies=self.probe_replies()
         self.state(rates)
         end=self.clock()
         if not 0<=at-start<=end-start<=2:
@@ -172,7 +198,7 @@ class Collector:
             self.previous=None
             self.recent.clear()
             self.quality.clear()
-            raise ValueError('Measurement quorum unavailable')
+            raise ProbeQuorumFault(counters)
         self.previous=(at,counters,rates)
         self.quality.append(replies)
         quality=len(self.quality)==5 and len({
