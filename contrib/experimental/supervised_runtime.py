@@ -293,12 +293,20 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if outcome=='started':
                                 rebase()
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
+                        def quorum_wait():
+                            deadline=time.monotonic()+2.
+                            while not stopping():
+                                remaining=deadline-time.monotonic()
+                                if remaining<=0:
+                                    return
+                                time.sleep(min(.1,remaining))
                         try:
                             return session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
                                 wait=lambda:wait_next(collector,stopping),publish=publish_row,
                                 progress=progress,boundary=lambda:gate.hold(epoch),
-                                resync_notice=resync_notice if config.count is None else None)
+                                resync_notice=resync_notice if config.count is None else None,
+                                quorum_wait=quorum_wait if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
