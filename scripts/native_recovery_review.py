@@ -40,12 +40,14 @@ def assess(journal,evidence,snapshot):
     current=list(snapshot[1])
     if [sqm.creation_rate(v) for v in current]!=[sqm.creation_rate(v) for v in evidence['rates_mbps']]:
         raise ValueError('snapshot_not_configured_rates')
-    if sqm.same_rates(current,journal['allowed'][0]):
+    settled=sqm.same_rates(current,journal['allowed'][0])
+    if settled and not sqm.same_rates(current,journal['initial']):
         raise ValueError('normal_recovery_still_applicable')
     return dict(initial_mbps=journal['initial'],last_authorized_mbps=journal['allowed'][0],
                 configured_mbps=evidence['rates_mbps'],current_mbps=current,
                 interface=evidence['interface'],binding_policy='legacy_names' if evidence['binding_token']=='legacy' else 'explicit_uuid',
-                identity_matches=True,route_matches=True)
+                identity_matches=True,route_matches=True,
+                recovery_kind='settled_initial' if settled else 'external_reset')
 
 
 def review_token(observation):
@@ -93,7 +95,7 @@ def retire_reviewed(state,observation,token,confirmation,read,guard):
     state=Path(state)
     path=state/'recovery.json'
     journal,evidence,snapshot,sources=observation
-    assess(journal,evidence,snapshot)
+    kind=assess(journal,evidence,snapshot)['recovery_kind']
     guard()
     if read()!=observation:
         raise ValueError('review_state_changed')
@@ -102,7 +104,8 @@ def retire_reviewed(state,observation,token,confirmation,read,guard):
     sync_directory(state)
     sqm.atomic_json(archive/'recovery.json',journal)
     sqm.atomic_json(archive/'review.json',dict(schema=1,confirmation_token=token,
-        reason='administrator_accepted_configured_rates',evidence=evidence,
+        reason=('administrator_accepted_settled_initial' if kind=='settled_initial'
+                else 'administrator_accepted_configured_rates'),evidence=evidence,
         retired_at=time.time(),automatic=False))
     if sqm.read_recovery(archive/'recovery.json')!=journal:
         raise ValueError('archive_verification_failed')
@@ -134,7 +137,10 @@ def native_review(confirmation=None):
                     raise ValueError('pending_transaction')
         guard()
         rc=mg.read_rc()
-        if mg.custom_rc_options(rc):
+        parsed=mg.parse_rc(rc)
+        if (set(k[len(mg.PREFIX):] for k in parsed)-mg.NATIVE_FIELDS-{'python','runtime'} or
+                parsed.get(mg.PREFIX+'python','/usr/local/bin/python3')!='/usr/local/bin/python3' or
+                parsed.get(mg.PREFIX+'runtime','legacy') not in ('legacy','isolated')):
             raise ValueError('custom_rc_options')
         values=mg.service_settings(rc)
         sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
@@ -181,7 +187,10 @@ def main():
         row.update(native_review(confirmation))
         row['ok']=True
         row['journal_changed']=confirmation is not None
-        row['state']='external_session_retired' if confirmation is not None else 'external_configured_rates_reviewed'
+        if row['recovery_kind']=='settled_initial':
+            row['state']='settled_session_retired' if confirmation is not None else 'settled_initial_rates_reviewed'
+        else:
+            row['state']='external_session_retired' if confirmation is not None else 'external_configured_rates_reviewed'
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         row['state']='review_required'
