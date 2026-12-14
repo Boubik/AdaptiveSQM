@@ -2092,7 +2092,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row) not in (keys,keys|extra) or
+    if (type(row) is not dict or set(row) not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
             not number(row['updated_at'],2**53) or not 0<=now-row['updated_at']<=25 or
@@ -2107,6 +2107,11 @@ def isolated_metrics(state,status,now):
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
         return None
+    if 'subprocess_calls_total' in row:
+        calls=row['subprocess_calls_total']
+        if (type(calls) is not dict or set(calls)!={'route','ifconfig','netstat','ping','ipfw'} or
+                any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX for v in calls.values())):
+            return None
     if extra<=set(row):
         stats=row['probe_stats']
         if (type(row['probe_replies']) is not int or not 2<=row['probe_replies']<=3 or
