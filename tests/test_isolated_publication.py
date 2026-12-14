@@ -117,4 +117,20 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],86400)
         envelope['metrics']['samples_total']=86401
         sqm.atomic_json(path,envelope)
+        self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],86401)
+        envelope['metrics']['samples_total']=sqm.ISOLATED_COUNTER_MAX
+        sqm.atomic_json(path,envelope)
+        self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],sqm.ISOLATED_COUNTER_MAX)
+        envelope['metrics']['samples_total']=sqm.ISOLATED_COUNTER_MAX+1
+        sqm.atomic_json(path,envelope)
         self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+
+    def test_projection_sequence_does_not_wrap_at_json_integer_bound(self):
+        p=telemetry.Projection()
+        p.sequence=sqm.ISOLATED_COUNTER_MAX-1
+        row=p.project(sample(sequence=sqm.ISOLATED_COUNTER_MAX),now=self.now)
+        self.assertEqual(row['samples_total'],sqm.ISOLATED_COUNTER_MAX)
+        with self.assertRaises(ValueError):
+            p.project(sample(sequence=sqm.ISOLATED_COUNTER_MAX+1),now=self.now)
+        self.assertEqual(p.sequence,sqm.ISOLATED_COUNTER_MAX)
