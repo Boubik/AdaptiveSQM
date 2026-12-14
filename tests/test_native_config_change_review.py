@@ -121,3 +121,26 @@ class ConfigReviewTests(unittest.TestCase):
             result=review.compare(old,changed)['opnsense_models']
         self.assertFalse(result['complete'])
         self.assertEqual(len(result['changes']),1)
+
+
+    def test_scoped_comparison_ignores_unknown_plugin_but_not_bound_settings(self):
+        import adaptive_sqm as sqm
+        from test_setup import config
+        from test_binding import plan
+        binding=sqm.binding_from_plan(plan())
+        row=dict(schema=1,uid=1998,gid=1998,phase='owned',nonce='a'*32)
+        old=config(extra='<system/>')
+        new=old.replace(b'</OPNsense>',b'<NewPlugin version="2"><foo/></NewPlugin></OPNsense>')
+        result=review.scoped_compare(old,new,binding,row)
+        self.assertTrue(result['scoped_configuration_unchanged'])
+        self.assertTrue(result['bound_shaper_unchanged'])
+        result=review.scoped_compare(old,new.replace(b'<bandwidth>200',b'<bandwidth>201'),binding,row)
+        self.assertFalse(result['scoped_configuration_unchanged'])
+        self.assertFalse(result['bound_shaper_unchanged'])
+        collision=new.replace(b'<system/>',b'<system><user><name>other</name><uid>1998</uid></user></system>')
+        result=review.scoped_compare(old,collision,binding,row)
+        self.assertTrue(result['bound_shaper_unchanged'])
+        self.assertFalse(result['reserved_identity_clear_after'])
+        self.assertFalse(result['scoped_configuration_unchanged'])
+        self.assertNotIn('1998',str(result))
+        self.assertNotIn('a'*32,str(result))
