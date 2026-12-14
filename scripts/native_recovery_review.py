@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Stopped recovery review: current configured pair vs an old settled journal.
 
-Never restores, retires or edits a journal; does not prove a reload took place.
+Default is read-only. Explicit token-confirmed retirement archives the old
+journal without writing rates or starting the service; no reload attribution.
 Takes cooperating lifecycle locks and performs extra read-only ICMP probes.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -16,6 +20,7 @@ sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
 import adaptive_sqm as sqm
 import management as mg
+import identity_system
 import native_backend
 import upgrade
 
@@ -43,7 +48,12 @@ def assess(journal,evidence,snapshot):
                 identity_matches=True,route_matches=True)
 
 
-def stable_review(read,guard,online,wait=time.sleep):
+def review_token(observation):
+    return hashlib.sha256(json.dumps(observation,sort_keys=True,separators=(',',':'),
+                                    allow_nan=False).encode()).hexdigest()
+
+
+def stable_review(read,guard,online,wait=time.sleep,*,retire=None):
     guard()
     journal,evidence,snapshot,sources=read()
     result=assess(journal,evidence,snapshot)
@@ -55,10 +65,59 @@ def stable_review(read,guard,online,wait=time.sleep):
     if second!=(journal,evidence,snapshot,sources):
         raise ValueError('review_state_changed')
     guard()
+    token=review_token(second)
+    result['confirmation_token']=token
+    if retire is not None:
+        result['archive']=retire(second,token)
     return result
 
 
-def native_review():
+def sync_directory(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def retire_reviewed(state,observation,token,confirmation,read,guard):
+    """Durable private archive first, then remove only the reviewed active receipt.
+
+    An interruption before removal retains the active receipt and may leave an
+    extra archive. Failure after removal leaves the durable archive. No rate
+    restore, activation, or automatic retry. All lifecycle locks remain held.
+    """
+    if (type(confirmation) is not str or not re.fullmatch(r'[0-9a-f]{64}',confirmation) or
+            token!=confirmation or review_token(observation)!=token):
+        raise ValueError('confirmation_changed')
+    state=Path(state)
+    path=state/'recovery.json'
+    journal,evidence,snapshot,sources=observation
+    assess(journal,evidence,snapshot)
+    guard()
+    if read()!=observation:
+        raise ValueError('review_state_changed')
+    # A fresh private directory prevents overwriting any existing archive.
+    archive=Path(tempfile.mkdtemp(prefix='recovery-retired-',dir=state))
+    sync_directory(state)
+    sqm.atomic_json(archive/'recovery.json',journal)
+    sqm.atomic_json(archive/'review.json',dict(schema=1,confirmation_token=token,
+        reason='administrator_accepted_configured_rates',evidence=evidence,
+        retired_at=time.time(),automatic=False))
+    if sqm.read_recovery(archive/'recovery.json')!=journal:
+        raise ValueError('archive_verification_failed')
+    sync_directory(archive)
+    guard()
+    if read()!=observation or sqm.read_recovery(path)!=journal:
+        raise ValueError('review_state_changed')
+    guard()
+    # The only active-state mutation; no old rates are written.
+    path.unlink()
+    sync_directory(state)
+    return archive.name
+
+
+def native_review(confirmation=None):
     native_backend.native_preflight()
     state=native_backend.STATE
     path=state/'recovery.json'
@@ -81,12 +140,16 @@ def native_review():
         sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
         token=sqm.configure_binding(state)
         selected=sqm.binding_rules(sqm.BINDING) if sqm.BINDING else None
+        system=identity_system.System()
+        def config():
+            system.records()
+            return system.config
         def read():
             journal=sqm.read_recovery(path)
             sources=upgrade.resume_config(Path('/'))
             if sources[upgrade.RC]!=mg.revision(rc):
                 raise ValueError('settings_changed')
-            data=sqm.config_bytes()
+            data=config()
             live=sqm.collect_inventory(values['interface'],selected)
             if not live.get('ready'):
                 raise ValueError('inventory_not_ready')
@@ -94,23 +157,31 @@ def native_review():
             route=sqm.route_identity()
             evidence=sqm.reload_evidence(data,live,sqm.BINDING,route)
             snapshot=sqm.snapshot()
-            if (sqm.config_bytes()!=data or sqm.route_identity()!=route or
+            if (config()!=data or sqm.route_identity()!=route or
                     sqm.binding_token(sqm.load_binding(state/'binding.json'))!=token or
                     sqm.read_recovery(path)!=journal or upgrade.resume_config(Path('/'))!=sources):
                 raise ValueError('observation_changed')
             return journal,evidence,snapshot,sources
-        return stable_review(read,guard,sqm.verify_online)
+        def retire(observation,token):
+            return retire_reviewed(state,observation,token,confirmation,read,guard)
+        return stable_review(read,guard,sqm.verify_online,
+                             retire=retire if confirmation is not None else None)
 
 
 def main():
     row=dict(schema=1,ok=False,authorization=False,journal_changed=False,
              shaper_written=False,service_started=False)
     try:
-        if sys.argv[1:]:
-            raise ValueError('no_arguments_supported')
-        row.update(native_review())
+        args=sys.argv[1:]
+        confirmation=None
+        if args:
+            if len(args)!=2 or args[0]!='--retire-confirmed' or not re.fullmatch(r'[0-9a-f]{64}',args[1]):
+                raise ValueError('invalid_arguments')
+            confirmation=args[1]
+        row.update(native_review(confirmation))
         row['ok']=True
-        row['state']='external_configured_rates_reviewed'
+        row['journal_changed']=confirmation is not None
+        row['state']='external_session_retired' if confirmation is not None else 'external_configured_rates_reviewed'
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         row['state']='review_required'
@@ -118,9 +189,15 @@ def main():
                'native_identity_changed','snapshot_not_configured_rates',
                'normal_recovery_still_applicable','review_state_changed','service_running',
                'pending_transaction','custom_rc_options','settings_changed',
-               'inventory_not_ready','observation_changed','no_arguments_supported'}
+               'inventory_not_ready','observation_changed','invalid_arguments',
+               'confirmation_changed','archive_verification_failed'}
         row['reason']=str(exc) if str(exc) in codes else 'native_verification_refused'
-    row['note']='Stopped review only; lock files may be opened/created, no journal or shaper changes. Matching persistent rates do not identify the initiating process.'
+    if '--retire-confirmed' in sys.argv[1:]:
+        if not row['ok']:
+            row['journal_changed']=None
+        row['note']='Explicit stopped retirement only; no shaper writes or service start. On failure inspect active receipt and private archives before retry.'
+    else:
+        row['note']='Stopped review only; token pins current evidence, not proof of reload. No journal or shaper changes; lock files may be created.'
     print(json.dumps(row,sort_keys=True,indent=2))
     return 0 if row['ok'] else 2
 
