@@ -134,3 +134,5 @@ Post-RC4 27e4ea6 migration CI passed. Planned worker rotation added with eight u
 Post-RC4 c227835 offline rotating runtime CI passed. Exact-byte configured-ID and persistent projection reuse added, preserving fresh identity/native checks. CI of the core change (3329ed7) and first eight regressions (36b260f) passed. Extended diagnostics and pathname/benchmark tests require final CI and native validation. No live install, account change or shaper mutation.
 
 Post-RC4 809887d optimization CI passed. Explicit continuous broker budget implemented with finite worker epochs, unchanged watchdog, clean stop restoration, no fallback/replay, and bounded telemetry integers. Combined tests passed at 9b79753; native continuous-stop rotation fixture and final CI pending. No live write or production activation.
+
+Post-RC4 f771378 final continuous-mode CI passed. Combined stopped migration coordinator eight tests passed at a73e2e5. Consolidated native non-deployment RC5 checks and release gates documented in rc5-acceptance.md. No native acceptance, activation or release yet.
