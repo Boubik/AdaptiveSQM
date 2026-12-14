@@ -15,12 +15,12 @@ FLOORS=(31000,6000)
 CAPS=(200000,41000)
 
 
-def ramp(direction,cycles=900,*,loaded=True):
+def ramp(direction,cycles=900,*,loaded=True,gain_retry=20):
     if direction not in (0,1) or type(cycles) is not int or not 20<=cycles<=3600:
         raise ValueError('Invalid offline scenario')
     with tempfile.TemporaryDirectory() as tmp:
         virtual=Virtual(tmp,rates=RATES,floors=FLOORS,caps=CAPS)
-        client=LocalClient(rates=RATES,floors=FLOORS,caps=CAPS)
+        client=LocalClient(rates=RATES,floors=FLOORS,caps=CAPS,gain_retry=gain_retry)
         cycle=virtual.cycle(client,lambda:None)
         cycle.start()
         first_write=None
@@ -43,7 +43,7 @@ def ramp(direction,cycles=900,*,loaded=True):
                 reached_cap=second
         receipt=virtual.journal()
         return dict(direction=('down','up')[direction],synthetic=True,
-                    loaded=loaded,cycles=cycles,first_write_second=first_write,
+                    loaded=loaded,gain_retry_seconds=gain_retry,cycles=cycles,first_write_second=first_write,
                     cap_reached_second=reached_cap,final_mbps=[v/1000 for v in virtual.policy.rates],
                     writes=len(virtual.writes),confirmed_gains=confirmed,
                     settled='unconfirmed_increase' not in receipt,
@@ -54,7 +54,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--cycles',type=int,default=900,choices=range(20,3601),metavar='20..3600')
     args=parser.parse_args()
-    print(json.dumps(dict(schema=1,scenarios=[ramp(0,args.cycles),ramp(1,args.cycles)],
+    print(json.dumps(dict(schema=1,scenarios=[ramp(i,args.cycles,gain_retry=retry) for i in (0,1) for retry in (20,8)],
           note='Synthetic flat RTT and 97% utilization of the virtual limit; not an appliance or line-capacity test.'),indent=2))
     return 0
 
