@@ -20,6 +20,23 @@ def round_rate(value, reference):
 
 
 
+def observable_rate_kbit(rate):
+    """Rates representable by the current ipfw text readback.
+
+    ipfw formats Gbit/s with three decimals: 1 Mbit/s steps above 1 Gbit/s.
+    Below that boundary the Mbit/s representation preserves Kbit/s.
+    """
+    return type(rate) is int and 1<=rate<=round(TECH_MAX*1000) and (
+        rate<1000000 or rate%1000==0)
+
+
+def observable_step(old,new,increasing):
+    """Conservatively quantize a proposed rate, never extend its step."""
+    if new>=1000000:
+        new=(new//1000 if increasing else (new+999)//1000)*1000
+    return new if (new>old if increasing else new<old) else old
+
+
 def same_rates(a, b):
     return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
 
@@ -305,6 +322,7 @@ class Controller:
             if rates[i]<=self.floors[i]: self.reason='at_minimum'; return None
             fraction=((.10,.15) if kind=='severe' else (.03,.05))[i]
             new=max(self.floors[i],min(round_rate(rates[i]*(1-fraction),rates[i]),round(rates[i]-.001,3)))
+            new=observable_step(round(rates[i]*1000),round(new*1000),False)/1000
             if new<rates[i]:
                 self.down_until[i]=now+6
                 self.blocked_until[i]=now+120
@@ -328,7 +346,7 @@ class Controller:
         i=candidates[0]
         factor=.03 if all(x[2]<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
-        ceiling=(5.,.5)[i]
+        ceiling=(5.,5. if rates[i]>=1000. else .5)[i]
         hint=self.learned_hint[i]
         # A recent learned rate is advisory, not a direct restoration.
         # With sustained clean demand, retrace within the SAME broker
@@ -343,6 +361,7 @@ class Controller:
             # Exact integer envelope, including rounding at slow rates.
             old_kbit=round(rates[i]*1000)
             new=min(new,(old_kbit+min(5000,max(1,old_kbit*3//100)))/1000)
+        new=observable_step(round(rates[i]*1000),round(new*1000),True)/1000
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
