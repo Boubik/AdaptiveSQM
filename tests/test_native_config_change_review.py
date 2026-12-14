@@ -121,3 +121,20 @@ class ConfigReviewTests(unittest.TestCase):
             result=review.compare(old,changed)['opnsense_models']
         self.assertFalse(result['complete'])
         self.assertEqual(len(result['changes']),1)
+
+
+    def test_nginx_review_identifies_bans_and_preserves_model_attribute_guard(self):
+        old=(b'<opnsense><revision><time>1</time><username>root</username>'
+             b'<description>old</description></revision><OPNsense><Nginx version="1.35.2">'
+             b'</Nginx></OPNsense></opnsense>')
+        new=old.replace(b'</Nginx>',b'<ban uuid="12345678-1234-1234-1234-123456789abc">'
+                        b'<ip>192.0.2.1</ip><time>123</time></ban></Nginx>')
+        result=review.compare(old,new)
+        self.assertTrue(result['nginx_ban_only'])
+        self.assertEqual(result['nginx_ban_review'],dict(before_count=0,after_count=1,
+                             model_version_changed=False,model_other_attributes_changed=False))
+        self.assertNotIn('192.0.2.1',str(result))
+        self.assertNotIn('12345678',str(result))
+        result=review.compare(old,new.replace(b'1.35.2',b'1.35.3'))
+        self.assertFalse(result['nginx_ban_only'])
+        self.assertTrue(result['nginx_ban_review']['model_version_changed'])
