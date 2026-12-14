@@ -116,7 +116,7 @@ class BindingTests(unittest.TestCase):
         sqm.BINDING_TOKEN=sqm.binding_token(sqm.BINDING)
         sqm.IFACE='igc0'
         persistent=sqm.persistent_shaper(config())
-        overlapping=CUSTOM+'\\n99999 queue 999 ip from any to any in via igc0 // unrelated'
+        overlapping=CUSTOM.rstrip()+'\n99999 queue 999 ip from any to any in via igc0 // unrelated\n'
         with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED,overlapping,QUEUES,SCHED]), \
                 patch.object(sqm,'read_persistent',return_value=persistent):
             sqm.snapshot()
