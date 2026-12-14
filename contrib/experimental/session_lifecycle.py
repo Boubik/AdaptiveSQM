@@ -94,7 +94,8 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
-                 resync_notice=None,quorum_wait=None,lifecycle_notice=None):
+                 resync_notice=None,quorum_wait=None,lifecycle_notice=None,
+                 extended_quorum_wait=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -114,8 +115,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     steps=commits=gains=rotations=0
     resync_times=[]
     awaiting_sample=False
-    quorum_times=[]
     quorum_enabled=resync_notice is not None and quorum_wait is not None
+    if extended_quorum_wait is not None and not quorum_enabled:
+        raise ValueError('Extended quorum pause requires recovery callbacks')
 
     def notice(event,**fields):
         if lifecycle_notice is not None:
@@ -133,13 +135,20 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         """No worker or writes while waiting; release vendor lock between polls."""
         consecutive=0
         deadline=started+60.
-        for _ in range(30):
+        attempts=0
+        while extended_quorum_wait is not None or attempts<30:
+            attempts+=1
             if stopping():
                 raise ValueError('Quorum pause interrupted by stop')
-            quorum_wait()
+            if extended_quorum_wait is None:
+                quorum_wait()
+            else:
+                # Bounded backoff; every round still verifies ownership and
+                # reports genuine progress. No sleeping with a vendor lease.
+                extended_quorum_wait(2. if policy.clock()-started<60. else 5.)
             if stopping():
                 raise ValueError('Quorum pause interrupted by stop')
-            if policy.clock()>=deadline:
+            if extended_quorum_wait is None and policy.clock()>=deadline:
                 break
             with boundary():
                 if cycle.pause_receipt(initial)!=receipt:
@@ -147,7 +156,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 available,counters=collector.quorum_check(policy.rates,counters)
                 if cycle.pause_receipt(initial)!=receipt:
                     raise ValueError('Quorum pause recovery journal changed')
-                if policy.clock()>=deadline:
+                if extended_quorum_wait is None and policy.clock()>=deadline:
                     break
                 consecutive=consecutive+1 if available else 0
                 if consecutive>=2:
@@ -156,7 +165,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     client,alive=enter(stack,holds)
                     cycle.replace_worker(client,alive,receipt,holds,
                                          reset_measurements=True,minimum_counters=counters)
-                    if policy.clock()>=deadline:
+                    if extended_quorum_wait is None and policy.clock()>=deadline:
                         raise ValueError('Quorum pause deadline exceeded')
                     resync_notice('completed','probe_quorum_lost')
                     progress()
@@ -205,8 +214,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         if not quorum_enabled:
                             raise
                         now=policy.clock()
-                        quorum_times=[t for t in quorum_times if now-t<300.]
-                        if awaiting_sample or len(quorum_times)>=3:
+                        resync_times=[t for t in resync_times if now-t<300.]
+                        if awaiting_sample or len(resync_times)>=3:
                             raise ValueError('Quorum pause budget exhausted') from exc
                         cycle.check()
                         receipt=cycle.pause_receipt(initial)
@@ -218,7 +227,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         collector.discard_calibration()
                         backend.gain.reset()
                         pause=(receipt,exc.counters,holds,now)
-                        quorum_times.append(now)
+                        resync_times.append(now)
                     except CounterTimingFault as exc:
                         if resync_notice is None:
                             raise
