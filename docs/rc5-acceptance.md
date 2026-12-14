@@ -28,15 +28,11 @@ certification. The current released RC4 and stable 1.15.1 are unchanged.
 
 ## Stage B — controlled native migration and isolated runtime
 
-The source-only coordinator now composes reviewed UUID binding and dedicated
-account preparation under the existing lifecycle locks. It is **not exposed
-by install.sh, configd, the web API, or a public mutation CLI**. Existing
-supervisor main remains legacy. These are intentional unresolved release gates.
+The installed verified bundle now exposes explicit stopped migration review and token-confirmed commit through install.sh. The supervisor and rc script support an explicit isolated runtime selection; legacy is still the default. No automatic account creation on normal installation, no configd or web migration endpoint, and no fallback after isolated runtime failure. These integration paths are implemented but have not been accepted on an installed native system. **Stage A must pass before attempting Stage B.**
 
 - [ ] Review actual account ownership, ACLs, NSS and local UID/GID policy,
   including persistence over OPNsense account synchronization and reboot.
-- [ ] Implement and test explicit stopped administrator migration/activation
-  integration; no implicit change on ordinary RC4 upgrades until accepted.
+- [ ] Test explicit stopped administrator migration/activation integration in a controlled environment; no implicit change on ordinary RC4 upgrades. The implemented migration operations are `--migration-review` and `--migration-commit=TOKEN --reviewed-ownership-scope` and require the already-installed verified bundle. The explicit rc selection is `adaptive_sqm_runtime=isolated`, with active mode, one-second snapshots and fixed Python. These are not Stage A commands; do not execute them on the live remote appliance yet.
   Preserve settings, existing verified shaper pair and original recovery
   state. A partial group creation must block retry; do not auto-delete
   accounts or guess ownership.
