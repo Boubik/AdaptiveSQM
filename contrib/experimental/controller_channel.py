@@ -17,7 +17,7 @@ REASONS = frozenset(
      ('severe','repeated_spikes','sustained','chronic','chronic_long')] +
     ['rollback_probe_'+k for k in
      ('missing_rtt','congestion','unstable_probe_replies','no_confirmed_gain',
-      'load_ended','insufficient_or_unstable_gain')])
+      'load_ended','insufficient_or_unstable_gain','trusted_evidence_lost')])
 
 
 def unique(pairs):
@@ -65,7 +65,12 @@ def sample(row,sequence):
     fields=('at','rates','traffic','delay','raw','ready','quality','quorum')
     if type(row) is dict and 'increase_allowed' in row:
         fields+=('increase_allowed',)
+    if type(row) is dict and 'gain_state' in row:
+        fields+=('gain_state',)
     header(row,'sample',sequence,fields)
+    if 'gain_state' in row and (type(row['gain_state']) is not str or
+            row['gain_state'] not in ('idle','wait','confirm','rollback')):
+        raise ValueError('Invalid trusted gain state')
     # Legacy source-only replay fixtures omit this field. The trusted native
     # cycle always supplies it; it is a hint, never write authorization.
     if 'increase_allowed' in row and (type(row['increase_allowed']) is not list or
@@ -175,9 +180,12 @@ class Engine:
                     # reapply trusted rotation bounds before every decision.
                     self.ctl.blocked_until=[max(v,self.holds[0]) for v in self.ctl.blocked_until]
                     self.ctl.down_until=[max(v,self.holds[1]) for v in self.ctl.down_until]
+                    gain_state=row.get('gain_state')
+                    if gain_state is not None and (gain_state!='idle')!=(self.ctl.probe is not None):
+                        raise ValueError('Controller gain epoch mismatch')
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
-                        row['raw'],row['quality'])
+                        row['raw'],row['quality'],trusted_gain=gain_state)
             # Do not propose an increase the independent trusted history
             # has already ruled out. Never suppress a decrease or rollback.
             if (d is not None and d[2].startswith('increase_') and
