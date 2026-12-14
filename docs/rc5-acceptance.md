@@ -61,3 +61,7 @@ The installed verified bundle now exposes explicit stopped migration review and 
 If a dormant preview is published before Stage B, it must be explicitly
 described as legacy runtime with experimental components, not as the isolated
 runtime release. Stage A's report is not a production authorization receipt.
+
+## Additional release blocker: external shaper resets
+
+Native operator result at 9953401: 595 tests passed in 10.724 seconds. Released RC4 stopped after a firewall reload coincided with external rate changes from 200/38.9 to persistent 155/30 Mbps. Exact initiator not established. The preserved legacy journal has initial 200/41 and one authorized settled pair; no recovery is authorized from the new rate pair. Health diagnostic now distinguishes recovery presence when fresh status is unavailable. Do not delete the receipt or force old rates. New source-only native_recovery_review.py acquires stopped lifecycle locks, corroborates current configured/live exclusive shaper, old journal identity/route/targets and stable evidence over two observations separated by 30 seconds, including fresh quorum. No shaper, config or receipt writes, no service start; lock files may be created. Matching persistent rates do not prove the cause of a reset. A stopped operator-approved archival path and automatic reload handling with independently established reload evidence remain separate safety gates; no automatic retirement or replay on rate equality alone. Native verification of the new review is pending.
