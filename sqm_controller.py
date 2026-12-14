@@ -86,6 +86,7 @@ class Controller:
         self.telemetry = deque(maxlen=1800)
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
         self.capacity_evidence = CapacityEvidence()
+        self.learned_hint = [None,None]
         self.retry_delay = [300,300]
         self.increase_scale = [1.,1.]
         self.blocked_until = [0.,0.]
@@ -99,6 +100,7 @@ class Controller:
         self.feedback_result = None
 
     def reset(self):
+        self.learned_hint=[None,None]
         self.hist.clear()
         self.telemetry.clear()
         for window in self.capacity: window.clear()
@@ -123,6 +125,14 @@ class Controller:
             self.retry_delay[i] = min(1800, retry*2)
         elif outcome == 'gain_observed':
             self.retry_delay[i] = 300
+            # Only shorten a successful probe's normal cooldown while
+            # retracing recently learned rates. Still require new demand,
+            # fresh RTT and independent broker confirmation for every step.
+            hint=self.learned_hint[i]
+            if hint is not None and p['new']<hint and retry==20:
+                retry=5
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt'):
+            self.learned_hint[i]=None
         if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies'):
             self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
         elif outcome=='gain_observed':
@@ -312,6 +322,7 @@ class Controller:
             self.probe={'i':i,'old':old[i],'new':new,'before':statistics.median(samples),
                         'start':now,'samples':[], 'delays':[], 'low_load':0}
         elif reason.startswith('decrease_'):
+            self.learned_hint[i]=None
             rows=[x for x in self.window(now,5) if x[2]>=self.high and self.loaded(x,i,old)]
             if rows:
                 other=statistics.median(x[1][1-i] for x in rows)
