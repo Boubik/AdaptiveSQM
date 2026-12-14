@@ -1428,19 +1428,42 @@ def private_dir(path):
     return path
 
 
-def atomic_json(path, value):
+def _atomic_json(path, value, *, durable):
     path = Path(path)
     fd, tmp = tempfile.mkstemp(prefix='.sqm-', dir=path.parent)
     try:
         with os.fdopen(fd,'w') as f:
             json.dump(value, f, allow_nan=False, separators=(',', ':'))
-            f.flush(); os.fsync(f.fileno())
+            f.flush()
+            if durable:
+                os.fsync(f.fileno())
         os.replace(tmp, path)
-        fd = os.open(path.parent, os.O_RDONLY)
-        try: os.fsync(fd)
-        finally: os.close(fd)
+        if durable:
+            fd = os.open(path.parent, os.O_RDONLY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
+
+
+def atomic_json(path, value):
+    """Durable state/transaction write; never skip file or directory sync."""
+    _atomic_json(path,value,durable=True)
+
+
+def publish_ephemeral_json(state,name,value):
+    """Atomic session-scoped metrics/heartbeat only; no power-loss durability.
+
+    These two publications are not recovery authority. Readers verify current
+    process/session identity and freshness. All durable writes keep atomic_json.
+    """
+    if type(name) is not str or name not in ('isolated-metrics.json','heartbeat'):
+        raise ValueError('Not an ephemeral publication')
+    state=Path(state)
+    info=state.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+        raise ValueError('Unsafe ephemeral publication directory')
+    _atomic_json(state/name,value,durable=False)
 
 
 def read_json(path):
