@@ -247,7 +247,11 @@ def main():
         print(json.dumps(result,sort_keys=True))
         return 0
     except Exception as exc:
-        print(json.dumps(fault_report(exc),sort_keys=True),flush=True)
+        from datetime import datetime, timezone
+        row=fault_report(exc)
+        row.update(event='isolated_runtime_fault',
+                   ts=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+        print(json.dumps(row,sort_keys=True),flush=True)
         return 2
 
 
