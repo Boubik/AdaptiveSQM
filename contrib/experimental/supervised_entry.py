@@ -182,7 +182,7 @@ def main():
                 time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
-            rotate_workers=True)
+            rotate_workers=True,rebase=publisher.rebase)
         print(json.dumps(result,sort_keys=True))
         return 0
     except Exception:
