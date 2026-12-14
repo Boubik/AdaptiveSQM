@@ -131,9 +131,9 @@ class Controller:
             hint=self.learned_hint[i]
             if hint is not None and p['new']<hint and retry==20:
                 retry=5
-        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt'):
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt','trusted_evidence_lost'):
             self.learned_hint[i]=None
-        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies'):
+        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','trusted_evidence_lost'):
             self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
         elif outcome=='gain_observed':
             self.increase_scale[i]=min(1.,self.increase_scale[i]+.25)
@@ -219,9 +219,11 @@ class Controller:
             'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
             'valid_samples':len(p['delays']), 'mixed_load':p['mixed']}
 
-    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True):
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
+        if self.probe and trusted_gain=='rollback':
+            return self.finish_probe(now,'trusted_evidence_lost',30)
         raw=delay if raw is None else raw
         if raw is None:
             self.capacity_evidence.interrupt()
@@ -268,9 +270,10 @@ class Controller:
                 else: p['low_load']+=1
             needed=max(min((.5,.20)[i],max(.001,.005*p['old'])),(p['new']-p['old'])*.40)
             n=len(p['samples']); gain=statistics.median(p['samples'])-p['before'] if n else 0
-            if (n>=3 and elapsed>=3 and gain>=needed and
+            if (trusted_gain=='confirm' or (trusted_gain is None and
+                    n>=3 and elapsed>=3 and gain>=needed and
                     sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
-                    max(p['delays'])<self.high):
+                    max(p['delays'])<self.high)):
                 return self.finish_probe(now,'gain_observed',20,False)
             if p['low_load']>=2 or elapsed>=8:
                 if n>=3 and gain<needed: return self.finish_probe(now,'no_confirmed_gain',300)
