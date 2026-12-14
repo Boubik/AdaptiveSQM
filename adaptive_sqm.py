@@ -2035,7 +2035,8 @@ def isolated_metrics(state,status,now):
         return type(v) in (int,float) and math.isfinite(v) and 0<=v<=cap
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
-    if (type(row) is not dict or set(row)!=keys or
+    extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
+    if (type(row) is not dict or set(row) not in (keys,keys|extra) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
             not number(row['updated_at'],2**53) or not 0<=now-row['updated_at']<=25 or
@@ -2050,6 +2051,18 @@ def isolated_metrics(state,status,now):
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
         return None
+    if extra<=set(row):
+        stats=row['probe_stats']
+        if (type(row['probe_replies']) is not int or not 2<=row['probe_replies']<=3 or
+                type(row['snapshot_interval_seconds']) is not int or row['snapshot_interval_seconds']!=1 or
+                any(row[k] is not None and not number(row[k],10**10)
+                    for k in ('worker_elapsed_seconds','worker_cpu_seconds')) or
+                type(stats) is not dict or set(stats)!={'probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed'} or
+                type(stats['probe_attempts']) is not int or not 3<=stats['probe_attempts']<=360 or stats['probe_attempts']%3 or
+                not number(stats['probe_no_reply_pct'],100) or
+                (stats['rtt_variation_ms'] is not None and not number(stats['rtt_variation_ms'],60000)) or
+                type(stats['increase_allowed']) is not bool or stats['increase_allowed']!=envelope['probe_quality']):
+            return None
     observed=envelope['observed_rates_kbit']
     if (type(observed) is not list or len(observed)!=2 or
             any(type(v) is not int or not 1<=v<=round(TECH_MAX*1000) for v in observed)):
