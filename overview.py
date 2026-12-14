@@ -37,7 +37,8 @@ def diagnostics(row):
                 ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),
                 samples_total=nonnegative(row.get('samples_total')),
                 missed_quorum_total=nonnegative(row.get('missed_quorum_total')),
-                writes_total=nonnegative(row.get('writes_total')))
+                writes_total=nonnegative(row.get('writes_total')),
+                independently_confirmed_gains=nonnegative(row.get('independently_confirmed_gains')))
 
 
 def aggregate(row):
