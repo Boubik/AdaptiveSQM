@@ -53,6 +53,7 @@ class BrokerEvidenceTests(unittest.TestCase):
                 (LIVE[0],(float('nan'),1.),LIVE[2]),
                 (LIVE[0],(2000.001,1.),LIVE[2]),
                 (LIVE[0],(10.0005,1.),LIVE[2]),
+                (LIVE[0],(1500.5,1.),LIVE[2]),
                 (LIVE[0],(True,1.),LIVE[2])):
             with self.subTest(live=live),self.assertRaises(ValueError):
                 ev.snapshot_fields(live)
