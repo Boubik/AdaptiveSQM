@@ -96,3 +96,15 @@ assert.match(archive.requests[2].options.url,/range=week$/);
 archive.finish(2);
 assert.equal(archive.timers.size,0);
 console.log("Archive range and refresh tests passed");
+
+for (const id of ["runtime","advanced"]) {
+    assert.match(view,new RegExp('<details id="asqm-'+id+'" class="asqm-disclosure"><summary>'));
+}
+assert.match(view,/\.asqm-disclosure > summary::before/);
+assert.match(view,/\.asqm-disclosure\[open\] > summary::before/);
+assert.match(view,/summary:focus-visible/);
+const disclosures=harness();
+disclosures.finish(0);
+disclosures.event("advanced","toggle");
+assert.equal(disclosures.requests.length,1,"opening details redraws existing data without network request");
+console.log("Native disclosure affordance and no-extra-request tests passed");
