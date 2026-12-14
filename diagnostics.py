@@ -22,15 +22,18 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
-    'isolated_learned_rates'))
+    'isolated_learned_rates','isolated_rate_bounds'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
 def num(x):
-    return x if type(x) in (int,float) and math.isfinite(x) else None
+    try:
+        return x if type(x) in (int,float) and math.isfinite(x) else None
+    except OverflowError:
+        return None
 
 def project_event(row):
-    if not isinstance(row,dict) or row.get('event') not in EVENTS:
+    if not isinstance(row,dict) or type(row.get('event')) is not str or row['event'] not in EVENTS:
         return None
     ts=row.get('ts')
     if not isinstance(ts,str) or not STAMP.fullmatch(ts):
@@ -59,6 +62,17 @@ def project_event(row):
         replies=row.get('probe_replies')
         if type(replies) is int and 0<=replies<=3:
             out['probe_replies']=replies
+    if row['event']=='isolated_rate_bounds':
+        floor,limit,cap,auto=(row.get(k) for k in ('floor_mbps','limit_mbps','cap_mbps','cap_auto'))
+        if (all(type(p) is list and len(p)==2 and all(
+                type(v) in (int,float) and .001<=v<=sqm.TECH_MAX for v in p)
+                for p in (floor,limit,cap)) and type(auto) is list and len(auto)==2 and
+                all(type(v) is bool for v in auto) and
+                all(lo<=r<=hi and (not a or hi==sqm.TECH_MAX)
+                    for lo,r,hi,a in zip(floor,limit,cap,auto))):
+            out.update(floor_mbps=floor,cap_mbps=cap,cap_auto=auto)
+        else:
+            return None
     if row['event']=='isolated_learned_rates':
         hints=row.get('learned_mbps')
         if (type(hints) is list and len(hints)==2 and all(
