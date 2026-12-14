@@ -10,6 +10,10 @@ import statistics
 from broker_policy import DIRECTIONS, Intent
 
 
+class InsufficientGainEvidence(ValueError):
+    """A valid observation window is not yet sufficient for an increase."""
+
+
 class GainGuard:
     def __init__(self,policy,high):
         if type(high) not in (int,float) or not math.isfinite(high) or not 1<=high<=1000:
@@ -63,20 +67,41 @@ class GainGuard:
     def baseline(self,intent):
         if self.probe is not None or not isinstance(intent,Intent):
             raise ValueError('Gain probe already pending')
-        i=DIRECTIONS.index(intent.direction)
-        old=intent.previous[i]/1000
-        other=intent.previous[1-i]/1000
+        return self._baseline(intent.direction,intent.previous,self.policy.clock())
+
+    def eligible(self):
+        """Advisory gate for honest proposals; prepare still validates afresh."""
+        if self.policy.closed or self.policy.pending is not None:
+            raise ValueError('Gain eligibility outside verified epoch')
+        if self.probe is not None:
+            return [False,False]
+        # Reserve time for IPC and native rechecks. Never extend the broker's
+        # freshness limits to make an honest proposal pass.
+        now=self.policy.clock()+.5
+        result=[]
+        for direction in DIRECTIONS:
+            try:
+                self._baseline(direction,self.policy.rates,now)
+            except InsufficientGainEvidence:
+                result.append(False)
+            else:
+                result.append(True)
+        return result
+
+    def _baseline(self,direction,previous,now):
+        i=DIRECTIONS.index(direction)
+        old=previous[i]/1000
+        other=previous[1-i]/1000
         threshold=(.90,.85)[i]*old
         rows=list(self.before)
-        now=self.policy.clock()
         if (len(rows)!=5 or not 0<=now-rows[-1][0]<=2 or now-rows[0][0]>5.5 or
                 rows[-1][0]-rows[0][0]<3 or
                 rows[-1][2][i]<threshold or rows[-1][2][1-i]>=.60*other or
-                any(r[1]!=intent.previous for r in rows)):
-            raise ValueError('Insufficient trusted pre-increase evidence')
+                any(r[1]!=previous for r in rows)):
+            raise InsufficientGainEvidence('Insufficient trusted pre-increase evidence')
         loaded=[r[2][i] for r in rows if r[2][i]>=threshold and r[2][1-i]<.60*other]
         if len(loaded)<4:
-            raise ValueError('Insufficient trusted increase demand')
+            raise InsufficientGainEvidence('Insufficient trusted increase demand')
         return statistics.median(loaded)
 
     def begin(self,intent,baseline):
