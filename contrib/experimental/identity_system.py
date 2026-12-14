@@ -262,18 +262,39 @@ class System:
         elif status in ('owned','recoverable_complete'):
             self.candidate=row['uid']
 
-    def provision(self,store):
+    def provision(self,store,*,expected=None,guard=lambda:None,allocation_review=lambda row:None):
+        guard()
         row=store.load()
         users,groups,extra=self.records()
         status=identity.lifecycle(users,groups,row,extra)
         self.validate_preview(row,users,groups,status)
         if status not in ('absent','planned_absent','owned','recoverable_complete'):
             raise ValueError('Identity provisioning blocked')
-        result=identity.provision(store,self.records,self.create_group,self.create_user,
+        if expected is not None and self.candidate!=expected:
+            raise ValueError('Reviewed numeric identity changed')
+        if status in ('owned','recoverable_complete') and extra is None:
+            raise ValueError('Missing supplementary group evidence')
+        if status in ('absent','planned_absent'):
+            allocation_review(dict(uid=self.candidate,gid=self.candidate))
+        def records():
+            guard()
+            return self.records()
+        def group(row):
+            guard()
+            allocation_review(row)
+            guard()
+            self.create_group(row)
+        def user(row):
+            guard()
+            allocation_review(row)
+            guard()
+            self.create_user(row)
+        result=identity.provision(store,records,group,user,
                                   self.candidate,self.candidate)
+        guard()
         users,groups,extra=self.records()
         self.verify_row(result)
-        if identity.lifecycle(users,groups,result,extra)!='owned' or store.load()!=result:
+        if extra is None or identity.lifecycle(users,groups,result,extra)!='owned' or store.load()!=result:
             raise ValueError('Final identity verification failed')
         return result
 
