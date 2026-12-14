@@ -141,6 +141,7 @@ class Cycle:
             self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
                                       sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
+            row['increase_allowed']=self.backend.gain.eligible()
             self.client.step(row)
             committed=False
             confirmed=False
@@ -148,6 +149,8 @@ class Cycle:
             pending=self.backend.gain.probe
             if self.client.pending is not None:
                 i,rate,_=self.client.pending
+                if rate>p.rates[i] and not row['increase_allowed'][i]:
+                    raise ValueError('Proposal without trusted increase eligibility')
                 # No arbitrary rate reduction in a clean or uncalibrated
                 # cycle. Exact pending-probe rollback is independently
                 # authorized by the native recovery marker.
