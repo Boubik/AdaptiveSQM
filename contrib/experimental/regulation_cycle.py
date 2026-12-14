@@ -9,6 +9,12 @@ from contextlib import nullcontext
 import controller_bridge
 from broker_policy import DIRECTIONS
 from trusted_measurements import CounterTimingFault,ProbeQuorumFault
+from identity_system import IdentitySourceError
+
+
+def config_lock_busy(exc):
+    return isinstance(exc,IdentitySourceError) and exc.code in (
+        'config_read:config_lock_busy','config_recheck:config_lock_busy')
 
 
 class Cycle:
@@ -95,6 +101,29 @@ class Cycle:
             raise ValueError('Quorum pause recovery journal changed')
         return row
 
+    def config_pause_candidate(self,initial):
+        """Capture a settled receipt without reading locked config.
+
+        This is NOT a live ownership proof. No dispatch/write is allowed
+        until pause_receipt() and fresh quorum verify it after contention.
+        """
+        p=self.policy
+        if (self.closed or p.closed or self.client.closed or
+                p.pending is not None or self.client.pending is not None or
+                self.backend.prepared is not None or self.backend.gain.probe is not None or
+                tuple(self.client.rates)!=p.rates):
+            raise ValueError('Config pause requires settled state')
+        row=self.backend.ops.read_recovery(self.backend.path)
+        fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+        if (not fields<=set(row) or set(row)-fields-{'suspended'} or
+                row.get('suspended',False) is not False or row['route']!=p.route or
+                row['initial']!=[v/1000 for v in initial] or
+                row['allowed']!=[[v/1000 for v in p.rates]] or
+                row['binding_token']!=self.backend.ops.BINDING_TOKEN or
+                tuple(row['probe_targets'])!=self.backend.ops.TARGETS):
+            raise ValueError('Config pause recovery state unresolved')
+        return row
+
     def rotation_holds(self):
         # Do not trust a departing worker's retry/backoff state. Retain the
         # conservative maximum controller retry and feedback cooldown from
@@ -127,18 +156,22 @@ class Cycle:
             self.close()
             raise
 
-    def step(self,*,allow_timing_resync=False,allow_quorum_pause=False):
+    def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False):
         local_measurement_fault=False
+        local_config_fault=False
         try:
             if not self.started:
                 raise ValueError('Regulation cycle not started')
             # Cache eligibility ends before any worker dispatch, proposal,
             # journal mutation, gain confirmation or privileged write.
             with self.observation():
-                self.check()
-                p=self.policy
                 try:
+                    self.check()
+                    p=self.policy
                     sample=self.collector.poll(p.rates)
+                except IdentitySourceError as exc:
+                    local_config_fault=config_lock_busy(exc)
+                    raise
                 except (CounterTimingFault,ProbeQuorumFault):
                     local_measurement_fault=True
                     raise
@@ -194,6 +227,10 @@ class Cycle:
                         committed=committed,gain_confirmed=confirmed,
                         probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
                         verified_rollback=committed and rollback)
+        except IdentitySourceError:
+            if not (allow_config_pause and local_config_fault):
+                self.close()
+            raise
         except (CounterTimingFault,ProbeQuorumFault) as exc:
             # Only the local poll before dispatch is eligible.
             allowed=(allow_timing_resync if isinstance(exc,CounterTimingFault)
