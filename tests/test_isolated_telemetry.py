@@ -61,3 +61,11 @@ class TelemetryTests(unittest.TestCase):
             p.project(sample(sequence=2,observed_rates_kbit=[201000,40000],
                 verified_rates_kbit=[201000,40000]))
         self.assertEqual(p.sequence,1)
+
+
+    def test_invalid_local_probe_telemetry_refused_before_sequence_advances(self):
+        for replies in ([1.,None,None],[1.,2.,float('nan')],[1.,2.,True],[1.,2.,3.,4.]):
+            p=telemetry.Projection()
+            with self.assertRaises(ValueError):
+                p.project(sample(probe_replies_ms=replies))
+            self.assertEqual(p.sequence,0)
