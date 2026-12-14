@@ -118,12 +118,14 @@ def retire_reviewed(state,observation,token,confirmation,read,guard,*,changed_ro
     archive=Path(tempfile.mkdtemp(prefix='recovery-retired-',dir=state))
     sync_directory(state)
     sqm.atomic_json(archive/'recovery.json',journal)
-    sqm.atomic_json(archive/'review.json',dict(schema=1,confirmation_token=token,
+    metadata=dict(schema=1,confirmation_token=token,
         reason=('administrator_accepted_changed_route_initial' if kind=='changed_route_initial'
                 else 'administrator_accepted_settled_initial' if kind=='settled_initial'
                 else 'administrator_accepted_configured_rates'),evidence=evidence,
-        retired_at=time.time(),automatic=False))
-    if sqm.read_recovery(archive/'recovery.json')!=journal:
+        retired_at=time.time(),automatic=False)
+    sqm.atomic_json(archive/'review.json',metadata)
+    if (sqm.read_recovery(archive/'recovery.json')!=journal or
+            sqm.bounded_private_json(archive/'review.json',131072)!=metadata):
         raise ValueError('archive_verification_failed')
     sync_directory(archive)
     guard()
