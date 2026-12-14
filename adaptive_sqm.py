@@ -1349,9 +1349,29 @@ class RouteUnavailable(ValueError):
         self.reason=reason
 
 
+def wan_interface_observation():
+    """Classify absence only when a second successful native listing proves it.
+
+    Do not interpret arbitrary stderr, timeouts or permission errors as
+    a harmless WAN interruption. Extra listing runs only on command failure.
+    """
+    try:
+        return run('/sbin/ifconfig',IFACE)
+    except subprocess.CalledProcessError as original:
+        try:
+            names=run('/sbin/ifconfig','-l').split()
+        except (OSError,subprocess.SubprocessError):
+            raise original from None
+        if ('lo0' in names and len(names)==len(set(names)) and
+                all(re.fullmatch(r'[A-Za-z0-9_.:-]{1,15}',name) for name in names) and
+                IFACE not in names):
+            raise RouteUnavailable('Shaped WAN interface unavailable','wan_interface_missing') from original
+        raise
+
+
 def route_identity():
     """Require every probe to use the shaped interface; hash local addressing."""
-    interface = run('/sbin/ifconfig', IFACE)
+    interface = wan_interface_observation()
     addresses = sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)', interface))
     if not addresses:
         raise RouteUnavailable('WAN has no IPv4 address','wan_no_ipv4')
