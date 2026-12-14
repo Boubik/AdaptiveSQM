@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import socket
+import signal
 import subprocess
 import sys
 
@@ -18,6 +19,19 @@ import controller_client
 from identity_system import read_fixed
 
 ROOT=Path(__file__).resolve().parents[2]
+class WorkerExited(ValueError):
+    """Kernel-observed child termination, never inferred from IPC text."""
+    def __init__(self,status):
+        super().__init__('Worker no longer available')
+        self.status=status
+
+    @property
+    def recoverable(self):
+        # SIGKILL may be an external kill/OOM; do not infer the cause.
+        # Security/resource violations and unexplained ordinary exits remain fatal.
+        return type(self.status) is int and self.status==-signal.SIGKILL
+
+
 MAX_SAMPLES=3600
 DEFAULT_THRESHOLDS=(20.,30.,50.)
 PINNED_CONTROLLER=None
@@ -145,7 +159,10 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
             client=controller_client.Client(parent,rates,floors,caps)
             ready(parent,True)
             def alive():
-                if proc.poll() is not None or client.closed:
+                status=proc.poll()
+                if status is not None:
+                    raise WorkerExited(status)
+                if client.closed:
                     raise ValueError('Worker no longer available')
             alive()
             yield client,alive
