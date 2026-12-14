@@ -104,3 +104,53 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(sqm.setup_preview('auto',str(Path(d)/'missing')),1)
             self.assertEqual(json.loads(out.getvalue())['state'],'unavailable')
             collect.assert_not_called()
+
+
+    def test_core_configuration_read_respects_writer_lock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'config.xml'
+            path.write_bytes(config())
+            with path.open('r+b') as writer:
+                fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                writer.truncate(0)
+                with patch.object(sqm.time,'sleep') as sleep:
+                    with self.assertRaisesRegex(ValueError,'Configuration read contention exhausted'):
+                        sqm.read_persistent(path)
+                    self.assertEqual([c.args[0] for c in sleep.call_args_list],[.05,.10,.20])
+                writer.write(config())
+                writer.flush()
+                fcntl.flock(writer.fileno(),fcntl.LOCK_UN)
+            self.assertEqual(sqm.config_bytes(path),config())
+            self.assertEqual(sqm.read_persistent(path),sqm.persistent_shaper(config()))
+
+    def test_core_config_reader_rejects_symlinks_and_hardlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'config.xml'
+            path.write_bytes(config())
+            alias=Path(tmp)/'alias'
+            alias.symlink_to(path)
+            with self.assertRaises(OSError):
+                sqm.config_bytes(alias)
+            alias.unlink()
+            alias.hardlink_to(path)
+            with self.assertRaisesRegex(ValueError,'Unsafe configuration file'):
+                sqm.config_bytes(path)
+
+    def test_core_config_read_retries_and_reads_new_content_not_old(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'config.xml'
+            path.write_bytes(config())
+            new=config(extra='<revision/>')
+            with path.open('r+b') as writer:
+                fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                def release(_):
+                    writer.truncate(0)
+                    writer.seek(0)
+                    writer.write(new)
+                    writer.flush()
+                    fcntl.flock(writer.fileno(),fcntl.LOCK_UN)
+                with patch.object(sqm.time,'sleep',side_effect=release) as sleep:
+                    self.assertEqual(sqm.config_bytes(path),new)
+                    sleep.assert_called_once_with(.05)
