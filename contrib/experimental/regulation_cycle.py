@@ -191,6 +191,7 @@ class Cycle:
                 self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
                                           sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
+            row['increase_allowed']=self.backend.gain.eligible()
             self.client.step(row)
             committed=False
             confirmed=False
@@ -206,6 +207,8 @@ class Cycle:
                     rate==pending[0].previous[i])
                 if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
                     raise ValueError('Proposal violates rotation cooldown')
+                if rate>p.rates[i] and not row['increase_allowed'][i]:
+                    raise ValueError('Proposal without trusted increase eligibility')
                 if rate<p.rates[i] and not rollback:
                     if (not sample.ready or sample.raw is None or
                             sample.raw<self.backend.gain.high or
