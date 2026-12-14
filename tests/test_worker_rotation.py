@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import sys
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -508,3 +509,92 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(self.clients),4)
         self.assertEqual(self.v.writes,[])
         self.assertTrue(self.v.path.exists())
+
+
+    def exit_fixture(self,status,when):
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                def checked():
+                    if len(self.clients)==1 and when(client):
+                        raise worker_runtime.WorkerExited(status)
+                    alive()
+                yield client,checked
+        self.worker=worker
+
+    def test_predispatch_sigkill_recovery_preserves_receipt_and_recalibrates(self):
+        self.wait=lambda:self.v.advance((.5,.5))
+        self.exit_fixture(-signal.SIGKILL,lambda c:c.sequence==16)
+        notices=[]
+        result=self.run_cycle(count=19,recover_worker_exit=True,
+                              resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(result['rotations'],1)
+        self.assertEqual(notices,[('started','worker_sigkill'),('completed','worker_sigkill')])
+        self.assertEqual(self.exits,[16,3])
+        self.assertEqual(self.starts[1][3]['initial'],[200.,40.])
+        self.assertEqual(self.starts[1][3]['allowed'],[[200.,40.]])
+        self.assertTrue(self.rows[15]['baseline_ready'])
+        self.assertFalse(self.rows[16]['baseline_ready'])
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_unclassified_exit_or_security_signal_remains_terminal(self):
+        for status in (0,1,-signal.SIGTERM,-signal.SIGXCPU,-signal.SIGSYS):
+            with self.subTest(status=status):
+                self.setUp()
+                self.exit_fixture(status,lambda c:c.sequence==2)
+                notices=[]
+                with self.assertRaises(worker_runtime.WorkerExited):
+                    self.run_cycle(count=5,recover_worker_exit=True,
+                                   resync_notice=lambda *r:notices.append(r))
+                self.assertEqual(notices,[])
+                self.assertEqual(len(self.clients),1)
+                self.assertTrue(self.v.path.exists())
+                self.assertEqual(self.v.writes,[])
+
+    def test_sigkill_during_pending_gain_is_terminal(self):
+        self.exit_fixture(-signal.SIGKILL,lambda c:self.v.backend.gain.probe is not None)
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'requires settled state'):
+            self.run_cycle(count=40,recover_worker_exit=True,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_sigkill_during_dispatch_is_not_replayed(self):
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                def exchange(row):
+                    raise worker_runtime.WorkerExited(-signal.SIGKILL)
+                client.exchange=exchange
+                yield client,alive
+        self.worker=worker
+        notices=[]
+        with self.assertRaises(worker_runtime.WorkerExited):
+            self.run_cycle(count=5,recover_worker_exit=True,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_sigkill_with_regressed_counters_is_refused(self):
+        self.exit_fixture(-signal.SIGKILL,lambda c:c.sequence==2)
+        def wait():
+            self.v.advance((.5,.5))
+            if self.clients[-1].sequence==2:
+                self.v.counts=(0,0)
+        self.wait=wait
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'Counter regressed'):
+            self.run_cycle(count=5,recover_worker_exit=True,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
