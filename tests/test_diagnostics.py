@@ -97,3 +97,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_worker_exit',exit_status=-9))
         self.assertNotIn('exit_status',d.project_event(dict(row,exit_status=True)))
         self.assertIsNotNone(d.project_event(dict(ts=STAMP,event='isolated_configured_reset')))
+        event=dict(ts=STAMP,event='isolated_measurement_resync',
+                   reason='counter_interval_long',outcome='completed',raw='private')
+        self.assertEqual(d.project_event(event),dict(ts=STAMP,event='isolated_measurement_resync',
+                         reason='counter_interval_long',outcome='completed'))
