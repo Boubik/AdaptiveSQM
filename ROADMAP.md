@@ -60,6 +60,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Exact legacy-to-UUID migration preview and reserved stopped commit, bounded residual UID/GID ownership audit and native read-only migration review. No live mutation or activation; full ownership/ACL review and native validation pending.
 - [x] Final migration commit 27e4ea6 passed offline CI; native preview remains deferred.
 - [x] Planned multi-worker rotation under one bounded broker/writer lease, quiescent journal verification, uninterrupted trusted baseline and global telemetry sequence, conservative cooldown after replacement. Native rotation fixture and remaining continuous-runtime gates pending.
+- [x] Offline c227835 rotating runtime integration passed; native rotation fixtures deferred.
+- [x] Reuse only parsed configured IDs and persistent shaper projection of freshly verified unchanged XML; retain full local/NSS checks, native snapshots, route and writer guards. Add probe-free CPU/wall benchmark and collector command counts; native performance validation pending.
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
