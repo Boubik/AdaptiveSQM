@@ -65,7 +65,8 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None):
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
                 (st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_uid,st.st_gid,st.st_mode,st.st_nlink)!=
-                (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_uid,after.st_gid,after.st_mode,after.st_nlink)):
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_uid,after.st_gid,after.st_mode,after.st_nlink) or
+                not os.path.samestat(after,os.lstat(path))):
             raise IdentitySourceError('source_changed')
     return data
 
@@ -229,9 +230,12 @@ class System:
         group=source_step('group_read',read_fixed,GROUP)
         local=source_step('local_parse',local_records,master,group)
         before=source_step('config_read',read_config,local)
-        configured=source_step('config_parse',configured_ids,before)
         if self.config is not None and self.config!=before:
             raise IdentitySourceError('config_changed')
+        # Reuse only the parsed configured IDs, after a fresh exact-byte read.
+        # Local/NSS reconciliation, ownership and second reads remain mandatory.
+        configured=(source_step('config_parse',configured_ids,before)
+                    if self.config is None else self.configured)
         nss=source_step('nss_lookup',identity.system_records)
         result=source_step('local_nss_reconcile',reconcile,local,nss)
         if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
@@ -239,7 +243,7 @@ class System:
                 source_step('config_recheck',read_config,local)!=before):
             raise IdentitySourceError('account_sources_changed')
         self.config=before
-        self.configured=configured
+        self.configured=frozenset(configured)
         return result
 
     def verify_row(self,row):
