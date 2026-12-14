@@ -44,6 +44,28 @@ def pair(value):
     return None
 
 
+COMMANDS=('route','ifconfig','netstat','ping','ipfw')
+
+
+def performance_projection(row):
+    def number(value,cap):
+        return value if type(value) in (int,float) and math.isfinite(value) and 0<=value<=cap else None
+    elapsed=number(row.get('worker_elapsed_seconds'),10**10)
+    cpu=number(row.get('worker_cpu_seconds'),10**10)
+    calls=row.get('subprocess_calls_total')
+    counts=None
+    if type(calls) is dict and set(calls)==set(COMMANDS) and all(
+            type(v) is int and 0<=v<=2**53-1 for v in calls.values()):
+        counts={k:calls[k] for k in COMMANDS}
+    return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
+                average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
+                    if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
+                native_command_counts=counts,
+                native_commands_per_second=round(sum(counts.values())/elapsed,2)
+                    if counts is not None and elapsed and elapsed>=1 else None,
+                note='Session averages from last sample; excludes supervisor and unreaped child CPU.')
+
+
 def sample_projection(row,now):
     result={'age_seconds':age(row.get('updated_at'),now)}
     for name in ('limit_mbps','traffic_mbps'):
@@ -56,6 +78,9 @@ def sample_projection(row,now):
         result[name]=v if type(v) is bool else None
     v=row.get('excess_rtt_ms')
     result['excess_rtt_ms']=v if type(v) in (int,float) and math.isfinite(v) and 0<=v<=60000 else None
+    result['performance']=performance_projection(row)
+    replies=row.get('probe_replies')
+    result['probe_replies']=replies if type(replies) is int and 2<=replies<=3 else None
     return result
 
 
