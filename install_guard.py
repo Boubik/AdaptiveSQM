@@ -20,7 +20,8 @@ BUNDLE_MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
     'controller_channel.py','controller_client.py','controller_bridge.py',
     'gain_guard.py','identity_system.py','service_identity.py','launch_identity.py',
     'native_backend.py','regulation_cycle.py','session_lifecycle.py',
-    'supervised_runtime.py','trusted_measurements.py','worker_runtime.py','isolated_telemetry.py','supervised_entry.py')
+    'supervised_runtime.py','trusted_measurements.py','worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
+    'migration_coordinator.py','supervised_entry.py')
 BUNDLE_PATHS=BUNDLE_CORE+tuple('contrib/experimental/'+name for name in BUNDLE_MODULES)
 BUNDLE_MANIFEST='isolated-bundle.json'
 
