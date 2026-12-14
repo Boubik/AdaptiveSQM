@@ -20,7 +20,7 @@ def config_lock_busy(exc):
 
 def wan_route_missing(exc):
     return type(exc) is RouteUnavailable and exc.reason in (
-        'wan_no_ipv4','probe_route_mismatch')
+        'wan_no_ipv4','probe_route_mismatch','wan_interface_missing')
 
 
 class Cycle:
