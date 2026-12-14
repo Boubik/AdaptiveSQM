@@ -162,3 +162,86 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(sqm.read_recovery(state/name/'recovery.json'),self.journal)
         self.assertEqual(sqm.bounded_private_json(state/name/'review.json',16384)['reason'],
                          'administrator_accepted_settled_initial')
+
+
+    def changed_route_fixture(self):
+        self.journal.update(route='a'*64,binding_token='c'*64,
+                            initial=[200.,41.],allowed=[[205.,42.]])
+        self.evidence.update(route='b'*64,binding_token='c'*64)
+        return self.retirement_fixture()
+
+    def test_changed_route_review_is_explicit_and_never_adopts_adapted_rates(self):
+        state,observation,token=self.changed_route_fixture()
+        with self.assertRaisesRegex(ValueError,'route_binding_or_targets_changed'):
+            self.assess()
+        result=review.assess(self.journal,self.evidence,self.snapshot,changed_route=True)
+        self.assertEqual(result['recovery_kind'],'changed_route_initial')
+        self.assertFalse(result['route_matches'])
+        self.assertTrue(result['identity_matches'])
+        self.journal['initial']=[210.,45.]
+        with self.assertRaisesRegex(ValueError,'changed_route_requires_original_configured_rates'):
+            review.assess(self.journal,self.evidence,self.snapshot,changed_route=True)
+        self.assertTrue((state/'recovery.json').exists())
+
+    def test_changed_route_rejects_legacy_same_route_changed_binding_and_uncertain_gain(self):
+        self.changed_route_fixture()
+        for changes,reason in (
+                (dict(route='b'*64),'changed_route_review_requires_new_route'),
+                (dict(route='not-a-token'),'changed_route_review_requires_new_route'),
+                (dict(binding_token='d'*64),'route_binding_or_targets_changed'),
+                (dict(allowed=[[200.,41.],[205.,42.]]),'unsettled'),
+                (dict(unconfirmed_increase={}),'unsettled'),
+                (dict(suspended=True),'unsettled')):
+            with self.subTest(changes=changes),self.assertRaisesRegex(ValueError,reason):
+                review.assess(dict(self.journal,**changes),self.evidence,self.snapshot,
+                              changed_route=True)
+        evidence=dict(self.evidence,binding_token='legacy')
+        with self.assertRaisesRegex(ValueError,'changed_route_review_requires_new_route'):
+            review.assess(dict(self.journal,binding_token='legacy'),evidence,self.snapshot,
+                          changed_route=True)
+
+    def test_changed_route_review_requires_fresh_stable_evidence_and_explicit_token(self):
+        state,observation,token=self.changed_route_fixture()
+        online=Mock()
+        wait=Mock()
+        result=review.stable_review(Mock(return_value=observation),Mock(),online,wait,
+                                    changed_route=True)
+        self.assertEqual(result['confirmation_token'],token)
+        online.assert_called_once_with('b'*64)
+        wait.assert_called_once_with(30)
+        self.assertTrue((state/'recovery.json').exists())
+        changed=list(copy.deepcopy(observation))
+        changed[1]['route']='d'*64
+        with self.assertRaisesRegex(ValueError,'review_state_changed'):
+            review.stable_review(Mock(side_effect=[observation,tuple(changed)]),
+                                 Mock(),Mock(),Mock(),changed_route=True)
+        with self.assertRaisesRegex(ValueError,'confirmation_changed'):
+            review.retire_reviewed(state,observation,token,'0'*64,
+                Mock(return_value=observation),Mock(),changed_route=True)
+        self.assertEqual(sqm.read_recovery(state/'recovery.json'),self.journal)
+
+    def test_changed_route_retirement_archives_without_any_native_write(self):
+        state,observation,token=self.changed_route_fixture()
+        with patch.object(sqm,'write_rate') as writer,patch.object(sqm,'restore_journal') as restore:
+            name=review.retire_reviewed(state,observation,token,token,
+                Mock(return_value=observation),Mock(),changed_route=True)
+            writer.assert_not_called()
+            restore.assert_not_called()
+        self.assertFalse((state/'recovery.json').exists())
+        self.assertEqual(sqm.read_recovery(state/name/'recovery.json'),self.journal)
+        meta=sqm.bounded_private_json(state/name/'review.json',16384)
+        self.assertEqual(meta['reason'],'administrator_accepted_changed_route_initial')
+        self.assertFalse(meta['automatic'])
+
+    def test_changed_route_archive_failure_or_late_generation_drift_keeps_receipt(self):
+        state,observation,token=self.changed_route_fixture()
+        with patch.object(sqm,'atomic_json',side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                review.retire_reviewed(state,observation,token,token,
+                    Mock(return_value=observation),Mock(),changed_route=True)
+        changed=list(copy.deepcopy(observation))
+        changed[3]['vendor_generation']=(1,2,3,4,5)
+        with self.assertRaisesRegex(ValueError,'review_state_changed'):
+            review.retire_reviewed(state,observation,token,token,
+                Mock(side_effect=[observation,tuple(changed)]),Mock(),changed_route=True)
+        self.assertEqual(sqm.read_recovery(state/'recovery.json'),self.journal)
