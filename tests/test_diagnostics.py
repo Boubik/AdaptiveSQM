@@ -137,3 +137,36 @@ class DiagnosticsTests(unittest.TestCase):
                          outcome='available',learned_mbps=[174.3,None]))
         for invalid in ([True,None],[0,30.5],[10**400,None],[174.3,float('nan')],['174.3',None]):
             self.assertNotIn('learned_mbps',d.project_event(dict(row,learned_mbps=invalid)))
+
+
+    def test_pause_history_pairs_only_same_reason_and_session(self):
+        def e(second,event='isolated_measurement_resync',**fields):
+            return dict(ts=f'2026-12-13T10:00:{second:02d}+00:00',event=event,**fields)
+        rows=[e(0,outcome='completed',reason='probe_quorum_lost'),
+              e(1,outcome='started',reason='probe_quorum_lost'),
+              e(7,outcome='completed',reason='probe_quorum_lost'),
+              e(10,outcome='started',reason='wan_route_unavailable'),
+              e(14,event='isolated_runtime_fault'),
+              e(20,outcome='completed',reason='wan_route_unavailable'),
+              e(21,outcome='started',reason='config_lock_busy'),
+              e(24,outcome='completed',reason='config_lock_busy'),
+              e(25,outcome='started',reason='probe_quorum_lost'),
+              e(29,outcome='completed',reason='probe_quorum_lost'),
+              e(30,outcome='started',reason='wan_route_unavailable')]
+        h=d.pause_history(rows)
+        self.assertEqual(h['unmatched_completions'],2)
+        self.assertEqual(h['reasons']['probe_quorum_lost'],
+                         dict(completed=2,total_seconds=10.,last_seconds=4.,longest_seconds=6.,incomplete=0))
+        self.assertEqual(h['reasons']['config_lock_busy']['total_seconds'],3.)
+        self.assertEqual(h['reasons']['wan_route_unavailable']['incomplete'],2)
+        self.assertIsNone(h['reasons']['wan_route_unavailable']['last_seconds'])
+
+    def test_pause_history_refuses_backward_clock_and_cross_reason(self):
+        start=dict(ts=STAMP,event='isolated_measurement_resync',
+                   outcome='started',reason='wan_route_unavailable')
+        for end in (dict(start,ts='2026-12-13T09:59:59+00:00',outcome='completed'),
+                    dict(start,outcome='completed',reason='config_lock_busy'),
+                    dict(start,ts='invalid',outcome='completed')):
+            h=d.pause_history([start,end])
+            self.assertEqual(h['reasons']['wan_route_unavailable']['completed'],0)
+            self.assertEqual(h['reasons']['wan_route_unavailable']['incomplete'],1)
