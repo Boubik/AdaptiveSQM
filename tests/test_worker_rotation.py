@@ -641,3 +641,91 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(self.clients),1)
         self.assertTrue(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
+
+
+    def config_contention_fixture(self):
+        from identity_system import IdentitySourceError
+        busy=[False]
+        source=self.v.reader.sources
+        def sources():
+            if busy[0]:
+                raise IdentitySourceError('config_read:config_lock_busy')
+            return source()
+        self.v.reader.sources=sources
+        def wait():
+            self.v.advance((.5,.5))
+            if len(self.clients)==1 and self.clients[0].sequence==2:
+                busy[0]=True
+        self.wait=wait
+        return busy
+
+    def test_config_pause_reaps_worker_then_revalidates_without_writes(self):
+        busy=self.config_contention_fixture()
+        notices=[]
+        waits=[]
+        def config_wait(seconds):
+            self.assertTrue(self.clients[0].closed)
+            self.assertEqual(self.v.writes,[])
+            waits.append(seconds)
+            self.v.advance((.5,.5))
+            self.v.now+=seconds-1
+            if len(waits)==3:
+                busy[0]=False
+        result=self.run_cycle(count=5,config_wait=config_wait,
+                              resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(result['rotations'],1)
+        self.assertEqual(waits,[2.,2.,2.])
+        self.assertEqual(notices,[('started','config_lock_busy'),('completed','config_lock_busy')])
+        self.assertEqual(self.exits,[2,3])
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_config_pause_timeout_retains_journal_without_writes(self):
+        self.config_contention_fixture()
+        notices=[]
+        def config_wait(seconds):
+            self.v.now+=seconds
+        with self.assertRaisesRegex(ValueError,'Config pause deadline exceeded'):
+            self.run_cycle(count=5,config_wait=config_wait,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[('started','config_lock_busy')])
+        self.assertEqual(len(self.clients),1)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_config_pause_refuses_changed_source_or_rate(self):
+        for kind in ('source','rate'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                busy=self.config_contention_fixture()
+                def config_wait(seconds):
+                    self.v.now+=seconds
+                    busy[0]=False
+                    if kind=='source':
+                        self.v.source='d'*64
+                    else:
+                        self.v.live=(self.v.live[0],(199.,40.),self.v.live[2])
+                with self.assertRaises(ValueError):
+                    self.run_cycle(count=5,config_wait=config_wait,resync_notice=lambda *r:None)
+                self.assertEqual(len(self.clients),1)
+                self.assertEqual(self.v.writes,[])
+                self.assertTrue(self.v.path.exists())
+
+    def test_config_contention_during_dispatch_is_not_replayed(self):
+        from identity_system import IdentitySourceError
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                def exchange(row):
+                    raise IdentitySourceError('config_read:config_lock_busy')
+                client.exchange=exchange
+                yield client,alive
+        self.worker=worker
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'Config pause requires settled state'):
+            self.run_cycle(count=5,config_wait=lambda _:self.fail('unexpected wait'),
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
