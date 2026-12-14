@@ -100,12 +100,12 @@ class Virtual:
 
 class LocalClient(controller_client.Client):
     """In-process transport for unit tests; same client/worker protocol."""
-    def __init__(self,rates=RATES,holds=(0.,0.),*,floors=FLOORS,caps=CAPS):
+    def __init__(self,rates=RATES,holds=(0.,0.),*,floors=FLOORS,caps=CAPS,gain_retry=20):
         class Socket:
             def close(self):
                 pass
         super().__init__(Socket(),list(rates),list(floors),list(caps))
-        ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS)
+        ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS,gain_retry=gain_retry)
         ctl.blocked_until=[holds[0]]*2
         ctl.down_until=[holds[1]]*2
         self.engine=controller_channel.Engine(ctl,list(rates),list(floors),list(caps),holds=holds)
