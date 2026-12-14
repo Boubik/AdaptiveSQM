@@ -18,6 +18,29 @@ class CycleTests(unittest.TestCase):
         self.client=LocalClient()
         self.cycle=self.v.cycle(self.client,lambda:None)
 
+    def test_gigabit_download_and_upload_gain_are_observable(self):
+        for direction in (0,1):
+            with self.subTest(direction=direction),tempfile.TemporaryDirectory() as tmp:
+                rates=(1500000,40000) if direction==0 else (200000,1500000)
+                floors=tuple(v//5 for v in rates)
+                caps=(2000000,2000000)
+                v=Virtual(tmp,rates,floors,caps)
+                client=LocalClient(rates,floors=floors,caps=caps)
+                cycle=v.cycle(client,lambda:None)
+                cycle.start()
+                gains=0
+                for i in range(1,33):
+                    traffic=[.4,.2]
+                    if i>16:
+                        traffic[direction]=v.live[1][direction]*.98
+                    v.advance(tuple(traffic))
+                    row=cycle.step()
+                    gains+=int(row['gain_confirmed'])
+                self.assertGreater(gains,0)
+                self.assertEqual(v.writes,[(direction,1505.)])
+                self.assertNotIn('unconfirmed_increase',v.journal())
+                cycle.close()
+
     def test_full_gain(self):
         self.assertTrue(trace(self.v,self.client,lambda:None,'gain')['match'])
 
