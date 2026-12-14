@@ -63,6 +63,8 @@ class NativeTextValidationTests(unittest.TestCase):
         for route in ('gateway: 192.0.2.1\n',
                       'interface: pppoe0\ninterface: pppoe0\n',
                       'interface: other\ninterface: pppoe0\n',
+                      'interface: pppoe0\ninterface: other trailing\n',
+                      'interface: pppoe0\ngateway: \n',
                       'interface: pppoe0\ngateway: 192.0.2.1\ngateway: 192.0.2.2\n'):
             with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'run',
                     side_effect=['inet 192.0.2.4 netmask 0xffffffff\n',route]):
