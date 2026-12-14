@@ -3,6 +3,7 @@
  * Build against the target FreeBSD headers. No writes, packet transmission,
  * arbitrary sockopts, privilege changes, or user-supplied kernel buffers.
  */
+#include <sys/param.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -93,7 +94,7 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
             return -1;
         if (offset == 0) {
             if (oid.type != DN_CMD_GET || oid.subtype != DN_SCH ||
-                oid.len != sizeof(oid) || oid.id > BUFFER_LIMIT)
+                oid.len != sizeof(oid) || oid.id <= sizeof(oid) || oid.id > BUFFER_LIMIT)
                 return -1;
         } else if (oid.type == DN_LINK) {
             struct dn_link link;
@@ -108,12 +109,49 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
                     rates[i] = link.bandwidth;
                 }
             }
-        } else if (oid.type == DN_CMD_GET || oid.type >= DN_CMD_CONFIG) {
+        } else if (oid.type < DN_FS || oid.type > DN_TEXT) {
             return -1;
         }
         offset += oid.len;
     }
     return seen[0] == 1 && seen[1] == 1 ? 0 : -1;
+}
+
+/* Exercise the actual target-header layout and decoder without any socket. */
+static int
+selftest(void)
+{
+    const uint32_t ids[2] = {10, 20};
+    uint64_t rates[2] = {0, 0};
+    struct dn_id header = {
+        .len = sizeof(header), .type = DN_CMD_GET, .subtype = DN_SCH,
+        .id = sizeof(header) + 2 * sizeof(struct dn_link)
+    };
+    struct dn_link first = {
+        .oid = {.len = sizeof(first), .type = DN_LINK},
+        .link_nr = 10, .bandwidth = 1500123456
+    };
+    struct dn_link second = {
+        .oid = {.len = sizeof(second), .type = DN_LINK},
+        .link_nr = 20, .bandwidth = 30000000
+    };
+    unsigned char buf[sizeof(header) + 2 * sizeof(first)];
+    memcpy(buf, &header, sizeof(header));
+    memcpy(buf + sizeof(header), &first, sizeof(first));
+    memcpy(buf + sizeof(header) + sizeof(first), &second, sizeof(second));
+    if (links(buf, sizeof(buf), ids, rates) != 0 ||
+        rates[0] != 1500123456 || rates[1] != 30000000 ||
+        links(buf, sizeof(buf) - 1, ids, rates) == 0)
+        return -1;
+    memcpy(buf + sizeof(header) + sizeof(first), &first, sizeof(first));
+    if (links(buf, sizeof(buf), ids, rates) == 0)
+        return -1;
+    first.oid.len = 0;
+    memcpy(buf + sizeof(header), &first, sizeof(first));
+    if (links(buf, sizeof(buf), ids, rates) == 0)
+        return -1;
+    puts("{\"schema\":1,\"ok\":true}");
+    return 0;
 }
 
 static int
@@ -152,6 +190,8 @@ int
 main(int argc, char **argv)
 {
     uint32_t ids[2];
+    if (argc == 2 && strcmp(argv[1], "selftest") == 0)
+        return selftest() == 0 ? 0 : 2;
     if (argc == 3 && strcmp(argv[1], "counters") == 0 &&
         strlen(argv[2]) > 0 && strlen(argv[2]) < IFNAMSIZ &&
         strspn(argv[2], "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
