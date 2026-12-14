@@ -64,6 +64,8 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Reuse only parsed configured IDs and persistent shaper projection of freshly verified unchanged XML; retain full local/NSS checks, native snapshots, route and writer guards. Add probe-free CPU/wall benchmark and collector command counts; native performance validation pending.
 - [x] Offline 809887d optimization CI passed; native profiling deferred.
 - [x] Explicit continuous broker mode (null total sample budget), finite rotating workers, watchdog/no-restart fault semantics and bounded exact telemetry counters. Accelerated multi-day monitor and continuous rotation tests passed offline; native activation and soak acceptance pending.
+- [x] Combined reviewed stopped binding/identity coordinator with guarded account callbacks, eight passing offline migration tests; not exposed for mutation.
+- [x] Consolidated native non-deployment acceptance runner and [RC5 release gate](docs/rc5-acceptance.md); freeze scope. Native tests, controlled migration and production selection still pending.
 - [ ] P0 privilege separation: dedicated non-login service UID/GID, unprivileged regulation and telemetry worker, narrow root-only shaper broker with independently verified binding/rate/route/journal guards, separate trusted state and untrusted telemetry, no unrestricted sudo/configd access, automatic safe account/state migration through install.sh, native negative authorization and crash/latency tests. See [privilege separation design](docs/privilege-separation.md).
 
 - [x] Offline regression checks for exact ACL sets, fixed commands, request validation, write-method restrictions, global read-only guard, file/lock safety and redacted telemetry (1.14.0; mocked PHP boundary, not native auth).
