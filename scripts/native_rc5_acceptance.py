@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Consolidated non-deployment checks for the privilege separation candidate.
 
-Existing service stays running. Disposable native fixtures may create temporary
+Existing service stays in its explicitly selected running or stopped state. Disposable native fixtures may create temporary
 files, locks and alternate account databases, but never alter live accounts,
 shaper settings or service configuration. This is not production acceptance.
 """
@@ -18,6 +18,11 @@ import xml.etree.ElementTree as ET
 import native_integrity
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import adaptive_sqm as sqm
+import management as mg
+import native_backend
 TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_isolated_publication.py','test_isolated_supervisor.py',
        'test_supervised_runtime.py','test_session_lifecycle.py',
@@ -25,7 +30,8 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_binding_migration.py','test_migration_coordinator.py',
        'test_worker_rotation.py','test_pinned_measurements.py',
        'test_regulation_cycle.py','test_native_backend.py','test_broker_ipc.py',
-       'test_runtime_activation.py','test_native_rc5_acceptance.py')
+       'test_runtime_activation.py','test_native_rc5_acceptance.py',
+       'test_recovery_health.py','test_native_recovery_review.py')
 
 
 def commands(user,live):
@@ -75,24 +81,86 @@ def health():
     return run_one(('/usr/sbin/service','adaptive_sqm','health'),False,30)
 
 
-def collect(user,live=False):
+def stopped_state():
+    """Verify a stopped, clean service and exact configured live pair.
+
+    Locks are held for this observation only: child fixtures may themselves
+    require locks. Never treat a failed health check as proof of stopped state.
+    """
+    try:
+        native_backend.native_preflight()
+        state=native_backend.STATE
+        paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',
+               Path(sqm.WRITER_LOCK))
+        with native_backend.lease(paths) as lease:
+            mg.stopped_clean(state)
+            sqm.require_setup_finalized(state)
+            if os.path.lexists(state/'broker-pending.json'):
+                raise ValueError('Pending broker transaction')
+            rc=mg.read_rc()
+            if mg.custom_rc_options(rc):
+                raise ValueError('Custom rc settings')
+            values=mg.service_settings(rc)
+            sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
+            token=sqm.configure_binding(state)
+            selected=sqm.binding_rules(sqm.BINDING) if sqm.BINDING else None
+            data=sqm.config_bytes()
+            live=sqm.collect_inventory(values['interface'],selected)
+            if not live.get('ready'):
+                raise ValueError('Unverified shaper')
+            sqm.IFACE=live['interface']
+            route=sqm.route_identity()
+            evidence=sqm.reload_evidence(data,live,sqm.BINDING,route)
+            snapshot=sqm.snapshot()
+            if ([sqm.creation_rate(v) for v in snapshot[1]]!=
+                    [sqm.creation_rate(v) for v in evidence['rates_mbps']] or
+                    sqm.config_bytes()!=data or mg.read_rc()!=rc or
+                    sqm.route_identity()!=route or
+                    sqm.binding_token(sqm.load_binding(state/'binding.json'))!=token):
+                raise ValueError('Stopped evidence changed')
+            lease()
+            mg.stopped_clean(state)
+            # Only a fingerprint leaves this helper; no rules or addresses.
+            fingerprint=native_integrity.digest(json.dumps(
+                [evidence,snapshot,mg.revision(rc)],sort_keys=True,
+                separators=(',',':'),allow_nan=False).encode())
+            return dict(ok=True,fingerprint=fingerprint,
+                        limit_mbps=evidence['rates_mbps'])
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
+            RecursionError,OverflowError,subprocess.SubprocessError):
+        return dict(ok=False,error='stopped_state_not_verified')
+
+
+def collect(user,live=False,stopped=False):
     result=dict(schema=1,ok=False,production_authorization=False,
-                live_measurements=live,checks={})
+                live_measurements=live,service_mode='stopped' if stopped else 'running',checks={})
     try:
         before=native_integrity.collect()
     except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
         result['error']='initial_integrity_capture_failed'
         return result
-    result['checks']['health_before']=health()
-    if not result['checks']['health_before']['ok']:
+    check=stopped_state if stopped else health
+    prefix='stopped' if stopped else 'health'
+    initial=check()
+    def public(row):
+        return {k:v for k,v in row.items() if k!='fingerprint'}
+    result['checks'][prefix+'_before']=public(initial)
+    if not initial['ok']:
         return result
     try:
         for name,argv,report_json,timeout in commands(user,live):
+            if stopped and check()!=initial:
+                result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed')
+                break
             result['checks'][name]=run_one(argv,report_json,timeout)
             if not result['checks'][name]['ok']:
                 break
     finally:
-        result['checks']['health_after']=health()
+        final=check()
+        result['checks'][prefix+'_after']=public(final)
+        if stopped and final!=initial:
+            result['checks'][prefix+'_after']['ok']=False
+            result['checks'][prefix+'_after']['error']='stopped_state_changed'
         try:
             delta=native_integrity.compare(before,native_integrity.collect())
             result['integrity']=dict(unchanged=not any(delta.values()),**delta)
@@ -108,10 +176,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixture-user',required=True)
     parser.add_argument('--live-measurements',action='store_true')
+    parser.add_argument('--stopped-service',action='store_true',
+                        help='require stopped clean service and unchanged configured shaper')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
-    row=collect(args.fixture_user,args.live_measurements)
+    row=collect(args.fixture_user,args.live_measurements,args.stopped_service)
     print(json.dumps(row,sort_keys=True,indent=2))
     return 0 if row['ok'] else 2
 
