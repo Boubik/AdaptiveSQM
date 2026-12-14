@@ -18,7 +18,8 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored','wan_readiness_restored',
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
-    'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error'))
+    'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
+    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -43,6 +44,10 @@ def project_event(row):
         value=row.get(key)
         if isinstance(value,list) and len(value)==2 and all(num(v) is not None for v in value):
             out[key]=value
+    if row['event']=='isolated_worker_exit' and type(row.get('exit_status')) is int and -128<=row['exit_status']<=255:
+        out['exit_status']=row['exit_status']
+    if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
+        out['module']=row['module']
     if type(row.get('accepted')) is bool: out['accepted']=row['accepted']
     if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
@@ -70,7 +75,7 @@ def read_events(path=LOG):
 
 def check(name):
     if name not in ('doctor','setup'): raise ValueError('Unknown diagnostic')
-    p=subprocess.run(['/usr/sbin/service','adaptive_sqm',name],capture_output=True,text=True,timeout=25)
+    p=subprocess.run(['/usr/sbin/service','adaptive_sqm','one'+name],capture_output=True,text=True,timeout=25)
     if len(p.stdout)>262144: raise ValueError('Unexpected diagnostic output')
     row=json.loads(p.stdout)
     if not isinstance(row,dict): raise ValueError('Invalid diagnostic output')
