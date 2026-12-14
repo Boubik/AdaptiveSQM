@@ -200,28 +200,56 @@ class SystemIdentityTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertFalse(s.revision_only_change(before,bad))
 
-    def test_revision_update_requires_full_recheck_and_opt_in(self):
-        initial=(b'<opnsense><system/><revision><time>1</time><username>admin</username>'
-                 b'<description>old</description></revision></opnsense>')
-        updated=initial.replace(b'<time>1',b'<time>2')
-        for enabled in (False,True):
-            system=s.System(allow_revision_changes=enabled)
-            with patch.object(s.os.path,'lexists',return_value=False), \
-                    patch.object(s,'read_fixed',return_value=b'fixture'), \
-                    patch.object(s,'local_records',return_value=([],[])), \
-                    patch.object(s,'read_config',return_value=initial) as cfg, \
-                    patch.object(s.identity,'system_records',return_value=([],[],None)) as nss:
+    def test_scoped_config_update_reparses_ids_and_refreshes_projection(self):
+        initial=b'<opnsense><system/><OPNsense><NewPlugin/></OPNsense></opnsense>'
+        updated=initial.replace(b'<NewPlugin/>',b'<NewPlugin><anything>new</anything></NewPlugin>')
+        system=s.System(configuration_scope=lambda data:('a'*64,{'length':len(data)}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',return_value=initial) as cfg, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)) as nss, \
+                patch.object(s,'configured_ids',wraps=s.configured_ids) as parse:
+            system.records()
+            cfg.return_value=updated
+            system.records()
+            self.assertEqual(system.config,updated)
+            self.assertEqual(system.projection,{'length':len(updated)})
+            self.assertEqual(nss.call_count,2)
+            self.assertEqual(parse.call_count,2)
+            system.records()
+            self.assertEqual(parse.call_count,2)
+            cfg.return_value=updated.replace(b'<system/>',b'<system><user><name>other</name><uid>1998</uid></user></system>')
+            system.records()
+            with self.assertRaisesRegex(ValueError,'allocation_conflict'):
+                system.verify_row(dict(schema=1,uid=1998,gid=1998,phase='owned',nonce='a'*32))
+
+    def test_scoped_read_retries_only_unstable_observation(self):
+        initial=b'<opnsense><system/></opnsense>'
+        updated=initial.replace(b'<system/>',b'<system></system>')
+        system=s.System(configuration_scope=lambda data:('a'*64,{'length':len(data)}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',side_effect=[initial,updated,updated,updated]) as cfg, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)):
+            system.records()
+            self.assertEqual(cfg.call_count,4)
+            self.assertEqual(system.config,updated)
+            self.assertEqual(system.projection,{'length':len(updated)})
+
+    def test_scoped_change_refused_without_replacing_proof(self):
+        initial=b'<opnsense><system/></opnsense>'
+        updated=initial.replace(b'<system/>',b'<system></system>')
+        system=s.System(configuration_scope=lambda data:('a'*64 if data==initial else 'b'*64,{}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',return_value=initial) as cfg, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)):
+            system.records()
+            cfg.return_value=updated
+            with self.assertRaisesRegex(ValueError,'runtime_scope_changed'):
                 system.records()
-                cfg.return_value=updated
-                if not enabled:
-                    with self.assertRaisesRegex(ValueError,'config_changed'):
-                        system.records()
-                    self.assertEqual(system.config,initial)
-                    continue
-                system.records()
-                self.assertEqual(system.config,updated)
-                self.assertEqual(nss.call_count,2)
-                cfg.side_effect=[initial,updated]
-                with self.assertRaisesRegex(ValueError,'account_sources_changed'):
-                    system.records()
-                self.assertEqual(system.config,updated)
+            self.assertEqual(system.config,initial)
+            self.assertEqual(system.scope,'a'*64)
