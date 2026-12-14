@@ -277,7 +277,7 @@ class LearnedRates:
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome:None):
+        rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -377,6 +377,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 rebase()
                             if reason=='probe_quorum_lost':
                                 pause_notice(outcome)
+                            elif reason=='config_lock_busy':
+                                pause_notice(outcome,reason)
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
                         def quorum_wait(seconds=2.):
                             deadline=time.monotonic()+seconds
