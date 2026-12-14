@@ -41,13 +41,15 @@ def scenario(uid,gid,kind,directory):
     def publish(row):
         nonlocal stopped
         rows.append(row)
-        if kind=='stop_after_rotation' and len(starts)>1:
+        if ((kind=='stop_after_rotation' and len(starts)>1) or
+                (kind=='continuous_stop' and row['sequence']==64)):
             stopped=True
 
     began=time.monotonic()
     try:
         result=session_lifecycle.run_rotating(v.policy,v.backend,v.collector,worker,
-            count=64,stopping=lambda:stopped,wait=wait,publish=publish,
+            count=None if kind=='continuous_stop' else 64,
+            stopping=lambda:stopped,wait=wait,publish=publish,
             progress=lambda:None,worker_budget=32,rotate_at=20)
     except ValueError:
         if kind!='replacement_fault':
@@ -64,7 +66,8 @@ def scenario(uid,gid,kind,directory):
         row['allowed']==[[205.,40.]] and 'unconfirmed_increase' not in row and
         holds[0]>=1800 and sequence==1 for rates,row,holds,sequence in starts[1:])
     return dict(match=(result['restored'] and v.policy.closed and
-        result['rotations']>=(1 if stopped else 2) and consistent and
+        result['rotations']>=(1 if kind=='stop_after_rotation' else 2) and consistent and
+        (kind!='continuous_stop' or len(rows)==64) and
         exits[0]>20 and v.writes==[(0,205.),(0,200.)] and not v.path.exists() and
         result['gain_confirmations']==1 and
         result['reason']==('stopped' if stopped else 'budget') and
@@ -86,10 +89,10 @@ def main():
                 user.pw_uid<=0 or user.pw_gid<=0 or user.pw_shell not in
                 ('/usr/sbin/nologin','/sbin/nologin','/bin/false','/usr/bin/false')):
             raise ValueError('Native non-root fixture required')
-        for kind in ('budget','stop_after_rotation','replacement_fault'):
+        for kind in ('budget','stop_after_rotation','replacement_fault','continuous_stop'):
             with tempfile.TemporaryDirectory(prefix='asqm-rotation-') as tmp:
                 report['cases'][kind]=scenario(user.pw_uid,user.pw_gid,kind,tmp)
-        report['ok']=len(report['cases'])==3 and all(
+        report['ok']=len(report['cases'])==4 and all(
             row['match'] for row in report['cases'].values())
     except (OSError,ValueError,KeyError,RuntimeError,EOFError,subprocess.SubprocessError):
         report['error']='fixture_failed'
