@@ -604,3 +604,40 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(self.clients),1)
         self.assertTrue(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
+
+
+    def test_sigkill_recovery_shares_budget_and_never_loops(self):
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                def checked():
+                    if client.sequence==2:
+                        raise worker_runtime.WorkerExited(-signal.SIGKILL)
+                    alive()
+                yield client,checked
+        self.worker=worker
+        self.wait=lambda:self.v.advance((.5,.5))
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'Worker recovery budget exhausted'):
+            self.run_cycle(count=12,recover_worker_exit=True,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[('started','worker_sigkill'),('completed','worker_sigkill')]*3)
+        self.assertEqual(len(self.clients),4)
+        self.assertEqual(len(self.rows),8)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_sigkill_with_missing_quorum_does_not_spawn_replacement(self):
+        self.exit_fixture(-signal.SIGKILL,lambda c:c.sequence==2)
+        def wait():
+            self.v.advance((.5,.5),(None,None,14.) if self.clients[-1].sequence==2 else (10.,12.,14.))
+        self.wait=wait
+        notices=[]
+        with self.assertRaisesRegex(ValueError,'Worker recovery evidence unavailable'):
+            self.run_cycle(count=5,recover_worker_exit=True,
+                           resync_notice=lambda *r:notices.append(r))
+        self.assertEqual(notices,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
