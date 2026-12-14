@@ -4,12 +4,49 @@ The caller supplies trusted native operations and pins the source/route/shaper
 epoch. Counter intervals never intentionally cross an owned bandwidth write.
 """
 from collections import deque
+from copy import deepcopy
+import hashlib
 from dataclasses import dataclass
 import math
 import statistics
 
 from broker_evidence import fingerprint,snapshot_fields
 from broker_policy import Evidence,integer,token,MAX_KBIT
+
+
+class PinnedPersistent:
+    """Reuse a parsed shaper projection only for freshly read, pinned bytes.
+
+    No TTL, stat-only cache, or unverified XML. A mismatch or failed read
+    permanently invalidates this instance. The trusted caller supplies the
+    config digest from full identity verification.
+    """
+    def __init__(self,read_config,parse,expected_digest,limit):
+        if not token(expected_digest) or type(limit) is not int or limit<=0:
+            raise ValueError('Invalid trusted persistent projection')
+        self.read_config,self.parse=read_config,parse
+        self.expected_digest,self.limit=expected_digest,limit
+        self.projection=None
+        self.closed=False
+
+    def read(self):
+        if self.closed:
+            raise ValueError('Persistent projection invalidated')
+        try:
+            data=self.read_config()
+            if (type(data) is not bytes or not 0<len(data)<=self.limit or
+                    hashlib.sha256(data).hexdigest()!=self.expected_digest):
+                raise ValueError('Pinned configuration changed')
+            if self.projection is None:
+                self.projection=self.parse(data)
+                if type(self.projection) is not dict:
+                    raise ValueError('Invalid persistent projection')
+            # Callers cannot mutate the cache and thereby change validation.
+            return deepcopy(self.projection)
+        except BaseException:
+            self.closed=True
+            self.projection=None
+            raise
 
 
 @dataclass(frozen=True)
