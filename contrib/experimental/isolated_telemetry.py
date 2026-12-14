@@ -1,5 +1,6 @@
 """Broker-only projection to existing overview field names, not live GUI wiring."""
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -29,7 +30,7 @@ class Projection:
         self.gains=0
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)!=KEYS or
+        if (type(row) is not dict or set(row)-{'probe_replies_ms'}!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -40,6 +41,11 @@ class Projection:
                 any(type(row[k]) is not bool for k in ('baseline_ready','probe_quality',
                                                        'committed','gain_confirmed'))):
             raise ValueError('Invalid trusted telemetry projection')
+        replies=row.get('probe_replies_ms')
+        if replies is not None and (type(replies) is not list or len(replies)!=3 or
+                any(v is not None and not number(v,60000) for v in replies) or
+                sum(v is not None for v in replies)<2):
+            raise ValueError('Invalid trusted probe telemetry')
         before,after=row['observed_rates_kbit'],row['verified_rates_kbit']
         changed=sum(a!=b for a,b in zip(before,after))
         if (changed!=int(row['committed']) or (self.previous is not None and before!=self.previous) or
@@ -80,6 +86,14 @@ class Publisher:
         self.projector=Projection()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
+        self.probes=sqm.ProbeTelemetry()
+        self.started=self.clock()
+        self.cpu_start=self.cpu_time()
+
+    @staticmethod
+    def cpu_time():
+        t=os.times()
+        return t.user+t.system+t.children_user+t.children_system
 
     def selected(self,now=None):
         now=time.time() if now is None else now
@@ -96,10 +110,32 @@ class Publisher:
     def publish(self,row,now=None):
         self.selected(now)
         metrics=self.projector.project(row,now=now)
+        replies=row.get('probe_replies_ms')
+        if replies is not None:
+            self.probes.add(dict(zip(sqm.TARGETS,replies)))
+            elapsed=self.clock()-self.started
+            cpu=self.cpu_time()-self.cpu_start
+            metrics.update(probe_replies=sum(v is not None for v in replies),
+                           probe_stats=self.probes.summary(),
+                           worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
+                           worker_cpu_seconds=cpu if number(cpu,10**10) else None,
+                           snapshot_interval_seconds=1)
         sqm.atomic_json(self.state/'isolated-metrics.json',dict(schema=1,
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
             probe_quality=row['probe_quality']))
+        # Only verified broker observations, not worker-supplied reason
+        # strings. No extra native calls, probes or per-sample log output.
+        if row['committed']:
+            before=row['observed_rates_kbit']
+            after=row['verified_rates_kbit']
+            i=next(i for i in range(2) if before[i]!=after[i])
+            sqm.emit(event='applied',reason='verified_increase' if after[i]>before[i] else 'verified_reduction',
+                     direction=('down','up')[i],limit_mbps=metrics['limit_mbps'],
+                     before_mbps=before[i]/1000,after_mbps=after[i]/1000)
+        elif row['gain_confirmed']:
+            sqm.emit(event='probe_result',outcome='independently_confirmed_gain',
+                     limit_mbps=metrics['limit_mbps'])
         # Account for the actual measured interval, not just its end rate.
         self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
                            row['excess_ms'],row['raw_excess_ms'])
@@ -107,9 +143,10 @@ class Publisher:
         at=self.clock()
         if at-self.last_history>=sqm.HISTORY_PERIOD:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
-                profile=self.profile,snapshot_interval_seconds=None,probe_replies=None,
-                missed_quorum_total=None,worker_cpu_seconds=None,worker_elapsed_seconds=None,
+                profile=self.profile,missed_quorum_total=None,
                 subprocess_calls_total={},aggregate=self.aggregate.summary())
+            for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
+                history.setdefault(key,None)
             self.last_history=at
             try:
                 sqm.append_history(self.state,history)
@@ -124,6 +161,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        self.probes=sqm.ProbeTelemetry()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.progress()
