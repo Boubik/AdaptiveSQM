@@ -121,8 +121,12 @@ class GainGuard:
         if self.policy.clock()-self.policy.last_write<1:
             return 'hold'
         # Reserve half a second before the absolute confirmation deadline.
-        if self.failed or self.policy.clock()-start>=7.5:
+        if self.failed:
             return 'rollback'
+        if self.policy.clock()-start>=7.5:
+            # Clean but insufficient throughput gain: preserve exponential
+            # no-gain backoff, rather than retrying a saturated link every 30s.
+            return 'no_gain'
         return 'confirm' if self.confirmed(intent) else 'wait'
 
     def confirmed(self,intent):
