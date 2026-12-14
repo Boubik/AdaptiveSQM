@@ -8,6 +8,7 @@ rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
 : ${adaptive_sqm_active:=NO}
+: ${adaptive_sqm_runtime:=legacy}
 : ${adaptive_sqm_interface:=auto}
 : ${adaptive_sqm_min_down:=auto}
 : ${adaptive_sqm_min_up:=auto}
@@ -75,6 +76,7 @@ adaptive_sqm_status() {
     boot=disabled
     if checkyesno adaptive_sqm_enable; then boot=enabled; fi
     echo "Configured mode: $configured; autostart: $boot"
+    echo "Configured runtime: $adaptive_sqm_runtime"
     echo "Configured profile: $adaptive_sqm_profile"
     echo "Probe targets: $adaptive_sqm_probe_targets"
     echo "Snapshot interval: $adaptive_sqm_snapshot_interval seconds"
@@ -110,9 +112,18 @@ adaptive_sqm_start() {
         low-latency|balanced|performance|throughput) ;;
         *) echo "Invalid AdaptiveSQM profile: $adaptive_sqm_profile" >&2; return 1 ;;
     esac
+    case "$adaptive_sqm_runtime" in
+        legacy) ;;
+        isolated)
+            if ! checkyesno adaptive_sqm_active || [ "$adaptive_sqm_snapshot_interval" != 1 ] || [ "$adaptive_sqm_python" != /usr/local/bin/python3 ]; then
+                echo 'Isolated runtime requires active mode, fixed Python and one-second measurements.' >&2; return 1
+            fi ;;
+        *) echo 'Invalid AdaptiveSQM runtime.' >&2; return 1 ;;
+    esac
     /usr/bin/install -d -m 0700 /var/db/adaptive_sqm /var/log/adaptive_sqm || return 1
     set -- --interface "$adaptive_sqm_interface" --probe-targets "$adaptive_sqm_probe_targets" --min-down "$adaptive_sqm_min_down" --min-up "$adaptive_sqm_min_up" --snapshot-interval "$adaptive_sqm_snapshot_interval" --startup-timeout "$adaptive_sqm_startup_timeout" --log-interval "$adaptive_sqm_log_interval" --profile "$adaptive_sqm_profile"
     if checkyesno adaptive_sqm_active; then set -- "$@" --active; fi
+    if [ "$adaptive_sqm_runtime" = isolated ]; then set -- "$@" --runtime isolated; fi
     if [ -n "${adaptive_sqm_max_down:-}" ]; then set -- "$@" --max-down "$adaptive_sqm_max_down"; fi
     if [ -n "${adaptive_sqm_max_up:-}" ]; then set -- "$@" --max-up "$adaptive_sqm_max_up"; fi
     umask 077
