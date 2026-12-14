@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib'/'experimental'))
-from trusted_measurements import Collector
+from trusted_measurements import Collector,CounterTimingFault
 from supervised_entry import fault_report
 
 RATES=(155000,30000)
@@ -39,6 +39,19 @@ class CounterFaultDiagnosticsTests(unittest.TestCase):
                     collector.poll(RATES)
                 self.assertEqual(fault_report(exc.exception)['reason'],reason)
                 self.assertIsNone(collector.previous)
+                probes.assert_not_called()
+
+    def test_only_bounded_timing_faults_are_resync_candidates(self):
+        for gap,counters,rates,eligible in (
+                (.49,OLD,RATES,True),(3.,OLD,RATES,True),
+                (8.,OLD,RATES,True),(8.01,OLD,RATES,False),
+                (-.1,OLD,RATES,False),(3.,(999,2000),RATES,False),
+                (3.,OLD,(154000,30000),False)):
+            with self.subTest(gap=gap,counters=counters,rates=rates):
+                collector,probes=self.collector(gap,counters,rates)
+                with self.assertRaises(ValueError) as exc:
+                    collector.poll(RATES)
+                self.assertEqual(isinstance(exc.exception,CounterTimingFault),eligible)
                 probes.assert_not_called()
 
     def test_original_inclusive_bounds_remain_valid(self):
