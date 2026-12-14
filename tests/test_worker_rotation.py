@@ -153,3 +153,27 @@ class RotationTests(unittest.TestCase):
             self.assertIsNone(reply['decision'])
             self.assertGreaterEqual(min(client.engine.ctl.blocked_until),1800.)
         client.close()
+
+
+    def test_continuous_mode_rotates_until_explicit_stop(self):
+        def publish(row):
+            self.rows.append(row)
+            if row['sequence']==64:
+                self.stop=True
+        result=session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
+            self.worker,count=None,stopping=lambda:self.stop,wait=self.wait,publish=publish,
+            progress=lambda:None,worker_budget=32,rotate_at=20)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertEqual(result['samples'],64)
+        self.assertGreaterEqual(result['rotations'],2)
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertTrue(all(c.closed for c in self.clients))
+        self.assertFalse(self.v.path.exists())
+
+    def test_continuous_mode_replacement_failure_remains_terminal(self):
+        self.fail=True
+        with self.assertRaisesRegex(ValueError,'Replacement launch failed'):
+            self.run_cycle(count=None)
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertTrue(self.v.path.exists())
