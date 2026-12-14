@@ -1,3 +1,6 @@
+<style>
+#asqm-service-actions .btn-success[disabled], #asqm-service-actions .btn-danger[disabled] { opacity: 1; }
+</style>
 <script>
 $(function () {
     "use strict";
@@ -5,13 +8,24 @@ $(function () {
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
     function unknown(){revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function canApply(){
+        return !busy && running===true && !!revision && recovery!==null &&
+            reload===false && setup==="no_pending_receipt";
+    }
     function buttons(){
+        $("#asqm-apply").prop("disabled",!canApply());
+        $("#asqm-start").removeClass("btn-success btn-default").addClass(running===true?"btn-success":"btn-default")
+            .attr("title",running===true?"Service running":"Start")
+            .attr("aria-label",running===true?"Service running":"Start");
+        $("#asqm-stop").removeClass("btn-danger btn-default").addClass(running===false?"btn-danger":"btn-default")
+            .attr("title",running===false?"Service stopped":"Stop")
+            .attr("aria-label",running===false?"Service stopped":"Stop");
         $("#asqm-save").prop("disabled",busy || running!==false || !revision || recovery!==false || reload!==false);
         $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-stop").prop("disabled",busy || running!==true);
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-load").prop("disabled",busy);
-        fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || running!==false);});
+        fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || !revision || (running!==false && !canApply()));});
         $(".selectpicker").selectpicker("refresh");
     }
     function load(){
@@ -43,11 +57,20 @@ $(function () {
             load();
         });
     }
+    function values(){
+        var data={};
+        fields.forEach(function(k){data[k]=String($("#asqm-setting-"+k).val());});
+        return data;
+    }
+    $("#asqm-apply").on("click",function(){
+        if(!canApply()){return;}
+        if(window.confirm("Apply settings and restart AdaptiveSQM? This briefly interrupts regulation. Use independent console access.")){
+            action("save",{revision:revision,settings:values(),operation:"apply_restart"});
+        }
+    });
     $("#asqm-save").on("click",function(){
         if(running!==false || !revision || recovery!==false || reload!==false){return;}
-        var values={};
-        fields.forEach(function(k){values[k]=String($("#asqm-setting-"+k).val());});
-        action("save",{revision:revision,settings:values});
+        action("save",{revision:revision,settings:values()});
     });
     ["start","stop","restart"].forEach(function(name){
         $("#asqm-"+name).on("click",function(){
@@ -78,7 +101,7 @@ $(function () {
                         <button id="asqm-stop" class="btn btn-sm btn-default" title="Stop" aria-label="Stop" disabled><i class="fa fa-stop fa-fw"></i></button>
                         <button id="asqm-restart" class="btn btn-sm btn-default" title="Restart" aria-label="Restart" disabled><i class="fa fa-repeat fa-fw"></i></button>
                     </span>
-                    <p class="help-block">Use independent console access. Stop and resolve recovery before editing settings.</p>
+                    <p class="help-block">Use independent console access. Apply & Restart performs a clean stop, saves settings and starts the service. Unresolved recovery blocks the operation.</p>
                 </td></tr>
             </tbody>
             <thead><tr><th colspan="2">General settings</th></tr></thead>
@@ -97,7 +120,8 @@ $(function () {
                 <tr><td><label for="asqm-setting-max_down">Maximum download</label></td><td><input id="asqm-setting-max_down" class="form-control" type="text" maxlength="9"></td></tr>
                 <tr><td><label for="asqm-setting-max_up">Maximum upload</label></td><td><input id="asqm-setting-max_up" class="form-control" type="text" maxlength="9"><p class="help-block">Leave empty for no configured maximum.</p></td></tr>
                 <tr><td></td><td><button id="asqm-save" class="btn btn-primary" disabled>Save</button>
-                <p class="help-block">Save does not start or restart the service. Start separately after review.</p><p id="asqm-settings-message" role="status"></p></td></tr>
+                <button id="asqm-apply" class="btn btn-primary" disabled>Apply &amp; Restart</button>
+                <p class="help-block">Save is available while stopped. Apply &amp; Restart is available while running and requires confirmation.</p><p id="asqm-settings-message" role="status"></p></td></tr>
             </tbody>
         </table>
     </div>
