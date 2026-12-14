@@ -313,7 +313,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 resync_notice=resync_notice if config.count is None else None,
                                 quorum_wait=quorum_wait if config.count is None else None,
                                 lifecycle_notice=sqm.emit if config.count is None else None,
-                                extended_quorum_wait=quorum_wait if config.count is None else None)
+                                extended_quorum_wait=quorum_wait if config.count is None else None,
+                                recover_worker_exit=config.count is None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
