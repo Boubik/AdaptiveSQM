@@ -6,11 +6,13 @@ persistent state changes. Live RC4 may change rates during this observation;
 that correctly invalidates the pinned measurement epoch.
 """
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import stat
+import statistics
 import subprocess
 import time
 
@@ -24,6 +26,47 @@ from native_integrity import bounded_read
 
 STATE=native.STATE
 COUNT=20
+
+
+def timing(values):
+    ordered=sorted(values)
+    return dict(median_ms=round(statistics.median(ordered)*1000,3),
+                max_ms=round(ordered[-1]*1000,3))
+
+
+def projection_benchmark():
+    """Compare fresh reads and full parsing vs verified digest reuse.
+
+    No RTT probe, command, cache file or kernel write in this benchmark.
+    The existing native model must validate; no raw XML leaves this function.
+    """
+    data=bounded_read(Path('/conf/config.xml'))
+    digest=hashlib.sha256(data).hexdigest()
+    read=lambda:bounded_read(Path('/conf/config.xml'))
+    projection=trusted_measurements.PinnedPersistent(read,sqm.persistent_shaper,digest,sqm.CONFIG_LIMIT)
+    expected=sqm.persistent_shaper(data)
+    def full():
+        raw=read()
+        if hashlib.sha256(raw).hexdigest()!=digest:
+            raise ValueError('Configuration changed during benchmark')
+        return sqm.persistent_shaper(raw)
+    if projection.read()!=expected:
+        raise ValueError('Projection mismatch')
+    old_wall,new_wall,old_cpu,new_cpu=[],[],[],[]
+    start=time.monotonic()
+    for _ in range(8):
+        if time.monotonic()-start>10:
+            raise ValueError('Projection benchmark budget exceeded')
+        for operation,wall,cpu in ((full,old_wall,old_cpu),(projection.read,new_wall,new_cpu)):
+            a,b=time.monotonic(),time.process_time()
+            actual=operation()
+            wall.append(time.monotonic()-a)
+            cpu.append(time.process_time()-b)
+            if actual!=expected:
+                raise ValueError('Projection mismatch')
+    return dict(samples_per_mode=8,full_parse_wall=timing(old_wall),
+                pinned_projection_wall=timing(new_wall),full_parse_cpu=timing(old_cpu),
+                pinned_projection_cpu=timing(new_cpu))
 
 
 def collect():
@@ -70,7 +113,12 @@ def collect():
                    for d in sqm.NAMES)
         if not all(lo<=v<=hi for lo,v,hi in zip(floors,rates,caps)):
             raise ValueError('Rate bounds mismatch')
+        stage='projection_benchmark'
+        result['projection_benchmark']=projection_benchmark()
         stage='measurement_epoch'
+        durations=[]
+        cpu_start=time.process_time()
+        command_start=dict(sqm.COMMAND_COUNTS)
         with ThreadPoolExecutor(max_workers=3) as pool:
             collector=trusted_measurements.Collector(reader,
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
@@ -83,16 +131,21 @@ def collect():
                 started=time.monotonic()
                 sample=collector.poll(evidence.rates)
                 elapsed=time.monotonic()-started
+                durations.append(elapsed)
                 result['samples']+=1
                 result['baseline_ready_samples']+=int(sample.ready)
                 result['probe_quality_samples']+=int(sample.quality)
                 result['max_collection_ms']=max(result['max_collection_ms'],round(elapsed*1000,3))
                 next_at+=1.
+        result['collection_timing']=timing(durations)
+        result['measurement_cpu_ms']=round((time.process_time()-cpu_start)*1000,3)
+        result['measurement_commands']={name:count-command_start.get(name,0)
+            for name,count in sqm.COMMAND_COUNTS.items() if count>command_start.get(name,0)}
         result['ok']=result['samples']==COUNT
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError):
         result['failed_stage']=stage
-    result['note']='Read-only live observations, extra ICMP probes; not effective rc configuration, write authorization or full-cycle benchmark.'
+    result['note']='Read-only live observations, extra ICMP probes and isolated XML projection benchmark; not effective rc configuration, write authorization or full-cycle benchmark. CPU time excludes child processes.'
     return result
 
 
