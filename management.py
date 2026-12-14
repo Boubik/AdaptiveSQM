@@ -354,9 +354,9 @@ def apply_restart(payload,state,rc=RC):
     try:
         start(state)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
-        return dict(status='failed',settings_saved=True,start_requested=False,
+        return dict(status='failed',settings_saved=True,start_confirmed=False,
                     message='Settings saved, but start was not confirmed. Inspect service status and recovery before retrying.')
-    return dict(status='ok',settings_saved=True,start_requested=True,
+    return dict(status='ok',settings_saved=True,start_confirmed=True,
                 message='Settings saved and start requested. Check Overview for readiness.')
 
 
