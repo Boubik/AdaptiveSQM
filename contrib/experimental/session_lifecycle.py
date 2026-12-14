@@ -95,7 +95,8 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
-                 extended_quorum_wait=None, recover_worker_exit=False):
+                 extended_quorum_wait=None, recover_worker_exit=False,
+                 observation=nullcontext):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -180,7 +181,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     try:
         with ExitStack() as stack:
             client,alive=enter(stack,(0.,0.))
-            cycle=Cycle(client,policy,backend,collector,alive)
+            cycle=Cycle(client,policy,backend,collector,alive,observation=observation)
             with boundary():
                 cycle.start()
                 notice('isolated_worker_ready',limit_mbps=[v/1000 for v in policy.rates])
