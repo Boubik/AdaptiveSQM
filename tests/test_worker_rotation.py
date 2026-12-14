@@ -177,3 +177,20 @@ class RotationTests(unittest.TestCase):
         self.assertTrue(self.v.policy.closed)
         self.assertEqual(self.v.writes,[(0,205.)])
         self.assertTrue(self.v.path.exists())
+
+    def test_vendor_boundary_reaps_worker_and_preserves_journal_without_restore(self):
+        import native_backend
+        calls=[0]
+        @contextmanager
+        def boundary():
+            calls[0]+=1
+            if calls[0]==3:
+                raise native_backend.ReloadBoundary('fixture reload')
+            yield
+        with self.assertRaises(native_backend.ReloadBoundary):
+            self.run_cycle(count=None,boundary=boundary)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+        self.assertTrue(self.v.policy.closed)
+        self.assertTrue(all(c.closed for c in self.clients))
+        self.assertEqual(len(self.exits),1)
