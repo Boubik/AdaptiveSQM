@@ -40,8 +40,6 @@ class Cycle:
         self.client.close()
 
     def check(self):
-        if kind not in ('Config','WAN'):
-            raise ValueError('Unknown pause candidate kind')
         p=self.policy
         if (self.closed or p.closed or self.client.closed or p.pending is not None or
                 self.client.pending is not None or tuple(self.client.rates)!=p.rates or
@@ -115,6 +113,8 @@ class Cycle:
         This is NOT a live ownership proof. No dispatch/write is allowed
         until pause_receipt() and fresh quorum verify it after contention.
         """
+        if kind not in ('Config','WAN'):
+            raise ValueError('Unknown pause candidate kind')
         p=self.policy
         if (self.closed or p.closed or self.client.closed or
                 p.pending is not None or self.client.pending is not None or
