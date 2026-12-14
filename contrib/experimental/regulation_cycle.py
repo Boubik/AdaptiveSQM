@@ -147,7 +147,8 @@ class Cycle:
                         verified_rates_kbit=list(p.rates),traffic_mbps=list(sample.traffic),
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
-                        committed=committed,gain_confirmed=confirmed)
+                        committed=committed,gain_confirmed=confirmed,
+                        probe_replies_ms=list(sample.replies) if sample.replies is not None else None)
         except BaseException:
             self.close()
             raise
