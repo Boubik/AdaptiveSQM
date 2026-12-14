@@ -1,0 +1,191 @@
+"""Vendor-lock and configured-reset boundary tests; no live shaper operations."""
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import adaptive_sqm as sqm
+import native_backend as native
+import supervised_runtime as runtime
+from test_setup import config,live
+
+
+class VendorLeaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/'rules.debug'
+        self.path.write_bytes(b'original')
+        self.path.chmod(0o600)
+        self.now=0.
+        self.gate=native.FirewallEpoch(self.path,uid=os.geteuid(),
+            clock=lambda:self.now,sleep=lambda t:setattr(self,'now',self.now+t))
+
+    def test_shared_lease_excludes_exclusive_writer_without_modification(self):
+        with self.gate.hold() as first:
+            with self.path.open('rb') as other:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        self.assertEqual(self.path.read_bytes(),b'original')
+        with self.gate.hold(first):
+            pass
+        self.path.write_bytes(b'changed generation')
+        with self.assertRaises(native.ReloadBoundary):
+            with self.gate.hold(first):
+                self.fail('old generation entered')
+
+    def test_exclusive_reload_contention_is_bounded(self):
+        with self.path.open('rb') as other:
+            fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError,'busy'):
+                with self.gate.hold():
+                    self.fail('exclusive lock bypassed')
+        self.assertGreaterEqual(self.now,8.)
+
+    def test_replaced_inode_and_symlink_refused(self):
+        with self.gate.hold():
+            pass
+        self.path.rename(self.path.with_name('original'))
+        self.path.write_bytes(b'new')
+        self.path.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,'replaced'):
+            with self.gate.hold():
+                self.fail('new inode adopted')
+        self.path.unlink()
+        self.path.symlink_to(self.path.with_name('original'))
+        with self.assertRaises(OSError):
+            with self.gate.hold():
+                self.fail('symlink followed')
+
+
+class ResetTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state=Path(tmp.name)
+        self.data=config()
+        self.inventory=live()
+        plan=sqm.setup_plan(sqm.persistent_shaper(self.data),self.inventory)
+        self.binding=sqm.binding_from_plan(plan)
+        self.token=sqm.binding_token(self.binding)
+        self.cfg=runtime.Config('igc0',self.token,tuple(sqm.TARGETS),
+                                (None,None),(None,None),(20.,30.,50.),None)
+        self.snapshot=((10000,10001),(200.,41.),(('a',),('b',)))
+        self.journal=dict(schema=1,route='route',binding_token=self.token,
+             identity=sqm.normalized((self.snapshot[0],self.snapshot[2])),
+             initial=[200.,41.],allowed=[[205.,41.]],probe_targets=list(sqm.TARGETS))
+        self.initial=(200000,41000)
+        self.backend=Mock(path=self.state/'recovery.json',prepared=None)
+        self.backend.policy=Mock(pending=None,rates=(205000,41000),route='route')
+        self.backend.gain.probe=None
+        self.backend.snapshot.return_value=self.snapshot
+        self.backend.journal.return_value=self.journal
+        self.backend.reader.collect.return_value=SimpleNamespace(rates=(200000,41000))
+        self.backend.reader.sources.return_value='source'
+        self.backend.reader.source='source'
+        self.backend.reader.route.return_value='route'
+        self.backend.ops.read_recovery.return_value=self.journal
+        sqm.atomic_json(self.backend.path,self.journal)
+        for name,value in (('BINDING',self.binding),('config_bytes',Mock(return_value=self.data)),
+                           ('collect_inventory',Mock(return_value=self.inventory))):
+            p=patch.object(sqm,name,value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def observation(self):
+        return runtime.reset_observation(self.backend,self.cfg,self.initial)
+
+    def test_only_exact_configured_rates_can_be_adopted(self):
+        obs=self.observation()
+        self.assertEqual(obs[1]['rates_mbps'],[200.,41.])
+        self.backend.reader.collect.return_value.rates=(199000,41000)
+        with self.assertRaisesRegex(ValueError,'configured pair'):
+            self.observation()
+
+    def test_pending_or_foreign_source_never_retires(self):
+        self.backend.prepared=object()
+        with self.assertRaisesRegex(ValueError,'unresolved'):
+            self.observation()
+        self.backend.prepared=None
+        self.journal['unconfirmed_increase']={}
+        with self.assertRaisesRegex(ValueError,'not settled'):
+            self.observation()
+        self.journal.pop('unconfirmed_increase')
+        self.backend.reader.sources.return_value='foreign'
+        with self.assertRaisesRegex(ValueError,'source changed'):
+            self.observation()
+        self.assertTrue(self.backend.path.exists())
+
+    def test_archive_before_remove_no_write_and_bounded_file(self):
+        obs=self.observation()
+        with patch.object(sqm,'write_rate') as write:
+            runtime.archive_reset(self.backend,obs,lambda:obs)
+            write.assert_not_called()
+        self.assertFalse(self.backend.path.exists())
+        archived=sqm.bounded_private_json(self.state/'last-reload-recovery.json',131072)
+        self.assertEqual(archived['journal'],self.journal)
+        self.assertTrue(archived['automatic'])
+        sqm.atomic_json(self.backend.path,self.journal)
+        runtime.archive_reset(self.backend,obs,lambda:obs)
+        self.assertEqual(list(self.state.iterdir()),[self.state/'last-reload-recovery.json'])
+
+    def test_archive_failure_or_late_change_preserves_active_receipt(self):
+        obs=self.observation()
+        with patch.object(sqm,'atomic_json',side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                runtime.archive_reset(self.backend,obs,lambda:obs)
+        self.assertTrue(self.backend.path.exists())
+        with self.assertRaisesRegex(ValueError,'after archive'):
+            runtime.archive_reset(self.backend,obs,Mock(side_effect=[obs,None]))
+        self.assertTrue(self.backend.path.exists())
+
+    def test_foreign_archive_not_overwritten(self):
+        obs=self.observation()
+        path=self.state/'last-reload-recovery.json'
+        sqm.atomic_json(path,{'foreign':True})
+        with self.assertRaisesRegex(ValueError,'Unrecognized'):
+            runtime.archive_reset(self.backend,obs,lambda:obs)
+        self.assertTrue(self.backend.path.exists())
+        self.assertEqual(sqm.bounded_private_json(path,4096),{'foreign':True})
+
+    def test_quiet_period_restarts_on_new_generation_and_releases_lock(self):
+        now=[0.]
+        held=[False]
+        stamps=iter(['new','newer','newer','newer'])
+        @contextmanager
+        def hold(**kwargs):
+            held[0]=True
+            try:
+                yield next(stamps)
+            finally:
+                held[0]=False
+        def sleep(t):
+            self.assertFalse(held[0])
+            now[0]+=t
+        def archive(*args):
+            self.assertTrue(held[0])
+        with patch.object(runtime,'archive_reset',side_effect=archive) as save:
+            stamp,rates=runtime.settle_reset(SimpleNamespace(hold=hold),'old',
+                self.backend,self.cfg,self.initial,stopping=lambda:False,
+                progress=Mock(),clock=lambda:now[0],sleep=sleep)
+        self.assertEqual(stamp,'newer')
+        self.assertEqual(rates,self.initial)
+        self.assertGreaterEqual(now[0],30.)
+        save.assert_called_once()
+
+    def test_missing_generation_change_blocks_automatic_retirement(self):
+        @contextmanager
+        def hold(**kwargs):
+            yield 'old'
+        with patch.object(runtime,'archive_reset') as archive:
+            with self.assertRaisesRegex(ValueError,'Missing vendor'):
+                runtime.settle_reset(SimpleNamespace(hold=hold),'old',self.backend,
+                    self.cfg,self.initial,stopping=lambda:False,progress=Mock())
+        archive.assert_not_called()
