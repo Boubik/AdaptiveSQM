@@ -295,8 +295,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if outcome=='started':
                                 rebase()
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
-                        def quorum_wait():
-                            deadline=time.monotonic()+2.
+                        def quorum_wait(seconds=2.):
+                            deadline=time.monotonic()+seconds
                             while not stopping():
                                 remaining=deadline-time.monotonic()
                                 if remaining<=0:
@@ -309,7 +309,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 progress=progress,boundary=lambda:gate.hold(epoch),
                                 resync_notice=resync_notice if config.count is None else None,
                                 quorum_wait=quorum_wait if config.count is None else None,
-                                lifecycle_notice=sqm.emit if config.count is None else None)
+                                lifecycle_notice=sqm.emit if config.count is None else None,
+                                extended_quorum_wait=quorum_wait if config.count is None else None)
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
