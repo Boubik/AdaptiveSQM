@@ -8,6 +8,7 @@ from contextlib import nullcontext
 
 import controller_bridge
 from broker_policy import DIRECTIONS
+from sqm_controller import NO_GAIN_RETRY_MAX
 from trusted_measurements import CounterTimingFault,ProbeQuorumFault
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
@@ -139,7 +140,7 @@ class Cycle:
         last=self.policy.last_write
         if not math.isfinite(last):
             return self.holds
-        return (max(self.holds[0],last-self.origin+1800.),
+        return (max(self.holds[0],last-self.origin+NO_GAIN_RETRY_MAX),
                 max(self.holds[1],last-self.origin+30.))
 
     def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False,minimum_counters=None):
