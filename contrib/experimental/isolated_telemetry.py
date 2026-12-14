@@ -183,14 +183,16 @@ class Publisher:
             finally:
                 self.aggregate=sqm.HistoryAggregate()
 
-    def pause_notice(self,outcome):
+    def pause_notice(self,outcome,reason='probe_quorum_lost'):
         """Publish a broker-owned pause marker, never a substitute sample."""
         self.selected()
         path=self.state/'isolated-pause.json'
         if outcome=='started':
+            if reason not in ('probe_quorum_lost','config_lock_busy'):
+                raise ValueError('Invalid pause reason')
             sqm.atomic_json(path,dict(schema=1,session=self.session,
                 broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
-                reason='probe_quorum_lost',started_at=time.time()))
+                reason=reason,started_at=time.time()))
             self.paused=True
         elif outcome=='completed':
             path.unlink(missing_ok=True)
