@@ -155,3 +155,72 @@ class ManagementTests(unittest.TestCase):
             self.assertTrue(mg.diagnostic_rc_options(BASE+extra))
         with self.assertRaises(ValueError):
             mg.diagnostic_rc_options(BASE+b'adaptive_sqm_enable=NO\n')
+
+
+    def test_apply_restart_validates_before_stopping_and_preserves_runtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            data=BASE.replace(b'interval="3"',b'interval="1"')+b'adaptive_sqm_runtime="isolated"\n'
+            rc.write_bytes(data)
+            request=dict(operation='apply_restart',revision=mg.revision(data),
+                         settings=dict(mg.settings(data),profile='balanced'))
+            order=[]
+            def stop(_):
+                order.append('stop')
+            def save(payload,_,path):
+                order.append('save')
+                self.assertEqual(path,rc)
+                rc.write_bytes(mg.render(data,payload['settings']))
+            def start(_):
+                order.append('start')
+            with patch.object(mg,'running',return_value=True), \
+                    patch.object(mg.sqm,'require_setup_finalized'), \
+                    patch.object(mg,'stop',side_effect=stop), \
+                    patch.object(mg,'save',side_effect=save), \
+                    patch.object(mg,'start',side_effect=start):
+                for invalid in (dict(request,revision='stale'),dict(request,operation='other'),
+                                dict(request,settings=dict(request['settings'],snapshot_interval='2')),
+                                dict(request,settings=dict(request['settings'],active='NO'))):
+                    with self.assertRaises(ValueError):
+                        mg.apply_restart(invalid,state,rc)
+                self.assertEqual(order,[])
+                self.assertEqual(mg.apply_restart(request,state,rc)['status'],'ok')
+                self.assertEqual(order,['stop','save','start'])
+                self.assertIn(b'adaptive_sqm_runtime="isolated"',rc.read_bytes())
+
+    def test_apply_restart_retained_recovery_blocks_save_and_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            request=dict(operation='apply_restart',revision=mg.revision(BASE),
+                         settings=dict(mg.settings(BASE),profile='balanced'))
+            def stop(_):
+                (state/'recovery.json').touch()
+            with patch.object(mg,'running',side_effect=[True,False]), \
+                    patch.object(mg.sqm,'require_setup_finalized'), \
+                    patch.object(mg,'stop',side_effect=stop),patch.object(mg,'start') as start:
+                result=mg.apply_restart(request,state,rc)
+                self.assertEqual(result['status'],'failed')
+                self.assertIn('not confirmed saved',result['message'])
+                self.assertEqual(rc.read_bytes(),BASE)
+                self.assertTrue((state/'recovery.json').exists())
+                start.assert_not_called()
+
+    def test_apply_restart_start_failure_reports_saved_without_retry(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            request=dict(operation='apply_restart',revision=mg.revision(BASE),
+                         settings=dict(mg.settings(BASE),profile='balanced'))
+            with patch.object(mg,'running',side_effect=[True,False,False]), \
+                    patch.object(mg.sqm,'require_setup_finalized'), \
+                    patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')), \
+                    patch.object(mg,'stop'),patch.object(mg,'start',side_effect=ValueError('doctor')) as start:
+                result=mg.apply_restart(request,state,rc)
+                self.assertEqual(result['status'],'failed')
+                self.assertIn('Settings saved; start not confirmed',result['message'])
+                self.assertEqual(mg.settings(rc.read_bytes())['profile'],'balanced')
+                start.assert_called_once_with(state)
