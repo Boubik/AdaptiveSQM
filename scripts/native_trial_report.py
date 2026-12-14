@@ -84,7 +84,24 @@ def sample_projection(row,now):
     return result
 
 
-def report(state=STATE,metadata=METADATA,now=None):
+ROUTINE_EVENTS=frozenset(('applied','probe_result','decrease_result'))
+START_EVENTS=frozenset(('preflight_ready','isolated_worker_ready','isolated_baseline'))
+
+
+def compact_events(events):
+    """Keep recent exceptional/lifecycle events, plus last regulation evidence.
+
+    The bounded log tail can span service sessions. Never infer a fault-free
+    session from absence of a fault in this projection.
+    """
+    significant=[row for row in events if row['event'] not in ROUTINE_EVENTS|START_EVENTS]
+    routine=[row for row in events if row['event'] in ROUTINE_EVENTS]
+    startup=[row for row in events if row['event'] in START_EVENTS]
+    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]}
+    return [row for row in events if id(row) in keep]
+
+
+def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     now=time.time() if now is None else now
     state=Path(state)
     info=state.lstat()
@@ -122,7 +139,8 @@ def report(state=STATE,metadata=METADATA,now=None):
                         unconfirmed_increase='unconfirmed_increase' in journal,
                         readable=bool(journal))
     try:
-        events=diagnostics.read_events()['events'][-10:]
+        tail=diagnostics.read_events()['events']
+        events=compact_events(tail) if compact else tail[-10:]
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         events=None
     return dict(schema=1,installed_version=version,installed_commit=commit,
@@ -133,15 +151,19 @@ def report(state=STATE,metadata=METADATA,now=None):
 
 
 def main():
-    if platform.system()!='FreeBSD' or os.geteuid()!=0 or sys.argv[1:]:
+    if platform.system()!='FreeBSD' or os.geteuid()!=0 or sys.argv[1:] not in ([],['--compact']):
         print(json.dumps(dict(schema=1,error='native_root_report_required')))
         return 2
     try:
-        row=report()
+        row=report(compact=sys.argv[1:]==['--compact'])
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2
-    print(json.dumps(row,indent=2,sort_keys=True,allow_nan=False))
+    if sys.argv[1:]==['--compact']:
+        row['note']+=' Compact events are selected from the bounded log tail and may predate this session.'
+        print(json.dumps(row,separators=(',',':'),sort_keys=True,allow_nan=False))
+    else:
+        print(json.dumps(row,indent=2,sort_keys=True,allow_nan=False))
     return 0
 
 
