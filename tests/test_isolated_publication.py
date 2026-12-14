@@ -311,3 +311,22 @@ class PublicationTests(unittest.TestCase):
             envelope['metrics']['subprocess_calls_total']['route']=True
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+
+    def test_config_pause_reports_unknown_quorum_not_failed_probes(self):
+        self.publish()
+        self.publisher.rebase()
+        self.publisher.pause_notice('started','config_lock_busy')
+        self.publisher.progress()
+        now=time.time()
+        health=sqm.runtime_health(self.state,now)
+        self.assertEqual(health['state'],'degraded')
+        self.assertEqual(health['wait_reason'],'config_lock_busy')
+        self.assertIsNone(health['probe_quorum'])
+        self.assertFalse(health['ready'])
+        self.assertIsNone(sqm.load_metrics(self.state,now))
+        supervisor=overview.overview(self.state)['supervisor']
+        self.assertTrue(supervisor['degraded'])
+        self.assertEqual(supervisor['wait_reason'],'config_lock_busy')
+        self.publisher.pause_notice('completed')
+        self.assertFalse((self.state/'isolated-pause.json').exists())
