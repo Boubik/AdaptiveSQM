@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from sqm_controller import Controller, CapacityEvidence, TECH_MAX, NAMES, round_rate, same_rates
+from sqm_controller import Controller, CapacityEvidence, TECH_MAX, NAMES, round_rate, same_rates, observable_rate_kbit
 
 DEFAULT_TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 TARGETS = DEFAULT_TARGETS
@@ -317,8 +317,10 @@ def shaper_change_kind(expected, observed):
 
 
 def write_rate(expected, i, rate):
-    if not math.isfinite(rate) or not 0 < rate <= TECH_MAX:
-        raise ValueError('Rate outside technical safety range')
+    if (type(rate) not in (int,float) or not 0 < rate <= TECH_MAX or
+            not math.isfinite(rate) or abs(rate*1000-round(rate*1000))>1e-6 or
+            not observable_rate_kbit(round(rate*1000))):
+        raise ValueError('Rate outside technical safety range or native readback resolution')
     before = snapshot()
     if before[0] != expected[0] or before[2] != expected[2] or not same_rates(before[1], expected[1]):
         raise ValueError('Shaper changed externally; refusing write')
