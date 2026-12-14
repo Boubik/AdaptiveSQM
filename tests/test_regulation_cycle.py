@@ -136,6 +136,73 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
         self.assertNotIn('unconfirmed_increase',self.v.journal())
 
+    def start_upward_probe(self):
+        self.cycle.start()
+        for i in range(1,21):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            self.cycle.step()
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIsNotNone(self.v.backend.gain.probe)
+        self.assertIsNotNone(self.client.engine.ctl.probe)
+
+    def test_single_failed_trusted_observation_rolls_back_without_fault(self):
+        self.start_upward_probe()
+        self.v.advance((1.,1.))
+        row=self.cycle.step()
+        self.assertTrue(row['verified_rollback'])
+        self.assertFalse(row['gain_confirmed'])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+        self.assertIsNone(self.client.engine.ctl.probe)
+        self.assertFalse(self.v.policy.closed)
+        self.v.advance((1.,1.))
+        self.cycle.step()
+
+    def test_worker_waits_for_independent_gain_confirmation(self):
+        self.start_upward_probe()
+        guard=self.v.backend.gain
+        original=guard.confirmed
+        with patch.object(guard,'confirmed',side_effect=lambda intent:
+                self.v.now>=24. and original(intent)):
+            for _ in range(3):
+                self.v.advance((202.,1.))
+                row=self.cycle.step()
+                self.assertFalse(row['gain_confirmed'])
+                self.assertIsNotNone(self.client.engine.ctl.probe)
+                self.assertIn('unconfirmed_increase',self.v.journal())
+            self.v.advance((202.,1.))
+            row=self.cycle.step()
+            self.assertTrue(row['gain_confirmed'])
+        self.assertIsNone(self.client.engine.ctl.probe)
+        self.assertIsNone(guard.probe)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+        self.assertFalse(self.v.policy.closed)
+
+    def test_required_rollback_cannot_be_ignored_by_worker(self):
+        self.start_upward_probe()
+        self.v.advance((1.,1.))
+        reply=dict(schema=1,kind='proposal',sequence=21,decision=None,state='a'*64)
+        with patch.object(self.client,'exchange',return_value=reply):
+            with self.assertRaisesRegex(ValueError,'Required gain rollback'):
+                self.cycle.step()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
+    def test_confirmation_loss_keeps_marker_and_closes_epoch(self):
+        self.start_upward_probe()
+        for _ in range(2):
+            self.v.advance((202.,1.))
+            self.cycle.step()
+        self.v.advance((202.,1.))
+        with patch.object(self.v.backend,'confirm_gain',return_value=False):
+            with self.assertRaisesRegex(ValueError,'Independent gain confirmation changed'):
+                self.cycle.step()
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
     def test_telemetry_uses_only_trusted_projection(self):
         self.cycle.start()
         self.v.advance((1.,1.))
