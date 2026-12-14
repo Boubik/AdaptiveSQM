@@ -94,7 +94,7 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
-                 resync_notice=None,quorum_wait=None):
+                 resync_notice=None,quorum_wait=None,lifecycle_notice=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -116,6 +116,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     awaiting_sample=False
     quorum_times=[]
     quorum_enabled=resync_notice is not None and quorum_wait is not None
+
+    def notice(event,**fields):
+        if lifecycle_notice is not None:
+            lifecycle_notice(event=event,**fields)
 
     def enter(stack,holds):
         client,alive=stack.enter_context(worker(list(policy.rates),holds,worker_budget))
@@ -166,6 +170,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             cycle=Cycle(client,policy,backend,collector,alive)
             with boundary():
                 cycle.start()
+                notice('isolated_worker_ready',limit_mbps=[v/1000 for v in policy.rates])
             while count is None or steps<count:
                 if stopping():
                     break
@@ -174,6 +179,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         receipt=cycle.rotation_receipt()
                         if receipt is not None:
                             holds=cycle.rotation_holds()
+                            notice('isolated_worker_rotation',outcome='started',
+                                   reason='sample_budget',valid_samples=cycle.client.sequence)
                             cycle.client.close()
                             # Reap the old process before starting the next.
                             stack.close()
@@ -182,6 +189,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             client,alive=enter(stack,holds)
                             cycle.replace_worker(client,alive,receipt,holds)
                             rotations+=1
+                            notice('isolated_worker_rotation',outcome='completed',
+                                   reason='sample_budget',limit_mbps=[v/1000 for v in policy.rates])
                         elif cycle.client.sequence>=worker_budget-1:
                             raise ValueError('No safe worker rotation boundary')
                 wait()
@@ -255,6 +264,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             stack.close()
             with boundary():
                 restore_clean(backend,initial)
+                notice('restored',reason='isolated_clean_stop',limit_mbps=[v/1000 for v in initial])
             return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
                         samples=steps,commits=commits,gain_confirmations=gains,
                         rotations=rotations,restored=True)
