@@ -33,7 +33,11 @@ case "$mode" in
         [ "$reviewed_scope:$force:$ui:$ui_restart" = NO:NO:YES:YES ] || { echo 'Incompatible migration options' >&2; exit 2; } ;;
     migration-commit)
         [ "$reviewed_scope:$force:$ui:$ui_restart" = YES:NO:YES:YES ] || { echo 'Explicit ownership scope review required; incompatible options refused' >&2; exit 2; }
-        printf '%s\n' "$migration_token" | grep -Eq '^[0-9a-f]{64} || { echo 'Run as root on FreeBSD/OPNsense'; exit 1; }
+        [ "${#migration_token}" -eq 64 ] || { echo 'Invalid migration token' >&2; exit 2; }
+        case "$migration_token" in *[!0-9a-f]*) echo 'Invalid migration token' >&2; exit 2 ;; esac ;;
+    *) [ "$reviewed_scope" = NO ] || { echo 'Scope review requires migration commit' >&2; exit 2; } ;;
+esac
+[ "$(id -u)" -eq 0 ] || { echo 'Run as root on FreeBSD/OPNsense'; exit 1; }
 [ "$(uname -s)" = FreeBSD ] || { echo 'FreeBSD required'; exit 1; }
 cd "$(dirname "$0")"
 python=/usr/local/bin/python3
