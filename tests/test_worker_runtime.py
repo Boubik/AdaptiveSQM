@@ -64,3 +64,10 @@ class WorkerRuntimeTests(unittest.TestCase):
         code=compile(ast.Expression(entry),'<cpu-budget>','eval')
         for count,expected in ((1,6),(60,6),(61,7),(688,17),(3500,64),(3600,65)):
             self.assertEqual(eval(code,{'__builtins__':{}},{'count':count}),expected)
+
+
+    def test_learned_hints_must_be_bounded_or_null(self):
+        self.assertEqual(runtime.validate_learned([170000,None],FLOORS,CAPS),[170000,None])
+        for value in ([True,None],[180001,None],[34999,None],[None,36000],[None],None):
+            with self.assertRaises(ValueError):
+                runtime.validate_learned(value,FLOORS,CAPS)
