@@ -28,9 +28,9 @@ class MonitorTests(unittest.TestCase):
     def advance(self,seconds):
         self.now+=seconds
 
-    def run_monitor(self,sleep=None):
+    def run_monitor(self,sleep=None,count=32):
         with patch.object(supervise,'spawn_isolated_child',return_value=self.child) as launch:
-            result=supervise.run_isolated_child(self.args,'a'*64,32,Mock(),self.status,
+            result=supervise.run_isolated_child(self.args,'a'*64,count,Mock(),self.status,
                 lambda:self.stop,clock=lambda:self.now,sleep=sleep or self.advance)
             launch.assert_called_once()
         return result
@@ -100,4 +100,29 @@ class MonitorTests(unittest.TestCase):
             self.stop=True
         self.assertEqual(self.run_monitor(sleep),1)
         self.child.kill.assert_called_once()
+        self.assertEqual(self.status.call_args.args,('fault',))
+
+
+    def test_continuous_monitor_has_no_daily_deadline_with_progress(self):
+        # Accelerated monotonic clock; every observation has a fresh heartbeat.
+        def sleep(seconds):
+            self.now+=10.
+            if self.now>3*86400+60:
+                self.stop=True
+        with patch.object(supervise,'isolated_heartbeat',side_effect=lambda *a:int(self.now*1e9)):
+            self.assertEqual(self.run_monitor(sleep,count=None),0)
+        self.assertGreater(self.now,3*86400+60)
+        self.child.terminate.assert_called_once()
+        self.assertEqual(self.status.call_args.args,('stopped',))
+
+    def test_continuous_watchdog_still_faults_on_no_progress(self):
+        self.assertEqual(self.run_monitor(count=None),1)
+        self.assertGreater(self.now,30.)
+        self.child.terminate.assert_called_once()
+
+    def test_continuous_unsolicited_success_exit_is_fault(self):
+        def sleep(seconds):
+            self.advance(seconds)
+            self.child.returncode=0
+        self.assertEqual(self.run_monitor(sleep,count=None),1)
         self.assertEqual(self.status.call_args.args,('fault',))
