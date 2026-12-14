@@ -311,7 +311,21 @@ class Controller:
         i=candidates[0]
         factor=.03 if all(x[2]<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
-        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,(5.,.5)[i])*self.increase_scale[i],rates[i])))
+        ceiling=(5.,.5)[i]
+        hint=self.learned_hint[i]
+        # A recent learned rate is advisory, not a direct restoration.
+        # With sustained clean demand, retrace within the SAME broker
+        # envelope (3%, max 5 Mbit/s) and never overshoot the learned target.
+        warm=(type(hint) in (int,float) and math.isfinite(hint) and
+              rates[i]<hint<=cap and factor==.03 and delay<=self.low)
+        if warm:
+            ceiling=5.
+            cap=min(cap,hint)
+        new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,ceiling)*self.increase_scale[i],rates[i])))
+        if warm:
+            # Exact integer envelope, including rounding at slow rates.
+            old_kbit=round(rates[i]*1000)
+            new=min(new,(old_kbit+min(5000,max(1,old_kbit*3//100)))/1000)
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
