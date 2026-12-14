@@ -23,6 +23,37 @@ class Sim:
         return d
 
 class Tests(unittest.TestCase):
+    def test_retry_backoff_is_bounded_after_years_and_resets_on_gain(self):
+        ctl=sqm.Controller((40.,8.),(None,None))
+        delays=[]
+        for i in range(100):
+            now=5.*365*86400+i*1800.
+            ctl.probe=dict(i=0,old=200.,new=205.,before=195.,samples=[195.])
+            ctl.finish_probe(now,'no_confirmed_gain',300)
+            delays.append(ctl.blocked_until[0]-now)
+        self.assertEqual(delays[:5],[300.,600.,1200.,1800.,1800.])
+        self.assertTrue(all(v==1800. for v in delays[3:]))
+        ctl.probe=dict(i=0,old=200.,new=205.,before=195.,samples=[205.])
+        ctl.finish_probe(now,'gain_observed',20,False)
+        self.assertEqual(ctl.retry_delay[0],300)
+        self.assertEqual(ctl.retry_delay[1],300)
+
+    def test_high_rate_writer_refuses_unobservable_fraction_before_native_io(self):
+        expected=((10000,10001),(1500.,41.),('a','b'))
+        with patch.object(sqm,'snapshot') as snapshot,patch.object(sqm,'run') as run:
+            for rate in (1000.001,1500.5,2000.001):
+                with self.assertRaises(ValueError):
+                    sqm.write_rate(expected,0,rate)
+            snapshot.assert_not_called()
+            run.assert_not_called()
+
+    def test_high_rate_writer_preserves_integer_mbps(self):
+        expected=((10000,10001),(1500.,41.),('a','b'))
+        after=(expected[0],(1505.,41.),expected[2])
+        with patch.object(sqm,'snapshot',side_effect=[expected,after]),patch.object(sqm,'run') as run:
+            self.assertEqual(sqm.write_rate(expected,0,1505.),after)
+            run.assert_called_once_with('/sbin/ipfw','pipe','10000','config','bw','1505000Kbit/s')
+
     def test_single_spike_no_cut(self):
         s=Sim()
         for raw in [10,10,200,10,10,10]: s.sample((0,40),raw)
