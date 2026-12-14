@@ -158,6 +158,20 @@ class CycleTests(unittest.TestCase):
         self.v.advance((1.,1.))
         self.cycle.step()
 
+    def test_failed_probe_waits_for_minimum_write_interval(self):
+        self.start_upward_probe()
+        self.v.advance((1.,1.))
+        self.v.now-=.25
+        row=self.cycle.step()
+        self.assertFalse(row['committed'])
+        self.assertTrue(self.v.backend.gain.failed)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.v.advance((1.,1.))
+        row=self.cycle.step()
+        self.assertTrue(row['verified_rollback'])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.policy.closed)
+
     def test_worker_waits_for_independent_gain_confirmation(self):
         self.start_upward_probe()
         guard=self.v.backend.gain
