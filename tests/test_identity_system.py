@@ -253,3 +253,82 @@ class SystemIdentityTests(unittest.TestCase):
                 system.records()
             self.assertEqual(system.config,initial)
             self.assertEqual(system.scope,'a'*64)
+
+
+    def test_shared_config_read_does_not_read_during_vendor_write(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'config.xml'
+            p.write_bytes(b'<opnsense><system/></opnsense>')
+            p.chmod(0o600)
+            with p.open('r+b') as writer:
+                fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                writer.truncate(0)
+                with self.assertRaisesRegex(s.IdentitySourceError,'config_lock_busy'):
+                    s.read_fixed(p,shared_lock=True)
+                writer.write(b'<opnsense><system/></opnsense>')
+                writer.flush()
+                fcntl.flock(writer.fileno(),fcntl.LOCK_UN)
+            self.assertEqual(s.read_fixed(p,shared_lock=True),b'<opnsense><system/></opnsense>')
+            with p.open('rb') as reader:
+                fcntl.flock(reader.fileno(),fcntl.LOCK_SH|fcntl.LOCK_NB)
+                self.assertEqual(s.read_fixed(p,shared_lock=True),b'<opnsense><system/></opnsense>')
+            with p.open('r+b') as writer:
+                # No leaked shared lock.
+                fcntl.flock(writer.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+
+    def test_config_read_uses_vendor_shared_lock(self):
+        with patch.object(s,'read_fixed',return_value=b'fixture') as read:
+            self.assertEqual(s.read_config(([],[])),b'fixture')
+            self.assertIs(read.call_args.kwargs['shared_lock'],True)
+
+    def test_scoped_config_writer_contention_retries_without_cached_proof(self):
+        data=b'<opnsense><system/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{'length':len(b)}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',side_effect=[
+                    s.IdentitySourceError('config_lock_busy'),
+                    data,s.IdentitySourceError('config_lock_busy'),data,data]) as cfg, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)), \
+                patch.object(s.time,'sleep') as sleep:
+            system.records()
+            self.assertEqual(cfg.call_count,5)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[.05,.10])
+            self.assertEqual(system.config,data)
+            self.assertEqual(system.scope,'a'*64)
+            cfg.side_effect=s.IdentitySourceError('config_lock_busy')
+            sleep.reset_mock()
+            with self.assertRaisesRegex(s.IdentitySourceError,'config_read:config_lock_busy'):
+                system.records()
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[.05,.10,.20])
+            self.assertEqual(system.config,data)
+            self.assertEqual(system.scope,'a'*64)
+
+    def test_security_failures_and_stable_invalid_xml_do_not_retry(self):
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config') as cfg, \
+                patch.object(s.time,'sleep') as sleep:
+            for code in ('unsafe_mode','owner_mismatch','link_count','config_owner_nss_mismatch'):
+                cfg.side_effect=s.IdentitySourceError(code)
+                with self.assertRaisesRegex(s.IdentitySourceError,'config_read:'+code):
+                    system.records()
+            cfg.side_effect=None
+            cfg.return_value=b'<opnsense><system>'
+            with self.assertRaisesRegex(s.IdentitySourceError,'config_parse:xml_parse'):
+                system.records()
+            sleep.assert_not_called()
+            self.assertIsNone(system.config)
+            self.assertIsNone(system.scope)
+
+    def test_fault_report_preserves_only_known_identity_codes(self):
+        from supervised_entry import fault_report
+        for code in ('config_read:config_lock_busy','config_recheck:source_changed',
+                     'config_parse:xml_parse','config_read:unsafe_mode','master_read:missing'):
+            self.assertEqual(fault_report(s.IdentitySourceError(code))['reason'],code.replace(':','_'))
+        self.assertEqual(fault_report(s.IdentitySourceError('config_read:private_value'))['reason'],
+                         'unclassified_fault')
