@@ -1,0 +1,165 @@
+/*
+ * Experimental read-only native measurement probe; NOT an installed helper.
+ * Build against the target FreeBSD headers. No writes, packet transmission,
+ * arbitrary sockopts, privilege changes, or user-supplied kernel buffers.
+ */
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <netinet/in.h>
+#include <netinet/ip_fw.h>
+#include <netinet/ip_dummynet.h>
+#include <ifaddrs.h>
+#include <inttypes.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define BUFFER_LIMIT (1024u * 1024u)
+
+static int
+number(const char *s, uint32_t *out)
+{
+    uint32_t n = 0;
+    if (*s == '\0' || strlen(s) > 5)
+        return -1;
+    for (; *s; ++s) {
+        if (*s < '0' || *s > '9')
+            return -1;
+        n = n * 10 + (uint32_t)(*s - '0');
+    }
+    if (n == 0 || n >= DN_MAX_ID)
+        return -1;
+    *out = n;
+    return 0;
+}
+
+static int
+counters(const char *name)
+{
+    struct ifaddrs *head = NULL, *it;
+    unsigned int index = if_nametoindex(name);
+    uint64_t rx = 0, tx = 0;
+    unsigned int found = 0;
+    if (index == 0 || getifaddrs(&head) != 0)
+        return -1;
+    for (it = head; it != NULL; it = it->ifa_next) {
+        if (it->ifa_name == NULL || strcmp(it->ifa_name, name) != 0 ||
+            it->ifa_addr == NULL || it->ifa_addr->sa_family != AF_LINK)
+            continue;
+        if (it->ifa_data == NULL ||
+            it->ifa_addr->sa_len < offsetof(struct sockaddr_dl, sdl_data)) {
+            found = 0;
+            break;
+        }
+        const struct sockaddr_dl *dl = (const void *)it->ifa_addr;
+        const struct if_data *data = it->ifa_data;
+        if (dl->sdl_index != index || data->ifi_datalen < sizeof(*data)) {
+            found = 0;
+            break;
+        }
+        rx = data->ifi_ibytes;
+        tx = data->ifi_obytes;
+        ++found;
+    }
+    freeifaddrs(head);
+    if (found != 1 || if_nametoindex(name) != index)
+        return -1;
+    printf("{\"schema\":1,\"ifindex\":%u,\"counters\":[%" PRIu64 ",%" PRIu64 "]}\n",
+        index, rx, tx);
+    return 0;
+}
+
+/* The kernel returns variable-length objects. memcpy avoids unaligned loads.
+ * Never interpret a partial record or accept ambiguous selected link IDs.
+ */
+static int
+links(const unsigned char *buf, size_t len, const uint32_t ids[2],
+    uint64_t rates[2])
+{
+    size_t offset = 0;
+    unsigned int seen[2] = {0, 0};
+    while (offset < len) {
+        struct dn_id oid;
+        if (len - offset < sizeof(oid))
+            return -1;
+        memcpy(&oid, buf + offset, sizeof(oid));
+        if (oid.len < sizeof(oid) || oid.len > len - offset)
+            return -1;
+        if (offset == 0) {
+            if (oid.type != DN_CMD_GET || oid.subtype != DN_SCH ||
+                oid.len != sizeof(oid) || oid.id > BUFFER_LIMIT)
+                return -1;
+        } else if (oid.type == DN_LINK) {
+            struct dn_link link;
+            if (oid.len != sizeof(link))
+                return -1;
+            memcpy(&link, buf + offset, sizeof(link));
+            for (size_t i = 0; i < 2; ++i) {
+                if (link.link_nr > 0 && (uint32_t)link.link_nr == ids[i]) {
+                    if (++seen[i] != 1 || link.bandwidth == 0 ||
+                        link.delay != 0 || link.burst != 0)
+                        return -1;
+                    rates[i] = link.bandwidth;
+                }
+            }
+        } else if (oid.type == DN_CMD_GET || oid.type >= DN_CMD_CONFIG) {
+            return -1;
+        }
+        offset += oid.len;
+    }
+    return seen[0] == 1 && seen[1] == 1 ? 0 : -1;
+}
+
+static int
+bandwidth(const uint32_t ids[2])
+{
+    unsigned char *buf = calloc(1, BUFFER_LIMIT);
+    if (buf == NULL)
+        return -1;
+    struct dn_id request = {
+        .len = sizeof(request), .type = DN_CMD_GET,
+        .subtype = DN_SCH, .id = DN_API_VERSION
+    };
+    memcpy(buf, &request, sizeof(request));
+    socklen_t len = BUFFER_LIMIT;
+    int fd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+    int result = -1;
+    uint64_t rates[2] = {0, 0};
+    if (fd >= 0) {
+        /* Exactly one fixed, read-only operation, equivalent to sched show. */
+        if (getsockopt(fd, IPPROTO_IP, IP_DUMMYNET3, buf, &len) == 0 &&
+            len > sizeof(request) && len < BUFFER_LIMIT - 4096 &&
+            links(buf, len, ids, rates) == 0) {
+            printf("{\"schema\":1,\"ids\":[%" PRIu32 ",%" PRIu32
+                "],\"bps\":[%" PRIu64 ",%" PRIu64 "],\"bandwidth_bits\":%zu}\n",
+                ids[0], ids[1], rates[0], rates[1],
+                8 * sizeof(((struct dn_link *)0)->bandwidth));
+            result = 0;
+        }
+        close(fd);
+    }
+    free(buf);
+    return result;
+}
+
+int
+main(int argc, char **argv)
+{
+    uint32_t ids[2];
+    if (argc == 3 && strcmp(argv[1], "counters") == 0 &&
+        strlen(argv[2]) > 0 && strlen(argv[2]) < IFNAMSIZ &&
+        strspn(argv[2], "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+            == strlen(argv[2]))
+        return counters(argv[2]) == 0 ? 0 : 2;
+    if (argc == 4 && strcmp(argv[1], "bandwidth") == 0 &&
+        number(argv[2], &ids[0]) == 0 && number(argv[3], &ids[1]) == 0 &&
+        ids[0] != ids[1])
+        return bandwidth(ids) == 0 ? 0 : 2;
+    return 2;
+}
