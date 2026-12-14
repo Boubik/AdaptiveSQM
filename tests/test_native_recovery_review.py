@@ -245,3 +245,13 @@ class ReviewTests(unittest.TestCase):
             review.retire_reviewed(state,observation,token,token,
                 Mock(side_effect=[observation,tuple(changed)]),Mock(),changed_route=True)
         self.assertEqual(sqm.read_recovery(state/'recovery.json'),self.journal)
+
+
+    def test_archive_metadata_mismatch_preserves_active_receipt(self):
+        state,observation,token=self.changed_route_fixture()
+        with patch.object(sqm,'bounded_private_json',return_value={'schema':1}):
+            with self.assertRaisesRegex(ValueError,'archive_verification_failed'):
+                review.retire_reviewed(state,observation,token,token,
+                    Mock(return_value=observation),Mock(),changed_route=True)
+        self.assertEqual(sqm.read_recovery(state/'recovery.json'),self.journal)
+        self.assertEqual(len(list(state.glob('recovery-retired-*'))),1)
