@@ -24,7 +24,7 @@ def child_environment(supervisor_pid=None, heartbeat=None):
 
 
 def isolated_child_spec(args,binding,count,lock):
-    """Future explicit supervisor handoff; not selected by the RC4 main loop.
+    """Explicit experimental supervisor handoff; legacy remains the default.
 
     Pass effective parsed settings and only the already-held supervisor fd.
     The reserved child validates the exact schema, identity and native lease.
@@ -89,7 +89,7 @@ def isolated_heartbeat(state,session,pid):
 
 
 def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep):
-    """Reserved supervisor monitor, finite or explicitly continuous. Not selected by main().
+    """Explicit supervisor monitor, finite or continuous; no automatic fallback.
 
     Parent selects the exact child/session before it can start. No restart,
     fallback, journal deletion or recovery write from this monitor. Caller
@@ -149,6 +149,29 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
            (count is None and not requested_stop))
     status('fault' if fault else 'stopped',runtime='isolated',runtime_session=session)
     return int(fault)
+
+
+def validate_runtime(args):
+    """Reject unsupported isolated settings before creating state or locks."""
+    if args.runtime=='legacy':
+        return
+    import platform
+    if (args.runtime!='isolated' or not args.active or args.duration!=0 or
+            args.snapshot_interval!=1 or os.geteuid()!=0 or platform.system()!='FreeBSD' or
+            Path(args.state_dir)!=Path('/var/db/adaptive_sqm') or
+            Path(__file__).absolute()!=Path('/usr/local/opnsense/scripts/adaptive_sqm/supervise.py')):
+        raise ValueError('Isolated runtime requires installed root active service, fixed state and one-second measurements')
+
+
+def select_isolated(args,token,journal):
+    """Check explicit selection without opening or modifying recovery state."""
+    if args.runtime=='legacy':
+        return False
+    if (args.runtime!='isolated' or not isinstance(token,str) or
+            not sqm.re.fullmatch(r'[0-9a-f]{64}',token) or
+            journal.exists() or journal.is_symlink()):
+        raise ValueError('Isolated runtime requires verified UUID binding and clean recovery state')
+    return True
 
 
 def verified_setup_missing(requested):
@@ -244,6 +267,8 @@ def can_retry(code, fault, stopping, continuous, journal):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--active', action='store_true', help='continuous writes; default observe')
+    parser.add_argument('--runtime',choices=('legacy','isolated'),default='legacy',
+                        help='explicit experimental isolated runtime; default legacy')
     parser.add_argument('--interface',default='auto')
     parser.add_argument('--state-dir',default='/var/db/adaptive_sqm')
     parser.add_argument('--duration',type=int,default=0,help='observe seconds, or zero for continuous; active must be zero')
@@ -266,6 +291,8 @@ def main():
     if args.duration<0: parser.error('negative duration')
     if not 5<=args.startup_timeout<=600: parser.error('startup timeout must be 5–600 seconds')
     if not sqm.re.fullmatch(r'[A-Za-z0-9_]{1,15}',args.interface): parser.error('invalid interface name')
+    try: validate_runtime(args)
+    except ValueError as exc: parser.error(str(exc))
     state=private_dir(args.state_dir)
     with sqm.open_lock(state/'supervisor.lock') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -278,6 +305,7 @@ def main():
             sqm.require_setup_finalized(state)
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
+        isolated=select_isolated(args,token,journal)
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
         common=[sys.executable,'-E','-s','-u',str(script),'--state-dir',str(state),'--binding-token',token,'--probe-targets',','.join(sqm.TARGETS),'--snapshot-interval',str(args.snapshot_interval)]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
@@ -297,6 +325,7 @@ def main():
         scope=sqm.hashlib.sha256(sqm.json.dumps([args.interface,list(sqm.TARGETS),token]).encode()).hexdigest()
         def status(phase, **fields):
             nonlocal availability_minute
+            if isolated: fields.setdefault('runtime','isolated')
             if phase=='waiting_wan': fields['wait_reason']=getattr(args,'wait_reason','wan_unverified')
             sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,
@@ -347,6 +376,14 @@ def main():
             if reconnects.started is not None:
                 reconnects.recovered(time.monotonic())
                 emit(event='wan_readiness_restored',duration_seconds=reconnects.last)
+            if isolated:
+                # Never enter the legacy writer or reconnect path after an
+                # isolated session, including launch failure.
+                try:
+                    return run_isolated_child(args,token,None,lock,status,lambda:stopping)
+                except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                    status('fault',reason='isolated_runtime_fault')
+                    return 1
             heartbeat.touch(mode=0o600)
             child=subprocess.Popen(cmd+['--interface',args.resolved_interface],env=env)
             status('running',worker_pid=child.pid)
