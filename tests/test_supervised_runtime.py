@@ -175,3 +175,68 @@ class LaunchIdentityTests(unittest.TestCase):
         (self.path/identity.LOCK).touch(mode=0o600)
         with self.assertRaises(ValueError):
             launch_identity.verify_store(self.store,self.path)
+
+
+class LearnedRatesTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/'learned-rates.json'
+        self.now=100000.
+        self.policy=runtime.broker_policy.Policy('a'*64,'b'*64,'c'*64,
+            (155000,30000),(31000,6000),(200000,41000),active=True)
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now)
+
+    def event(self,before,after,*,committed=False,confirmed=False):
+        self.policy.rates=after
+        self.learned.observe(dict(observed_rates_kbit=list(before),verified_rates_kbit=list(after),
+                                 committed=committed,gain_confirmed=confirmed))
+
+    def test_only_independently_confirmed_gain_persists_and_latest_wins(self):
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.assertFalse(self.path.exists())
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        self.assertEqual(self.learned.hints(),(159650,None))
+        self.now+=10
+        self.event((159650,30000),(164400,30000),committed=True)
+        self.event((164400,30000),(164400,30000),confirmed=True)
+        self.now+=10
+        self.event((164400,30000),(164400,30500),committed=True)
+        self.event((164400,30500),(164400,30500),confirmed=True)
+        self.assertEqual(self.learned.hints(),(164400,30500))
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now)
+        self.assertEqual(restored.hints(),(164400,30500))
+        self.now+=runtime.LearnedRates.MAX_AGE-5
+        self.assertEqual(restored.hints(),(None,30500))
+        self.now+=6
+        self.assertEqual(restored.hints(),(None,None))
+
+    def test_rollback_or_reduction_invalidates_higher_hint_without_learning_trial(self):
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        self.event((159650,30000),(164400,30000),committed=True)
+        self.event((164400,30000),(159650,30000),committed=True)
+        self.assertEqual(self.learned.hints(),(159650,None))
+        self.event((159650,30000),(150000,30000),committed=True)
+        self.assertEqual(self.learned.hints(),(None,None))
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),(None,None))
+
+    def test_route_scope_bounds_and_future_timestamp_reject_hints(self):
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        for field,value in (('route','d'*64),('identity','e'*64),('caps',(155000,41000))):
+            old=getattr(self.policy,field)
+            setattr(self.policy,field,value)
+            self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),(None,None))
+            setattr(self.policy,field,old)
+        self.now-=1
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),(None,None))
+
+    def test_unsafe_or_malformed_advisory_cache_is_ignored(self):
+        self.path.write_text('not-json')
+        self.path.chmod(0o600)
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now)
+        self.assertEqual(restored.hints(),(None,None))
+        self.assertFalse(restored.writable)
+        restored.save()
+        self.assertEqual(self.path.read_text(),'not-json')
