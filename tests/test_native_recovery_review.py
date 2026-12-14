@@ -147,3 +147,18 @@ class ReviewTests(unittest.TestCase):
             Mock(return_value=observation),Mock())
         self.assertNotEqual(name,old.name)
         self.assertEqual((old/'recovery.json').read_text(),'old')
+
+
+    def test_settled_initial_receipt_archived_without_shaper_write(self):
+        self.journal['initial']=[200.,41.]
+        self.journal['allowed']=[[200.,41.]]
+        self.assertEqual(self.assess()['recovery_kind'],'settled_initial')
+        state,observation,token=self.retirement_fixture()
+        with patch.object(sqm,'write_rate') as writer:
+            name=review.retire_reviewed(state,observation,token,token,
+                Mock(return_value=observation),Mock())
+            writer.assert_not_called()
+        self.assertFalse((state/'recovery.json').exists())
+        self.assertEqual(sqm.read_recovery(state/name/'recovery.json'),self.journal)
+        self.assertEqual(sqm.bounded_private_json(state/name/'review.json',16384)['reason'],
+                         'administrator_accepted_settled_initial')
