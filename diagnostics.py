@@ -45,8 +45,18 @@ def project_event(row):
         value=row.get(key)
         if isinstance(value,list) and len(value)==2 and all(num(v) is not None for v in value):
             out[key]=value
-    if row['event']=='isolated_baseline' and type(row.get('samples_total')) is int and 0<=row['samples_total']<=sqm.ISOLATED_COUNTER_MAX:
+    if row['event'] in ('isolated_baseline','applied','probe_result') and type(row.get('samples_total')) is int and 0<=row['samples_total']<=sqm.ISOLATED_COUNTER_MAX:
         out['samples_total']=row['samples_total']
+    if row['event'] in ('applied','probe_result'):
+        traffic=row.get('traffic_mbps')
+        if type(traffic) is list and len(traffic)==2 and all(num(v) is not None and 0<=v<=100000 for v in traffic):
+            out['traffic_mbps']=traffic
+        delay=num(row.get('excess_rtt_ms'))
+        if delay is not None and 0<=delay<=60000:
+            out['excess_rtt_ms']=delay
+        replies=row.get('probe_replies')
+        if type(replies) is int and 0<=replies<=3:
+            out['probe_replies']=replies
     if row['event']=='isolated_worker_exit' and type(row.get('exit_status')) is int and -128<=row['exit_status']<=255:
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
