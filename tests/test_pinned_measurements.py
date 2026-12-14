@@ -1,0 +1,122 @@
+"""Cache only verified XML projection, never native observations or account proof."""
+import hashlib
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'contrib/experimental'))
+import adaptive_sqm as sqm
+import identity_system as identity
+from trusted_measurements import PinnedPersistent
+from test_setup import config
+from test_binding import plan
+from test_selection import CUSTOM
+from test_inventory import QUEUES,SCHED
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.data=config()
+        self.read=Mock(return_value=self.data)
+        self.parse=Mock(wraps=sqm.persistent_shaper)
+        self.cache=PinnedPersistent(self.read,self.parse,
+                                   hashlib.sha256(self.data).hexdigest(),sqm.CONFIG_LIMIT)
+
+    def test_exact_bytes_read_every_time_parse_once_and_copy(self):
+        first=self.cache.read()
+        first['pipes'].clear()
+        for _ in range(4):
+            self.assertEqual(self.cache.read(),sqm.persistent_shaper(self.data))
+        self.assertEqual(self.parse.call_count,1)
+        self.assertEqual(self.read.call_count,5)
+
+    def test_same_length_configuration_change_invalidates_permanently(self):
+        self.cache.read()
+        self.read.return_value=self.data.replace(b'<bandwidth>200</bandwidth>',
+                                                 b'<bandwidth>201</bandwidth>')
+        self.assertEqual(len(self.read.return_value),len(self.data))
+        self.assertNotEqual(self.read.return_value,self.data)
+        with self.assertRaisesRegex(ValueError,'Pinned configuration changed'):
+            self.cache.read()
+        self.read.return_value=self.data
+        with self.assertRaisesRegex(ValueError,'invalidated'):
+            self.cache.read()
+        self.assertEqual(self.parse.call_count,1)
+
+    def test_read_failure_never_returns_cached_projection(self):
+        self.cache.read()
+        self.read.side_effect=OSError('fixture')
+        with self.assertRaises(OSError):
+            self.cache.read()
+        self.read.side_effect=None
+        with self.assertRaises(ValueError):
+            self.cache.read()
+
+    def test_initial_invalid_projection_never_reused(self):
+        self.parse.side_effect=ValueError('fixture')
+        with self.assertRaises(ValueError):
+            self.cache.read()
+        self.parse.side_effect=None
+        with self.assertRaises(ValueError):
+            self.cache.read()
+        self.assertEqual(self.parse.call_count,1)
+
+    def test_bound_snapshot_still_reads_native_state_every_time(self):
+        binding=sqm.binding_from_plan(plan())
+        with patch.multiple(sqm,BINDING=binding,BINDING_PATH=None,
+                            BINDING_TOKEN=sqm.binding_token(binding),IFACE='igc0'), \
+                patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]*3) as run, \
+                patch.object(sqm,'read_persistent',return_value=sqm.persistent_shaper(self.data)) as strict:
+            a=sqm.snapshot(persistent_reader=self.cache.read)
+            b=sqm.snapshot(persistent_reader=self.cache.read)
+            c=sqm.snapshot()
+            self.assertEqual(a,b)
+            self.assertEqual(b,c)
+            self.assertEqual(run.call_count,9)
+            self.assertEqual(strict.call_count,1)
+        self.assertEqual(self.read.call_count,2)
+        self.assertEqual(self.parse.call_count,1)
+
+    def test_cached_xml_does_not_hide_native_rule_removal(self):
+        binding=sqm.binding_from_plan(plan())
+        with patch.multiple(sqm,BINDING=binding,BINDING_PATH=None,
+                            BINDING_TOKEN=sqm.binding_token(binding),IFACE='igc0'), \
+                patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED,'',QUEUES,SCHED]):
+            sqm.snapshot(persistent_reader=self.cache.read)
+            with self.assertRaises(ValueError):
+                sqm.snapshot(persistent_reader=self.cache.read)
+
+
+class IdentityParseTests(unittest.TestCase):
+    def test_config_parse_reused_but_sources_and_nss_rechecked(self):
+        system=identity.System()
+        data=b'<opnsense><system/></opnsense>'
+        with patch.object(identity.os.path,'lexists',return_value=False), \
+                patch.object(identity,'read_fixed',return_value=b'fixture') as raw, \
+                patch.object(identity,'local_records',return_value=([],[])), \
+                patch.object(identity,'read_config',return_value=data) as cfg, \
+                patch.object(identity.identity,'system_records',return_value=([],[],None)) as nss, \
+                patch.object(identity,'configured_ids',wraps=identity.configured_ids) as parse:
+            self.assertEqual(system.records(),([],[],None))
+            self.assertEqual(system.records(),([],[],None))
+            self.assertEqual(raw.call_count,8)
+            self.assertEqual(cfg.call_count,4)
+            self.assertEqual(nss.call_count,2)
+            self.assertEqual(parse.call_count,1)
+            cfg.return_value=data.replace(b'<system/>',b'<system></system>')
+            with self.assertRaisesRegex(ValueError,'config_changed'):
+                system.records()
+            self.assertEqual(parse.call_count,1)
+
+    def test_nss_failure_not_hidden_by_parsed_config(self):
+        system=identity.System()
+        with patch.object(identity.os.path,'lexists',return_value=False), \
+                patch.object(identity,'read_fixed',return_value=b'fixture'), \
+                patch.object(identity,'local_records',return_value=([],[])), \
+                patch.object(identity,'read_config',return_value=b'<opnsense><system/></opnsense>'), \
+                patch.object(identity.identity,'system_records',side_effect=[([],[],None),ValueError('fixture')]):
+            system.records()
+            with self.assertRaisesRegex(ValueError,'nss_lookup'):
+                system.records()
