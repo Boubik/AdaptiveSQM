@@ -165,8 +165,10 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                         allowed_count=len(allowed) if type(allowed) is list and 1<=len(allowed)<=2 else None,
                         unconfirmed_increase='unconfirmed_increase' in journal,
                         readable=bool(journal))
+    pause_history=None
     try:
         tail=diagnostics.read_events()['events']
+        pause_history=diagnostics.pause_history(tail)
         events=compact_events(tail) if compact else tail[-10:]
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         events=None
@@ -174,7 +176,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,
-                learned_rates=learned_projection(state,now),
+                learned_rates=learned_projection(state,now),pause_history=pause_history,
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
