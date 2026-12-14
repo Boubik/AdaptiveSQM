@@ -192,7 +192,7 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
             if read()!=first:
                 raise ValueError('Reload evidence changed during quiet interval')
             archive_reset(backend,first,read)
-            return confirmed
+            return confirmed,tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
     raise ValueError('Reload did not settle or service stopping')
 
 
@@ -202,7 +202,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
 
     The caller owns the watchdog and status publishing. Publication receives
     only trusted local cycle projection; no existing GUI compatibility claim.
-    No retry or legacy fallback after failure.
+    Only the narrowly verified configured-reset boundary can start a fresh
+    policy epoch; all other failures remain terminal. No legacy fallback.
     """
     config.validate()
     if (type(rotate_workers) is not bool or
@@ -240,6 +241,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         # every fresh policy/worker epoch. No old intent or baseline is reused.
         gate=native_backend.FirewallEpoch() if rotate_workers else None
         epoch=None
+        expected_restart=None
         sequence=0
         reset_times=[]
         def publish_row(row):
@@ -256,6 +258,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                 with ExitStack() as stack:
                     with context as stamp:
                         evidence=reader.collect()
+                        if expected_restart is not None and (evidence.identity,evidence.route,evidence.rates)!=expected_restart:
+                            raise ValueError('Reload restart evidence changed')
                         if epoch is None:
                             epoch=stamp
                         floors,caps=config.bounds(evidence.rates)
@@ -294,8 +298,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             # Clear old published measurements before waiting;
                             # the worker has been reaped by run_rotating.
                             rebase()
-                            epoch=settle_reset(gate,epoch,backend,config,initial,
+                            epoch,rates=settle_reset(gate,epoch,backend,config,initial,
                                                stopping=stopping,progress=progress)
+                            expected_restart=(policy.identity,policy.route,rates)
                             reset_times.append(time.monotonic())
                             sqm.emit(event='isolated_configured_reset',automatic=True)
                 # Old policy closed and journal archived, leases still held.
