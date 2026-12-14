@@ -7,6 +7,8 @@ name=adaptive_sqm
 rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
+# run_rc_command temporarily forces rcvar=YES for one* commands.
+adaptive_sqm_configured_enable=$adaptive_sqm_enable
 : ${adaptive_sqm_active:=NO}
 : ${adaptive_sqm_runtime:=legacy}
 : ${adaptive_sqm_interface:=auto}
@@ -74,7 +76,7 @@ adaptive_sqm_status() {
     configured=observe
     if checkyesno adaptive_sqm_active; then configured=active; fi
     boot=disabled
-    if checkyesno adaptive_sqm_enable; then boot=enabled; fi
+    if checkyesno adaptive_sqm_configured_enable; then boot=enabled; fi
     echo "Configured mode: $configured; autostart: $boot"
     echo "Configured runtime: $adaptive_sqm_runtime"
     echo "Configured profile: $adaptive_sqm_profile"
