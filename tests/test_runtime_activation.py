@@ -150,3 +150,20 @@ run_rc_command() {
                     capture_output=True,text=True,timeout=5)
                 self.assertEqual(result.returncode,1,result.stderr)
                 self.assertIn('Configured mode: active; autostart: '+label,result.stdout)
+
+
+    def test_fault_report_only_fixed_codes_and_no_exception_details(self):
+        for exc,reason in (
+            (ValueError('Broker step exceeds approved envelope'),'proposal_step_envelope'),
+            (ValueError('Measurement quorum unavailable'),'probe_quorum_lost'),
+            (ValueError('secret=/conf/config.xml'),'unclassified_fault'),
+            (ValueError('Broker step exceeds approved envelope','secret'),'unclassified_fault'),
+            (EOFError('private message'),'ipc_eof'),
+            (TimeoutError('private message'),'operation_timeout'),
+            (OSError(5,'secret','/conf/config.xml'),'os_error')):
+            with self.subTest(reason=reason):
+                row=entry.fault_report(exc)
+                self.assertEqual(row,dict(schema=1,ok=False,
+                    error='isolated_runtime_refused_or_fault',reason=reason))
+                self.assertNotIn('secret',str(row))
+                self.assertNotIn('/conf/config.xml',str(row))
