@@ -225,3 +225,62 @@ class SystemIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'account_sources_changed'):
                     system.records()
                 self.assertEqual(system.config,updated)
+
+
+    def test_nginx_ban_only_exception_does_not_ignore_model_or_waf_changes(self):
+        ban=(b'<ban uuid="12345678-1234-1234-1234-123456789abc">'
+             b'<ip>192.0.2.1</ip><time>123</time></ban>')
+        before=(b'<opnsense><system/><revision><time>1</time><username>root</username>'
+                b'<description>old</description></revision><OPNsense>'
+                b'<Nginx version="1.35.2"><general><enabled>1</enabled></general>'
+                b'\n  </Nginx><TrafficShaper/></OPNsense></opnsense>')
+        after=before.replace(b'</Nginx>',ban+b'\n  </Nginx>').replace(b'<time>1</time>',b'<time>2</time>')
+        self.assertTrue(s.nginx_ban_only_change(before,after))
+        self.assertTrue(s.nginx_ban_only_change(after,before))
+        self.assertTrue(s.nginx_ban_only_change(after,after.replace(b'192.0.2.1',b'2001:db8::/64')))
+        self.assertFalse(s.nginx_ban_only_change(after,after))
+        for bad in (after.replace(b'1.35.2',b'1.35.3'),
+                    after.replace(b'<enabled>1',b'<enabled>0'),
+                    after.replace(b'<TrafficShaper/>',b'<TrafficShaper><pipes/></TrafficShaper>'),
+                    after.replace(b'<system/>',b'<system><user/></system>'),
+                    after.replace(b'192.0.2.1',b'not-an-address'),
+                    after.replace(b'<time>123',b'<time>-1'),
+                    after.replace(b'<time>123</time>',b'<time>123</time><time>124</time>'),
+                    after.replace(b'<ip>',b'<ip extra="1">'),
+                    after.replace(b'<ip>',b'<ip><!--unknown-->'),
+                    after.replace(b'<ip>192.0.2.1</ip>',b'<ip><nested/></ip>'),
+                    after.replace(b'</ban>',b'<unknown/></ban>'),
+                    after.replace(b'</ban>',b'</ban>'+ban),
+                    after.replace(b'<Nginx ',b'<Nginx unexpected="x" '),
+                    after.replace(b'</OPNsense>',b'<Nginx/></OPNsense>')):
+            with self.subTest(bad=bad):
+                self.assertFalse(s.nginx_ban_only_change(before,bad))
+
+    def test_nginx_ban_changes_require_opt_in_and_full_account_recheck(self):
+        before=(b'<opnsense><system/><revision><time>1</time><username>root</username>'
+                b'<description>old</description></revision><OPNsense><Nginx>'
+                b'</Nginx></OPNsense></opnsense>')
+        after=before.replace(b'</Nginx>',
+            b'<ban uuid="12345678-1234-1234-1234-123456789abc"><ip>192.0.2.1</ip>'
+            b'<time>123</time></ban></Nginx>')
+        for enabled in (False,True):
+            system=s.System(allow_revision_changes=True,allow_nginx_ban_changes=enabled)
+            with patch.object(s.os.path,'lexists',return_value=False), \
+                    patch.object(s,'read_fixed',return_value=b'fixture'), \
+                    patch.object(s,'local_records',return_value=([],[])), \
+                    patch.object(s,'read_config',return_value=before) as cfg, \
+                    patch.object(s.identity,'system_records',return_value=([],[],None)) as nss:
+                system.records()
+                cfg.return_value=after
+                if not enabled:
+                    with self.assertRaisesRegex(ValueError,'config_changed'):
+                        system.records()
+                    continue
+                system.records()
+                self.assertEqual(system.last_change,'nginx_bans')
+                self.assertEqual(system.config,after)
+                self.assertEqual(nss.call_count,2)
+                cfg.return_value=after.replace(b'</Nginx>',b'<general/></Nginx>')
+                with self.assertRaisesRegex(ValueError,'config_changed'):
+                    system.records()
+                self.assertEqual(system.config,after)
