@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.0-rc5 — candidate for controlled native acceptance
+- Add explicit opt-in isolated runtime with a root broker and dedicated, bounded Capsicum workers, verified installed source bundle, independent write authorization, durable recovery, gain verification and worker rotation. Normal upgrades remain legacy by default; no automatic migration or fallback from isolated faults.
+- Add explicit stopped UUID/service-identity migration, scoped numeric ownership review, pinned confirmation, and separately verified account commands. No automatic account deletion or adoption. ACL and live account persistence require operator verification.
+- Add operator-confirmed archival retirement of settled external resets and recovery-aware health reporting. In isolated continuous mode, coordinate cycles with the existing OPNsense filter lock; a changed trusted lock generation plus stable configured rates, unchanged source/route/identity and settled journal can initiate a fresh policy/worker epoch. Keep the latest automatic archive only; unknown changes and unresolved writes remain terminal. Legacy runtime retains its previous external-change guard. No vendor script edits.
+- Add native stopped-service acceptance, tested on OPNsense with 30 successful checks and unchanged firewall integrity at the pre-RC5 implementation commit. Native reload coordination, installed account migration, active isolated IPFW writes, loaded/reboot/soak tests and release CI on the exact candidate still need acceptance.
+- Experimental candidate; stable remains 1.15.1. Do not install or activate on the only remote management path; use a test appliance or independent console and verified backup.
+
 ## 1.16.0-rc4 — 2026-12-14
 - Extract the existing regulation controller into a shared module, preserving the current active strategy and defaults. Add deterministic replay and isolated controller channel fixtures; the production service still runs with its existing privileges.
 - Harden Python startup and child environment, improve native integrity capture bounds, and prevent managed-start inherited-output-pipe timeouts. Native upgrade and integrity comparison required for this candidate.
