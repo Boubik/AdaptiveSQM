@@ -67,7 +67,7 @@
 
             <div class="table-responsive"><table class="table table-condensed">
                 <tbody>
-                    <tr><th>Worker + child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
+                    <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Missed quorum samples</th><td id="asqm-missed">—</td><th>Bandwidth writes</th><td id="asqm-writes">—</td></tr>
                     <tr><th>Passive snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity">—</td></tr>
@@ -114,8 +114,8 @@
         <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Worker CPU (% of one core)</h4><p>Average since worker startup</p>
-                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Worker CPU average"></svg>
+                <h4>Measurement CPU (% of one core)</h4><p>Average since measurement process startup, including reaped child processes</p>
+                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Measurement CPU average"></svg>
             </div></div>
         </div>
         <div class="row">
