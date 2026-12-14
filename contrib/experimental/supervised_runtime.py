@@ -423,9 +423,14 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
                         def worker(rates,holds,budget):
                             identity_check()
+                            hints=learned.hints() if learned is not None else (None,None)
+                            if learned is not None:
+                                sqm.emit(event='isolated_learned_rates',outcome='available' if any(
+                                    v is not None for v in hints) else 'unavailable',
+                                    learned_mbps=[v/1000 if v is not None else None for v in hints])
                             return worker_runtime.session(uid,gid,budget,rates,
                                 list(floors),list(caps),config.thresholds,holds=holds,
-                                learned=learned.hints() if learned is not None else (None,None))
+                                learned=hints)
                         def resync_notice(outcome,reason):
                             if outcome=='started':
                                 rebase()
