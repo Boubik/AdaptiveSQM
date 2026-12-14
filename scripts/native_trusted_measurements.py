@@ -125,7 +125,7 @@ def collect():
         stage='local_settings'
         rc=mg.read_rc()
         values=mg.service_settings(rc)
-        if mg.custom_rc_options(rc):
+        if mg.diagnostic_rc_options(rc):
             raise ValueError('Custom rc options require review')
         sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
         binding=sqm.configure_binding(STATE)
