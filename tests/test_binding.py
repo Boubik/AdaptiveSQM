@@ -93,6 +93,36 @@ class BindingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'binding changed'):
                     sqm.snapshot()
 
+    def test_bound_snapshot_parses_each_fresh_native_triplet_once(self):
+        sqm.BINDING=sqm.binding_from_plan(plan())
+        sqm.BINDING_TOKEN=sqm.binding_token(sqm.BINDING)
+        sqm.IFACE='igc0'
+        persistent=sqm.persistent_shaper(config())
+        expected=sqm.snapshot_from_text(CUSTOM,QUEUES,SCHED,'igc0',SELECTED)
+        with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]*2) as run, \
+                patch.object(sqm,'snapshot_from_text',wraps=sqm.snapshot_from_text) as parse, \
+                patch.object(sqm,'read_persistent',return_value=persistent) as read:
+            first=sqm.snapshot()
+            second=sqm.snapshot()
+        self.assertEqual(run.call_count,6)
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(parse.call_count,2)
+        self.assertEqual(first,second)
+        self.assertEqual(first,(expected[0],expected[1],tuple(
+            sig+(sqm.BINDING_TOKEN,) for sig in expected[2])))
+
+    def test_snapshot_never_reuses_previous_valid_native_triplet(self):
+        sqm.BINDING=sqm.binding_from_plan(plan())
+        sqm.BINDING_TOKEN=sqm.binding_token(sqm.BINDING)
+        sqm.IFACE='igc0'
+        persistent=sqm.persistent_shaper(config())
+        overlapping=CUSTOM+'\\n99999 queue 999 ip from any to any in via igc0 // unrelated'
+        with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED,overlapping,QUEUES,SCHED]), \
+                patch.object(sqm,'read_persistent',return_value=persistent):
+            sqm.snapshot()
+            with self.assertRaises(ValueError):
+                sqm.snapshot()
+
     def test_bound_snapshot_refuses_changed_persistent_mapping(self):
         sqm.BINDING=sqm.binding_from_plan(plan())
         sqm.BINDING_TOKEN=sqm.binding_token(sqm.BINDING)
