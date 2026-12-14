@@ -30,7 +30,7 @@ class Projection:
         self.gains=0
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)-{'probe_replies_ms'}!=KEYS or
+        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback'}!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -46,7 +46,11 @@ class Projection:
                 any(v is not None and not number(v,60000) for v in replies) or
                 sum(v is not None for v in replies)<2):
             raise ValueError('Invalid trusted probe telemetry')
+        rollback=row.get('verified_rollback',False)
         before,after=row['observed_rates_kbit'],row['verified_rates_kbit']
+        if (type(rollback) is not bool or (rollback and (not row['committed'] or
+                not any(a>b for a,b in zip(before,after))))):
+            raise ValueError('Invalid verified rollback telemetry')
         changed=sum(a!=b for a,b in zip(before,after))
         if (changed!=int(row['committed']) or (self.previous is not None and before!=self.previous) or
                 (row['gain_confirmed'] and row['committed'])):
@@ -89,6 +93,7 @@ class Publisher:
         self.probes=sqm.ProbeTelemetry()
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
+        self.baseline_state=None
 
     @staticmethod
     def cpu_time():
@@ -124,13 +129,18 @@ class Publisher:
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
             probe_quality=row['probe_quality']))
+        if replies is not None and metrics['baseline_ready']!=self.baseline_state:
+            self.baseline_state=metrics['baseline_ready']
+            sqm.emit(event='isolated_baseline',outcome='ready' if self.baseline_state else 'calibrating',
+                     limit_mbps=metrics['limit_mbps'],samples_total=metrics['samples_total'])
         # Only verified broker observations, not worker-supplied reason
         # strings. No extra native calls, probes or per-sample log output.
         if row['committed']:
             before=row['observed_rates_kbit']
             after=row['verified_rates_kbit']
             i=next(i for i in range(2) if before[i]!=after[i])
-            sqm.emit(event='applied',reason='verified_increase' if after[i]>before[i] else 'verified_reduction',
+            sqm.emit(event='applied',reason=('verified_rollback' if row.get('verified_rollback',False) else
+                         'verified_increase' if after[i]>before[i] else 'verified_reduction'),
                      direction=('down','up')[i],limit_mbps=metrics['limit_mbps'],
                      before_mbps=before[i]/1000,after_mbps=after[i]/1000)
         elif row['gain_confirmed']:
@@ -161,6 +171,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        self.baseline_state=None
         self.probes=sqm.ProbeTelemetry()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
