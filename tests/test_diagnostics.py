@@ -101,3 +101,16 @@ class DiagnosticsTests(unittest.TestCase):
                    reason='counter_interval_long',outcome='completed',raw='private')
         self.assertEqual(d.project_event(event),dict(ts=STAMP,event='isolated_measurement_resync',
                          reason='counter_interval_long',outcome='completed'))
+
+
+    def test_lifecycle_events_project_only_safe_fields(self):
+        row=dict(ts=STAMP,event='isolated_baseline',outcome='ready',samples_total=15,
+                 limit_mbps=[155,30],runtime_session='secret',probe_replies_ms=[1,2,3])
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_baseline',
+                         outcome='ready',samples_total=15,limit_mbps=[155,30]))
+        self.assertNotIn('samples_total',d.project_event(dict(row,samples_total=True)))
+        self.assertNotIn('samples_total',d.project_event(dict(row,samples_total=-1)))
+        self.assertEqual(d.project_event(dict(ts=STAMP,event='isolated_worker_rotation',
+                         outcome='completed',reason='sample_budget',pid=123)),
+                         dict(ts=STAMP,event='isolated_worker_rotation',outcome='completed',
+                              reason='sample_budget'))
