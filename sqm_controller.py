@@ -222,6 +222,9 @@ class Controller:
     def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
+        if self.probe and trusted_gain=='hold':
+            self.reason='trusted_write_cooldown'
+            return None
         if self.probe and trusted_gain=='rollback':
             return self.finish_probe(now,'trusted_evidence_lost',30)
         raw=delay if raw is None else raw
@@ -270,11 +273,15 @@ class Controller:
                 else: p['low_load']+=1
             needed=max(min((.5,.20)[i],max(.001,.005*p['old'])),(p['new']-p['old'])*.40)
             n=len(p['samples']); gain=statistics.median(p['samples'])-p['before'] if n else 0
-            if (trusted_gain=='confirm' or (trusted_gain is None and
-                    n>=3 and elapsed>=3 and gain>=needed and
+            local_gain=(n>=3 and elapsed>=3 and gain>=needed and
                     sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
-                    max(p['delays'])<self.high)):
+                    max(p['delays'])<self.high)
+            if local_gain and trusted_gain in (None,'confirm'):
                 return self.finish_probe(now,'gain_observed',20,False)
+            if trusted_gain=='confirm':
+                # Independent evidence is necessary, not sufficient to
+                # override a disagreeing local controller. Roll back.
+                return self.finish_probe(now,'trusted_evidence_lost',30)
             if p['low_load']>=2 or elapsed>=8:
                 if n>=3 and gain<needed: return self.finish_probe(now,'no_confirmed_gain',300)
                 if p['low_load']>=2: return self.finish_probe(now,'load_ended',20)
