@@ -27,6 +27,10 @@ KNOWN={'revision','system','interfaces','filter','nat','OPNsense','aliases',
 MAX_ENTRIES=4096
 
 
+def checked(stage,operation,*args,**kwargs):
+    return identity.source_step(stage,operation,*args,**kwargs)
+
+
 def stamp(value):
     return datetime.fromtimestamp(value,timezone.utc).isoformat(timespec='seconds')
 
@@ -54,16 +58,23 @@ def compare(before,after):
                 note='Top-level categories only; empty categories do not prove byte equality.')
 
 
-def candidates(directory,at):
+def candidates(directory,at,*,owner_check=None):
     directory=Path(directory)
     st=directory.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.geteuid() or st.st_mode&0o022:
-        raise ValueError('Unsafe backup directory')
+    if not stat.S_ISDIR(st.st_mode):
+        raise identity.IdentitySourceError('not_directory')
+    if owner_check is None:
+        if st.st_uid!=os.geteuid():
+            raise identity.IdentitySourceError('owner_mismatch')
+    else:
+        owner_check(st)
+    if st.st_mode&0o022:
+        raise identity.IdentitySourceError('unsafe_mode')
     rows=[]
     with os.scandir(directory) as entries:
         for index,entry in enumerate(entries):
             if index>=MAX_ENTRIES:
-                raise ValueError('Backup scan limit')
+                raise identity.IdentitySourceError('scan_limit')
             if not re.fullmatch(r'config-[0-9][0-9._-]{0,63}\.xml',entry.name):
                 continue
             info=entry.stat(follow_symlinks=False)
@@ -75,24 +86,41 @@ def candidates(directory,at):
 
 
 def review(at):
-    local=identity.local_records(identity.read_fixed(identity.MASTER,private=True),
-                                 identity.read_fixed(identity.GROUP))
-    def read(path):
-        return identity.read_fixed(path,owner_check=lambda st:identity.check_config_owner(st,*local))
-    before,after=candidates(BACKUPS,at)
     result=dict(schema=1,read_only=True,fault_utc=stamp(at),before=None,after=None,
-                comparisons={},note='Backup selection by filesystem mtime; snapshots may not bracket the actual change.')
-    current=read(identity.CONFIG)
-    for key,row in (('before',before),('after',after)):
-        if row is not None:
-            result[key]=dict(mtime_utc=stamp(row[0]/1e9))
-    if before:
-        old=read(before[1])
-        result['comparisons']['before_to_current']=compare(old,current)
-        if after:
-            result['comparisons']['before_to_after']=compare(old,read(after[1]))
-    elif after:
-        result['comparisons']['after_to_current']=compare(read(after[1]),current)
+                comparisons={},errors={},note='Backup selection by filesystem mtime; snapshots may not bracket the actual change.')
+    local=checked('local_parse',identity.local_records,
+        checked('master_read',identity.read_fixed,identity.MASTER,private=True),
+        checked('group_read',identity.read_fixed,identity.GROUP))
+    def owner(st):
+        identity.check_config_owner(st,*local)
+    def read(path):
+        return identity.read_fixed(path,owner_check=owner)
+    def attempt(stage,operation,*args,**kwargs):
+        try:
+            return checked(stage,operation,*args,**kwargs)
+        except identity.IdentitySourceError as exc:
+            result['errors'][stage]=exc.code
+            return None
+    current=attempt('current_read',read,identity.CONFIG)
+    result['current_mtime_utc']=attempt('current_stat',lambda:stamp(Path(identity.CONFIG).lstat().st_mtime))
+    found=attempt('backup_scan',candidates,BACKUPS,at,owner_check=owner)
+    snapshots={}
+    if current is not None:
+        snapshots['current']=current
+    if found is not None:
+        for key,row in zip(('before','after'),found):
+            if row is not None:
+                result[key]=dict(mtime_utc=stamp(row[0]/1e9))
+                data=attempt(key+'_read',read,row[1])
+                if data is not None:
+                    snapshots[key]=data
+    for left,right in (('before','current'),('before','after'),('after','current')):
+        if left in snapshots and right in snapshots:
+            key=left+'_to_'+right
+            comparison=attempt(key,compare,snapshots[left],snapshots[right])
+            if comparison is not None:
+                result['comparisons'][key]=comparison
+    result['ok']=bool(result['comparisons']) and not result['errors']
     return result
 
 
@@ -107,11 +135,14 @@ def main():
         if date.tzinfo is None:
             raise ValueError('Timezone required')
         result=review(date.timestamp())
-    except (OSError,ValueError,TypeError,OverflowError,ET.ParseError):
-        print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable')))
+    except identity.IdentitySourceError as exc:
+        print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable',reason=exc.code)))
+        return 2
+    except (OSError,ValueError,TypeError,OverflowError,ET.ParseError,KeyError):
+        print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable',reason='invalid_request_or_source')))
         return 2
     print(json.dumps(result,indent=2,sort_keys=True))
-    return 0
+    return 0 if result['ok'] else 2
 
 
 if __name__=='__main__':
