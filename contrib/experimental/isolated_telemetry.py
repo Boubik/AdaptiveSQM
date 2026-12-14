@@ -135,6 +135,12 @@ class Publisher:
                      limit_mbps=metrics['limit_mbps'],samples_total=metrics['samples_total'])
         # Only verified broker observations, not worker-supplied reason
         # strings. No extra native calls, probes or per-sample log output.
+        context={}
+        if replies is not None and (row['committed'] or row['gain_confirmed']):
+            context=dict(samples_total=metrics['samples_total'],
+                         traffic_mbps=metrics['traffic_mbps'],
+                         excess_rtt_ms=metrics['excess_rtt_ms'],
+                         probe_replies=metrics['probe_replies'])
         if row['committed']:
             before=row['observed_rates_kbit']
             after=row['verified_rates_kbit']
@@ -142,10 +148,10 @@ class Publisher:
             sqm.emit(event='applied',reason=('verified_rollback' if row.get('verified_rollback',False) else
                          'verified_increase' if after[i]>before[i] else 'verified_reduction'),
                      direction=('down','up')[i],limit_mbps=metrics['limit_mbps'],
-                     before_mbps=before[i]/1000,after_mbps=after[i]/1000)
+                     before_mbps=before[i]/1000,after_mbps=after[i]/1000,**context)
         elif row['gain_confirmed']:
             sqm.emit(event='probe_result',outcome='independently_confirmed_gain',
-                     limit_mbps=metrics['limit_mbps'])
+                     limit_mbps=metrics['limit_mbps'],**context)
         # Account for the actual measured interval, not just its end rate.
         self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
                            row['excess_ms'],row['raw_excess_ms'])
