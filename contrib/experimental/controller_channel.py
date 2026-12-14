@@ -62,7 +62,16 @@ def header(row,kind,sequence,fields):
 
 
 def sample(row,sequence):
-    header(row,'sample',sequence,('at','rates','traffic','delay','raw','ready','quality','quorum'))
+    fields=('at','rates','traffic','delay','raw','ready','quality','quorum')
+    if type(row) is dict and 'increase_allowed' in row:
+        fields+=('increase_allowed',)
+    header(row,'sample',sequence,fields)
+    # Legacy source-only replay fixtures omit this field. The trusted native
+    # cycle always supplies it; it is a hint, never write authorization.
+    if 'increase_allowed' in row and (type(row['increase_allowed']) is not list or
+            len(row['increase_allowed'])!=2 or
+            not all(type(v) is bool for v in row['increase_allowed'])):
+        raise ValueError('Invalid trusted increase eligibility')
     if (not number(row['at'],0,10**9) or not pair(row['rates']) or
             type(row['traffic']) is not list or len(row['traffic'])!=2 or
             not all(number(v,0,100000) for v in row['traffic']) or
@@ -169,6 +178,11 @@ class Engine:
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
                         row['raw'],row['quality'])
+            # Do not propose an increase the independent trusted history
+            # has already ruled out. Never suppress a decrease or rollback.
+            if (d is not None and d[2].startswith('increase_') and
+                    not row.get('increase_allowed',[True,True])[d[0]]):
+                d=None
             # The shared legacy controller rounds normal rates to 100 Kbit/s.
             # At some starting rates this rounds beyond the broker's exact
             # integer safety envelope (e.g. 155000 -> 159700 > 159650).
