@@ -335,3 +335,30 @@ class CycleTests(unittest.TestCase):
                 self.setUp()
                 self.v.collector.compact_poll=True
                 self.assertTrue(trace(self.v,self.client,lambda:None,scenario)['match'])
+
+
+    def test_warm_upload_still_requires_native_gain_confirmation(self):
+        for success in (True,False):
+            with self.subTest(success=success):
+                self.setUp()
+                self.client.engine.ctl.learned_hint[1]=45.
+                self.cycle.start()
+                for _ in range(16):
+                    self.v.advance((.5,.5))
+                    self.cycle.step()
+                for _ in range(5):
+                    self.v.advance((1.,39.5))
+                    self.cycle.step()
+                self.assertEqual(self.v.writes,[(1,41.2)])
+                self.assertIn('unconfirmed_increase',self.v.journal())
+                for _ in range(9):
+                    self.v.advance((1.,41.4 if success else 39.5))
+                    row=self.cycle.step()
+                    if row['gain_confirmed'] or row['verified_rollback']:
+                        break
+                self.assertEqual(row['gain_confirmed'],success)
+                self.assertEqual(row['verified_rollback'],not success)
+                self.assertNotIn('unconfirmed_increase',self.v.journal())
+                expected=[(1,41.2)] if success else [(1,41.2),(1,40.)]
+                self.assertEqual(self.v.writes,expected)
+                self.assertEqual(self.v.policy.rates,(200000,41200 if success else 40000))
