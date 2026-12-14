@@ -175,6 +175,53 @@ class ChannelTests(unittest.TestCase):
             self.assertIsNone(store.load())
             cl.acknowledge_verified.assert_not_called()
 
+    def test_nonfinite_wire_numbers_and_oversized_measurement_integers(self):
+        for value in (b'NaN',b'Infinity',b'-Infinity',b'1e999',b'-1e999'):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                c.decode(b'{"value":'+value+b'}')
+        for field in ('at','raw','delay','traffic'):
+            e=self.engine()
+            value=[10**400,1.] if field=='traffic' else 10**400
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                e.step(dict(self.sample(1),**{field:value}))
+            self.assertTrue(e.closed)
+            self.assertIsNone(e.pending)
+
+    def test_malformed_wire_proposals_close_client_without_pending(self):
+        import json
+        row=dict(schema=1,kind='proposal',sequence=1,
+                 decision=[0,205000,'increase_down'],state='a'*64)
+        variants=[]
+        for field in row:
+            missing=dict(row)
+            del missing[field]
+            variants.append(json.dumps(missing).encode('ascii'))
+        for field,values in (
+                ('schema',(True,2,None,[],{})),
+                ('kind',('applied',None,[],{})),
+                ('sequence',(0,2,True,1.5,None,10**400)),
+                ('decision',([True,205000,'increase_down'],
+                   [0,10**400,'increase_down'],[0,205000,'increase_up'],
+                   [0,205000,'rollback_probe_congestion'],[2,205000,'increase_down'],
+                   [0,205000,{}],[0,205000],[],True,{})),
+                ('state',('',None,[],{},'A'*64,'a'*65))):
+            for value in values:
+                variants.append(json.dumps(dict(row,**{field:value})).encode('ascii'))
+        variants.extend((b'{"schema":1,"schema":1}',b'{"x":NaN}',
+                         b'{"x":1e999}',b'not JSON',b'x'*513,b''))
+        for raw in variants:
+            with self.subTest(raw=raw[:80]):
+                sock=Mock()
+                cl=client.Client(sock,native.RATES,native.FLOORS,native.CAPS)
+                cl.exchange=Mock(side_effect=lambda _row:c.decode(raw))
+                with self.assertRaises(ValueError):
+                    cl.step(self.sample(1))
+                self.assertTrue(cl.closed)
+                self.assertIsNone(cl.pending)
+                self.assertEqual(cl.rates,native.RATES)
+                self.assertEqual(cl.sequence,0)
+                sock.close.assert_called_once()
+
     def test_strict_frame_and_bootstrap(self):
         for value in (b'{"schema":1,"schema":1}',b'x'*513):
             with self.assertRaises(ValueError): c.decode(value)
