@@ -330,3 +330,20 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(supervisor['wait_reason'],'config_lock_busy')
         self.publisher.pause_notice('completed')
         self.assertFalse((self.state/'isolated-pause.json').exists())
+
+
+    def test_wan_pause_is_distinct_from_probe_failure(self):
+        self.publish()
+        self.publisher.rebase()
+        self.publisher.pause_notice('started','wan_route_unavailable')
+        self.publisher.progress()
+        now=time.time()
+        health=sqm.runtime_health(self.state,now)
+        self.assertEqual(health['state'],'degraded')
+        self.assertEqual(health['wait_reason'],'wan_route_unavailable')
+        self.assertIsNone(health['probe_quorum'])
+        self.assertFalse(health['ready'])
+        self.assertIsNone(sqm.load_metrics(self.state,now))
+        self.assertEqual(overview.overview(self.state)['supervisor']['wait_reason'],'wan_route_unavailable')
+        self.publisher.pause_notice('completed')
+        self.assertFalse((self.state/'isolated-pause.json').exists())
