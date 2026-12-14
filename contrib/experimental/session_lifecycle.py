@@ -95,16 +95,18 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
-                 extended_quorum_wait=None):
+                 extended_quorum_wait=None, recover_worker_exit=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
     (client,alive). No worker state deserialization, no replay of old samples
     or writes. The original journal and writer lease span every rotation.
     Opt-in trusted timing faults or quorum loss can replace a worker only
-    at a settled boundary. Unknown faults and dead workers stay terminal.
+    at a settled boundary. Unknown faults and ambiguous worker exits stay terminal. An opt-in
+    kernel-observed SIGKILL before dispatch may use the settled proof.
     """
     from regulation_cycle import Cycle
+    from worker_runtime import WorkerExited
     from trusted_measurements import CounterTimingFault,ProbeQuorumFault
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
@@ -116,6 +118,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     resync_times=[]
     awaiting_sample=False
     quorum_enabled=resync_notice is not None and quorum_wait is not None
+    if type(recover_worker_exit) is not bool or (recover_worker_exit and resync_notice is None):
+        raise ValueError('Invalid worker exit recovery policy')
     if extended_quorum_wait is not None and not quorum_enabled:
         raise ValueError('Extended quorum pause requires recovery callbacks')
 
@@ -207,6 +211,45 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     break
                 pause=None
                 with boundary():
+                    # Only a kernel-observed exit before any sample collection
+                    # or IPC dispatch is eligible. Never catch exit from step(),
+                    # ACK processing or startup/replacement verification.
+                    if recover_worker_exit:
+                        try:
+                            cycle.alive()
+                        except WorkerExited as exc:
+                            if not exc.recoverable:
+                                raise
+                            now=policy.clock()
+                            resync_times=[t for t in resync_times if now-t<300.]
+                            if awaiting_sample or len(resync_times)>=3:
+                                raise ValueError('Worker recovery budget exhausted') from exc
+                            receipt=cycle.pause_receipt(initial)
+                            holds=cycle.rotation_holds()
+                            previous=collector.previous
+                            if previous is None or previous[2]!=policy.rates:
+                                raise ValueError('Worker recovery counter epoch unavailable')
+                            # Verify fresh counters and quorum before replacing
+                            # the child. No command replay or native write.
+                            available,counters=collector.quorum_check(policy.rates,previous[1])
+                            if not available or cycle.pause_receipt(initial)!=receipt:
+                                raise ValueError('Worker recovery evidence unavailable')
+                            if stopping():
+                                raise ValueError('Session stop requested before dispatch')
+                            resync_notice('started','worker_sigkill')
+                            cycle.client.close()
+                            stack.close()
+                            if stopping():
+                                raise ValueError('Session stop requested before dispatch')
+                            client,alive=enter(stack,holds)
+                            cycle.replace_worker(client,alive,receipt,holds,
+                                reset_measurements=True,minimum_counters=counters)
+                            resync_times.append(now)
+                            awaiting_sample=True
+                            rotations+=1
+                            resync_notice('completed','worker_sigkill')
+                            progress()
+                            continue
                     try:
                         row=cycle.step(allow_timing_resync=resync_notice is not None,
                                        allow_quorum_pause=quorum_enabled)
