@@ -307,6 +307,8 @@ class System:
         self.configured=set()
         self.scope=None
         self.projection=None
+        self._local_bytes=None
+        self._local_records=None
 
     def records(self):
         attempts=3 if self.configuration_scope is not None else 1
@@ -326,7 +328,14 @@ class System:
             raise IdentitySourceError('service_home_exists')
         master=source_step('master_read',read_fixed,MASTER,private=True)
         group=source_step('group_read',read_fixed,GROUP)
-        local=source_step('local_parse',local_records,master,group)
+        # Cache parsing only, never the filesystem or NSS observation.
+        # Scope mode is read-only and never mutates the cached records.
+        source=(master,group)
+        if self.configuration_scope is not None and self._local_bytes==source:
+            from copy import deepcopy
+            local=deepcopy(self._local_records)
+        else:
+            local=source_step('local_parse',local_records,master,group)
         before=source_step('config_read',read_config,local)
         changed=self.config!=before
         if self.config is not None and changed and self.configuration_scope is None:
@@ -347,6 +356,10 @@ class System:
                 source_step('group_recheck',read_fixed,GROUP)!=group or
                 source_step('config_recheck',read_config,local)!=before):
             raise IdentitySourceError('account_sources_changed')
+        if self.configuration_scope is not None and self._local_bytes!=source:
+            from copy import deepcopy
+            self._local_records=deepcopy(local)
+            self._local_bytes=source
         self.config=before
         self.configured=frozenset(configured)
         self.scope,self.projection=scope,projection
