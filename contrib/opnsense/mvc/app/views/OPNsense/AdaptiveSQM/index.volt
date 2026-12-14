@@ -72,7 +72,7 @@
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
-                    <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><td colspan="2"></td></tr>
+                    <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
                     <tr id="asqm-detail-capacity"><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity" colspan="3">—</td></tr>
                     <tr id="asqm-detail-sustained"><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
                     <tr id="asqm-detail-sustained-peak"><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
@@ -244,6 +244,7 @@ $(function () {
         $("#asqm-variation").text(sample && numeric(sample.rtt_variation_ms) ? fmt(sample.rtt_variation_ms)+" ms" : "—");
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
+        $("#asqm-native-calls").text(fmt(d.native_calls_per_second));
         $("#asqm-elapsed").text(fmt(d.worker_elapsed_seconds));
         $("#asqm-samples").text(numeric(d.samples_total) ? d.samples_total : "—");
         $("#asqm-missed").text(numeric(d.missed_quorum_total) ? d.missed_quorum_total : "—");
