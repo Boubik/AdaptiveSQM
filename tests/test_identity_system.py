@@ -176,3 +176,52 @@ class SystemIdentityTests(unittest.TestCase):
                               capture_output=True,text=True,timeout=5)
         self.assertEqual(result.returncode,2)
         self.assertIn('not enabled',result.stderr)
+
+
+    def test_revision_only_change_is_exact_outside_known_metadata(self):
+        before=(b'<?xml version="1.0"?><opnsense><system/><revision>'
+                b'<time>1</time><username>admin</username><description>old</description>'
+                b'</revision><filter><rule/></filter></opnsense>')
+        after=before.replace(b'<time>1</time>',b'<time>2</time>').replace(
+            b'<description>old</description>',b'<description>new &amp; longer</description>')
+        self.assertTrue(s.revision_only_change(before,after))
+        for bad in (after.replace(b'<rule/>',b'<rule enabled="1"/>'),
+                    after.replace(b'<system/>',b'<system></system>'),
+                    after.replace(b'<revision>',b'<revision attribute="x">'),
+                    after.replace(b'<time>2</time>',b'<time><nested/></time>'),
+                    after.replace(b'<time>2</time>',b'<time>2</time><time>3</time>'),
+                    after.replace(b'<username>admin</username>',b'<unknown>admin</unknown>'),
+                    after.replace(b'<username>admin</username>',b''),
+                    after.replace(b'<time>2</time>',b'<!--hidden--><time>2</time>'),
+                    after.replace(b'<time>2</time>',b'<?test x?><time>2</time>'),
+                    after.replace(b'</revision>',b'</revision><revision/>'),
+                    after.replace(b'<opnsense>',b'<opnsense xmlns="urn:other">'),
+                    after.replace(b'<opnsense>',b'<!DOCTYPE opnsense><opnsense>')):
+            with self.subTest(bad=bad):
+                self.assertFalse(s.revision_only_change(before,bad))
+
+    def test_revision_update_requires_full_recheck_and_opt_in(self):
+        initial=(b'<opnsense><system/><revision><time>1</time><username>admin</username>'
+                 b'<description>old</description></revision></opnsense>')
+        updated=initial.replace(b'<time>1',b'<time>2')
+        for enabled in (False,True):
+            system=s.System(allow_revision_changes=enabled)
+            with patch.object(s.os.path,'lexists',return_value=False), \
+                    patch.object(s,'read_fixed',return_value=b'fixture'), \
+                    patch.object(s,'local_records',return_value=([],[])), \
+                    patch.object(s,'read_config',return_value=initial) as cfg, \
+                    patch.object(s.identity,'system_records',return_value=([],[],None)) as nss:
+                system.records()
+                cfg.return_value=updated
+                if not enabled:
+                    with self.assertRaisesRegex(ValueError,'config_changed'):
+                        system.records()
+                    self.assertEqual(system.config,initial)
+                    continue
+                system.records()
+                self.assertEqual(system.config,updated)
+                self.assertEqual(nss.call_count,2)
+                cfg.side_effect=[initial,updated]
+                with self.assertRaisesRegex(ValueError,'account_sources_changed'):
+                    system.records()
+                self.assertEqual(system.config,updated)
