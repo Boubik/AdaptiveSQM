@@ -16,6 +16,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
 import identity_system as identity
 
@@ -213,7 +214,44 @@ def candidates(directory,at,*,owner_check=None):
     return (max(before,default=None),min(after,default=None))
 
 
-def review(at):
+def scoped_inputs():
+    import adaptive_sqm as sqm
+    import service_identity
+    state=Path('/var/db/adaptive_sqm')
+    fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        if st.st_uid!=os.geteuid() or stat.S_IMODE(st.st_mode)!=0o700:
+            raise ValueError('Unsafe state directory')
+        row=service_identity.read_record(fd)
+        binding=sqm.load_binding(state/'binding.json')
+        if row is None or row['phase']!='owned' or binding is None:
+            raise ValueError('Missing owned binding or identity')
+        return binding,row
+    finally:
+        os.close(fd)
+
+
+def scoped_compare(before,after,binding,row):
+    import adaptive_sqm as sqm
+    left,_=sqm.runtime_shaper_scope(before,binding)
+    right,_=sqm.runtime_shaper_scope(after,binding)
+    def clear(data):
+        try:
+            identity.valid_allocation(row,identity.configured_ids(data))
+            return True
+        except identity.IdentitySourceError as exc:
+            if exc.code in ('allocation_conflict','configured_name_conflict'):
+                return False
+            raise
+    a,b=clear(before),clear(after)
+    return dict(bound_shaper_unchanged=left==right,
+                reserved_identity_clear_before=a,reserved_identity_clear_after=b,
+                scoped_configuration_unchanged=left==right and a and b,
+                note='Configuration comparison only; not a live ownership or write authorization.')
+
+
+def review(at,*,runtime_scope=False):
     result=dict(schema=1,read_only=True,fault_utc=stamp(at),before=None,after=None,
                 comparisons={},errors={},note='Backup selection by filesystem mtime; snapshots may not bracket the actual change.')
     local=checked('local_parse',identity.local_records,
@@ -242,11 +280,16 @@ def review(at):
                 data=attempt(key+'_read',read,row[1])
                 if data is not None:
                     snapshots[key]=data
+    inputs=attempt('runtime_scope_inputs',scoped_inputs) if runtime_scope else None
     for left,right in (('before','current'),('before','after'),('after','current')):
         if left in snapshots and right in snapshots:
             key=left+'_to_'+right
             comparison=attempt(key,compare,snapshots[left],snapshots[right])
             if comparison is not None:
+                if inputs is not None:
+                    scope=attempt(key+'_scope',scoped_compare,snapshots[left],snapshots[right],*inputs)
+                    if scope is not None:
+                        comparison['runtime_scope']=scope
                 result['comparisons'][key]=comparison
     result['ok']=bool(result['comparisons']) and not result['errors']
     return result
@@ -255,6 +298,7 @@ def review(at):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--at',required=True,help='Fault timestamp, including timezone')
+    p.add_argument('--runtime-scope',action='store_true',help='Compare actual saved binding and reserved identity dependencies')
     args=p.parse_args()
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
@@ -262,7 +306,7 @@ def main():
         date=datetime.fromisoformat(args.at.replace('Z','+00:00'))
         if date.tzinfo is None:
             raise ValueError('Timezone required')
-        result=review(date.timestamp())
+        result=review(date.timestamp(),runtime_scope=args.runtime_scope)
     except identity.IdentitySourceError as exc:
         print(json.dumps(dict(schema=1,read_only=True,error='review_unavailable',reason=exc.code)))
         return 2
