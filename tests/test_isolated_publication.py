@@ -134,3 +134,15 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.project(sample(sequence=sqm.ISOLATED_COUNTER_MAX+1),now=self.now)
         self.assertEqual(p.sequence,sqm.ISOLATED_COUNTER_MAX)
+
+    def test_trusted_reload_boundary_invalidates_old_metrics_and_keeps_totals(self):
+        self.publish(sample(verified_rates_kbit=[205000,40000],committed=True))
+        self.publisher.rebase()
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        self.publish(sample(sequence=2,observed_rates_kbit=[155000,30000],
+                            verified_rates_kbit=[155000,30000],baseline_ready=False))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['samples_total'],2)
+        self.assertEqual(row['writes_total'],1)
+        self.assertEqual(row['limit_mbps'],[155.,30.])
+        self.assertFalse(row['baseline_ready'])
