@@ -7,6 +7,7 @@ import math
 
 import controller_bridge
 from broker_policy import DIRECTIONS
+from trusted_measurements import CounterTimingFault
 
 
 class Cycle:
@@ -75,7 +76,7 @@ class Cycle:
         return (max(self.holds[0],last-self.origin+1800.),
                 max(self.holds[1],last-self.origin+30.))
 
-    def replace_worker(self,client,alive,receipt,holds):
+    def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False):
         """Switch IPC only; preserve policy, lease, baseline and original journal."""
         try:
             if (not self.started or not self.client.closed or receipt is None or
@@ -86,13 +87,15 @@ class Cycle:
             self.holds=tuple(holds)
             if self.rotation_receipt()!=receipt:
                 raise ValueError('Replacement worker recovery mismatch')
+            if reset_measurements:
+                self.collector.discard_calibration()
             self.collector.prime(self.policy.rates)
             self.backend.gain.reset()
         except BaseException:
             self.close()
             raise
 
-    def step(self):
+    def step(self,*,allow_timing_resync=False):
         try:
             if not self.started:
                 raise ValueError('Regulation cycle not started')
@@ -148,6 +151,12 @@ class Cycle:
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
                         committed=committed,gain_confirmed=confirmed)
+        except CounterTimingFault:
+            # Only the trusted collector can raise this before worker dispatch.
+            # The caller must prove quiescence or close the session.
+            if not allow_timing_resync:
+                self.close()
+            raise
         except BaseException:
             self.close()
             raise
