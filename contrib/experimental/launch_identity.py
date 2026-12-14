@@ -33,37 +33,30 @@ def verify_store(store,directory):
 
 
 @contextmanager
-def authorized_identity(*,allow_revision_changes=False,revision_notice=lambda:None):
-    """Hold the ownership lock throughout a bounded native worker session.
-
-    No live account creation. The existing installer and supervisor guards
-    are additional requirements; this cannot lock unrelated root account
-    changes. Revalidate before launch and at privileged dispatch boundaries.
-    """
+def authorized_identity(*,configuration_scope=None):
+    """Hold and revalidate the dedicated identity and scoped source lease."""
+    from copy import deepcopy
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root identity required')
     install_guard.check()
     with service_identity.IdentityStore(STATE) as store:
         verify_store(store,STATE)
-        system=identity_system.System(allow_revision_changes=allow_revision_changes)
+        system=identity_system.System(configuration_scope=configuration_scope)
         row=owned_record(store,system)
-        stable_digest=hashlib.sha256(system.config).hexdigest()
-        last_verified=system.config
+        stable_digest=(system.scope if configuration_scope is not None
+                       else hashlib.sha256(system.config).hexdigest())
         def verify():
-            nonlocal last_verified
             verify_store(store,STATE)
             owned_record(store,system,row)
             verify_store(store,STATE)
-            if system.config!=last_verified:
-                last_verified=system.config
-                revision_notice()
             return stable_digest
-        def matches_config(data):
-            # A changed projection may only be reused after full account,
-            # ownership and double-read verification by this same lease.
-            if data!=last_verified:
-                verify()
-            return data==last_verified
-        verify.matches_config=matches_config
+        def persistent():
+            # Never return a projection until its exact source, reserved IDs,
+            # local/NSS records and ownership receipt have been checked again.
+            verify()
+            if configuration_scope is None or system.projection is None:
+                raise ValueError('Missing verified runtime projection')
+            return deepcopy(system.projection)
+        verify.persistent=persistent
         verify()
         yield row['uid'],row['gid'],verify
