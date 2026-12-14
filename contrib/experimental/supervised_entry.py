@@ -124,6 +124,67 @@ def migration_request(args):
     raise ValueError('Invalid migration command')
 
 
+# Only fixed diagnostic codes, never raw exception text, arguments, paths,
+# account records, worker frames or traceback contents.
+FAULT_CODES={
+    'Broker step exceeds approved envelope':'proposal_step_envelope',
+    'Insufficient trusted pre-increase evidence':'increase_evidence',
+    'Insufficient trusted increase demand':'increase_demand',
+    'No trusted reduction evidence':'reduction_evidence',
+    'Unresolved upward probe expired':'gain_probe_expired',
+    'Unconfirmed increase must be resolved':'gain_probe_unresolved',
+    'Measurement quorum unavailable':'probe_quorum_lost',
+    'Counter epoch changed or measurement gap':'counter_epoch_or_gap',
+    'Measurement collection deadline exceeded':'collection_deadline',
+    'Counter prime deadline exceeded':'prime_deadline',
+    'Measurement source or route changed':'source_or_route_changed',
+    'Measurement source or route changed during snapshot':'source_or_route_changed',
+    'Measurement shaper epoch changed':'shaper_epoch_changed',
+    'Pinned configuration changed':'configuration_changed',
+    'Unverified broker evidence':'broker_evidence_invalid',
+    'Worker no longer available':'worker_unavailable',
+    'Vendor reload lock busy':'vendor_lock_busy',
+    'Vendor reload lock replaced':'vendor_lock_replaced',
+    'Unsafe vendor reload lock':'vendor_lock_unsafe',
+    'Reload intersects an unresolved write':'reload_pending_write',
+    'Reload configured pair or source changed':'reload_pair_changed',
+    'Reload did not settle or service stopping':'reload_unsettled',
+    'No safe worker rotation boundary':'rotation_unsettled',
+    'Broker session not selected':'session_not_selected',
+    'Invalid trusted telemetry projection':'telemetry_invalid',
+    'Inconsistent verified rate projection':'telemetry_inconsistent',
+    'Regulation epoch mismatch':'regulation_epoch_mismatch',
+    'Native recovery ownership changed':'recovery_ownership_changed',
+    'Native snapshot changed':'native_snapshot_changed',
+    'Session stop requested before dispatch':'stop_during_dispatch',
+    'config_changed':'configuration_changed',
+    'account_sources_changed':'account_sources_changed',
+}
+
+
+def fault_report(exc):
+    row=dict(schema=1,ok=False,error='isolated_runtime_refused_or_fault',
+             reason='unclassified_fault')
+    if isinstance(exc,(ValueError,RuntimeError)) and len(exc.args)==1 and type(exc.args[0]) is str:
+        row['reason']=FAULT_CODES.get(exc.args[0],row['reason'])
+    elif isinstance(exc,TimeoutError):
+        row['reason']='operation_timeout'
+    elif isinstance(exc,EOFError):
+        row['reason']='ipc_eof'
+    elif isinstance(exc,OSError):
+        row['reason']='os_error'
+    # Identify only the innermost verified project module, not a raw traceback.
+    known={str(BASE/name):Path(name).stem for name in CORE}
+    known.update({str(BASE/'contrib/experimental'/name):Path(name).stem for name in MODULES})
+    tb=exc.__traceback__
+    while tb is not None:
+        module=known.get(tb.tb_frame.f_code.co_filename)
+        if module is not None:
+            row['module']=module
+        tb=tb.tb_next
+    return row
+
+
 def main():
     # Import no project code before verifying protected installed paths.
     try:
@@ -185,10 +246,8 @@ def main():
             rotate_workers=True,rebase=publisher.rebase)
         print(json.dumps(result,sort_keys=True))
         return 0
-    except Exception:
-        # Do not include config, account records, arguments or exception
-        # details in a supervisor log. Recovery is the parent's responsibility.
-        print('{"schema":1,"ok":false,"error":"isolated_runtime_refused_or_fault"}')
+    except Exception as exc:
+        print(json.dumps(fault_report(exc),sort_keys=True),flush=True)
         return 2
 
 
