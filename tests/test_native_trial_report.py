@@ -69,6 +69,28 @@ class TrialReportTests(unittest.TestCase):
         self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':10,'worker_cpu_seconds':True})['average_cpu_percent_of_one_core'])
 
 
+    def test_performance_wall_time_and_calls_per_sample_are_bounded(self):
+        row=dict(samples_total=100,worker_elapsed_seconds=100.,
+                 subprocess_calls_total=dict(route=800,ifconfig=200,
+                     netstat=100,ping=300,ipfw=600),
+                 subprocess_wall_seconds_total=dict(route=4.,ifconfig=1.,
+                     netstat=1.,ping=30.,ipfw=12.))
+        result=trial.performance_projection(row)
+        self.assertEqual(result['native_calls_per_sample']['route'],8.)
+        self.assertEqual(result['native_mean_command_ms']['ping'],100.)
+        self.assertEqual(result['native_mean_command_ms']['ipfw'],20.)
+        self.assertEqual(result['native_command_wall_seconds']['route'],4.)
+        clean=row['subprocess_wall_seconds_total'].copy()
+        for invalid in (dict(clean,route=True),dict(clean,route=10**400),
+                        dict(clean,route=-1.),dict(clean,private=1.)):
+            row['subprocess_wall_seconds_total']=invalid
+            result=trial.performance_projection(row)
+            self.assertIsNone(result['native_mean_command_ms'])
+            self.assertIsNone(result['native_command_wall_seconds'])
+            self.assertNotIn('private',str(result))
+        row['samples_total']=True
+        self.assertIsNone(trial.performance_projection(row)['native_calls_per_sample'])
+
     def test_compact_keeps_fault_and_rotation_amid_routine_events(self):
         rows=[dict(event='isolated_runtime_fault',ts='old',reason='fixture'),
               dict(event='isolated_worker_ready',ts='start'),
