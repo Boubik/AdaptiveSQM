@@ -9,6 +9,7 @@ import math
 import time
 
 from broker_policy import Evidence, MAX_KBIT, token
+from sqm_controller import observable_rate_kbit
 
 
 def fingerprint(value):
@@ -30,7 +31,7 @@ def snapshot_fields(live):
         if type(rate) not in (int, float) or not math.isfinite(rate) or not .001 <= rate <= MAX_KBIT/1000:
             raise ValueError('Invalid observed rate')
         kbit = round(rate*1000)
-        if abs(rate*1000-kbit) > 1e-6:
+        if abs(rate*1000-kbit) > 1e-6 or not observable_rate_kbit(kbit):
             raise ValueError('Observed rate has unsupported resolution')
         result.append(kbit)
     return fingerprint([ids, signatures]), tuple(result)
