@@ -4,6 +4,9 @@ No CLI, no automatic activation, no account provisioning. Effective settings
 are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
+import os
+import tempfile
 from dataclasses import dataclass,asdict
 import json
 import math
@@ -101,7 +104,100 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
         sleep(min(.1,remaining))
 
 
-def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,rotate_workers=False):
+def reset_observation(backend,config,initial):
+    """Recognize only a settled, source-pinned reset to configured rates."""
+    p=backend.policy
+    if (p.pending is not None or backend.prepared is not None or
+            backend.gain.probe is not None):
+        raise ValueError('Reload intersects an unresolved write')
+    backend.guard()
+    evidence=backend.reader.collect()
+    p.verify(evidence,evidence.rates,p.clock())
+    live=backend.snapshot(evidence.rates)
+    journal=backend.journal(live)
+    fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+    if (set(journal)-fields-{'suspended'} or not fields<=set(journal) or
+            journal.get('suspended',False) is not False or
+            journal['initial']!=[v/1000 for v in initial] or
+            journal['allowed']!=[[v/1000 for v in p.rates]]):
+        raise ValueError('Reload recovery receipt not settled')
+    data=sqm.config_bytes()
+    selected=sqm.binding_rules(sqm.BINDING)
+    inventory=sqm.collect_inventory(config.interface,selected)
+    configured=sqm.reload_evidence(data,inventory,sqm.BINDING,p.route)
+    if (configured['binding_token']!=config.binding or
+            tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=evidence.rates or
+            sqm.config_bytes()!=data or backend.reader.sources()!=backend.reader.source or
+            backend.reader.route()!=p.route or backend.ops.read_recovery(backend.path)!=journal):
+        raise ValueError('Reload configured pair or source changed')
+    config.bounds(evidence.rates)
+    backend.guard()
+    return journal,configured,live
+
+
+def sync_dir(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def archive_reset(backend,observation,read):
+    """Archive the old settled receipt durably, with no kernel writes."""
+    journal,configured,_=observation
+    if read()!=observation:
+        raise ValueError('Reload evidence changed before archive')
+    state=backend.path.parent
+    archive=Path(tempfile.mkdtemp(prefix='recovery-retired-',dir=state))
+    sync_dir(state)
+    sqm.atomic_json(archive/'recovery.json',journal)
+    sqm.atomic_json(archive/'review.json',dict(schema=1,
+        reason='configured_reset_after_vendor_generation_change',
+        automatic=True,evidence=configured,retired_at=time.time()))
+    if sqm.read_recovery(archive/'recovery.json')!=journal:
+        raise ValueError('Reload archive verification failed')
+    sync_dir(archive)
+    if read()!=observation:
+        raise ValueError('Reload evidence changed after archive')
+    backend.guard()
+    backend.path.unlink()
+    sync_dir(state)
+
+
+def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
+                 clock=time.monotonic,sleep=time.sleep):
+    """Wait for a quiet generation; never hold the vendor lock while sleeping.
+
+    Only the explicit isolated runtime accepts this narrowly scoped reset
+    policy. A generation change is corroboration, not reload attribution.
+    """
+    end=clock()+120.
+    def read():
+        return reset_observation(backend,config,initial)
+    while not stopping() and clock()<end:
+        with gate.hold(stopping=stopping) as stamp:
+            if stamp==old:
+                raise ValueError('Missing vendor generation change')
+            first=read()
+        quiet=clock()+15.
+        while not stopping() and clock()<quiet and clock()<end:
+            progress()
+            sleep(min(1.,max(0.,quiet-clock())))
+        if stopping() or clock()>=end:
+            break
+        with gate.hold(stopping=stopping) as confirmed:
+            if confirmed!=stamp:
+                continue
+            if read()!=first:
+                raise ValueError('Reload evidence changed during quiet interval')
+            archive_reset(backend,first,read)
+            return confirmed
+    raise ValueError('Reload did not settle or service stopping')
+
+
+def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
+        rotate_workers=False,rebase=lambda:None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -140,27 +236,67 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         def observed_snapshot():
             return sqm.snapshot(persistent_reader=projection.read)
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
-        evidence=reader.collect()
-        floors,caps=config.bounds(evidence.rates)
-        policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
-            evidence.rates,floors,caps,active=True)
-        with native_backend.supervised_backend(policy,reader,high=config.thresholds[1],
-                supervisor_fd=supervisor_fd,parent_pid=parent_pid,identity_check=identity_check) as backend:
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                collector=trusted_measurements.Collector(reader,
-                    lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
-                    lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors)
-                identity_check()
-                if not rotate_workers:
-                    with worker_runtime.session(uid,gid,config.count,list(policy.rates),
-                            list(floors),list(caps),config.thresholds) as (client,alive):
-                        cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
-                        return session_lifecycle.run(cycle,count=config.count,stopping=stopping,
-                            wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
-                def worker(rates,holds,budget):
-                    identity_check()
-                    return worker_runtime.session(uid,gid,budget,rates,
-                        list(floors),list(caps),config.thresholds,holds=holds)
-                return session_lifecycle.run_rotating(policy,backend,collector,worker,
-                    count=config.count,stopping=stopping,
-                    wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
+        # The isolated production runtime holds the same writer lease across
+        # every fresh policy/worker epoch. No old intent or baseline is reused.
+        gate=native_backend.FirewallEpoch() if rotate_workers else None
+        epoch=None
+        sequence=0
+        reset_times=[]
+        def publish_row(row):
+            nonlocal sequence
+            sequence+=1
+            publish(dict(row,sequence=sequence))
+        with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
+            while True:
+                if stopping():
+                    raise ValueError('Stop requested before native epoch')
+                context=gate.hold(epoch,stopping=stopping) if gate else nullcontext()
+                # Keep the vendor shared lock until the initial journal is
+                # durable. Do not hold it across worker waits.
+                with ExitStack() as stack:
+                    with context as stamp:
+                        evidence=reader.collect()
+                        if epoch is None:
+                            epoch=stamp
+                        floors,caps=config.bounds(evidence.rates)
+                        policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
+                            evidence.rates,floors,caps,active=True)
+                        initial=evidence.rates
+                        backend=stack.enter_context(native_backend.begin_backend(
+                            policy,reader,config.thresholds[1],verify))
+                    with ThreadPoolExecutor(max_workers=3) as pool:
+                        collector=trusted_measurements.Collector(reader,
+                            lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
+                            lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors)
+                        identity_check()
+                        if not rotate_workers:
+                            with worker_runtime.session(uid,gid,config.count,list(policy.rates),
+                                    list(floors),list(caps),config.thresholds) as (client,alive):
+                                cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
+                                return session_lifecycle.run(cycle,count=config.count,stopping=stopping,
+                                    wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
+                        def worker(rates,holds,budget):
+                            identity_check()
+                            return worker_runtime.session(uid,gid,budget,rates,
+                                list(floors),list(caps),config.thresholds,holds=holds)
+                        try:
+                            return session_lifecycle.run_rotating(policy,backend,collector,worker,
+                                count=config.count,stopping=stopping,
+                                wait=lambda:wait_next(collector,stopping),publish=publish_row,
+                                progress=progress,boundary=lambda:gate.hold(epoch))
+                        except native_backend.ReloadBoundary:
+                            if config.count is not None or stopping():
+                                raise
+                            now=time.monotonic()
+                            reset_times=[t for t in reset_times if now-t<300.]
+                            if len(reset_times)>=6:
+                                raise ValueError('Excessive firewall reload epochs')
+                            # Clear old published measurements before waiting;
+                            # the worker has been reaped by run_rotating.
+                            rebase()
+                            epoch=settle_reset(gate,epoch,backend,config,initial,
+                                               stopping=stopping,progress=progress)
+                            reset_times.append(time.monotonic())
+                            sqm.emit(event='isolated_configured_reset',automatic=True)
+                # Old policy closed and journal archived, leases still held.
+                # Exact generation and source must match before new journal.
