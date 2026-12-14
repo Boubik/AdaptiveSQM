@@ -93,15 +93,18 @@ def run(cycle,*,count,stopping,wait,publish,progress):
 
 
 def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,progress,
-                 worker_budget=3600,rotate_at=3500,boundary=nullcontext):
+                 worker_budget=3600,rotate_at=3500,boundary=nullcontext,
+                 resync_notice=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
     (client,alive). No worker state deserialization, no replay of old samples
     or writes. The original journal and writer lease span every rotation.
-    A fault is terminal; no automatic recovery or replacement of a dead worker.
+    Only an opt-in trusted timing discontinuity at a settled boundary can
+    replace a still-live worker. Unknown faults and dead workers stay terminal.
     """
     from regulation_cycle import Cycle
+    from trusted_measurements import CounterTimingFault
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
@@ -109,6 +112,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     initial=policy.rates
     cycle=None
     steps=commits=gains=rotations=0
+    resync_times=[]
+    awaiting_sample=False
 
     def enter(stack,holds):
         client,alive=stack.enter_context(worker(list(policy.rates),holds,worker_budget))
@@ -146,7 +151,38 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 if stopping():
                     break
                 with boundary():
-                    row=cycle.step()
+                    try:
+                        row=cycle.step(allow_timing_resync=resync_notice is not None)
+                    except CounterTimingFault as exc:
+                        if resync_notice is None:
+                            raise
+                        now=policy.clock()
+                        resync_times=[t for t in resync_times if now-t<300.]
+                        if awaiting_sample or len(resync_times)>=3:
+                            raise ValueError('Measurement resync budget exhausted') from exc
+                        # Prove exact settled journal, live rates, source, route,
+                        # worker liveness and fresh quorum under the vendor lease.
+                        receipt=cycle.rotation_receipt()
+                        if receipt is None:
+                            raise ValueError('Measurement resync requires settled state') from exc
+                        holds=cycle.rotation_holds()
+                        reason=('counter_interval_short' if exc.args==(
+                            'Counter epoch changed or measurement gap: short_interval',)
+                            else 'counter_interval_long')
+                        resync_notice('started',reason)
+                        cycle.client.close()
+                        stack.close()
+                        if stopping():
+                            break
+                        client,alive=enter(stack,holds)
+                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True)
+                        resync_times.append(now)
+                        awaiting_sample=True
+                        rotations+=1
+                        resync_notice('completed',reason)
+                        progress()
+                        continue
+                    awaiting_sample=False
                     steps+=1
                     commits+=int(row['committed'])
                     gains+=int(row['gain_confirmed'])
