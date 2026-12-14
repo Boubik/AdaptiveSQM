@@ -155,3 +155,65 @@ class ManagementTests(unittest.TestCase):
             self.assertTrue(mg.diagnostic_rc_options(BASE+extra))
         with self.assertRaises(ValueError):
             mg.diagnostic_rc_options(BASE+b'adaptive_sqm_enable=NO\n')
+
+
+    def test_apply_restart_validates_before_stop(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            data=BASE.replace(b'adaptive_sqm_snapshot_interval="3"',b'adaptive_sqm_snapshot_interval="1"')+b'adaptive_sqm_runtime="isolated"\n'
+            rc.write_bytes(data)
+            req=dict(revision=mg.revision(data),settings=dict(mg.settings(data),active='YES',snapshot_interval='1'))
+            with patch.object(mg,'stop') as stop:
+                for bad in (dict(req,revision='stale'),
+                            dict(req,settings=dict(req['settings'],snapshot_interval='2')),
+                            dict(req,settings=dict(req['settings'],active='NO'))):
+                    with self.assertRaises(ValueError):
+                        mg.apply_restart(bad,state,rc)
+                stop.assert_not_called()
+            self.assertEqual(rc.read_bytes(),data)
+
+    def test_apply_restart_clean_stop_then_save_then_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            data=BASE+b'adaptive_sqm_runtime="isolated"\n'
+            rc.write_bytes(data)
+            req=dict(revision=mg.revision(data),settings=dict(mg.settings(data),
+                     active='YES',snapshot_interval='1',profile='balanced'))
+            active=[True]
+            order=[]
+            def stop(s):
+                order.append('stop')
+                self.assertEqual(rc.read_bytes(),data)
+                active[0]=False
+            def start(s):
+                order.append('start')
+                self.assertEqual(mg.settings(rc.read_bytes())['profile'],'balanced')
+                self.assertEqual(mg.parse_rc(rc.read_bytes())[mg.PREFIX+'runtime'],'isolated')
+                self.assertFalse(active[0])
+            with patch.object(mg,'running',side_effect=lambda:active[0]), \
+                    patch.object(mg,'stop',side_effect=stop), \
+                    patch.object(mg,'start',side_effect=start), \
+                    patch.object(mg.sqm,'require_setup_finalized'), \
+                    patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')):
+                result=mg.apply_restart(req,state,rc)
+            self.assertEqual(order,['stop','start'])
+            self.assertTrue(result['settings_saved'])
+
+    def test_apply_restart_unresolved_stop_never_changes_settings(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            req=dict(revision=mg.revision(BASE),settings=dict(mg.settings(BASE),profile='balanced'))
+            def stop(s):
+                (state/'recovery.json').touch()
+            with patch.object(mg,'running',side_effect=[True,False]), \
+                    patch.object(mg,'stop',side_effect=stop), \
+                    patch.object(mg,'start') as start, \
+                    patch.object(mg.sqm,'require_setup_finalized'):
+                with self.assertRaisesRegex(ValueError,'journal'):
+                    mg.apply_restart(req,state,rc)
+                start.assert_not_called()
+            self.assertEqual(rc.read_bytes(),BASE)
