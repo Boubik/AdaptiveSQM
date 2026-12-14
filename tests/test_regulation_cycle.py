@@ -219,6 +219,22 @@ class CycleTests(unittest.TestCase):
         self.assertNotIn('unconfirmed_increase',self.v.journal())
         self.assertFalse(self.v.policy.closed)
 
+    def test_clean_no_gain_uses_exponential_retry_backoff(self):
+        self.start_upward_probe()
+        for _ in range(8):
+            self.v.advance((195.,1.))
+            row=self.cycle.step()
+        self.assertTrue(row['verified_rollback'])
+        ctl=self.client.engine.ctl
+        self.assertEqual(ctl.retry_delay[0],600)
+        self.assertGreaterEqual(ctl.blocked_until[0],self.v.now+300)
+        before=len(self.v.writes)
+        for _ in range(60):
+            self.v.advance((195.,1.))
+            self.cycle.step()
+        self.assertEqual(len(self.v.writes),before)
+        self.assertNotIn('unconfirmed_increase',self.v.journal())
+
     def test_required_rollback_cannot_be_ignored_by_worker(self):
         self.start_upward_probe()
         self.v.advance((1.,1.))
