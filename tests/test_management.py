@@ -84,7 +84,7 @@ class ManagementTests(unittest.TestCase):
         with patch.object(mg,'stopped_clean'),patch.object(mg.sqm,'require_setup_finalized'),patch.object(mg,'read_rc',return_value=BASE),patch.object(mg,'run_service',return_value=subprocess.CompletedProcess([],1)) as run:
             with self.assertRaisesRegex(ValueError,'Doctor'):
                 mg.start(Path('/unused'))
-            run.assert_called_once_with('doctor')
+            run.assert_called_once_with('onedoctor')
 
     def test_stop_unknown_state_does_not_call_stop(self):
         import subprocess
