@@ -94,6 +94,7 @@ class Publisher:
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
         self.baseline_state=None
+        self.paused=False
 
     @staticmethod
     def cpu_time():
@@ -172,11 +173,28 @@ class Publisher:
             finally:
                 self.aggregate=sqm.HistoryAggregate()
 
+    def pause_notice(self,outcome):
+        """Publish a broker-owned pause marker, never a substitute sample."""
+        self.selected()
+        path=self.state/'isolated-pause.json'
+        if outcome=='started':
+            sqm.atomic_json(path,dict(schema=1,session=self.session,
+                broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
+                reason='probe_quorum_lost',started_at=time.time()))
+            self.paused=True
+        elif outcome=='completed':
+            path.unlink(missing_ok=True)
+            self.paused=False
+        else:
+            raise ValueError('Invalid pause outcome')
+
     def rebase(self):
         """Trusted broker-only boundary: discard stale samples, retain totals."""
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        if self.paused:
+            self.pause_notice('completed')
         self.baseline_state=None
         self.probes=sqm.ProbeTelemetry()
         self.aggregate=sqm.HistoryAggregate()
