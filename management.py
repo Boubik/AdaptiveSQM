@@ -206,6 +206,18 @@ def config_root(config):
     return root
 
 
+def diagnostic_rc_options(data):
+    """Read-only diagnostics may inspect explicit isolated selection.
+
+    Do not use for MVC roundtrip, editing or migration equivalence: runtime
+    is not represented in that model and must never be silently discarded.
+    """
+    parsed=parse_rc(data)
+    return (any(k[len(PREFIX):] not in NATIVE_FIELDS|{'python','runtime'} for k in parsed) or
+            parsed.get(PREFIX+'python','/usr/local/bin/python3')!='/usr/local/bin/python3' or
+            parsed.get(PREFIX+'runtime','legacy') not in ('legacy','isolated'))
+
+
 def custom_rc_options(data):
     parsed=parse_rc(data)
     supported=NATIVE_FIELDS|{'python'}
