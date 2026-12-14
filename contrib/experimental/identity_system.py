@@ -5,6 +5,7 @@ and identity locks. Configuration and account readers are not atomic
 against unrelated privileged writers.
 """
 import errno
+import hashlib
 import os
 import stat
 import subprocess
@@ -307,7 +308,7 @@ class System:
         self.configured=set()
         self.scope=None
         self.projection=None
-        self._local_bytes=None
+        self._local_digest=None
         self._local_records=None
 
     def records(self):
@@ -328,9 +329,10 @@ class System:
             raise IdentitySourceError('service_home_exists')
         master=source_step('master_read',read_fixed,MASTER,private=True)
         group=source_step('group_read',read_fixed,GROUP)
-        # Cache parsing only, never the filesystem or NSS observation.
+        # Cache parsing by content digest only, never retain raw password files.
+        # Fresh reads and NSS observations remain mandatory.
         # Scope mode is read-only and never mutates the cached records.
-        source=(master,group)
+        source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
         if self.configuration_scope is not None and self._local_bytes==source:
             from copy import deepcopy
             local=deepcopy(self._local_records)
