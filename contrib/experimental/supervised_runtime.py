@@ -225,25 +225,26 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     sqm.configure_binding(STATE,config.binding)
     sqm.IFACE=config.interface
     native_backend.lifecycle_guard()
+    # Binding is already validated against the trusted supervisor token.
+    # Freeze only actual runtime dependencies, not the shared config file.
     with launch_identity.authorized_identity(
-            allow_revision_changes=rotate_workers and config.count is None,
-            revision_notice=lambda:sqm.emit(event='isolated_revision_verified',outcome='metadata_only')) as (uid,gid,verify_identity):
+            configuration_scope=lambda data:sqm.runtime_shaper_scope(data,sqm.BINDING)
+            ) as (uid,gid,verify_identity):
         def identity_check():
             selection_check()
             return verify_identity()
-        # Pin the full source except an explicitly proven root revision-only
-        # update; every other byte change and all account guards remain strict.
         def sources():
             parent()
             identity=identity_check()
-            return broker_evidence.fingerprint([identity,upgrade.resume_config(Path('/')),
+            own_rc=upgrade.digest(upgrade.existing(Path('/')/upgrade.RC))
+            return broker_evidence.fingerprint([identity,own_rc,
                 sqm.binding_token(sqm.load_binding(STATE/'binding.json')),config.interface,
                 config.targets,config.floor_specs,config.caps,config.thresholds])
-        projection=trusted_measurements.PinnedPersistent(sqm.config_bytes,sqm.persistent_shaper,
-            identity_check(),sqm.CONFIG_LIMIT,
-            matches_config=getattr(verify_identity,'matches_config',None))
+        def persistent():
+            selection_check()
+            return verify_identity.persistent()
         def observed_snapshot():
-            return sqm.snapshot(persistent_reader=projection.read)
+            return sqm.snapshot(persistent_reader=persistent)
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
