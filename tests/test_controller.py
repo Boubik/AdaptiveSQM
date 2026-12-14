@@ -38,6 +38,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(ctl.retry_delay[0],300)
         self.assertEqual(ctl.retry_delay[1],300)
 
+    def test_observable_steps_round_inward_at_gigabit_boundary(self):
+        from sqm_controller import observable_step
+        for old,new,increasing,expected in (
+                (999900,1004500,True,1004000),
+                (1500000,1500500,True,1500000),
+                (1500000,1455500,False,1456000),
+                (1000000,999900,False,999900),
+                (999900,999950,True,999950)):
+            self.assertEqual(observable_step(old,new,increasing),expected)
+
     def test_high_rate_writer_refuses_unobservable_fraction_before_native_io(self):
         expected=((10000,10001),(1500.,41.),('a','b'))
         with patch.object(sqm,'snapshot') as snapshot,patch.object(sqm,'run') as run:
