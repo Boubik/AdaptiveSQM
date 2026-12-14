@@ -2166,7 +2166,7 @@ def isolated_metrics(state,status,now):
           'excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum',
           'samples_total','writes_total','independently_confirmed_gains'}
     def number(v,cap):
-        return type(v) in (int,float) and math.isfinite(v) and 0<=v<=cap
+        return type(v) in (int,float) and 0<=v<=cap and math.isfinite(v)
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
