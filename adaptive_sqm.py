@@ -466,8 +466,8 @@ UUID_RE = re.compile(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', re.I)
 CONFIG_LIMIT = 32 * 1024 * 1024
 
 
-def persistent_shaper(data):
-    """Project only the TrafficShaper fields needed for setup. Never export XML."""
+def _parse_shaper_config(data):
+    """Parse bounded configuration once, rejecting unsupported XML."""
     if len(data)>CONFIG_LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
         raise ValueError('Unsupported or oversized configuration XML')
     try:
@@ -476,6 +476,15 @@ def persistent_shaper(data):
         raise ValueError('Invalid configuration XML') from exc
     if root.tag!='opnsense':
         raise ValueError('Not an OPNsense configuration')
+    return root
+
+
+def persistent_shaper(data):
+    """Project only the TrafficShaper fields needed for setup. Never export XML."""
+    return _persistent_shaper_tree(_parse_shaper_config(data))
+
+
+def _persistent_shaper_tree(root):
     models=root.findall('./OPNsense/TrafficShaper')
     if len(models)!=1:
         raise ValueError('Cannot verify a unique persistent TrafficShaper model')
@@ -539,8 +548,8 @@ def runtime_shaper_scope(data,binding):
     and references to their pipe/queue UUIDs remain protected. The full
     validated projection is returned for fresh live binding checks.
     """
-    persistent=persistent_shaper(data)
-    root=ET.fromstring(data)
+    root=_parse_shaper_config(data)
+    persistent=_persistent_shaper_tree(root)
     wrappers=root.findall('OPNsense')
     if len(wrappers)!=1:
         raise ValueError('Ambiguous persistent shaper scope')
