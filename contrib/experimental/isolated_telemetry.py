@@ -31,6 +31,7 @@ class Projection:
     def project(self,row,now=None):
         if (type(row) is not dict or set(row)!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
+                not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
                 type(row['traffic_mbps']) is not list or len(row['traffic_mbps'])!=2 or
                 not all(number(v,100000) for v in row['traffic_mbps']) or
