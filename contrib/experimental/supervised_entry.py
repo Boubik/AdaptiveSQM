@@ -145,6 +145,7 @@ FAULT_CODES={
     'WAN pause interrupted by stop':'wan_pause_stopped',
     'WAN pause budget exhausted':'wan_pause_budget',
     'WAN has no IPv4 address':'wan_no_ipv4',
+    'Shaped WAN interface unavailable':'wan_interface_missing',
     'Probe route does not use shaped WAN':'probe_route_mismatch',
     'Config pause requires settled state':'config_pause_unsettled',
     'Config pause recovery state unresolved':'config_pause_unsettled',
