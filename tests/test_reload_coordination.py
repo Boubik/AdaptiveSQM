@@ -209,7 +209,11 @@ class RuntimeRestartTests(unittest.TestCase):
             return nullcontext(Mock(policy=policy))
         rows=[]
         rebase=Mock()
+        def identity_check():
+            return 'd'*64
+        identity_check.observation=nullcontext
         def rotating(*args,**kw):
+            self.assertIs(kw['observation'],identity_check.observation)
             kw['publish']({'sequence':1})
             if len(policies)==1:
                 raise native.ReloadBoundary('fixture generation')
@@ -222,7 +226,7 @@ class RuntimeRestartTests(unittest.TestCase):
                 patch.object(runtime.native_backend,'FirewallEpoch',return_value=gate), \
                 patch.object(runtime.native_backend,'begin_backend',side_effect=begin), \
                 patch.object(runtime.launch_identity,'authorized_identity',
-                             return_value=nullcontext((1998,1998,lambda:'d'*64))), \
+                             return_value=nullcontext((1998,1998,identity_check))), \
                 patch.object(runtime.broker_evidence,'Reader',return_value=reader), \
                 patch.object(runtime.trusted_measurements,'Collector',return_value=Mock()), \
                 patch.object(runtime.sqm,'configure_targets'), \
