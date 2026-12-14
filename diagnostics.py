@@ -20,7 +20,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset',
-    'isolated_measurement_resync'))
+    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -45,6 +45,8 @@ def project_event(row):
         value=row.get(key)
         if isinstance(value,list) and len(value)==2 and all(num(v) is not None for v in value):
             out[key]=value
+    if row['event']=='isolated_baseline' and type(row.get('samples_total')) is int and 0<=row['samples_total']<=sqm.ISOLATED_COUNTER_MAX:
+        out['samples_total']=row['samples_total']
     if row['event']=='isolated_worker_exit' and type(row.get('exit_status')) is int and -128<=row['exit_status']<=255:
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
