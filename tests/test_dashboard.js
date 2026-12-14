@@ -8,7 +8,13 @@ const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function harness(initial={},script=source) {
     let seq=0, requests=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), nodes=new Map(), window={};
-    function node() {return {firstChild:null,appendChild(){},removeChild(){},setAttribute(){},textContent:""};}
+    function node() {
+        return {children:[],attrs:{},textContent:"",
+            get firstChild(){return this.children[0]||null;},
+            appendChild(child){this.children.push(child);},
+            removeChild(child){this.children.splice(this.children.indexOf(child),1);},
+            setAttribute(key,value){this.attrs[key]=String(value);}};
+    }
     function $(selector) {
         if (typeof selector==="function") {selector();return;}
         if (!controls.has(selector)) {
@@ -150,3 +156,31 @@ logHarness.event("log-filter","input");
 assert.equal(logHarness.control("log-count").label,"1 / 4 events");
 assert.equal(logHarness.requests.length,1,"local filters do not make network requests");
 console.log("Log categories and human-readable search passed");
+
+const seriesTest=harness();
+const seriesNow=Date.now()/1000-1;
+seriesTest.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    {updated_at:seriesNow,limit_mbps:[155,30],traffic_mbps:[100,20],probe_quorum:true,excess_rtt_ms:2,
+     latency_p90_ms:[3,4,5],aggregate:{traffic_mean_mbps:[100,20],traffic_peak_mbps:[150,29],
+        limit_max_mbps:[160,32],limit_min_mbps:[150,28],raw_excess_rtt_peak_ms:6}}
+]}});
+seriesTest.requests[0].complete();
+function chartColors(id){
+    return [...new Set(seriesTest.nodes.get(id).children.map(c=>c.attrs.fill)
+        .filter(c=>c && /^#[0-9a-f]{6}$/i.test(c)))].sort();
+}
+function assertMainColors(){
+    for(const id of ["asqm-down-chart","asqm-up-chart"]){
+        assert.deepEqual(chartColors(id),["#38a89d","#428bca","#dc963c"].sort());
+    }
+    assert.deepEqual(chartColors("asqm-chart"),["#428bca","#d16b80"].sort());
+}
+assertMainColors();
+seriesTest.nodes.get("asqm-advanced").open=true;
+seriesTest.event("advanced","toggle");
+assertMainColors();
+seriesTest.nodes.get("asqm-advanced").open=false;
+seriesTest.event("advanced","toggle");
+assertMainColors();
+assert.equal(seriesTest.requests.length,1);
+console.log("Main chart legends match rendered colors in both disclosure states");
