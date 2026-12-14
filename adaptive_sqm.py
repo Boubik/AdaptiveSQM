@@ -2205,8 +2205,8 @@ HEALTH_WAIT_REASONS=frozenset(('setup_required','interface_discovery','shaper_re
     'route_changed','wan_no_ipv4','probe_route_mismatch','route_check_failed','wan_unverified'))
 
 
-def isolated_pause(state,status,now):
-    """Return true only for a fresh heartbeat from the selected paused broker."""
+def isolated_pause_reason(state,status,now):
+    """Return the allowlisted reason only for a fresh heartbeat from the selected paused broker."""
     try:
         session=status.get('runtime_session')
         broker=status.get('worker_pid')
@@ -2218,7 +2218,7 @@ def isolated_pause(state,status,now):
                 type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session) or
                 type(broker) is not int or type(supervisor) is not int or
                 min(broker,supervisor)<=1 or broker==supervisor):
-            return False
+            return None
         state=Path(state)
         row=bounded_private_json(state/'isolated-pause.json',4096)
         heartbeat=bounded_private_json(state/'heartbeat',4096)
@@ -2226,17 +2226,21 @@ def isolated_pause(state,status,now):
                 type(row['schema']) is not int or row['schema']!=1 or
                 row['session']!=session or type(row['broker_pid']) is not int or
                 row['broker_pid']!=broker or type(row['supervisor_pid']) is not int or
-                row['supervisor_pid']!=supervisor or row['reason']!='probe_quorum_lost' or
+                row['supervisor_pid']!=supervisor or row['reason'] not in ('probe_quorum_lost','config_lock_busy') or
                 type(row['started_at']) not in (int,float) or not 0<=now-row['started_at']<=10**10 or
                 type(heartbeat.get('schema')) is not int or type(heartbeat.get('broker_pid')) is not int or
                 heartbeat!=dict(schema=1,session=session,broker_pid=broker) or
                 not 0<=now-(state/'heartbeat').lstat().st_mtime<=30):
-            return False
+            return None
         os.kill(broker,0)
         os.kill(supervisor,0)
-        return True
+        return row['reason']
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
-        return False
+        return None
+
+
+def isolated_pause(state,status,now):
+    return isolated_pause_reason(state,status,now) is not None
 
 
 def runtime_health(state_dir,now=None):
@@ -2276,9 +2280,11 @@ def runtime_health(state_dir,now=None):
         sample=load_metrics(state,now)
         if (sample is None or sample.get('supervisor_pid')!=pid or
                 sample.get('worker_pid')!=row.get('worker_pid')):
-            if isolated_pause(state,row,now):
-                return dict(result,state='degraded',wait_reason='probe_quorum_lost',
-                            probe_quorum=False,baseline_ready=False)
+            pause_reason=isolated_pause_reason(state,row,now)
+            if pause_reason is not None:
+                return dict(result,state='degraded',wait_reason=pause_reason,
+                            probe_quorum=False if pause_reason=='probe_quorum_lost' else None,
+                            baseline_ready=False)
             return dict(result,state='waiting_metrics')
         quorum=sample.get('probe_quorum')
         baseline=sample.get('baseline_ready')
