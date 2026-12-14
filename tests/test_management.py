@@ -18,6 +18,17 @@ class ManagementTests(unittest.TestCase):
         rc=Path(__file__).resolve().parents[1]/'contrib/freebsd/adaptive_sqm'
         self.assertIn(': ${adaptive_sqm_active:=NO}',rc.read_text())
 
+    def test_read_only_rate_policy_metadata_matches_runtime_defaults(self):
+        self.assertEqual(mg.settings(b'')['max_down'],'')
+        self.assertEqual(mg.settings(b'')['max_up'],'')
+        policy=mg.rate_policy_info()
+        self.assertEqual(policy['automatic_max_mbps'],mg.sqm.TECH_MAX)
+        self.assertEqual(policy['no_gain_max_seconds'],1800)
+        self.assertEqual(policy['native_bandwidth_bits'],32)
+        self.assertNotIn('rate_policy',mg.DEFAULTS)
+        with self.assertRaises(ValueError):
+            mg.validate(dict(mg.DEFAULTS,rate_policy=policy))
+
     def test_defaults_and_preserve_extra_settings(self):
         values=mg.settings(BASE)
         self.assertEqual(values['snapshot_interval'],'3')
