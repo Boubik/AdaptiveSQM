@@ -39,7 +39,7 @@ def assess(journal,evidence,snapshot):
         raise ValueError('normal_recovery_still_applicable')
     return dict(initial_mbps=journal['initial'],last_authorized_mbps=journal['allowed'][0],
                 configured_mbps=evidence['rates_mbps'],current_mbps=current,
-                interface=evidence['interface'],binding_policy=evidence['binding_token']!='legacy',
+                interface=evidence['interface'],binding_policy='legacy_names' if evidence['binding_token']=='legacy' else 'explicit_uuid',
                 identity_matches=True,route_matches=True)
 
 
@@ -112,8 +112,14 @@ def main():
         row['ok']=True
         row['state']='external_configured_rates_reviewed'
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         row['state']='review_required'
+        codes={'unsettled_or_unknown_receipt','route_binding_or_targets_changed',
+               'native_identity_changed','snapshot_not_configured_rates',
+               'normal_recovery_still_applicable','review_state_changed','service_running',
+               'pending_transaction','custom_rc_options','settings_changed',
+               'inventory_not_ready','observation_changed','no_arguments_supported'}
+        row['reason']=str(exc) if str(exc) in codes else 'native_verification_refused'
     row['note']='Stopped review only; lock files may be opened/created, no journal or shaper changes. Matching persistent rates do not identify the initiating process.'
     print(json.dumps(row,sort_keys=True,indent=2))
     return 0 if row['ok'] else 2
