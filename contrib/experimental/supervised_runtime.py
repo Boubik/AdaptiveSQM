@@ -225,13 +225,14 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     sqm.configure_binding(STATE,config.binding)
     sqm.IFACE=config.interface
     native_backend.lifecycle_guard()
-    with launch_identity.authorized_identity() as (uid,gid,verify_identity):
+    with launch_identity.authorized_identity(
+            allow_revision_changes=rotate_workers and config.count is None,
+            revision_notice=lambda:sqm.emit(event='isolated_revision_verified',outcome='metadata_only')) as (uid,gid,verify_identity):
         def identity_check():
             selection_check()
             return verify_identity()
-        # Full source pinning is intentionally conservative. Any config or
-        # account change closes this bounded session; optimize only after
-        # native latency measurements of this exact path.
+        # Pin the full source except an explicitly proven root revision-only
+        # update; every other byte change and all account guards remain strict.
         def sources():
             parent()
             identity=identity_check()
@@ -239,7 +240,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                 sqm.binding_token(sqm.load_binding(STATE/'binding.json')),config.interface,
                 config.targets,config.floor_specs,config.caps,config.thresholds])
         projection=trusted_measurements.PinnedPersistent(sqm.config_bytes,sqm.persistent_shaper,
-            identity_check(),sqm.CONFIG_LIMIT)
+            identity_check(),sqm.CONFIG_LIMIT,
+            matches_config=getattr(verify_identity,'matches_config',None))
         def observed_snapshot():
             return sqm.snapshot(persistent_reader=projection.read)
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
