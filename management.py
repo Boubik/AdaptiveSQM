@@ -14,6 +14,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import adaptive_sqm as sqm
+from sqm_controller import NO_GAIN_RETRY_INITIAL, NO_GAIN_RETRY_MAX
 
 RC=Path('/etc/rc.conf.d/adaptive_sqm')
 STATE=Path('/var/db/adaptive_sqm')
@@ -74,6 +75,14 @@ def validate(values):
         if f is not None and c is not None and f>c:
             raise ValueError('Minimum exceeds maximum')
     return values
+
+def rate_policy_info():
+    """Read-only UI metadata; never part of a settings write payload."""
+    return dict(automatic_max_mbps=sqm.TECH_MAX,
+                no_gain_initial_seconds=NO_GAIN_RETRY_INITIAL,
+                no_gain_max_seconds=NO_GAIN_RETRY_MAX,
+                native_bandwidth_bits=32)
+
 
 def settings(data):
     parsed=parse_rc(data)
@@ -402,7 +411,8 @@ def main():
             if result['blockers']: result['state']='review_required'
         elif args.action=='get':
             data=read_rc()
-            result=dict(status='ok',settings=settings(data),revision=revision(data),running=running(),
+            result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
+                        revision=revision(data),running=running(),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
