@@ -202,6 +202,80 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
     raise ValueError('Reload did not settle or service stopping')
 
 
+class LearnedRates:
+    """Private advisory history, never recovery authority or a write intent.
+
+    Only a trusted independently confirmed gain records a direction. Lower
+    verified rates invalidate higher hints. Do not import historical GUI logs.
+    """
+    MAX_AGE=6*3600
+
+    def __init__(self,path,policy,*,clock=time.time):
+        self.path,self.policy,self.clock=Path(path),policy,clock
+        self.entries=[None,None]
+        self.pending=None
+        self.writable=True
+        try:
+            row=sqm.bounded_private_json(self.path,4096)
+        except FileNotFoundError:
+            return
+        except (OSError,ValueError,TypeError,KeyError,OverflowError):
+            self.writable=False
+            return
+        if (type(row) is not dict or set(row)!={'schema','identity','route','entries'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                row['identity']!=policy.identity or row['route']!=policy.route or
+                type(row['entries']) is not list or len(row['entries'])!=2):
+            return
+        for i,entry in enumerate(row['entries']):
+            if self.valid(i,entry):
+                self.entries[i]=entry
+
+    def valid(self,i,entry):
+        return (type(entry) is dict and set(entry)=={'rate_kbit','confirmed_at'} and
+                broker_policy.integer(entry['rate_kbit'],self.policy.floors[i],self.policy.caps[i]) and
+                type(entry['confirmed_at']) in (int,float) and math.isfinite(entry['confirmed_at']) and
+                0<=self.clock()-entry['confirmed_at']<=self.MAX_AGE)
+
+    def hints(self):
+        return tuple(e['rate_kbit'] if self.valid(i,e) else None
+                     for i,e in enumerate(self.entries))
+
+    def save(self):
+        if not self.writable:
+            return
+        try:
+            sqm.atomic_json(self.path,dict(schema=1,identity=self.policy.identity,
+                route=self.policy.route,entries=self.entries))
+        except (OSError,ValueError,TypeError,OverflowError):
+            # Advisory persistence must never interrupt regulation.
+            self.writable=False
+
+    def observe(self,row):
+        if not (row.get('committed') or row.get('gain_confirmed')):
+            return
+        before=tuple(row['observed_rates_kbit'])
+        after=tuple(row['verified_rates_kbit'])
+        if after!=self.policy.rates:
+            raise ValueError('Learned observation outside verified epoch')
+        if row['committed']:
+            i=next(i for i in range(2) if before[i]!=after[i])
+            if after[i]>before[i]:
+                self.pending=(i,after[i])
+            else:
+                self.pending=None
+                entry=self.entries[i]
+                if entry is not None and entry['rate_kbit']>after[i]:
+                    self.entries[i]=None
+                    self.save()
+        elif row['gain_confirmed'] and self.pending is not None:
+            i,rate=self.pending
+            self.pending=None
+            if after[i]==rate:
+                self.entries[i]=dict(rate_kbit=rate,confirmed_at=self.clock())
+                self.save()
+
+
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome:None):
     """Run a finite or explicitly continuous native session under the parent lock.
@@ -253,9 +327,12 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         expected_restart=None
         sequence=0
         reset_times=[]
+        learned=None
         def publish_row(row):
             nonlocal sequence
             sequence+=1
+            if learned is not None:
+                learned.observe(row)
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
@@ -277,6 +354,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         initial=evidence.rates
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify))
+                    learned=LearnedRates(STATE/'learned-rates.json',policy) if config.count is None else None
                     with ThreadPoolExecutor(max_workers=3) as pool:
                         collector=trusted_measurements.Collector(reader,
                             lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
@@ -291,7 +369,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         def worker(rates,holds,budget):
                             identity_check()
                             return worker_runtime.session(uid,gid,budget,rates,
-                                list(floors),list(caps),config.thresholds,holds=holds)
+                                list(floors),list(caps),config.thresholds,holds=holds,
+                                learned=learned.hints() if learned is not None else (None,None))
                         def resync_notice(outcome,reason):
                             if outcome=='started':
                                 rebase()
