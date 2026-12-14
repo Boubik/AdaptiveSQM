@@ -149,8 +149,6 @@ class Cycle:
             pending=self.backend.gain.probe
             if self.client.pending is not None:
                 i,rate,_=self.client.pending
-                if rate>p.rates[i] and not row['increase_allowed'][i]:
-                    raise ValueError('Proposal without trusted increase eligibility')
                 # No arbitrary rate reduction in a clean or uncalibrated
                 # cycle. Exact pending-probe rollback is independently
                 # authorized by the native recovery marker.
@@ -159,6 +157,8 @@ class Cycle:
                     rate==pending[0].previous[i])
                 if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
                     raise ValueError('Proposal violates rotation cooldown')
+                if rate>p.rates[i] and not row['increase_allowed'][i]:
+                    raise ValueError('Proposal without trusted increase eligibility')
                 if rate<p.rates[i] and not rollback:
                     if (not sample.ready or sample.raw is None or
                             sample.raw<self.backend.gain.high or
