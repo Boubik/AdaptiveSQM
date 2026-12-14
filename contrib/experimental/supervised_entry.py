@@ -140,6 +140,8 @@ FAULT_CODES={
     'Counter epoch changed or measurement gap: short_interval':'counter_interval_short',
     'Counter epoch changed or measurement gap: long_interval':'counter_interval_long',
     'Counter epoch changed or measurement gap: counter_regressed':'counter_regressed',
+    'Measurement resync budget exhausted':'measurement_resync_budget',
+    'Measurement resync requires settled state':'measurement_resync_unsettled',
     'Measurement collection deadline exceeded':'collection_deadline',
     'Counter prime deadline exceeded':'prime_deadline',
     'Measurement source or route changed':'source_or_route_changed',
