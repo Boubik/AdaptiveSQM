@@ -128,3 +128,12 @@ class DiagnosticsTests(unittest.TestCase):
         invalid=d.project_event(dict(row,traffic_mbps=[True,1],excess_rtt_ms=-1,probe_replies=4))
         for key in ('traffic_mbps','excess_rtt_ms','probe_replies'):
             self.assertNotIn(key,invalid)
+
+
+    def test_learned_rate_event_is_bounded_and_does_not_export_scope(self):
+        row=dict(ts=STAMP,event='isolated_learned_rates',outcome='available',
+                 learned_mbps=[174.3,None],identity='a'*64,route='b'*64)
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_learned_rates',
+                         outcome='available',learned_mbps=[174.3,None]))
+        for invalid in ([True,None],[0,30.5],[10**400,None],[174.3,float('nan')],['174.3',None]):
+            self.assertNotIn('learned_mbps',d.project_event(dict(row,learned_mbps=invalid)))
