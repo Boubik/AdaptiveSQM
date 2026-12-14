@@ -114,8 +114,8 @@ class BundleTests(unittest.TestCase):
               "ns=runpy.run_path(sys.argv[1]); "
               "sources=ns['pinned_sources'](Path(sys.argv[2]),int(sys.argv[3])); "
               "sys.meta_path.insert(0,ns['PinnedLoader'](sources)); "
-              "import supervised_runtime,isolated_telemetry,worker_runtime; "
-              "assert supervised_runtime.Config and isolated_telemetry.Publisher; "
+              "import supervised_runtime,isolated_telemetry,worker_runtime,migration_coordinator; "
+              "assert supervised_runtime.Config and isolated_telemetry.Publisher and migration_coordinator.native_operation; "
               "worker_runtime.PINNED_CONTROLLER=tuple(sources[n][1].decode('utf-8') "
               "for n in ('sqm_controller','controller_channel')); "
               "compile(worker_runtime.child_source(),'<worker>','exec')")
