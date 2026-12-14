@@ -182,6 +182,34 @@ FAULT_CODES={
 }
 
 
+# Fixed stage/code vocabulary from identity_system.source_step. Do not
+# derive output from arbitrary exception strings, even if they look safe.
+_IDENTITY_IO_CODES=(
+    'missing','symlink_refused','permission_denied','not_directory','io_error',
+    'invalid_encoding','invalid_or_inconsistent','not_regular','owner_mismatch',
+    'unsafe_mode','link_count','size_limit','source_changed',
+)
+for _stage in ('master_read','group_read','master_recheck','group_recheck',
+               'config_read','config_recheck','local_parse','nss_lookup','local_nss_reconcile'):
+    for _code in _IDENTITY_IO_CODES:
+        FAULT_CODES.setdefault(_stage+':'+_code,_stage+'_'+_code)
+for _stage in ('config_read','config_recheck'):
+    for _code in ('config_lock_busy','config_group_mismatch','config_owner_nss_mismatch'):
+        FAULT_CODES[_stage+':'+_code]=_stage+'_'+_code
+for _code in ('xml_unsupported','xml_parse','xml_system_missing','configured_name_invalid',
+              'configured_name_conflict','configured_id_invalid','configured_membership_invalid'):
+    FAULT_CODES['config_parse:'+_code]='config_parse_'+_code
+FAULT_CODES.update({
+    'local_parse:login_class_or_expiry':'identity_login_class_or_expiry',
+    'local_nss_reconcile:local_nss_mismatch':'identity_local_nss_mismatch',
+    'allocation_conflict':'identity_allocation_conflict',
+    'service_home_exists':'identity_home_exists',
+    'Dedicated worker identity not owned':'identity_not_owned',
+    'Dedicated worker identity changed':'identity_receipt_changed',
+    'Dedicated identity lease changed':'identity_lease_changed',
+})
+
+
 def fault_report(exc):
     row=dict(schema=1,ok=False,error='isolated_runtime_refused_or_fault',
              reason='unclassified_fault')
