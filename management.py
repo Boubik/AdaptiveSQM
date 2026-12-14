@@ -314,6 +314,52 @@ def stop(state):
         return dict(status='ok',message='Service stopped; recovery journal retained. Resolve before saving or starting.')
     return dict(status='ok',message='Service stopped.')
 
+def apply_restart(payload,state,rc=RC):
+    """Internal transaction prototype; caller must hold management lease.
+
+    Validate before stopping. Never edit a live pinned configuration, retire
+    recovery state, or automatically replay a failed start. Not exposed via
+    configd until the lifecycle and API integration are accepted.
+    """
+    if not isinstance(payload,dict) or set(payload)!={'revision','settings'}:
+        raise ValueError('Invalid request')
+    values=validate(payload['settings'])
+    data=read_rc(rc)
+    if payload['revision']!=revision(data):
+        raise ValueError('Settings changed; reload the page')
+    if diagnostic_rc_options(data):
+        raise ValueError('Custom rc options require CLI management')
+    service_settings(data)
+    new=render(data,values)
+    if parse_rc(new).get(PREFIX+'runtime','legacy')=='isolated' and (
+            values['active']!='YES' or values['snapshot_interval']!='1'):
+        raise ValueError('Isolated runtime requires active mode and one-second measurements')
+    sqm.require_no_reload(state)
+    for name in ('install-resume.json','upgrade-pending.json'):
+        path=Path(state)/name
+        if path.exists() or path.is_symlink():
+            raise ValueError('Incomplete installation; resolve before applying settings')
+    sqm.require_setup_finalized(state)
+    if not running():
+        raise ValueError('Service is stopped; use Save instead')
+    # Validate revision again immediately before stopping; save() repeats
+    # the check under supervisor/writer locks after clean stop.
+    if read_rc(rc)!=data:
+        raise ValueError('Settings changed; reload the page')
+    stop(state)
+    stopped_clean(state)
+    saved=save(payload,state,rc)
+    if saved.get('status')!='ok':
+        raise RuntimeError('Settings save not confirmed; service left stopped')
+    try:
+        start(state)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        return dict(status='failed',settings_saved=True,start_requested=False,
+                    message='Settings saved, but start was not confirmed. Inspect service status and recovery before retrying.')
+    return dict(status='ok',settings_saved=True,start_requested=True,
+                message='Settings saved and start requested. Check Overview for readiness.')
+
+
 def decode(value):
     if not re.fullmatch(r'[A-Za-z0-9+/=]{1,4096}',value):
         raise ValueError('Invalid settings request')
