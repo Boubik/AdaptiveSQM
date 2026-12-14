@@ -217,3 +217,36 @@ class ScopedProjectionTests(unittest.TestCase):
                 self.scope(bad)
         with self.assertRaises(ValueError):
             sqm.runtime_shaper_scope(self.base,None)
+
+
+    def test_scoped_projection_parses_xml_once(self):
+        with patch.object(sqm.ET,'fromstring',wraps=sqm.ET.fromstring) as parser:
+            digest,projection=sqm.runtime_shaper_scope(self.base,self.binding)
+            self.assertEqual(parser.call_count,1)
+        self.assertEqual(digest,self.digest)
+        self.assertEqual(projection,sqm.persistent_shaper(self.base))
+
+
+class ScopedAccountCacheTests(unittest.TestCase):
+    def test_cache_reuses_parse_not_source_reads_or_nss(self):
+        system=identity.System(configuration_scope=lambda data:('a'*64,{}))
+        files={identity.MASTER:b'first',identity.GROUP:b'group'}
+        with patch.object(identity.os.path,'lexists',return_value=False), \
+                patch.object(identity,'read_fixed',side_effect=lambda path,**kw:files[path]) as raw, \
+                patch.object(identity,'local_records',return_value=([],[])) as parse, \
+                patch.object(identity,'read_config',return_value=b'<opnsense><system/></opnsense>') as cfg, \
+                patch.object(identity.identity,'system_records',return_value=([],[],None)) as nss:
+            system.records()
+            system.records()
+            self.assertEqual(parse.call_count,1)
+            self.assertEqual(raw.call_count,8)
+            self.assertEqual(cfg.call_count,4)
+            self.assertEqual(nss.call_count,2)
+            files[identity.MASTER]=b'other'
+            system.records()
+            self.assertEqual(parse.call_count,2)
+            nss.side_effect=ValueError('fixture')
+            with self.assertRaisesRegex(ValueError,'nss_lookup'):
+                system.records()
+            self.assertEqual(parse.call_count,2)
+            self.assertEqual(nss.call_count,4)
