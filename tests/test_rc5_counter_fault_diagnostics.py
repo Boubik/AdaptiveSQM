@@ -70,5 +70,55 @@ class CounterFaultDiagnosticsTests(unittest.TestCase):
         self.assertEqual(fault_report(ValueError('Counter epoch changed or measurement gap: private'))['reason'],
                          'unclassified_fault')
 
+class WanRouteDiagnosticsTests(unittest.TestCase):
+    def test_missing_interface_requires_successful_independent_listing(self):
+        import adaptive_sqm as sqm
+        import subprocess
+        from unittest.mock import patch,call
+        failure=subprocess.CalledProcessError(1,['/sbin/ifconfig','pppoe0'])
+        with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'run',
+                side_effect=[failure,'lo0 igb0 igb1\n']) as run:
+            with self.assertRaises(sqm.RouteUnavailable) as exc:
+                sqm.route_identity()
+            self.assertEqual(exc.exception.reason,'wan_interface_missing')
+            self.assertEqual(fault_report(exc.exception)['reason'],'wan_interface_missing')
+            self.assertEqual(run.call_args_list,[call('/sbin/ifconfig','pppoe0'),
+                                                  call('/sbin/ifconfig','-l')])
+
+    def test_unknown_failures_never_become_recoverable_route_loss(self):
+        import adaptive_sqm as sqm
+        import subprocess
+        from unittest.mock import patch
+        failure=subprocess.CalledProcessError(1,['/sbin/ifconfig','pppoe0'])
+        for listing in ('lo0 pppoe0 igb0','', 'igb0','lo0 lo0','lo0 unexpected
+,
+                        subprocess.CalledProcessError(1,['/sbin/ifconfig','-l']),
+                        subprocess.TimeoutExpired('ifconfig',2),PermissionError('denied')):
+            with self.subTest(listing=listing):
+                with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'run',
+                        side_effect=[failure,listing]):
+                    with self.assertRaises(subprocess.CalledProcessError) as exc:
+                        sqm.route_identity()
+                    self.assertIs(exc.exception,failure)
+
+    def test_successful_interface_observation_adds_no_listing_call(self):
+        import adaptive_sqm as sqm
+        from unittest.mock import patch
+        with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'run',
+                return_value='fixture') as run:
+            self.assertEqual(sqm.wan_interface_observation(),'fixture')
+            run.assert_called_once_with('/sbin/ifconfig','pppoe0')
+
+    def test_timeout_does_not_trigger_interface_listing(self):
+        import adaptive_sqm as sqm
+        import subprocess
+        from unittest.mock import patch
+        with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'run',
+                side_effect=subprocess.TimeoutExpired('ifconfig',2)) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                sqm.route_identity()
+            run.assert_called_once_with('/sbin/ifconfig','pppoe0')
+
+
 if __name__=='__main__':
     unittest.main()
