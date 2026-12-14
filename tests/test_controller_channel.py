@@ -27,6 +27,24 @@ class ChannelTests(unittest.TestCase):
         self.assertIsNone(e.ctl.probe)
         return e,p
 
+    def test_trusted_increase_gate_is_directional_and_does_not_fake_ack(self):
+        e=self.engine()
+        for seq in range(1,6):
+            row=dict(self.sample(seq),increase_allowed=[False,True])
+            self.assertIsNone(e.step(row)['decision'])
+        self.assertIsNone(e.pending)
+        self.assertIsNone(e.ctl.probe)
+        self.assertEqual(e.rates,native.RATES)
+        p=e.step(dict(self.sample(6),increase_allowed=[True,False]))
+        self.assertEqual(p['decision'][0],0)
+        self.assertIsNotNone(e.pending)
+        self.assertIsNone(e.ctl.probe)
+
+    def test_increase_gate_shape_is_strict(self):
+        for value in (True,[1,False],[True],[True,False,True],None):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                c.sample(dict(self.sample(1),increase_allowed=value),1)
+
     def test_no_probe_until_verified_acknowledgement(self):
         e,p=self.pending()
         d=p['decision']
