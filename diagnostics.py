@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only, bounded diagnostics. Do not expose raw logs or configuration."""
 import argparse
+from datetime import datetime
 import json
 import math
 import os
@@ -72,6 +73,80 @@ def project_event(row):
     if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
 
+PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy')
+PAUSE_BOUNDARIES=frozenset(('startup','preflight_ready','supervisor_started',
+    'supervisor_finished','supervisor_fatal','isolated_runtime_fault','fatal',
+    'restored','active_finished','observe_finished','isolated_configured_reset'))
+
+
+def pause_history(events):
+    """Pair only explicit pause events in this bounded log tail.
+
+    These are observed regulation pauses, not WAN uptime or outage proof.
+    Missing endpoints, session boundaries and backward wall time never
+    produce an invented duration. No new probes or file writes.
+    """
+    result={reason:dict(completed=0,total_seconds=0.,last_seconds=None,
+                        longest_seconds=None,incomplete=0) for reason in PAUSE_REASONS}
+    pending=None
+    previous=None
+    unmatched=0
+    def abandon():
+        nonlocal pending
+        if pending is not None:
+            result[pending[0]]['incomplete']+=1
+            pending=None
+    for row in events:
+        try:
+            at=datetime.fromisoformat(row['ts'].replace('Z','+00:00'))
+            if at.tzinfo is None:
+                raise ValueError('missing offset')
+            stamp=at.timestamp()
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError):
+            abandon()
+            previous=None
+            continue
+        if previous is not None and stamp<previous:
+            abandon()
+        previous=stamp
+        if row.get('event') in PAUSE_BOUNDARIES:
+            abandon()
+        if row.get('event')!='isolated_measurement_resync':
+            continue
+        reason=row.get('reason')
+        outcome=row.get('outcome')
+        if reason not in PAUSE_REASONS:
+            # A different recovery cannot be paired with a previous pause.
+            abandon()
+            continue
+        if outcome=='started':
+            abandon()
+            pending=(reason,stamp)
+        elif outcome=='completed':
+            if pending is None or pending[0]!=reason:
+                abandon()
+                unmatched+=1
+                continue
+            seconds=stamp-pending[1]
+            if not 0<=seconds<=86400*30:
+                abandon()
+                unmatched+=1
+                continue
+            item=result[reason]
+            item['completed']+=1
+            item['total_seconds']+=seconds
+            item['last_seconds']=seconds
+            item['longest_seconds']=max(seconds,item['longest_seconds'] or 0.)
+            pending=None
+    abandon()
+    for item in result.values():
+        for key in ('total_seconds','last_seconds','longest_seconds'):
+            if item[key] is not None:
+                item[key]=round(item[key],1)
+    return dict(reasons=result,unmatched_completions=unmatched,
+                note='Observed regulation pauses in bounded log tail, not WAN uptime. Unpaired events have no duration.')
+
+
 def read_events(path=LOG):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
@@ -90,8 +165,9 @@ def read_events(path=LOG):
             item=project_event(json.loads(line))
             if item is not None: rows.append(item)
         except (ValueError,TypeError,OverflowError): continue
+    tail=rows[-MAX_EVENTS:]
     return dict(schema=1,available=True,tail_bytes=len(data),tail_truncated=offset>0,
-                events=rows[-MAX_EVENTS:])
+                events=tail,pause_history=pause_history(tail))
 
 def check(name):
     if name not in ('doctor','setup'): raise ValueError('Unknown diagnostic')
