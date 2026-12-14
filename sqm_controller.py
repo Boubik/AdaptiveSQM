@@ -3,7 +3,12 @@ from collections import deque
 import math
 import statistics
 
-TECH_MAX = 2000.0  # implementation safety guard, not a configured WAN cap
+TECH_MAX = 2000.0  # conservative supported native range, not measured capacity
+NO_GAIN_RETRY_INITIAL = 300
+NO_GAIN_RETRY_MAX = 1800
+# The 32-bit dummynet ABI has a higher raw limit, but the CLI rounds
+# Gbit/s output to three decimals. Raising TECH_MAX requires exact native
+# observation and FreeBSD validation, not just a wider Python integer.
 NAMES = ('down', 'up')
 
 
@@ -87,7 +92,7 @@ class Controller:
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
         self.capacity_evidence = CapacityEvidence()
         self.learned_hint = [None,None]
-        self.retry_delay = [300,300]
+        self.retry_delay = [NO_GAIN_RETRY_INITIAL]*2
         self.increase_scale = [1.,1.]
         self.blocked_until = [0.,0.]
         self.down_until = [0.,0.]
@@ -105,7 +110,7 @@ class Controller:
         self.telemetry.clear()
         for window in self.capacity: window.clear()
         self.capacity_evidence.reset()
-        self.retry_delay = [300,300]
+        self.retry_delay = [NO_GAIN_RETRY_INITIAL]*2
         self.increase_scale = [1.,1.]
         self.probe = None
         self.feedback = None
@@ -122,9 +127,9 @@ class Controller:
         p=self.probe; i=p['i']; self.probe=None
         if outcome == 'no_confirmed_gain':
             retry = self.retry_delay[i]
-            self.retry_delay[i] = min(1800, retry*2)
+            self.retry_delay[i] = min(NO_GAIN_RETRY_MAX, retry*2)
         elif outcome == 'gain_observed':
-            self.retry_delay[i] = 300
+            self.retry_delay[i] = NO_GAIN_RETRY_INITIAL
             # Only shorten a successful probe's normal cooldown while
             # retracing recently learned rates. Still require new demand,
             # fresh RTT and independent broker confirmation for every step.
