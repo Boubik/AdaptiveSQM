@@ -7,7 +7,7 @@ const view = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/vi
 const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function harness(initial={}) {
-    let seq=0, requests=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), window={};
+    let seq=0, requests=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), nodes=new Map(), window={};
     function node() {return {firstChild:null,appendChild(){},removeChild(){},setAttribute(){},textContent:""};}
     function $(selector) {
         if (typeof selector==="function") {selector();return;}
@@ -28,11 +28,11 @@ function harness(initial={}) {
         return req;
     };
     vm.runInNewContext(source,{$,window,Date,Number,JSON,Math,
-        document:{getElementById:node,createElementNS:node},
+        document:{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node},
         localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
         setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
         clearTimeout:id=>timers.delete(id)});
-    return {requests,timers,storage,controls,window,
+    return {requests,timers,storage,controls,nodes,window,
         control(id){return controls.get("#asqm-"+id);},
         event(id,k,context){this.control(id).events[k].call(context);},
         fire(){const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();},
@@ -96,3 +96,35 @@ assert.match(archive.requests[2].options.url,/range=week$/);
 archive.finish(2);
 assert.equal(archive.timers.size,0);
 console.log("Archive range and refresh tests passed");
+
+for (const id of ["runtime","advanced"]) {
+    assert.match(view,new RegExp('<details id="asqm-'+id+'" class="asqm-disclosure"><summary>'));
+}
+assert.match(view,/\.asqm-disclosure > summary::before/);
+assert.match(view,/\.asqm-disclosure\[open\] > summary::before/);
+assert.match(view,/summary:focus-visible/);
+const disclosures=harness();
+disclosures.finish(0);
+disclosures.event("advanced","toggle");
+assert.equal(disclosures.requests.length,1,"opening details redraws existing data without network request");
+console.log("Native disclosure affordance and no-extra-request tests passed");
+
+const graphs=harness();
+graphs.nodes.set("asqm-advanced",{open:true});
+const now=Date.now()/1000-1;
+const reply=graphs.requests[0];
+reply.success({status:"ok",overview:{available:false,history_available:true,history:[
+    {updated_at:now,diagnostics:{cpu_core_fraction:0.12},probe_no_reply_pct:0,rtt_variation_ms:null}
+]}});
+reply.complete();
+assert.equal(graphs.control("cpu-panel").props.hidden,false);
+assert.equal(graphs.control("loss-panel").props.hidden,false,"zero non-response is measured data");
+assert.equal(graphs.control("variation-panel").props.hidden,true);
+assert.equal(graphs.control("advanced-empty").props.hidden,true);
+graphs.event("refresh","click");
+graphs.finish(1);
+assert.equal(graphs.control("cpu-panel").props.hidden,true);
+assert.equal(graphs.control("loss-panel").props.hidden,true);
+assert.equal(graphs.control("variation-panel").props.hidden,true);
+assert.equal(graphs.control("advanced-empty").props.hidden,false);
+console.log("Optional charts distinguish missing and zero metrics");
