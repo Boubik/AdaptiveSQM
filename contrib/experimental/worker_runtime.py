@@ -148,6 +148,12 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
             alive()
             yield client,alive
         finally:
+            # Report only a fixed event and kernel-observed process exit
+            # status. Do not forward the untrusted worker's stderr or text.
+            exited=proc.poll()
+            if exited is not None and exited!=0:
+                print(json.dumps(dict(schema=1,event='isolated_worker_exit',
+                                      exit_status=exited)),flush=True)
             if client is not None:
                 client.close()
             if proc.poll() is None:
