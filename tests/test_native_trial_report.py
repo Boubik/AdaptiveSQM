@@ -51,3 +51,19 @@ class TrialReportTests(unittest.TestCase):
             self.assertFalse(row['recovery']['readable'])
             self.assertIsNone(row['last_sample'])
             self.assertIsNone(row['events'])
+
+
+    def test_performance_projection_uses_actual_cpu_and_redacts_unknown_commands(self):
+        row=dict(worker_elapsed_seconds=100.,worker_cpu_seconds=22.5,
+                 probe_replies=3,subprocess_calls_total=dict(route=100,ifconfig=50,
+                     netstat=100,ping=300,ipfw=100))
+        projected=trial.sample_projection(row,1000.)
+        self.assertEqual(projected['performance']['average_cpu_percent_of_one_core'],22.5)
+        self.assertEqual(projected['performance']['native_commands_per_second'],6.5)
+        self.assertEqual(projected['probe_replies'],3)
+        row['subprocess_calls_total']['private-command']=1
+        projected=trial.sample_projection(row,1000.)
+        self.assertIsNone(projected['performance']['native_command_counts'])
+        self.assertNotIn('private-command',str(projected))
+        self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':0})['average_cpu_percent_of_one_core'])
+        self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':10,'worker_cpu_seconds':True})['average_cpu_percent_of_one_core'])
