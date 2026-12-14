@@ -232,6 +232,140 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[])
         self.assertTrue(self.v.path.exists())
 
+    def test_quorum_pause_reaps_worker_and_recalibrates_without_writes(self):
+        notices=[]
+        waits=[0]
+        polls=[0]
+        def wait():
+            waits[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if waits[0]==17 else (10.,12.,14.))
+        def paused():
+            self.assertTrue(self.clients[-1].closed)
+            self.assertEqual(self.v.writes,[])
+            self.assertIsNone(self.v.collector.previous)
+            polls[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if polls[0]==1 else (10.,12.,14.))
+        self.wait=wait
+        result=self.run_cycle(count=20,resync_notice=lambda *r:notices.append(r),quorum_wait=paused)
+        self.assertEqual(notices,[('started','probe_quorum_lost'),('completed','probe_quorum_lost')])
+        self.assertEqual(polls,[3])
+        self.assertEqual(self.exits,[16,4])
+        self.assertTrue(self.rows[15]['baseline_ready'])
+        self.assertFalse(self.rows[16]['baseline_ready'])
+        self.assertEqual([r['sequence'] for r in self.rows],list(range(1,21)))
+        self.assertEqual(result['samples'],20)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_quorum_pause_does_not_hold_vendor_lock_while_waiting(self):
+        notices=[]
+        held=[False]
+        calls=[0]
+        @contextmanager
+        def boundary():
+            self.assertFalse(held[0])
+            held[0]=True
+            try:
+                yield
+            finally:
+                held[0]=False
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if calls[0]==2 else (10.,12.,14.))
+        def paused():
+            self.assertFalse(held[0])
+            self.assertTrue(self.clients[-1].closed)
+            self.v.advance((.5,.5))
+        self.wait=wait
+        self.run_cycle(count=4,boundary=boundary,resync_notice=lambda *r:notices.append(r),quorum_wait=paused)
+        self.assertEqual(len(notices),2)
+        self.assertEqual(self.v.writes,[])
+
+    def test_quorum_pause_timeout_keeps_journal(self):
+        notices=[]
+        self.wait=lambda:self.v.advance((.5,.5),(None,None,14.))
+        def paused():
+            self.v.advance((.5,.5),(None,None,14.))
+            self.v.now+=2.
+        with self.assertRaisesRegex(ValueError,'Quorum pause deadline exceeded'):
+            self.run_cycle(count=4,resync_notice=lambda *r:notices.append(r),quorum_wait=paused)
+        self.assertEqual(notices,[('started','probe_quorum_lost')])
+        self.assertEqual(len(self.clients),1)
+        self.assertEqual(self.rows,[])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_quorum_pause_refuses_counter_reset(self):
+        self.wait=lambda:self.v.advance((.5,.5),(None,None,14.))
+        def paused():
+            self.v.advance((.5,.5))
+            self.v.counts=(0,0)
+        with self.assertRaisesRegex(ValueError,'Counter regressed during quorum pause'):
+            self.run_cycle(count=4,resync_notice=lambda *r:None,quorum_wait=paused)
+        self.assertEqual(len(self.clients),1)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_quorum_pause_refuses_route_or_native_pair_change(self):
+        for field in ('route','live'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                @contextmanager
+                def worker(rates,holds,budget):
+                    client=LocalClient(rates,holds)
+                    try:
+                        yield client,lambda:None
+                    finally:
+                        client.close()
+                def paused():
+                    v.advance((.5,.5))
+                    if field=='route':
+                        v.route='d'*64
+                    else:
+                        v.live=(v.live[0],(207.,40.),v.live[2])
+                with self.assertRaises(ValueError):
+                    session_lifecycle.run_rotating(v.policy,v.backend,v.collector,worker,
+                        count=4,stopping=lambda:False,wait=lambda:v.advance((.5,.5),(None,None,14.)),
+                        publish=lambda r:self.fail('invalid sample'),progress=lambda:None,
+                        resync_notice=lambda *r:None,quorum_wait=paused)
+                self.assertEqual(v.writes,[])
+                self.assertTrue(v.path.exists())
+
+    def test_quorum_pause_refuses_pending_gain(self):
+        original=self.wait
+        def wait():
+            original()
+            if self.v.backend.gain.probe is not None:
+                self.v.rtts=(None,None,14.)
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'Quorum pause requires settled state'):
+            self.run_cycle(count=40,resync_notice=lambda *r:self.fail('unsafe pause'),
+                           quorum_wait=lambda:self.fail('unsafe wait'))
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_quorum_pause_stop_retains_receipt_without_writes(self):
+        self.wait=lambda:self.v.advance((.5,.5),(None,None,14.))
+        def paused():
+            self.stop=True
+        with self.assertRaisesRegex(ValueError,'Quorum pause interrupted by stop'):
+            self.run_cycle(count=4,resync_notice=lambda *r:None,quorum_wait=paused)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.clients),1)
+
+    def test_quorum_pause_budget_blocks_repeated_episodes(self):
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5),(None,None,14.) if calls[0]%2 else (10.,12.,14.))
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'Quorum pause budget exhausted'):
+            self.run_cycle(count=10,resync_notice=lambda *r:None,quorum_wait=lambda:self.v.advance((.5,.5)))
+        self.assertEqual(len(self.clients),4)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
     def test_bad_rotation_budget_refused(self):
         with self.assertRaises(ValueError):
             session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
