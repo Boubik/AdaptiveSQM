@@ -137,10 +137,7 @@ def native_review(confirmation=None):
                     raise ValueError('pending_transaction')
         guard()
         rc=mg.read_rc()
-        parsed=mg.parse_rc(rc)
-        if (set(k[len(mg.PREFIX):] for k in parsed)-mg.NATIVE_FIELDS-{'python','runtime'} or
-                parsed.get(mg.PREFIX+'python','/usr/local/bin/python3')!='/usr/local/bin/python3' or
-                parsed.get(mg.PREFIX+'runtime','legacy') not in ('legacy','isolated')):
+        if mg.diagnostic_rc_options(rc):
             raise ValueError('custom_rc_options')
         values=mg.service_settings(rc)
         sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
