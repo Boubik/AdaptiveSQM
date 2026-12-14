@@ -78,7 +78,7 @@ def run_one(argv,report_json,timeout):
 
 
 def health():
-    return run_one(('/usr/sbin/service','adaptive_sqm','health'),False,30)
+    return run_one(('/usr/sbin/service','adaptive_sqm','onehealth'),False,30)
 
 
 def stopped_state():
