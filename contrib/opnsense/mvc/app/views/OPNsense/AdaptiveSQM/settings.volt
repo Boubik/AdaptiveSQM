@@ -7,7 +7,22 @@ $(function () {
     var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null, reload=null;
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
-    function unknown(){revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function policyHelp(policy){
+        var valid=policy && Number.isFinite(policy.automatic_max_mbps) &&
+            policy.automatic_max_mbps>0 && policy.automatic_max_mbps<=100000 &&
+            Number.isInteger(policy.no_gain_initial_seconds) && policy.no_gain_initial_seconds>0 &&
+            Number.isInteger(policy.no_gain_max_seconds) &&
+            policy.no_gain_max_seconds>=policy.no_gain_initial_seconds && policy.no_gain_max_seconds<=86400;
+        var text=valid ? "Empty = automatic (default). AdaptiveSQM's current supported ceiling is "+
+            policy.automatic_max_mbps+" Mbit/s per direction. This is not a measured link speed. "+
+            "A numeric maximum is a hard limit. Increases require sustained demand and verified gain. "+
+            "After a clean no-gain probe the retry delay grows from "+policy.no_gain_initial_seconds/60+
+            " to at most "+policy.no_gain_max_seconds/60+" minutes; successful gains reset the backoff." :
+            "Empty = automatic (default). Numeric maximum = hard limit. Effective technical ceiling unavailable.";
+        $(".asqm-rate-policy-text").text(text);
+        $(".asqm-rate-policy-info").attr("title",text);
+    }
+    function unknown(){policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     function canApply(){
         return !busy && running===true && !!revision && recovery!==null &&
             reload===false && setup==="no_pending_receipt";
@@ -34,6 +49,7 @@ $(function () {
         $.ajax({url:base+"get",method:"GET",cache:false,dataType:"json",timeout:15000})
         .done(function(r){
             if(r.status!=="ok"){unknown();message(r.message||"Settings unavailable");return;}
+            policyHelp(r.rate_policy);
             revision=r.revision;running=r.running;
             recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
             setup=r.setup_state;
@@ -79,6 +95,12 @@ $(function () {
             }
         });
     });
+    $(".asqm-rate-policy-info").on("click",function(){
+        var button=$(this),expanded=button.attr("aria-expanded")==="true";
+        button.attr("aria-expanded",String(!expanded));
+        $("#"+button.attr("aria-controls")).prop("hidden",expanded);
+    });
+    policyHelp(null);
     $("#asqm-load").on("click",load);
     // Reuse the native page header's service control slot without introducing
     // an unguarded second start/stop API or losing confirmation/error messages.
@@ -117,8 +139,8 @@ $(function () {
             <tbody>
                 <tr><td><label for="asqm-setting-min_down">Minimum download</label></td><td><input id="asqm-setting-min_down" class="form-control" type="text" maxlength="9"></td></tr>
                 <tr><td><label for="asqm-setting-min_up">Minimum upload</label></td><td><input id="asqm-setting-min_up" class="form-control" type="text" maxlength="9"><p class="help-block">auto or a positive decimal rate.</p></td></tr>
-                <tr><td><label for="asqm-setting-max_down">Maximum download</label></td><td><input id="asqm-setting-max_down" class="form-control" type="text" maxlength="9"></td></tr>
-                <tr><td><label for="asqm-setting-max_up">Maximum upload</label></td><td><input id="asqm-setting-max_up" class="form-control" type="text" maxlength="9"><p class="help-block">Leave empty for no configured maximum.</p></td></tr>
+                <tr><td><label for="asqm-setting-max_down">Maximum download</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum download information" aria-expanded="false" aria-controls="asqm-max-down-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_down" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-down-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
+                <tr><td><label for="asqm-setting-max_up">Maximum upload</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum upload information" aria-expanded="false" aria-controls="asqm-max-up-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_up" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-up-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
                 <tr><td></td><td><button id="asqm-save" class="btn btn-primary" disabled>Save</button>
                 <button id="asqm-apply" class="btn btn-primary" disabled>Apply &amp; Restart</button>
                 <p class="help-block">Save is available while stopped. Apply &amp; Restart is available while running and requires confirmation.</p><p id="asqm-settings-message" role="status"></p></td></tr>
