@@ -206,6 +206,8 @@ class Cycle:
                 rollback=(pending is not None and
                     DIRECTIONS[i]==pending[0].direction and
                     rate==pending[0].previous[i])
+                if row['gain_state']=='hold':
+                    raise ValueError('Broker write cooldown')
                 if row['gain_state']=='rollback' and not rollback:
                     raise ValueError('Required gain rollback not proposed')
                 if not rollback and row['at']<self.holds[int(rate<p.rates[i])]:
