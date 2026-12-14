@@ -188,11 +188,13 @@ def snapshot(queue_stats=None,*,persistent_reader=None):
     # The usual route identity guard runs separately; this snapshot validates
     # the physical interface match and the persistent relationship on every read.
     selected=binding_rules(BINDING)
-    live=inventory_from_text(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
+    live,verified=_inventory_and_snapshot(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
     persistent=(read_persistent if persistent_reader is None else persistent_reader)()
     plan=setup_plan(persistent,live,selected)
     verify_binding(BINDING,plan)
-    ids,rates,signatures=snapshot_from_text(rules,queues,sched,IFACE,selected)
+    if verified is None:
+        raise ValueError('Missing verified live shaper snapshot')
+    ids,rates,signatures=verified
     # Journal/cache identity includes persistent UUIDs for explicit bindings.
     if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,ids))
     return ids,rates,tuple(sig+(BINDING_TOKEN,) for sig in signatures)
@@ -360,6 +362,15 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces, selec
     Candidate rules use the current controller's narrow IPv4 shape. Names
     other than the managed names require an explicit, independently verified UUID binding.
     """
+    return _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, selected)[0]
+
+
+def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, selected=None):
+    """Return a verified snapshot only from this exact native text triplet.
+
+    Reuse the result within one observation; no cache across native reads.
+    Public inventory output remains unchanged and never contains signatures.
+    """
     all_rules = []
     for line in rules.splitlines():
         m = re.match(r'^\s*(\d+)\s+(queue|pipe)\s+(\d+)\b', line)
@@ -396,35 +407,35 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces, selec
         schedulers=sched_rows, bindings=[], state='review_required', ready=False)
     if not route_ok or iface!=probe_interfaces[0]:
         result['reason']='Probe routes are missing or disagree with requested WAN'
-        return result
+        return result, None
     if not all_rules and not queue_rows and not sched_rows:
         result.update(state='setup_required', reason='No live shaper objects discovered')
-        return result
+        return result, None
     if selected:
         # Until full rule-order analysis exists, refuse potentially overlapping
         # traffic-shaper rules. Explicit unrelated interfaces are allowed.
         if any(row.get('rule_uuid_hint') not in selected and
                (not row.get('interface') or row['interface']==iface) for row in all_rules):
             result['reason']='Other live shaping rules may overlap the selected WAN'
-            return result
+            return result, None
     try:
         ids, rates, signatures = snapshot_from_text(rules, queues, sched, iface, selected)
     except (ValueError, IndexError, StopIteration) as exc:
         result['reason']=str(exc)
-        return result
+        return result, None
     for i, signature in enumerate(signatures):
         q=int(signature[1])
         matches=[row for row in all_rules if row['target_type']=='queue' and row['target_id']==q]
         if len(matches)!=1 or not matches[0].get('direction'):
             result['reason']='Cannot map verified rule to a unique inventory row'
             result['bindings']=[]
-            return result
+            return result, None
         row=matches[0]
         result['bindings'].append(dict(direction=NAMES[i], rule_number=row['rule_number'],
             rule_uuid_hint=row['rule_uuid_hint'], queue_id=q, scheduler_id=ids[i],
             limit_mbps=rates[i]))
     result.update(state='ready',ready=True,reason='Selected UUID pair passed runtime checks' if selected else 'Existing named shaper passed runtime checks')
-    return result
+    return result, (ids, rates, signatures)
 
 
 def collect_inventory(requested, selected=None):
