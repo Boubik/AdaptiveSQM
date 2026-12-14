@@ -1,0 +1,53 @@
+"""Read-only trial report projection; no live service or native commands."""
+import tempfile
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import native_trial_report as trial
+import adaptive_sqm as sqm
+
+
+class TrialReportTests(unittest.TestCase):
+    def test_fault_preserves_stale_sample_without_exporting_private_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            status=dict(runtime='isolated',runtime_session='a'*64,supervisor_pid=12,
+                        phase='fault',version=sqm.VERSION,updated_at=900.)
+            sqm.atomic_json(state/'status.json',status)
+            sqm.atomic_json(state/'isolated-metrics.json',dict(session='a'*64,supervisor_pid=12,
+                metrics=dict(version=sqm.VERSION,updated_at=899.,samples_total=688,
+                    writes_total=0,limit_mbps=[155.,30.],baseline_ready=True,secret='private')))
+            sqm.atomic_json(state/'recovery.json',dict(initial=[155.,30.],allowed=[[155.,30.]],
+                route='private',binding_token='b'*64))
+            meta=state/'installed.json'
+            sqm.atomic_json(meta,dict(version=sqm.VERSION,source_commit='c'*40))
+            with patch.object(sqm,'runtime_health',return_value=dict(state='recovery_present',ready=False)), \
+                    patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                row=trial.report(state,meta,1000.)
+                self.assertFalse(row['health']['ready'])
+                self.assertEqual(row['last_sample']['samples_total'],688)
+                self.assertEqual(row['last_sample']['age_seconds'],101.)
+                self.assertEqual(row['recovery']['authorized_mbps'],[155.,30.])
+                self.assertEqual(row['installed_commit'],'c'*40)
+                self.assertNotIn('private',str(row).replace('Read-only',''))
+                self.assertNotIn('a'*64,str(row))
+                self.assertNotIn('b'*64,str(row))
+                self.assertTrue((state/'recovery.json').exists())
+                sqm.atomic_json(state/'status.json',dict(status,runtime_session='d'*64))
+                self.assertIsNone(trial.report(state,meta,1000.)['last_sample'])
+
+    def test_missing_or_invalid_private_files_do_not_claim_health(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            (state/'recovery.json').symlink_to('/nonexistent')
+            with patch.object(trial.diagnostics,'read_events',side_effect=OSError):
+                row=trial.report(state,state/'installed.json',1000.)
+            self.assertFalse(row['health']['ready'])
+            self.assertTrue(row['recovery']['present'])
+            self.assertFalse(row['recovery']['readable'])
+            self.assertIsNone(row['last_sample'])
+            self.assertIsNone(row['events'])
