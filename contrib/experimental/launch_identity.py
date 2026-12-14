@@ -58,5 +58,6 @@ def authorized_identity(*,configuration_scope=None):
                 raise ValueError('Missing verified runtime projection')
             return deepcopy(system.projection)
         verify.persistent=persistent
+        verify.observation=system.observation
         verify()
         yield row['uid'],row['gid'],verify
