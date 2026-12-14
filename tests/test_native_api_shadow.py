@@ -82,3 +82,34 @@ class NativeTextValidationTests(unittest.TestCase):
             with self.assertRaises(sqm.RouteUnavailable) as exc:
                 sqm.route_identity()
             self.assertEqual(exc.exception.reason,'probe_route_mismatch')
+
+
+class BaselineWindowTests(unittest.TestCase):
+    def test_sorted_window_matches_original_quantile_with_eviction_and_duplicates(self):
+        from collections import deque
+        from random import Random
+        from trusted_measurements import BaselineWindow, Collector
+        rng=Random(61215)
+        for size in (1,5,600):
+            window=BaselineWindow(size)
+            original=deque(maxlen=size)
+            for i in range(1800):
+                if i==901:
+                    window.clear()
+                    original.clear()
+                value=rng.randrange(0,500)/10
+                window.append(value)
+                original.append(value)
+                self.assertEqual(len(window),len(original))
+                self.assertEqual(Collector.base(window),Collector.base(original))
+            self.assertEqual(list(window),list(original))
+
+    def test_invalid_values_never_change_window(self):
+        from trusted_measurements import BaselineWindow
+        window=BaselineWindow(3)
+        window.extend([1.,2.,3.])
+        for bad in (True,-1.,float('nan'),float('inf'),60001,10**400):
+            with self.assertRaises(ValueError):
+                window.append(bad)
+            self.assertEqual(list(window),[1.,2.,3.])
+            self.assertEqual(window.percentile(),1.)
