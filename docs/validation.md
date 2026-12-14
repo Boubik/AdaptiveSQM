@@ -136,3 +136,5 @@ Post-RC4 c227835 offline rotating runtime CI passed. Exact-byte configured-ID an
 Post-RC4 809887d optimization CI passed. Explicit continuous broker budget implemented with finite worker epochs, unchanged watchdog, clean stop restoration, no fallback/replay, and bounded telemetry integers. Combined tests passed at 9b79753; native continuous-stop rotation fixture and final CI pending. No live write or production activation.
 
 Post-RC4 f771378 final continuous-mode CI passed. Combined stopped migration coordinator eight tests passed at a73e2e5. Consolidated native non-deployment RC5 checks and release gates documented in rc5-acceptance.md. No native acceptance, activation or release yet.
+
+Post-RC4 8f7ef15 final combined migration/acceptance CI passed. Added installed pinned migration CLI, explicit experimental rc/supervisor runtime selection (default legacy), guard and dispatch tests. Consolidated source-only acceptance now runs 18 selected unit suites and native fixtures. No actual account creation, deployment, active isolated write or release; native controlled acceptance pending.
