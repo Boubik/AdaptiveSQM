@@ -1,7 +1,7 @@
 """Bounded experimental controller process launcher; no native writer or CLI.
 
 Only trusted parent code supplies session configuration and source directory.
-The finite CPU/sample budget is deliberate for fixtures, not a daemon policy.
+The finite CPU budget scales with the fixed sample budget, not wall time.
 """
 from contextlib import contextmanager
 import json
@@ -26,6 +26,8 @@ BOOT=r'''
 import hashlib, json, math, os, resource, socket, statistics, struct, sys
 from collections import deque
 uid,gid,fd,count,capsicum=map(int,sys.argv[1:6])
+if not 1<=count<=3600:
+    raise RuntimeError('Invalid worker budget')
 rates,floors,caps,thresholds=json.loads(sys.argv[6])
 holds=json.loads(sys.argv[7])
 if (uid<=0 or gid<=0 or os.getresuid()!=(uid,uid,uid) or
@@ -37,7 +39,7 @@ def ceiling(kind,maximum):
     resource.setrlimit(kind,(limit,limit))
 for kind,limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
                    (resource.RLIMIT_AS,512*1024*1024),(resource.RLIMIT_NOFILE,64),
-                   (resource.RLIMIT_CPU,5)):
+                   (resource.RLIMIT_CPU,5+(count+59)//60)):
     ceiling(kind,limit)
 s=socket.socket(fileno=fd)
 s.settimeout(5)
@@ -152,8 +154,10 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
             # status. Do not forward the untrusted worker's stderr or text.
             exited=proc.poll()
             if exited is not None and exited!=0:
+                from datetime import datetime, timezone
                 print(json.dumps(dict(schema=1,event='isolated_worker_exit',
-                                      exit_status=exited)),flush=True)
+                    ts=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                    exit_status=exited)),flush=True)
             if client is not None:
                 client.close()
             if proc.poll() is None:
