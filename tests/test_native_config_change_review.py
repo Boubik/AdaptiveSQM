@@ -81,3 +81,43 @@ class ConfigReviewTests(unittest.TestCase):
             root.chmod(0o770)
             with self.assertRaisesRegex(ValueError,'unsafe_mode'):
                 review.candidates(root,100.,owner_check=lambda st:None)
+
+
+    def test_model_details_identify_known_plugin_without_values(self):
+        old=(b'<opnsense><OPNsense><DynDNS><accounts><account uuid="private-id">'
+             b'<lastUpdate>123</lastUpdate><password>secret</password>'
+             b'</account></accounts></DynDNS><TrafficShaper><pipes/></TrafficShaper>'
+             b'</OPNsense></opnsense>')
+        changed=old.replace(b'123',b'456')
+        result=review.compare(old,changed)['opnsense_models']
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['models'],['DynDNS'])
+        self.assertEqual(result['changes'],[
+            dict(path='DynDNS/accounts/account/lastUpdate',kinds=['text_changed'])])
+        for private in ('private-id','secret','123','456'):
+            self.assertNotIn(private,str(result))
+
+    def test_unknown_names_never_exported_and_attributes_reported(self):
+        old=b'<opnsense><OPNsense><PrivatePlugin><SecretField uuid="hidden"/></PrivatePlugin></OPNsense></opnsense>'
+        changed=old.replace(b'hidden',b'new-hidden')
+        result=review.compare(old,changed)['opnsense_models']
+        self.assertEqual(result['models'],['other'])
+        self.assertEqual(result['changes'],[dict(path='other/other',kinds=['attributes_changed'])])
+        for private in ('PrivatePlugin','SecretField','hidden'):
+            self.assertNotIn(private,str(result))
+
+    def test_model_reordering_and_duplicate_root_are_not_silent(self):
+        old=b'<opnsense><OPNsense><TrafficShaper/><Firewall/></OPNsense></opnsense>'
+        changed=old.replace(b'<TrafficShaper/><Firewall/>',b'<Firewall/><TrafficShaper/>')
+        result=review.compare(old,changed)['opnsense_models']
+        self.assertEqual(result['models'],['model_root'])
+        duplicate=old.replace(b'</opnsense>',b'<OPNsense/></opnsense>')
+        self.assertFalse(review.compare(old,duplicate)['opnsense_models']['complete'])
+
+    def test_model_report_bound_is_explicit(self):
+        old=b'<opnsense><OPNsense><DynDNS><status>1</status><lastUpdate>1</lastUpdate></DynDNS></OPNsense></opnsense>'
+        changed=old.replace(b'>1<',b'>2<')
+        with patch.object(review,'MAX_MODEL_ROWS',1):
+            result=review.compare(old,changed)['opnsense_models']
+        self.assertFalse(result['complete'])
+        self.assertEqual(len(result['changes']),1)
