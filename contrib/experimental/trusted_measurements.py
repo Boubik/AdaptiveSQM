@@ -4,6 +4,7 @@ The caller supplies trusted native operations and pins the source/route/shaper
 epoch. Counter intervals never intentionally cross an owned bandwidth write.
 """
 from collections import deque
+from bisect import bisect_left, insort
 from copy import deepcopy
 import hashlib
 from dataclasses import dataclass
@@ -78,6 +79,46 @@ class ProbeQuorumFault(ValueError):
         self.counters=counters
 
 
+class BaselineWindow:
+    """Bounded FIFO plus sorted values; exactly the previous 20th percentile.
+
+    All mutations are local to the trusted collector. Preserve duplicates
+    and eviction order without re-sorting hundreds of RTTs every sample.
+    """
+    def __init__(self,maxlen=600):
+        if type(maxlen) is not int or not 1<=maxlen<=600:
+            raise ValueError('Invalid baseline window size')
+        self.maxlen=maxlen
+        self._values=deque()
+        self._ordered=[]
+
+    def __len__(self):
+        return len(self._values)
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def append(self,value):
+        if type(value) not in (int,float) or not 0<=value<=60000 or not math.isfinite(value):
+            raise ValueError('Invalid baseline RTT')
+        if len(self._values)==self.maxlen:
+            old=self._values.popleft()
+            self._ordered.pop(bisect_left(self._ordered,old))
+        self._values.append(value)
+        insort(self._ordered,value)
+
+    def extend(self,values):
+        for value in values:
+            self.append(value)
+
+    def clear(self):
+        self._values.clear()
+        self._ordered.clear()
+
+    def percentile(self):
+        return self._ordered[int(.2*(len(self._ordered)-1))]
+
+
 class Collector:
     """Bracket each counter/RTT acquisition with fixed source and native state.
 
@@ -96,7 +137,7 @@ class Collector:
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
         self.previous=None
-        self.baseline=[deque(maxlen=600) for _ in range(3)]
+        self.baseline=[BaselineWindow() for _ in range(3)]
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
 
@@ -240,5 +281,7 @@ class Collector:
 
     @staticmethod
     def base(values):
+        if isinstance(values,BaselineWindow):
+            return values.percentile()
         ordered=sorted(values)
         return ordered[int(.2*(len(ordered)-1))]
