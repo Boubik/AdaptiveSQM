@@ -4,6 +4,20 @@
     #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
     #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
     #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
+    /* Keep native details/summary keyboard and accessibility semantics.
+       OPNsense themes can hide the browser's default disclosure marker. */
+    #asqm-overview .asqm-disclosure { border:1px solid rgba(128,128,128,.45); border-radius:5px; margin-bottom:16px; }
+    #asqm-overview .asqm-disclosure > summary { display:flex; align-items:center; gap:10px; padding:12px 14px; cursor:pointer; font-weight:600; list-style:none; background:rgba(128,128,128,.08); border-radius:4px; }
+    #asqm-overview .asqm-disclosure > summary::-webkit-details-marker { display:none; }
+    #asqm-overview .asqm-disclosure > summary::marker { content:""; }
+    #asqm-overview .asqm-disclosure > summary:hover { background:rgba(128,128,128,.18); }
+    #asqm-overview .asqm-disclosure > summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+    #asqm-overview .asqm-disclosure > summary::before { content:""; display:block; flex:0 0 8px; width:8px; height:8px; border-right:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(-45deg); }
+    #asqm-overview .asqm-disclosure[open] > summary::before { transform:rotate(45deg); }
+    #asqm-overview .asqm-disclosure[open] > summary { border-bottom:1px solid rgba(128,128,128,.35); }
+    #asqm-overview .asqm-disclosure > summary::after { content:"Expand"; margin-left:auto; font-size:12px; font-weight:400; }
+    #asqm-overview .asqm-disclosure[open] > summary::after { content:"Collapse"; }
+    #asqm-overview .asqm-disclosure-body { padding:12px; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
 </style>
 <div class="tab-content content-box __mb" id="asqm-overview">
@@ -44,7 +58,8 @@
                 <div>ICMP targets</div>
             </div></div>
         </div>
-        <details id="asqm-runtime" style="margin-bottom:16px"><summary>Runtime diagnostics</summary>
+        <details id="asqm-runtime" class="asqm-disclosure"><summary>Runtime diagnostics</summary>
+            <div class="asqm-disclosure-body">
         <div class="row" style="margin-top:12px">
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">ICMP non-response (last 120 cycles)</div><div class="asqm-value" id="asqm-no-reply">—</div><div id="asqm-attempts">—</div><div id="asqm-probe-quality">—</div></div></div>
             <div class="col-sm-6"><div class="asqm-card"><div class="text-muted">Median successive RTT variation</div><div class="asqm-value" id="asqm-variation">—</div><div>Same target, adjacent successful replies</div></div></div>
@@ -69,6 +84,7 @@
                 </tbody>
             </table></div>
             <p class="text-muted">Counters reset on worker restart. Missed quorum is not a packet loss percentage. Observed throughput is not physical line capacity.</p>
+                    </div>
         </details>
         <h3>Connection history</h3>
         <div class="form-inline">
@@ -93,7 +109,8 @@
             </div></div>
         </div>
         <p id="asqm-history-status" class="text-muted"></p>
-        <details id="asqm-advanced" style="margin-bottom:16px"><summary>Advanced graphs and history</summary>
+        <details id="asqm-advanced" class="asqm-disclosure"><summary>Advanced graphs and history</summary>
+            <div class="asqm-disclosure-body">
         <p class="text-muted">Additional lines in the traffic graphs: <span style="color:#a78bfa">■ Max limit</span> · <span style="color:#d16b80">■ Min limit</span>. RTT adds <span style="color:#dc963c">■ P90 (120 s)</span>.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
@@ -111,6 +128,7 @@
                 <tbody id="asqm-history"></tbody>
             </table>
         </div>
+                    </div>
         </details>
         <p class="text-muted">Live measurements are read-only. Settings and service actions are on the Settings page.</p>
     </div>
