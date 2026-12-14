@@ -20,6 +20,7 @@ import native_broker_evidence as native
 import adaptive_sqm as sqm
 import broker_evidence
 import management as mg
+import identity_system
 import trusted_measurements
 import upgrade
 from native_integrity import bounded_read
@@ -69,6 +70,45 @@ def projection_benchmark():
                 pinned_projection_cpu=timing(new_cpu))
 
 
+def identity_benchmark():
+    """Measure full NSS/account verification; compare only XML parse reuse.
+
+    No allocation, receipt mutation, or account creation. Never emit records.
+    """
+    cached=identity_system.System()
+    reference=cached.records()
+    config=cached.config
+    old_wall,new_wall,old_cpu,new_cpu=[],[],[],[]
+    started=time.monotonic()
+    for _ in range(4):
+        if time.monotonic()-started>10:
+            raise ValueError('Identity benchmark budget exceeded')
+        fresh=identity_system.System()
+        for system,wall,cpu in ((fresh,old_wall,old_cpu),(cached,new_wall,new_cpu)):
+            a,b=time.monotonic(),time.process_time()
+            records=system.records()
+            wall.append(time.monotonic()-a)
+            cpu.append(time.process_time()-b)
+            if system.config!=config or records!=reference:
+                raise ValueError('Identity sources changed during benchmark')
+    return dict(samples_per_mode=4,full_verification_wall=timing(old_wall),
+                reused_xml_wall=timing(new_wall),full_verification_cpu=timing(old_cpu),
+                reused_xml_cpu=timing(new_cpu))
+
+
+def benchmark_only():
+    row=dict(schema=1,ok=False,read_only=True)
+    try:
+        row['projection_benchmark']=projection_benchmark()
+        row['identity_benchmark']=identity_benchmark()
+        row['ok']=True
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError,
+            RecursionError,OverflowError,subprocess.SubprocessError):
+        row['error']='benchmark_refused_or_incomplete'
+    row['note']='Read-only local file and account verification; no ICMP probes or kernel commands. CPU time excludes child processes.'
+    return row
+
+
 def collect():
     stage='trusted_state'
     result=dict(schema=1,ok=False,samples=0,baseline_ready_samples=0,
@@ -115,6 +155,7 @@ def collect():
             raise ValueError('Rate bounds mismatch')
         stage='projection_benchmark'
         result['projection_benchmark']=projection_benchmark()
+        result['identity_benchmark']=identity_benchmark()
         stage='measurement_epoch'
         durations=[]
         cpu_start=time.process_time()
@@ -151,10 +192,11 @@ def collect():
 
 def main():
     import sys
-    if platform.system()!='FreeBSD' or os.geteuid()!=0 or len(sys.argv)!=1:
+    if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
+            sys.argv[1:] not in ([],['--projection-only'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
-    report=collect()
+    report=benchmark_only() if sys.argv[1:] else collect()
     print(json.dumps(report,sort_keys=True,indent=2))
     return 0 if report['ok'] else 2
 
