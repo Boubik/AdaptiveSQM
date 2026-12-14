@@ -119,6 +119,15 @@ class Publisher:
             finally:
                 self.aggregate=sqm.HistoryAggregate()
 
+    def rebase(self):
+        """Trusted broker-only boundary: discard stale samples, retain totals."""
+        self.selected()
+        (self.state/'isolated-metrics.json').unlink(missing_ok=True)
+        self.projector.previous=None
+        self.aggregate=sqm.HistoryAggregate()
+        self.last_history=-math.inf
+        self.progress()
+
     def progress(self):
         self.selected()
         sqm.atomic_json(self.state/'heartbeat',dict(schema=1,session=self.session,
