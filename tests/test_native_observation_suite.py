@@ -355,3 +355,16 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertIsNotNone(suite.profile_projection(row,'guarded_counter_full',20))
         row['counter_endpoint_coverage']['full']=dict(both=14,previous_only=1,current_only=0,neither=0)
         self.assertIsNone(suite.profile_projection(row,'guarded_counter_full',20))
+
+
+    def test_native_probe_refusal_category_is_scoped_and_redacted(self):
+        for reason in ('echo_scope','echo_transport','echo_result','/private/path'):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.PROFILE_STAGES]
+            replies[-1]=self.child(20,ok=False,failed_stage='measurement',
+                measurement_failure='measurement_epoch',probe_failure=reason)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_profiles=True,guard=lambda:True,continue_on_failure=True)
+            self.assertFalse(row['ok'])
+            self.assertEqual(row['stages'][-1].get('probe_failure'),
+                reason if reason.startswith('echo_') else None)
+            self.assertNotIn('/private/path',str(row))
