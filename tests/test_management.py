@@ -110,7 +110,7 @@ class ManagementTests(unittest.TestCase):
             rc=state/'rc'
             rc.write_bytes(BASE)
             mg.stage_settings(state,BASE,dict(mg.settings(BASE),max_down='180'))
-            rc.write_bytes(BASE+b'# externally edited\\n')
+            rc.write_bytes(BASE+b'# externally edited\n')
             with self.assertRaisesRegex(ValueError,'conflict'):
                 mg.promote_pending(state,rc)
             self.assertTrue((state/mg.PENDING_SETTINGS).exists())
@@ -119,7 +119,7 @@ class ManagementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
             rc=state/'rc'
-            data=BASE.replace(b'interval="3"',b'interval="1"')+b'adaptive_sqm_runtime="isolated"\\n'
+            data=BASE.replace(b'interval="3"',b'interval="1"')+b'adaptive_sqm_runtime="isolated"\n'
             rc.write_bytes(data)
             with patch.object(mg,'running',return_value=True):
                 for changes in (dict(active='NO'),dict(snapshot_interval='2')):
@@ -268,7 +268,7 @@ class ManagementTests(unittest.TestCase):
                          settings=dict(mg.settings(BASE),profile='balanced'))
             def stop(_):
                 (state/'recovery.json').touch()
-            with patch.object(mg,'running',side_effect=[True,False]), \
+            with patch.object(mg,'running',side_effect=[True]+[False]*8), \
                     patch.object(mg.sqm,'require_setup_finalized'), \
                     patch.object(mg,'stop',side_effect=stop),patch.object(mg,'start') as start:
                 result=mg.apply_restart(request,state,rc)
