@@ -50,10 +50,14 @@ regulation or safety benefit.
   even further for active demand. Consider no routine full rule scan except
   periodic own-shaper verification, start/reload and fresh pre/post-write checks.
   Validate gain/decrease/rollback behavior and response latency first.
-- [ ] Treat vendor generation change as a reconciliation hint. Distinguish
-  harmless firewall edits (unchanged owned shaper) from configured rate resets
-  and ambiguous concurrent mutation. Test repeated unrelated reloads and
-  simultaneous WAN renewal, including stop during pause.
+- [x] Narrow no-write reconciliation for a changed vendor generation during
+  routine pre-dispatch samples with unchanged native pair/route/source and
+  exact settled receipt. Rotate worker, recalibrate, retain original recovery
+  anchor and verified rates; virtual repeated-generation tests added.
+  CI/native validation pending.
+- [ ] Extend generation reconciliation to rotation/pause/stop boundaries and
+  simultaneous WAN renewal; verify configured-rate reset and ambiguous edits
+  on native target. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [ ] Review baseline refresh during light samples, demand transition timing,

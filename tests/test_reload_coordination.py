@@ -102,6 +102,26 @@ class ResetTests(unittest.TestCase):
     def observation(self):
         return runtime.reset_observation(self.backend,self.cfg,self.initial)
 
+    def test_unchanged_generation_classifies_without_writes(self):
+        p=self.backend.policy
+        p.closed=False
+        p.rates=(205000,41000)
+        self.backend.evidence.return_value=SimpleNamespace(rates=p.rates,route=p.route)
+        runtime.verify_unchanged_generation(self.backend)
+        p.verify.assert_called_once()
+        for change in (dict(rates=self.initial,route=p.route),
+                       dict(rates=p.rates,route='changed')):
+            self.backend.evidence.return_value=SimpleNamespace(**change)
+            with self.assertRaises(native.ReloadBoundary):
+                runtime.verify_unchanged_generation(self.backend)
+        self.backend.evidence.reset_mock()
+        self.backend.gain.probe=object()
+        with self.assertRaises(native.ReloadBoundary):
+            runtime.verify_unchanged_generation(self.backend)
+        self.backend.evidence.assert_not_called()
+        self.backend.prepare.assert_not_called()
+        self.assertTrue(self.backend.path.exists())
+
     def test_only_exact_configured_rates_can_be_adopted(self):
         obs=self.observation()
         self.assertEqual(obs[1]['rates_mbps'],[200.,41.])

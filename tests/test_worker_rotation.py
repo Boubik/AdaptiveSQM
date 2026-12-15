@@ -76,6 +76,66 @@ class RotationTests(unittest.TestCase):
             self.assertGreaterEqual(holds[0],1800.)
             self.assertEqual(sequence,1)
 
+    def test_unchanged_vendor_generations_preserve_adapted_pair_and_receipt(self):
+        notices=[]
+        changed=[False]
+        injected=0
+        original=self.wait
+        def wait():
+            nonlocal injected
+            original()
+            if self.v.writes and self.v.backend.gain.probe is None and injected<2:
+                changed[0]=True
+                injected+=1
+        @contextmanager
+        def sample_boundary():
+            yield changed[0]
+            changed[0]=False
+        self.wait=wait
+        result=session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
+            self.worker,count=40,stopping=lambda:False,wait=wait,
+            publish=self.rows.append,progress=lambda:None,worker_budget=64,rotate_at=50,
+            sample_boundary=sample_boundary,lifecycle_notice=lambda **row:notices.append(row))
+        self.assertEqual(injected,2)
+        self.assertEqual(result['rotations'],2)
+        self.assertEqual(result['commits'],1)
+        self.assertEqual(result['gain_confirmations'],1)
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual([r['sequence'] for r in self.rows],list(range(1,41)))
+        for at,rates,holds,journal,sequence in self.starts[1:]:
+            self.assertEqual(rates,(205000,40000))
+            self.assertEqual(journal['initial'],[200.,40.])
+            self.assertEqual(journal['allowed'],[[205.,40.]])
+            self.assertGreaterEqual(holds[0],1800.)
+        self.assertEqual([r['outcome'] for r in notices
+                          if r.get('reason')=='vendor_generation_unchanged'],
+                         ['started','completed','started','completed'])
+        self.assertFalse(self.v.path.exists())
+
+    def test_unchanged_vendor_generation_refuses_pending_gain(self):
+        @contextmanager
+        def sample_boundary():
+            yield self.v.backend.gain.probe is not None
+        with self.assertRaisesRegex(ValueError,'Vendor reconciliation requires settled state'):
+            self.run_cycle(count=40,sample_boundary=sample_boundary)
+        self.assertEqual(len(self.clients),1)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_unchanged_vendor_generation_refuses_changed_receipt(self):
+        import adaptive_sqm as sqm
+        @contextmanager
+        def sample_boundary():
+            j=self.v.journal()
+            j['initial']=[199.,40.]
+            sqm.atomic_json(self.v.path,j)
+            yield True
+        with self.assertRaises(ValueError):
+            self.run_cycle(count=4,sample_boundary=sample_boundary)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.clients),1)
+        self.assertTrue(self.v.path.exists())
+
     def test_pending_probe_defers_rotation(self):
         self.run_cycle(count=40)
         self.assertGreater(self.exits[0],20)

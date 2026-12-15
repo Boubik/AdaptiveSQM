@@ -111,7 +111,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
                  extended_quorum_wait=None, recover_worker_exit=False,
                  observation=nullcontext,config_wait=None,wan_wait=None,
-                 local_shutdown=False,continuous_wan_wait=False):
+                 local_shutdown=False,continuous_wan_wait=False,sample_boundary=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -147,6 +147,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('WAN pause requires recovery callbacks')
     if extended_quorum_wait is not None and not quorum_enabled:
         raise ValueError('Extended quorum pause requires recovery callbacks')
+    if sample_boundary is not None and not callable(sample_boundary):
+        raise ValueError('Invalid sample boundary')
+    reload_times=[]
 
     def notice(event,**fields):
         if lifecycle_notice is not None:
@@ -337,7 +340,42 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 pause=None
                 config_pause=None
                 wan_pause=None
-                with boundary():
+                with (sample_boundary() if sample_boundary is not None else boundary()) as changed_generation:
+                    if sample_boundary is not None and changed_generation is True:
+                        # The trusted boundary classified a new vendor generation
+                        # with unchanged native identity/route/rates. Independently
+                        # prove the exact settled receipt before retaining the
+                        # epoch. No old measurement or worker state is reused.
+                        now=policy.clock()
+                        reload_times=[t for t in reload_times if now-t<300.]
+                        if len(reload_times)>=6:
+                            raise ValueError('Excessive unchanged vendor generations')
+                        receipt=cycle.rotation_receipt()
+                        if receipt is None or cycle.pause_receipt(initial)!=receipt:
+                            raise ValueError('Vendor reconciliation requires settled state')
+                        previous=collector.previous
+                        if previous is None or previous[2]!=policy.rates:
+                            raise ValueError('Vendor reconciliation counter epoch unavailable')
+                        available,counters=collector.quorum_check(policy.rates,previous[1])
+                        if not available or cycle.pause_receipt(initial)!=receipt:
+                            raise ValueError('Vendor reconciliation evidence unavailable')
+                        holds=cycle.rotation_holds()
+                        notice('isolated_worker_rotation',outcome='started',
+                               reason='vendor_generation_unchanged')
+                        cycle.client.close()
+                        stack.close()
+                        if stopping():
+                            break
+                        client,alive=enter(stack,holds)
+                        cycle.replace_worker(client,alive,receipt,holds,
+                            reset_measurements=True,minimum_counters=counters)
+                        reload_times.append(now)
+                        rotations+=1
+                        notice('isolated_worker_rotation',outcome='completed',
+                               reason='vendor_generation_unchanged',
+                               limit_mbps=[v/1000 for v in policy.rates])
+                        progress()
+                        continue
                     # Only a kernel-observed exit before any sample collection
                     # or IPC dispatch is eligible. Never catch exit from step(),
                     # ACK processing or startup/replacement verification.

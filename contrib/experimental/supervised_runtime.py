@@ -503,6 +503,23 @@ def restore_rebound_pair(backend,observation,read,*,stopping,allow_original_rout
     sync_dir(backend.path.parent)
 
 
+def verify_unchanged_generation(backend):
+    """Classify a vendor generation hint, without granting write authority.
+
+    Only the existing settled native pair on the original route may keep
+    its broker epoch. The caller still proves the original durable receipt
+    and primes fresh counters/worker under the same vendor lease.
+    """
+    p=backend.policy
+    if (p.closed or p.pending is not None or backend.prepared is not None or
+            backend.gain.probe is not None):
+        raise native_backend.ReloadBoundary('Vendor generation intersects unresolved state')
+    evidence=backend.evidence()
+    if evidence.rates!=p.rates or evidence.route!=p.route:
+        raise native_backend.ReloadBoundary('Vendor generation requires full reconciliation')
+    p.verify(evidence,p.rates,p.clock())
+
+
 def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
                  clock=time.monotonic,sleep=time.sleep):
     """Wait for a quiet generation; never hold the vendor lock while sleeping.
@@ -806,6 +823,19 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 if remaining<=0:
                                     return
                                 time.sleep(min(.1,remaining))
+                        @contextmanager
+                        def sample_boundary():
+                            nonlocal epoch
+                            # Only ordinary pre-dispatch samples can use this
+                            # fast reconciliation. All other boundaries retain
+                            # the existing exact-generation behavior.
+                            with gate.hold() as stamp:
+                                changed=stamp!=epoch
+                                if changed:
+                                    verify_unchanged_generation(backend)
+                                yield changed
+                                if changed:
+                                    epoch=stamp
                         try:
                             return session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
@@ -820,7 +850,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 config_wait=quorum_wait if config.count is None else None,
                                 wan_wait=quorum_wait if config.count is None else None,
                                 local_shutdown=config.count is None,
-                                continuous_wan_wait=config.count is None)
+                                continuous_wan_wait=config.count is None,
+                                sample_boundary=sample_boundary if config.count is None else None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
