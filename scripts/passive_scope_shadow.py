@@ -40,10 +40,12 @@ class ScopeGuard:
         self.checks=0
         self.parity_checks=0
         self.closed=False
+        self.failure=None
 
     def __call__(self,*,force=False):
         if self.closed:
             raise ValueError('Passive native scope retired')
+        stage='scope_clock'
         try:
             at=self.clock()
             if (type(force) is not bool or type(at) not in (int,float) or
@@ -51,14 +53,20 @@ class ScopeGuard:
                 raise ValueError('Invalid passive scope clock')
             bracket=(force or self.pinned is None or self.checks%10==0 or
                      at-self.last_parity>=2.)
+            stage='scope_cli_before'
             first=self.cli() if bracket else None
+            stage='scope_native'
             observed=self.native()
+            stage='scope_changed'
             if self.pinned is not None and observed!=self.pinned:
                 raise ValueError('Passive native scope changed')
             if bracket:
+                stage='scope_cli_after'
                 last=self.cli()
+                stage='scope_parity'
                 if first!=observed or last!=observed:
                     raise ValueError('Passive native scope parity mismatch')
+            stage='scope_deadline'
             end=self.clock()
             if (type(end) not in (int,float) or not math.isfinite(end) or end<at or
                     (bracket and end-at>=2.) or
@@ -71,5 +79,6 @@ class ScopeGuard:
                 self.last_parity=at
                 self.parity_checks+=1
         except BaseException:
+            self.failure=stage
             self.closed=True
             raise
