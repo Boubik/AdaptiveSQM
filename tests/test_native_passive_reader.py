@@ -160,3 +160,27 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader.collect(handle,out)
         lib.asqm_bpf_read.assert_not_called()
+
+
+    def test_native_read_failure_categories_refuse_partial_results(self):
+        for code,label in list(native.READ_FAILURES.items())+[(-999,'bpf_read_unknown')]:
+            lib=self.library()
+            reader=native.NativeReader(lib,'pppoe0',LOCAL)
+            lib.asqm_bpf_read.side_effect=None
+            lib.asqm_bpf_read.return_value=code
+            with self.assertRaises(native.CaptureReadError) as caught:
+                reader.collect((20,16384,4),0)
+            self.assertEqual(caught.exception.code,label)
+
+    def test_merge_fault_is_terminal_and_does_not_publish_stale_aggregate(self):
+        reader,close,pair=self.fixture()
+        reader.collect.side_effect=[(((2*S-10000000,packet(incoming=True)),),0),
+                                    ((),0),(((2*S-10000000,packet()),),0),((),0)]
+        with self.assertRaises(native.CaptureReadError) as caught:
+            pair.collect()
+        self.assertEqual(caught.exception.code,'capture_merge')
+        self.assertTrue(pair.closed)
+        self.assertEqual([c.args[0] for c in close.call_args_list],[20,21])
+        with self.assertRaises(ValueError):
+            pair.collect()
+        self.assertEqual(reader.collect.call_count,4)
