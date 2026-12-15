@@ -106,6 +106,10 @@ regulation or safety benefit.
 - [x] Publish only sanitized current broker memory (advisory rates, reason,
   persistence health) through existing live metrics/report/overview, no new
   file/native reads and no history storage. Distinguish target from limit.
+- [x] Incremental exact probe publication statistics: bounded adjacent
+  difference multiset and missing count, no full-window resort each
+  sample; capture command count/wall-time maps under one lock.
+  Legacy quality and trusted gain evidence unchanged; offline reference parity.
 - [ ] Review remaining runtime log duplication, retention, inexpensive
   publication and useful distinction between current telemetry and last
   verified shaper limits.

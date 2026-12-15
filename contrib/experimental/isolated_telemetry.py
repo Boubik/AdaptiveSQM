@@ -1,4 +1,7 @@
 """Broker-only projection to existing overview field names, not live GUI wiring."""
+from bisect import bisect_left,insort
+from collections import deque
+from itertools import islice
 import math
 import os
 from pathlib import Path
@@ -19,6 +22,61 @@ def number(v,maximum):
 def rates(v):
     return type(v) is list and len(v)==2 and all(
         type(x) is int and 1<=x<=round(sqm.TECH_MAX*1000) for x in v)
+
+
+class PublicationProbeWindow:
+    """Exact bounded publication statistics, not independent gain authority.
+
+    Maintain the multiset of adjacent, same-target successful differences.
+    Only one transition enters and at most one leaves per observation.
+    Legacy ProbeTelemetry remains the reference and unchanged.
+    """
+    def __init__(self):
+        self._rows=deque()
+        self._ordered=[]
+        self._missing=0
+
+    @staticmethod
+    def differences(a,b):
+        return (abs(y-x) for x,y in zip(a,b) if x is not None and y is not None)
+
+    def add(self,replies):
+        if (type(replies) not in (list,tuple) or len(replies)!=3 or
+                any(v is not None and (type(v) not in (int,float) or not 0<=v<=60000)
+                    for v in replies)):
+            raise ValueError('Invalid local publication probe window')
+        row=tuple(replies)
+        if len(self._rows)==120:
+            first=self._rows.popleft()
+            self._missing-=sum(v is None for v in first)
+            for delta in self.differences(first,self._rows[0]):
+                i=bisect_left(self._ordered,delta)
+                if i==len(self._ordered) or self._ordered[i]!=delta:
+                    raise ValueError('Probe variation window inconsistent')
+                self._ordered.pop(i)
+        if self._rows:
+            for delta in self.differences(self._rows[-1],row):
+                insort(self._ordered,delta)
+        self._rows.append(row)
+        self._missing+=sum(v is None for v in row)
+
+    def increase_allowed(self):
+        if len(self._rows)<5:
+            return False
+        rows=tuple(islice(reversed(self._rows),5))
+        if any(sum(v is not None for v in row)<2 for row in rows):
+            return False
+        return len({i for row in rows for i,v in enumerate(row) if v is None})<=1
+
+    def summary(self):
+        total=len(self._rows)*3
+        ordered=self._ordered
+        n=len(ordered)
+        variation=None if not n else ordered[n//2] if n%2 else (
+            ordered[n//2-1]+ordered[n//2])/2
+        return dict(probe_attempts=total,
+                    probe_no_reply_pct=100*self._missing/total if total else None,
+                    rtt_variation_ms=variation,increase_allowed=self.increase_allowed())
 
 
 class Projection:
@@ -111,24 +169,28 @@ class Publisher:
         self.projector=Projection()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
-        self.probes=sqm.ProbeTelemetry()
+        self.probes=PublicationProbeWindow()
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
-        self.command_start=self.command_counts()
-        self.command_wall_start=self.command_wall_seconds()
+        self.command_start,self.command_wall_start=self.command_snapshot()
         self.baseline_state=None
         self.paused=False
 
     @staticmethod
-    def command_counts():
+    def command_snapshot():
+        # Capture both accounting maps under the same existing lock. A
+        # still-running command may have no elapsed time yet.
         with sqm.COMMAND_LOCK:
-            return {name:sqm.COMMAND_COUNTS.get(name,0)
-                    for name in ('route','ifconfig','netstat','ping','ipfw')}
+            return ({name:sqm.COMMAND_COUNTS.get(name,0) for name in sqm.NATIVE_COMMANDS},
+                    {name:sqm.COMMAND_WALL_SECONDS.get(name,0.) for name in sqm.NATIVE_COMMANDS})
+
+    @staticmethod
+    def command_counts():
+        return Publisher.command_snapshot()[0]
 
     @staticmethod
     def command_wall_seconds():
-        with sqm.COMMAND_LOCK:
-            return {name:sqm.COMMAND_WALL_SECONDS.get(name,0.) for name in sqm.NATIVE_COMMANDS}
+        return Publisher.command_snapshot()[1]
 
     @staticmethod
     def cpu_time():
@@ -152,11 +214,10 @@ class Publisher:
         metrics=self.projector.project(row,now=now)
         replies=row.get('probe_replies_ms')
         if replies is not None:
-            self.probes.add(dict(zip(sqm.TARGETS,replies)))
+            self.probes.add(replies)
             elapsed=self.clock()-self.started
             cpu=self.cpu_time()-self.cpu_start
-            commands=self.command_counts()
-            wall=self.command_wall_seconds()
+            commands,wall=self.command_snapshot()
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
@@ -242,7 +303,7 @@ class Publisher:
         if self.paused:
             self.pause_notice('completed')
         self.baseline_state=None
-        self.probes=sqm.ProbeTelemetry()
+        self.probes=PublicationProbeWindow()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.progress()
