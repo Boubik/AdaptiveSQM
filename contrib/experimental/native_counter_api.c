@@ -1,13 +1,17 @@
 /*
  * Experimental in-process counter reader. Not installed or called by the
- * production broker. No raw sockets, writes, ioctls or privileged settings.
+ * production broker. No direct raw sockets, kernel writes or privileged settings.
  * Build against the target FreeBSD headers. Fixed-width public ABI.
  */
+#ifdef ASQM_COUNTER_FIXTURE
+#include "native_counter_fixture.h"
+#else
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <ifaddrs.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
