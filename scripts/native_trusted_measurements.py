@@ -179,9 +179,14 @@ def cadence_summary(rows):
         note='Counterfactual on successful native reference cycles; always-probe collector still sent all pings. Full brackets active; no passive equivalence, outage coverage or control parity claimed.')
 
 
-def collect(*,compact_poll=False,lean_poll=False):
+def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_source=None,
+            cycle_boundary=nullcontext):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
+    if ((counter_source is None)!=(probe_source is None) or
+            (counter_source is not None and (not lean_poll or not callable(counter_source) or
+                                             not callable(probe_source))) or not callable(cycle_boundary)):
+        raise ValueError('Invalid experimental measurement sources')
     stage='trusted_state'
     result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
                 samples=0,baseline_ready_samples=0,
@@ -246,16 +251,19 @@ def collect(*,compact_poll=False,lean_poll=False):
         previous_cadence=None
         with ThreadPoolExecutor(max_workers=3) as pool:
             collector=trusted_measurements.Collector(reader,
-                lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
-                lambda:tuple(pool.map(sqm.ping,sqm.TARGETS)),
+                counter_source if counter_source is not None else
+                    lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
+                probe_source if probe_source is not None else lambda:tuple(pool.map(sqm.ping,sqm.TARGETS)),
                 evidence.identity,evidence.route,tuple(round(v*1000) for v in floors),
                 compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll)
-            collector.prime(evidence.rates)
+            with cycle_boundary():
+                collector.prime(evidence.rates)
             next_at=time.monotonic()+1.
             for _ in range(COUNT):
                 time.sleep(max(0,next_at-time.monotonic()))
                 started=time.monotonic()
-                sample=collector.poll(evidence.rates)
+                with cycle_boundary():
+                    sample=collector.poll(evidence.rates)
                 elapsed=time.monotonic()-started
                 durations.append(elapsed)
                 result['samples']+=1
@@ -275,7 +283,8 @@ def collect(*,compact_poll=False,lean_poll=False):
                 next_at+=1.
             # End every profile with a fresh full bracket, especially if
             # the last row was telemetry-only. No stale pair passes a lab run.
-            collector.state(evidence.rates)
+            with cycle_boundary():
+                collector.state(evidence.rates)
         result['observations']=observations
         if lean_poll:
             result['idle_cadence_shadow']=cadence_summary(cadence_rows)
@@ -295,15 +304,124 @@ def collect(*,compact_poll=False,lean_poll=False):
     return result
 
 
+def native_profile(*,use_native):
+    """Stopped-only guarded profile; compare CLI with native counter + echo.
+
+    No production installation or write permission. Both profiles hold the
+    same lifecycle and vendor guards; compile/load cost is outside the
+    reported measurement interval. No mid-epoch fallback to CLI.
+    """
+    if type(use_native) is not bool:
+        raise ValueError('Invalid native profile selection')
+    import ctypes
+    from contextlib import ExitStack,contextmanager
+    from ipaddress import IPv4Address
+    import tempfile
+    import native_rc5_acceptance as acceptance
+    import native_counter_shadow as counters
+    import native_echo_shadow as echo
+    import native_api_shadow as shadow
+    result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False,
+                measurement_mode='guarded_native' if use_native else 'guarded_cli')
+    stage='platform'
+    try:
+        if platform.system()!='FreeBSD' or os.geteuid()!=0:
+            raise ValueError('Requires stopped FreeBSD lab')
+        stage='lease'
+        with acceptance.stopped_lease() as lease,ExitStack() as stack:
+            stage='initial_state'
+            before=acceptance.stopped_observation(lease)
+            if before.get('ok') is not True:
+                raise ValueError('Unverified stopped state')
+            iface=sqm.IFACE
+            route=sqm.route_identity()
+            names=tuple(sqm.TARGETS)
+            local=echo.local_address(sqm.wan_interface_observation())
+            targets=tuple(IPv4Address(v).packed for v in names)
+            echo.scope(local,targets)
+            gate=echo.FirewallEpoch()
+            def guard():
+                lease()
+                if (sqm.IFACE!=iface or tuple(sqm.TARGETS)!=names or sqm.route_identity()!=route or
+                        echo.local_address(sqm.wan_interface_observation())!=local):
+                    raise ValueError('Measurement profile epoch changed')
+            def cli_counters():
+                return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
+            native_reads=parity=echo_rounds=0
+            if use_native:
+                stage='compile'
+                tmp=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='asqm-native-profile-')))
+                source=tmp/'counter.c'
+                library=tmp/'counter.so'
+                source.write_bytes(shadow.read_source(counters.SOURCE))
+                subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra','-Werror',
+                    '-fPIC','-shared','-fvisibility=hidden',str(source),'-o',str(library)],
+                    env=shadow.ENV,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
+                    check=True,close_fds=True)
+                stage='load'
+                pinned=counters.PinnedCounter(counters.CounterReader(ctypes.CDLL(str(library),
+                    mode=os.RTLD_LOCAL|os.RTLD_NOW)),iface,cli_counters)
+            else:
+                pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
+            stage='setup'
+            with gate.hold() as generation:
+                guard()
+                if use_native:
+                    transport=stack.enter_context(echo.freebsd_echo_transport(local,targets))
+                    rounds=echo.EchoRounds(local,targets)
+                guard()
+            @contextmanager
+            def boundary():
+                with gate.hold(generation):
+                    guard()
+                    yield
+                    guard()
+            def counter():
+                return pinned.read(verify=pinned.native_reads%10==0) if use_native else cli_counters()
+            def probe():
+                nonlocal echo_rounds
+                values=rounds.collect(transport) if use_native else tuple(pool.map(sqm.ping,names))
+                echo.valid_replies(values)
+                echo_rounds+=1
+                return values
+            stage='measurement'
+            measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
+                             probe_source=probe,cycle_boundary=boundary)
+            if measured.get('ok') is not True:
+                return dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
+            stage='final_state'
+            with boundary():
+                if use_native:
+                    pinned.read(verify=True)
+                    native_reads=pinned.native_reads
+                    parity=pinned.parity_checks
+            if acceptance.stopped_observation(lease)!=before:
+                raise ValueError('Stopped state changed')
+            result.update(measured,measurement_mode='guarded_native' if use_native else 'guarded_cli',
+                native_counter_reads_including_final=native_reads,counter_cli_parity_checks=parity,
+                probe_rounds=echo_rounds,production_authorization=False,native_backend_active=False)
+            result['note']='Stopped guarded laboratory profile; setup and final parity excluded from measurement CPU. Guard commands included during measurement. Sequential load may differ; no write authority or production activation.'
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
+            RecursionError,OverflowError,subprocess.SubprocessError) as exc:
+        result['ok']=False
+        result['failed_stage']=stage
+        if stage=='compile':
+            result['failure_code']=shadow.compile_failure(exc)
+    return result
+
+
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    report=benchmark_only() if mode==['--projection-only'] else collect(
-        compact_poll=mode in (['--compact-poll'],['--lean-poll']),lean_poll=mode==['--lean-poll'])
+    if mode in (['--native-poll'],['--guarded-cli-poll']):
+        report=native_profile(use_native=mode==['--native-poll'])
+    else:
+        report=benchmark_only() if mode==['--projection-only'] else collect(
+            compact_poll=mode in (['--compact-poll'],['--lean-poll']),lean_poll=mode==['--lean-poll'])
     print(json.dumps(report,sort_keys=True,indent=2))
     return 0 if report['ok'] else 2
 
