@@ -45,6 +45,9 @@ if not 1<=count<=3600:
 rates,floors,caps,thresholds=json.loads(sys.argv[6])
 holds=json.loads(sys.argv[7])
 learned=json.loads(sys.argv[8]) if len(sys.argv)>8 else [None,None]
+diagnostic_history=int(sys.argv[9]) if len(sys.argv)>9 else 1
+if diagnostic_history not in (0,1):
+    raise RuntimeError('Invalid worker diagnostics mode')
 if (uid<=0 or gid<=0 or os.getresuid()!=(uid,uid,uid) or
         os.getresgid()!=(gid,gid,gid) or set(os.getgroups())-{gid}):
     raise RuntimeError("Worker identity mismatch")
@@ -82,7 +85,8 @@ def receive():
     size,=struct.unpack("!H",exact(2))
     if not 1<=size<=512: raise ValueError("Invalid frame")
     return decode(exact(size))
-ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds)
+ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds,
+               diagnostic_history=bool(diagnostic_history))
 ctl.learned_hint=[v/1000 if v is not None else None for v in learned]
 ctl.blocked_until=[holds[0]]*2
 ctl.down_until=[holds[1]]*2
@@ -131,8 +135,8 @@ def validate_learned(learned,floors,caps):
     return list(learned)
 
 
-def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None)):
-    if (os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
+def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None),diagnostic_history=True):
+    if (type(diagnostic_history) is not bool or os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
             not channel.integer(gid,1,2**32-2) or
             not channel.integer(count,1,MAX_SAMPLES) or type(capsicum) is not bool or
             (platform.system()=='FreeBSD' and not capsicum) or
@@ -143,7 +147,8 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
         str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum)),
         json.dumps(config,separators=(',',':'),allow_nan=False),
         json.dumps(validate_holds(holds),separators=(',',':'),allow_nan=False),
-        json.dumps(validate_learned(learned,floors,caps),separators=(',',':'),allow_nan=False)],
+        json.dumps(validate_learned(learned,floors,caps),separators=(',',':'),allow_nan=False),
+        str(int(diagnostic_history))],
         user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
         env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
         pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
@@ -163,7 +168,8 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
         raise ValueError('Native Capsicum required')
     parent,child=socket.socketpair()
     with parent,child:
-        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned)
+        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned,
+                   diagnostic_history=False)
         child.close()
         client=None
         try:

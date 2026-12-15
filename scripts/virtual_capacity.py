@@ -10,14 +10,14 @@ from supervised_runtime import Config
 from session_lifecycle import restore_clean
 
 
-def run(down_cap):
+def run(down_cap,*,diagnostic_history=True):
     initial=(200000,30000)
     config=Config('pppoe0','a'*64,sqm.DEFAULT_TARGETS,(None,None),
                   (down_cap,41.),(20.,30.,50.),None).validate()
     floors,caps=config.bounds(initial)
     with tempfile.TemporaryDirectory() as tmp:
         v=Virtual(tmp,initial,floors,caps)
-        client=LocalClient(initial,floors=floors,caps=caps)
+        client=LocalClient(initial,floors=floors,caps=caps,diagnostic_history=diagnostic_history)
         cycle=v.cycle(client,lambda:None)
         phase_rates={}
         gains=0

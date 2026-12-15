@@ -23,3 +23,7 @@ class CapacityTransitionTests(unittest.TestCase):
         self.assertGreater(result['phase_rates'][3200],200.)
         self.assertGreater(result['gains'],0)
         self.assertTrue(result['restored'])
+
+    def test_lean_worker_matches_full_controller_through_capacity_transitions(self):
+        self.assertEqual(virtual_capacity.run(None,diagnostic_history=False),
+                         virtual_capacity.run(None,diagnostic_history=True))

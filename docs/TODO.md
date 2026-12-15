@@ -85,6 +85,10 @@ regulation or safety benefit.
   same-target hints for recovered calibration or lower RTT (10 s minimum).
   Never learn baseline from unverified telemetry. Test fast severe upload
   response after sub-threshold traffic; offline CI 49455731577 passed; native pending.
+- [x] Remove unused 120-second telemetry and 15-minute capacity statistics
+  from native controller worker (broker owns public telemetry). Preserve
+  full legacy/replay mode, bounded decision evidence and broker authorization.
+  Exact synthetic control parity and virtual recovery tests; native CPU pending.
 - [ ] Benchmark baseline convergence and mixed traffic/rotation/cooldown on
   native target; keep strict write evidence.
 - [x] Add read-only trial report idle share, total native calls per sample and

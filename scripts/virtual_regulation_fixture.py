@@ -100,12 +100,13 @@ class Virtual:
 
 class LocalClient(controller_client.Client):
     """In-process transport for unit tests; same client/worker protocol."""
-    def __init__(self,rates=RATES,holds=(0.,0.),*,floors=FLOORS,caps=CAPS,learned=(None,None)):
+    def __init__(self,rates=RATES,holds=(0.,0.),*,floors=FLOORS,caps=CAPS,learned=(None,None),diagnostic_history=True):
         class Socket:
             def close(self):
                 pass
         super().__init__(Socket(),list(rates),list(floors),list(caps))
-        ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS)
+        ctl=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*THRESHOLDS,
+                           diagnostic_history=diagnostic_history)
         ctl.learned_hint=[v/1000 if v is not None else None for v in learned]
         ctl.blocked_until=[holds[0]]*2
         ctl.down_until=[holds[1]]*2

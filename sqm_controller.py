@@ -125,7 +125,10 @@ class Controller:
     All delay values are *excess* RTT, not absolute RTT. A single ICMP outlier
     never causes a reduction. Traffic is aggregate WAN throughput, not goodput.
     """
-    def __init__(self, floors, caps, low=20, high=30, severe=50):
+    def __init__(self, floors, caps, low=20, high=30, severe=50, *, diagnostic_history=True):
+        if type(diagnostic_history) is not bool:
+            raise ValueError('Invalid controller diagnostics mode')
+        self.diagnostic_history=diagnostic_history
         self.floors, self.caps = floors, caps
         self.low, self.high = low, high
         self.severe = (severe+10, severe)
@@ -266,6 +269,28 @@ class Controller:
             'before_excess_ms':round(p['delay'],2), 'after_excess_ms':round(after,2) if after is not None else None,
             'valid_samples':len(p['delays']), 'mixed_load':p['mixed']}
 
+    def observe_diagnostics(self,now,rates,traffic,raw,delay,baseline_ready,probe_quality_ok):
+        # Read-only statistics, not control evidence. The isolated worker's
+        # results never feed broker telemetry; retain these for legacy/replay.
+        self.telemetry.append((now,traffic,raw,delay))
+        # Long-lived telemetry is intentionally independent of write epochs.
+        # Control evidence remains epoch-local to avoid repeated stale cuts.
+        while self.telemetry and now-self.telemetry[0][0]>120:
+            self.telemetry.popleft()
+        for i in range(2):
+            w=self.capacity[i]
+            while w and now-w[0][0]>900: w.popleft()
+            if baseline_ready and raw<self.high and traffic[i]>=(.90,.85)[i]*rates[i] and traffic[1-i]<.60*rates[1-i]:
+                w.append((now,traffic[i]))
+        self.metrics.update(rtt_window_metrics(self.telemetry,now,self.high))
+        self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
+                                       raw<=self.low and delay is not None and delay<=self.low and
+                                       self.probe is None and self.feedback is None)
+        self.metrics.update(self.capacity_evidence.summary(now))
+        self.metrics['increase_scale']=list(self.increase_scale)
+        self.metrics['window_samples']=self.metrics['samples_30s']
+        self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
+
     def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
@@ -285,24 +310,8 @@ class Controller:
             return None
         if self.hist and now-self.hist[-1][0]>2.5: self.hist.clear()
         self.hist.append((now,traffic,raw,delay))
-        self.telemetry.append((now,traffic,raw,delay))
-        # Long-lived telemetry is intentionally independent of write epochs.
-        # Control evidence remains epoch-local to avoid repeated stale cuts.
-        while self.telemetry and now-self.telemetry[0][0]>120:
-            self.telemetry.popleft()
-        for i in range(2):
-            w=self.capacity[i]
-            while w and now-w[0][0]>900: w.popleft()
-            if baseline_ready and raw<self.high and traffic[i]>=(.90,.85)[i]*rates[i] and traffic[1-i]<.60*rates[1-i]:
-                w.append((now,traffic[i]))
-        self.metrics.update(rtt_window_metrics(self.telemetry,now,self.high))
-        self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
-                                       raw<=self.low and delay is not None and delay<=self.low and
-                                       self.probe is None and self.feedback is None)
-        self.metrics.update(self.capacity_evidence.summary(now))
-        self.metrics['increase_scale']=list(self.increase_scale)
-        self.metrics['window_samples']=self.metrics['samples_30s']
-        self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
+        if self.diagnostic_history:
+            self.observe_diagnostics(now,rates,traffic,raw,delay,baseline_ready,probe_quality_ok)
         self.assess_feedback(now,traffic,raw,rates)
         congested=self.classify(now,rates,baseline_ready)
         if self.probe:

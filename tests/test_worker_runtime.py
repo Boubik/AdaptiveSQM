@@ -46,6 +46,22 @@ class WorkerRuntimeTests(unittest.TestCase):
                     pass
             pair.assert_not_called()
 
+    def test_launch_diagnostics_mode_is_strict_and_explicit(self):
+        from unittest.mock import Mock
+        with patch.object(runtime.os,'geteuid',return_value=0), \
+                patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                patch.object(runtime,'child_source',return_value='fixture'), \
+                patch.object(runtime.subprocess,'Popen') as popen:
+            child=Mock()
+            child.fileno.return_value=8
+            with self.assertRaises(ValueError):
+                runtime.start(child,1,1,30,True,RATES,FLOORS,CAPS,diagnostic_history=1)
+            popen.assert_not_called()
+            runtime.start(child,1,1,30,True,RATES,FLOORS,CAPS,diagnostic_history=False)
+            self.assertEqual(popen.call_args.args[0][-1],'0')
+            runtime.start(child,1,1,30,True,RATES,FLOORS,CAPS)
+            self.assertEqual(popen.call_args.args[0][-1],'1')
+
     def test_fixed_child_source_compiles(self):
         compile(runtime.child_source(),'<worker>','exec')
 
