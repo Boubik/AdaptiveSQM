@@ -72,6 +72,10 @@ class CounterTimingFault(ValueError):
     """Trusted local timing discontinuity; never emitted by worker IPC."""
 
 
+class RouteEpochChanged(ValueError):
+    """A valid new route fingerprint, not a malformed or unavailable route."""
+
+
 class ProbeQuorumFault(ValueError):
     """Only a validated, bracketed local probe set can signal this fault."""
     def __init__(self,counters):
@@ -155,13 +159,26 @@ class Collector:
 
     def _state(self,rates,*,route_before,route_after):
         r=self.reader
-        if r.sources()!=r.source or (route_before and r.route()!=self.route):
+        if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed')
+        if route_before:
+            self.check_route()
         signature,observed=snapshot_fields(r.snapshot())
         if observed!=rates or fingerprint([r.source,signature])!=self.identity:
             raise ValueError('Measurement shaper epoch changed')
-        if (route_after and r.route()!=self.route) or r.sources()!=r.source:
+        if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed during snapshot')
+        if route_after:
+            self.check_route()
+            if r.sources()!=r.source:
+                raise ValueError('Measurement source or route changed during snapshot')
+
+    def check_route(self):
+        observed=self.reader.route()
+        if not token(observed):
+            raise ValueError('Invalid route evidence')
+        if observed!=self.route:
+            raise RouteEpochChanged('Verified route fingerprint changed')
 
     def read_counters(self):
         values=self.counters()
