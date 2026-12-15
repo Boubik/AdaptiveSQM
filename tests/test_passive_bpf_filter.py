@@ -81,7 +81,7 @@ class PassiveBPFFilterTests(unittest.TestCase):
     def test_malformed_and_payload_cases(self):
         for incoming in (True,False):
             for kwargs in (dict(fragment=0x2000),dict(fragment=0x8000),dict(fragment=1),
-                           dict(payload=b'x'),dict(flags=194),dict(flags=16),
+                           dict(payload=b'x'),dict(flags=130),dict(flags=16),
                            dict(ports=(0,443)),dict(ports=(12345,0)),
                            dict(remote=LOCAL),dict(remote=bytes((127,0,0,1))),
                            dict(remote=bytes((224,0,0,1))),dict(protocol=17),dict(local=REMOTE)):
@@ -117,3 +117,12 @@ class PassiveBPFFilterTests(unittest.TestCase):
                                   (bytes((127,0,0,1)),'out'),(LOCAL,True)):
             with self.assertRaises(ValueError):
                 bpf.handshake_filter(address,direction)
+
+
+    def test_all_tcp_flag_combinations_preserve_parser_parity(self):
+        for incoming in (False,True):
+            for flags in range(256):
+                data=packet(incoming=incoming,flags=flags,tcp_options=b'\x01'*8)
+                self.parity(data)
+                self.assertEqual(evaluate(self.programs['in' if incoming else 'out'],data),
+                                 len(data) if flags in ((18,82) if incoming else (2,194)) else 0)
