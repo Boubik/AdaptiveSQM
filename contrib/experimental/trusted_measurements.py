@@ -274,6 +274,7 @@ class Collector:
         # vendor shared lock span this read-only cycle. Full transaction,
         # pending gain, periodic idle validation and calibration stay strict.
         single=(self.lean_idle and not force_full and not light and not self.was_idle and
+                sum(len(b)>=15 for b in self.baseline)>=2 and
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         if not light:
             # Re-read counters inside the route/source bracket on load.
