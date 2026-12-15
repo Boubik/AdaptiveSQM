@@ -3,7 +3,7 @@
 Parent opens locked read-only capture descriptors, pins WAN independently
 and accepts bounded advisory aggregates only. Child cannot authorize rates.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager,nullcontext
 import json
 import os
 from pathlib import Path
@@ -115,10 +115,13 @@ try:
         if s.recv(1)!=(b"W" if event_wait_ms else b"R"):
             raise ValueError("Invalid fixed capture request")
         try:
-            readable=pair.wait_readable(event_wait_ms) if event_wait_ms else None
-            row=pair.collect()
             if event_wait_ms:
-                row["readable"]=readable
+                readable=pair.wait_readable(event_wait_ms)
+                send(dict(schema=1,sequence=sequence,readable=readable))
+                s.settimeout(10.)
+                if s.recv(1)!=b"R":
+                    raise ValueError("Invalid fixed drain request")
+            row=pair.collect()
             if row.get("ok") is not True or pair.closed:
                 raise CaptureReadError("capture_merge")
         except CaptureReadError as exc:
@@ -210,35 +213,55 @@ class Client:
     def retire(self):
         self.closed=True
 
-    def collect(self):
+    def _receive(self):
+        raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
+        if (type(raw) is dict and set(raw)=={'schema','ok','sequence','failure_code'} and
+                type(raw['schema']) is int and raw['schema']==1 and raw['ok'] is False and
+                type(raw['sequence']) is int and raw['sequence']==self.sequence+1):
+            raise CaptureReadError(raw['failure_code'])
+        return raw
+
+    def collect(self,*,boundary=nullcontext):
         if self.closed or self.sequence>=self.count:
             raise ValueError('Capture sandbox closed')
         try:
-            self.guard()
-            if self.proc.poll() is not None:
-                raise ValueError('Capture sandbox exited')
-            self.sock.settimeout(1.)
-            self.sock.sendall(b'W' if self.event_wait_ms else b'R')
-            raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
-            if (type(raw) is dict and set(raw)=={'schema','ok','sequence','failure_code'} and
-                    type(raw['schema']) is int and raw['schema']==1 and raw['ok'] is False and
-                    type(raw['sequence']) is int and raw['sequence']==self.sequence+1):
-                self.guard()
-                raise CaptureReadError(raw['failure_code'])
             readable=None
             if self.event_wait_ms:
-                if type(raw) is not dict or type(raw.get('readable')) is not bool:
+                # Readiness is not a measurement. No drain or aggregate can
+                # occur until the parent acquires the original vendor epoch.
+                if self.proc.poll() is not None:
+                    raise ValueError('Capture sandbox exited')
+                self.sock.settimeout(1.)
+                self.sock.sendall(b'W')
+                hint=self._receive()
+                if (type(hint) is not dict or set(hint)!={'schema','sequence','readable'} or
+                        type(hint['schema']) is not int or hint['schema']!=1 or
+                        type(hint['sequence']) is not int or hint['sequence']!=self.sequence+1 or
+                        type(hint['readable']) is not bool):
                     raise ValueError('Invalid capture readiness frame')
-                raw=dict(raw)
-                readable=raw.pop('readable')
-            row=aggregate(raw,self.sequence+1)
-            self.guard()
+                readable=hint['readable']
+            with boundary():
+                self.guard()
+                if self.proc.poll() is not None:
+                    raise ValueError('Capture sandbox exited')
+                self.sock.settimeout(1.)
+                self.sock.sendall(b'R')
+                try:
+                    raw=self._receive()
+                except CaptureReadError:
+                    self.guard()
+                    raise
+                row=aggregate(raw,self.sequence+1)
+                self.guard()
+                if self.sequence+1==self.count:
+                    # Reap before accounting CPU; abnormal exit invalidates
+                    # the final aggregate.
+                    if self.proc.wait(timeout=3)!=0:
+                        raise ValueError('Capture sandbox did not exit cleanly')
+            # Do not publish or advance the sequence until the boundary's
+            # exit check also succeeds.
             self.sequence+=1
             if self.sequence==self.count:
-                # Reap before the caller accounts CPU. Never accept the
-                # final report from an abnormal child termination.
-                if self.proc.wait(timeout=3)!=0:
-                    raise ValueError('Capture sandbox did not exit cleanly')
                 self.closed=True
             if readable is not None:
                 self.ready_wakes+=int(readable)
