@@ -1,0 +1,56 @@
+"""Fixed native shadow suite, without executing target commands."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import native_observation_suite as suite
+
+
+class ObservationSuiteTests(unittest.TestCase):
+    def child(self,count,**extra):
+        row=dict(schema=1,ok=True,samples=count,production_authorization=False,
+                 native_backend_active=False,native=dict(median_ms=.5,max_ms=1.))
+        row.update(extra)
+        return subprocess.CompletedProcess([],0,json.dumps(row).encode(),b'')
+
+    def test_fixed_stages_and_no_authorization(self):
+        results=[self.child(n,private='not exported') for _,_,n in suite.STAGES]
+        with patch.object(suite.subprocess,'run',side_effect=results) as run:
+            row=suite.run()
+        self.assertTrue(row['ok'])
+        self.assertFalse(row['production_authorization'])
+        self.assertFalse(row['native_backend_active'])
+        self.assertNotIn('not exported',str(row))
+        self.assertEqual(len(row['stages']),5)
+        for call,(_,script,n) in zip(run.call_args_list,suite.STAGES):
+            self.assertEqual(call.args[0][-3:],[str(ROOT/'scripts'/script),'--samples',str(n)])
+            self.assertEqual(call.kwargs['timeout'],180)
+            self.assertTrue(call.kwargs['close_fds'])
+
+    def test_refuses_failure_and_does_not_continue(self):
+        for second in (self.child(5,ok=False),self.child(5,production_authorization=True),
+                       self.child(4),subprocess.CompletedProcess([],2,b'{}',b''),
+                       subprocess.CompletedProcess([],0,b'{"schema":1,"schema":1}',b''),
+                       subprocess.TimeoutExpired('fixture',180)):
+            with self.subTest(second=second),patch.object(suite.subprocess,'run',
+                    side_effect=[self.child(20),second]) as run:
+                row=suite.run()
+                self.assertFalse(row['ok'])
+                self.assertEqual(run.call_count,2)
+                self.assertEqual(row['stages'][-1]['stage'],'route')
+
+    def test_all_shadow_scripts_import_without_checkout_cwd_or_pythonpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for _,script,_ in suite.STAGES:
+                with self.subTest(script=script):
+                    result=subprocess.run([sys.executable,'-E','-s','-B',
+                        str(ROOT/'scripts'/script),'--help'],cwd=tmp,env=suite.ENV,
+                        stdin=subprocess.DEVNULL,capture_output=True,timeout=15)
+                    self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                    self.assertIn(b'--samples',result.stdout)
