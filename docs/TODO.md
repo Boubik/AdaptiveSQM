@@ -217,8 +217,26 @@ regulation or safety benefit.
   allowlisted labels, never compiler stderr. Regression tests added.
 - [ ] Verify follow-up CI and native compiler categories; repair actual
   FreeBSD ABI mismatches rather than relaxing compiler warnings.
-- [ ] Diagnose passive capture setup failure without weakening descriptor
-  rights, filter, DLT, namespace or stopped-service guards.
+- [x] Add fixed BPF open-stage refusal categories through C, Python and
+  compact acceptance output; CI 49493147111 passed.
+- [x] Support explicit DLT_NULL in the lab backend. OPNsense stable/26.7
+  sys/netgraph/ng_iface.c attaches DLT_NULL and emits native-endian
+  32-bit address family via bpf_mtap2. Restrict to AF_INET, shift filter
+  offsets, require exact header length, strip prefix before publication,
+  pin matching layout on both descriptors. Bump private BPF ABI to 2.
+  No guessed layouts, promiscuous mode, expanded capability rights or
+  production integration. Offline interpreter/decoder parity added;
+  native target DLT and capture coverage still unverified.
+- [x] Separate two-second passive RTT aggregate from ten-second history.
+  Nonmutating projection at actual report time; validate exact recent
+  counts and median/p90 ordering in sandbox IPC. Compare recent and
+  historical medians separately against independent active ICMP; report
+  stale-only windows and fresh coverage. No claim of path equivalence.
+- [ ] Native DLT_NULL/BPF test on stopped target, verify exact filter,
+  descriptor rights, capture watermark, drop handling and fresh coverage.
+  If setup still fails, inspect fixed stage codes; do not relax guards.
+- [ ] Evaluate comparable passive excess latency under loaded/idle traffic;
+  passive RTT does not replace active quorum or write evidence.
 - [ ] Compare installed RC1 CPU, calls, RSS and latency over matched load
   and long soak; preserve exact tested commit until operator transition.
 
