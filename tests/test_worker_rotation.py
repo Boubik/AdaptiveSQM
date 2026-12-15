@@ -805,6 +805,73 @@ class RotationTests(unittest.TestCase):
         self.wait=wait
         return lost
 
+    def enable_local_shutdown_fixture(self):
+        from adaptive_sqm import atomic_json
+        import adaptive_sqm as sqm
+        for field,value in (('BINDING',{'fixture':True}),('BINDING_TOKEN','a'*64)):
+            p=patch.object(sqm,field,value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.v.backend.ops.BINDING_TOKEN=sqm.BINDING_TOKEN
+        j=self.v.journal()
+        j['binding_token']=sqm.BINDING_TOKEN
+        atomic_json(self.v.path,j)
+
+    def test_continuous_wan_wait_survives_long_outage_then_resumes(self):
+        self.enable_local_shutdown_fixture()
+        lost=self.wan_loss_fixture()
+        waits=[]
+        original=self.wait
+        def wait():
+            original()
+            if len(self.clients)>1 and self.clients[-1].sequence>=3:
+                self.stop=True
+        self.wait=wait
+        def wan_wait(seconds):
+            self.assertTrue(self.clients[0].closed)
+            self.assertEqual(self.v.writes,[])
+            self.assertTrue(self.v.path.exists())
+            waits.append(seconds)
+            self.v.now+=seconds
+            if len(waits)==150:
+                lost[0]=False
+        result=self.run_cycle(count=None,wan_wait=wan_wait,resync_notice=lambda *_:None,
+                              local_shutdown=True,continuous_wan_wait=True)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertEqual(result['rotations'],1)
+        self.assertGreater(len(waits),149)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_shutdown_during_long_offline_pause_restores_adapted_pair(self):
+        self.enable_local_shutdown_fixture()
+        from adaptive_sqm import RouteUnavailable
+        original=self.wait
+        route=self.v.reader.route
+        lost=[False]
+        def read_route():
+            if lost[0]:
+                raise RouteUnavailable('fixture WAN unavailable','wan_no_ipv4')
+            return route()
+        def wait():
+            original()
+            if self.v.policy.rates!=(200000,40000) and self.v.backend.gain.probe is None:
+                lost[0]=True
+        self.wait=wait
+        self.v.reader.route=read_route
+        def wan_wait(seconds):
+            self.assertTrue(all(c.closed for c in self.clients))
+            self.assertEqual(self.v.writes,[(0,205.)])
+            self.v.now+=seconds
+            self.stop=True
+        result=self.run_cycle(count=None,wan_wait=wan_wait,resync_notice=lambda *_:None,
+                              local_shutdown=True,continuous_wan_wait=True)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertTrue(result['restored'])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.path.exists())
+        self.assertTrue(all(c.closed for c in self.clients))
+
     def test_wan_pause_same_route_resumes_after_two_fresh_quorums(self):
         for reason in ('wan_no_ipv4','probe_route_mismatch','wan_interface_missing'):
             with self.subTest(reason=reason):
