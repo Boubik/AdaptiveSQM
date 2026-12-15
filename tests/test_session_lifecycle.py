@@ -178,6 +178,70 @@ class LifecycleTests(unittest.TestCase):
                 self.assertTrue(collector.retired)
 
 
+    def test_closed_counter_recovery_requires_settled_gain_and_exact_epoch(self):
+        from unittest.mock import Mock
+        from native_counter_source import PinnedCounter,CounterEpochFault
+        from regulation_cycle import CounterSourceBoundary
+        import trusted_measurements
+        for fault in ('none','pending_gain','route','source','journal','live','prepared'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                v=Virtual(directory)
+                client=LocalClient()
+                index=[7]
+                native=Mock()
+                native.collect.side_effect=lambda _:dict(schema=1,ifindex=index[0],counters=list(v.counts))
+                source=PinnedCounter(native,'pppoe0',lambda:v.counts,parity_interval=1)
+                with trusted_measurements.owned_sources(source,lambda:v.rtts) as pair:
+                    cycle=v.cycle(client,lambda:None)
+                    cycle.collector=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                    def wait():
+                        v.advance((.5,.5) if v.now<16 else ((202.,1.) if v.writes else (195.,1.)))
+                        if (fault=='pending_gain' and v.writes) or v.now>=30:
+                            index[0]=8
+                    with self.assertRaises(CounterSourceBoundary):
+                        session_lifecycle.run(cycle,count=32,stopping=lambda:False,
+                            wait=wait,publish=lambda row:None,progress=lambda:None)
+                self.assertTrue(source.closed and client.closed and v.policy.closed)
+                if fault=='route':
+                    v.route='d'*64
+                elif fault=='source':
+                    v.source='d'*64
+                elif fault=='journal':
+                    journal=v.journal()
+                    journal['initial']=[199.,40.]
+                    sqm.atomic_json(v.path,journal)
+                elif fault=='live':
+                    v.live=(v.live[0],(207.,40.),v.live[2])
+                elif fault=='prepared':
+                    v.backend.prepared=object()
+                if fault=='none':
+                    session_lifecycle.restore_clean(v.backend,(200000,40000),closed_epoch=True)
+                    self.assertEqual(v.writes,[(0,205.),(0,200.)])
+                    self.assertFalse(v.path.exists())
+                else:
+                    old=v.journal()
+                    writes=list(v.writes)
+                    with self.assertRaises(ValueError):
+                        session_lifecycle.restore_clean(v.backend,(200000,40000),closed_epoch=True)
+                    self.assertEqual(v.writes,writes)
+                    self.assertEqual(v.journal(),old)
+
+    def test_counter_failure_after_commit_is_not_pre_dispatch_fallback_boundary(self):
+        from broker_policy import CounterEpochFault
+        from regulation_cycle import CounterSourceBoundary
+        original=self.v.collector.prime
+        def prime(rates,**kwargs):
+            if self.v.writes:
+                raise CounterEpochFault('native_epoch')
+            return original(rates,**kwargs)
+        self.v.collector.prime=prime
+        with self.assertRaises(CounterEpochFault) as caught:
+            self.run_cycle()
+        self.assertNotIsInstance(caught.exception,CounterSourceBoundary)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+
+
 class InheritedLeaseTests(unittest.TestCase):
     def test_held_descriptor_and_parent_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
