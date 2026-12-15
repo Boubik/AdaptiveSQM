@@ -193,7 +193,10 @@ def overview(state=STATE,range_name='recent'):
         result['availability_history']=None
     try:
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
-        result['history']=[project(row) for row in rows]
+        # Preserve raw records in storage/diagnostics; only chart projection
+        # selects the latest physical row for each exact timestamp.
+        projected={row['updated_at']:project(row) for row in rows}
+        result['history']=[projected[stamp] for stamp in sorted(projected)]
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
     return result
