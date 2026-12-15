@@ -47,3 +47,47 @@ class SourceOwnershipTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with tm.cli_sources(counters,invalid,ping):
                     self.fail('invalid target scope')
+
+
+    def test_explicit_full_counter_bracket_is_owned_and_retired(self):
+        counter=Mock(return_value=(1,2))
+        verified=Mock(return_value=(3,4))
+        with tm.owned_sources(counter,Mock(return_value=(1.,2.,3.)),
+                              verified_counters=verified) as pair:
+            collector=pair.collector(Mock(),'a'*64,'b'*64,(31000,6000))
+            self.assertEqual(collector.read_counters(),(1,2))
+            self.assertEqual(collector.read_counters(verify=True),(3,4))
+        for call in (pair.verified_counters,lambda:collector.read_counters(verify=True)):
+            with self.assertRaises(ValueError):
+                call()
+        counter.assert_called_once()
+        verified.assert_called_once()
+
+    def test_full_brackets_prime_and_busy_samples_but_not_idle_fast_path(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            fast=Mock(side_effect=lambda:v.counts)
+            full=Mock(side_effect=lambda:v.counts)
+            with tm.owned_sources(fast,lambda:v.rtts,verified_counters=full) as pair:
+                c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors,
+                    compact_poll=True,lean_idle=True,lean_demand=True)
+                c.prime(v.policy.rates)
+                full.assert_called_once()
+                for _ in range(15):
+                    v.advance((.1,.1))
+                    sample=c.poll(v.policy.rates)
+                self.assertTrue(sample.ready)
+                before=full.call_count
+                v.advance((.1,.1))
+                sample=c.poll(v.policy.rates)
+                self.assertIsInstance(sample.evidence,tm.IdleObservation)
+                self.assertEqual(full.call_count,before)
+                v.advance((190.,1.))
+                sample=c.poll(v.policy.rates)
+                self.assertNotIsInstance(sample.evidence,tm.IdleObservation)
+                self.assertEqual(full.call_count,before+1)
+                self.assertGreaterEqual(fast.call_count,2)
