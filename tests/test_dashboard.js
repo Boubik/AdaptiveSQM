@@ -384,3 +384,20 @@ scopeUI.finish(1);
 assert.equal(scopeUI.control("limit-basis").props.hidden,true);
 assert.equal(scopeUI.control("detail-observation").props.hidden,true);
 console.log("Overview labels verified limits and lightweight observation share");
+
+
+const duplicateUI=harness();
+const duplicateTime=Date.now()/1000-5;
+duplicateUI.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    {updated_at:duplicateTime,limit_mbps:[155,30],traffic_mbps:[1,1]},
+    {updated_at:duplicateTime-.25,limit_mbps:[155,30],traffic_mbps:[2,1]},
+    {updated_at:duplicateTime,limit_mbps:[180,30],traffic_mbps:[3,1]}
+]}});
+duplicateUI.requests[0].complete();
+assert.match(duplicateUI.control("history-status").label,/^2 windows/);
+const duplicateKey=k=>duplicateUI.control("down-chart").events.keydown({key:k,preventDefault(){}});
+duplicateKey("End");
+assert.match(duplicateUI.control("down-chart-inspect").label,/Last traffic: 3 Mbit\/s.*Limit: 180 Mbit\/s/);
+duplicateKey("ArrowLeft");
+assert.match(duplicateUI.control("down-chart-inspect").label,/Last traffic: 2 Mbit\/s/);
+console.log("Exact duplicate history timestamps are deterministic without collapsing fractional samples");
