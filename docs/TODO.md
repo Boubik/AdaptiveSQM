@@ -1,0 +1,93 @@
+# AdaptiveSQM development TODO
+
+Objective: regulate WAN bandwidth and bufferbloat with minimum runtime overhead.
+Protect AdaptiveSQM's process, configuration and write authority, not the entire
+firewall against its administrator. Do not add monitoring without a demonstrated
+regulation or safety benefit.
+
+## 1.16 release gate (independent of 1.17)
+
+- [x] Frozen acceptance candidate b5a775af4883088ad1d1630a96b39490b272e53b;
+  target stopped acceptance 49/49 passed, boot token supported, exact commit.
+- [x] GUI-only fix in fix/rc6-settings-ui: single contextual Apply action,
+  usable select widths, collapsed extra information; offline CI passed.
+- [ ] Complete target soak: exceed previous 10758-sample failure point, multiple
+  worker rotations, active download/upload, ordinary unrelated configuration saves.
+  Report at 2026-12-15 04:16:35 CET: 3303 samples, ready, 17 writes, 9 gains,
+  189.3/31 Mbps, 14.82% one-core CPU, 17.51 commands/s; first rotation not yet observed.
+- [ ] Verify controlled WAN disconnect/reconnect, clean stop/restore, explicit
+  restart, startup with delayed connectivity, boot behavior and VM-only abrupt
+  power loss. Keep console access and verify exact recovery evidence.
+- [ ] Review GUI fix on real OPNsense, integrate reviewed changes for release
+  candidate, version bump, package validation, security CI, release notes.
+  No automatic stable tag or release before acceptance.
+
+## 1.17 priority: remove work before optimizing it
+
+- [x] Separate idle telemetry from write evidence. Skip full IPFW/route
+  observation when settled and idle; nominal 30 s strict recheck.
+- [x] One current shaper snapshot instead of two in settled calibrated active
+  samples, preserving fresh transaction and pending gain checks (CI 49453511764).
+- [x] Reuse verified CLI rule listing within one triplet; fuse native topology
+  and queue observations in the experimental benchmark.
+- [x] Add full/idle observation counters and read-only diagnostic report.
+- [ ] Reduce repeated NSS enumeration inside a single read-only measurement.
+  Implemented in current branch; verify CI. No reuse across IPC or writes.
+- [ ] Measure remaining identity overhead; eliminate redundant local account
+  reads if feasible without retaining unverified privileges or stale binding
+  proof. Full checks at worker launch, privileged transactions and recovery.
+- [ ] Review periodic checks of own configuration and source scope. Avoid
+  reparsing unrelated plugin data; keep selected UUIDs, references, source
+  and ownership checks. Do not turn config.xml into a general monitoring feed.
+- [ ] Separate routine latency/traffic telemetry from transaction authorization
+  even further for active demand. Consider no routine full rule scan except
+  periodic own-shaper verification, start/reload and fresh pre/post-write checks.
+  Validate gain/decrease/rollback behavior and response latency first.
+- [ ] Treat vendor generation change as a reconciliation hint. Distinguish
+  harmless firewall edits (unchanged owned shaper) from configured rate resets
+  and ambiguous concurrent mutation. Test repeated unrelated reloads and
+  simultaneous WAN renewal, including stop during pause.
+- [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
+  still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
+- [ ] Review baseline refresh during light samples, demand transition timing,
+  probe cooldown and worker rotations under mixed traffic; avoid regression.
+- [ ] Review diagnostics and logs for duplicate checks/messages, bounded
+  retention, inexpensive publication and useful distinction between current
+  telemetry and last verified shaper limits.
+- [ ] Simplify GUI overview: important connection metrics first, advanced
+  diagnostics collapsed; verify dark/light themes, responsive selects and
+  graph readability. Review screenshot footer overlap in actual browser,
+  not assume screenshot stitching is a UI defect.
+- [ ] Run matched-load target benchmark: idle, moderate traffic, saturation,
+  upload, bidirectional, outage/recovery and long soak. Compare CPU, command
+  counts, RSS, sample gaps, RTT, achieved throughput and writes/gains.
+- [ ] Audit worker isolation, bounded IPC, root write paths, UUID ownership,
+  concurrency, recovery receipts, install/upgrade and untrusted input.
+  PF/NAT/listener integrity remains stopped acceptance diagnostics, not
+  periodic runtime monitoring.
+- [ ] Freeze and test 1.17 candidate separately from 1.16; native target
+  acceptance and release packaging before stable release.
+
+## Optional / deferred until measurements justify complexity
+
+- Native counters: experimental implementation exists; verify real FreeBSD
+  ABI, parity, trusted deployment and security before optional integration.
+- Native ICMP: benchmark process cost; only implement if material.
+- Full binary IPFW semantics and wholesale native conversion: not release
+  requirements; retain experimental readers for research/diagnostics.
+- Higher bandwidth: native Dummynet width and CLI precision limits must be
+  respected. Do not advertise 10–25 Gbps without a supported write backend.
+- Multi-WAN: explicit ownership and independent regulation design needed.
+- Same-boot crash recovery: only verified settled receipt and exact native
+  identity; no blind deletion or replay.
+
+## Invariants (not cleanup candidates)
+
+Dedicated non-root Capsicum worker, constrained trusted broker, explicit
+saved binding, fresh pre/post-write evidence, lifecycle and writer leases,
+durable recovery journal, fail-closed uncertain writes, graceful stop and
+safe reboot recovery. No general firewall monitoring in the hot path.
+
+Detailed rationale: [lean measurement](1.17-lean-measurement.md),
+[native experiments](1.17-native-observation.md),
+[1.16 acceptance](rc5-release-checklist.md).
