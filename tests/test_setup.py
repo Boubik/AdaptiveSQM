@@ -33,15 +33,15 @@ class SetupTests(unittest.TestCase):
         inventory['bindings'][0]['limit_mbps']=205.
         with self.assertRaises(ValueError):
             sqm.reload_evidence(config(),inventory,binding,'a'*64)
-        evidence=sqm.reload_evidence(config(),inventory,binding,'a'*64',
+        evidence=sqm.reload_evidence(config(),inventory,binding,'a'*64,
                                      authorized_live_rates=(205.,41.))
         self.assertEqual(evidence['rates_mbps'],[200.,41.])
         for pair in ((206.,41.),(205.,40.),(True,41.),(205.,),[205.,41.]):
             with self.assertRaises(ValueError):
-                sqm.reload_evidence(config(),inventory,binding,'a'*64',
+                sqm.reload_evidence(config(),inventory,binding,'a'*64,
                                      authorized_live_rates=pair)
         with self.assertRaises(ValueError):
-            sqm.reload_evidence(config(),inventory,None,'a'*64',
+            sqm.reload_evidence(config(),inventory,None,'a'*64,
                                  authorized_live_rates=(205.,41.))
 
     def test_uuid_mapping(self):
