@@ -199,6 +199,9 @@ regulation or safety benefit.
   branch-only package build after test/security jobs, no publication.
   Installer uses fixed system PATH and ignores inherited Python environment
   and user site packages, with existing isolated migration preserved.
+- [x] Optional exact reviewed Git source pin for stopped acceptance, clean
+  status and version marker before/after; mismatch fails core without
+  running native checks. No repository mutations, paths or errors exported.
 - [ ] Freeze exact green 1.17 candidate commit; complete stopped core/native
   acceptance, install-only review and actual target lifecycle/soak tests.
   Optional research stages remain separate. No stable release.

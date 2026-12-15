@@ -183,14 +183,50 @@ def stopped_state():
         return dict(ok=False,error='stopped_state_not_verified')
 
 
+def source_check(expected,*,root=ROOT,run=subprocess.run):
+    """Operational checkout pin; not a substitute for trusted source review.
+
+    Fixed Git command, no index refresh, remote access, checkout or hooks.
+    Do not publish status lines, local paths or Git errors.
+    """
+    if type(expected) is not str or not re.fullmatch(r'[a-f0-9]{40}',expected):
+        raise ValueError('Invalid expected source commit')
+    root=Path(root).resolve()
+    argv=('/usr/local/bin/git','--no-optional-locks','-c','core.fsmonitor=false',
+          '-c','core.untrackedCache=false','-c','core.hooksPath=/dev/null')
+    env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C',
+         'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null',
+         'GIT_TERMINAL_PROMPT':'0','GIT_OPTIONAL_LOCKS':'0'}
+    def query(*args):
+        p=run(argv+args,cwd=root,env=env,stdin=subprocess.DEVNULL,
+              capture_output=True,timeout=10,check=True,close_fds=True)
+        if len(p.stdout)>65536:
+            raise ValueError('Oversized Git response')
+        return p.stdout
+    if (query('rev-parse','--show-toplevel').rstrip(b'\n')!=os.fsencode(root) or
+            query('rev-parse','--verify','HEAD').strip()!=expected.encode('ascii') or
+            query('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none') or
+            (root/'RELEASE_VERSION').read_bytes()!= (sqm.VERSION+'\n').encode('ascii')):
+        raise ValueError('Candidate checkout differs from reviewed source')
+    # This is an administrative guard. Git's ignore rules and index are
+    # not a hostile-checkout sandbox; use an independently trusted clone.
+    return dict(ok=True,source_commit=expected,source_version=sqm.VERSION)
+
+
 def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False,
-            candidate_only=False):
+            candidate_only=False,expected_source=None):
     if (type(development) is not bool or type(candidate_only) is not bool or
             (candidate_only and not development) or
             (development and not (live and stopped and require_boot_recovery))):
         raise ValueError('Extended suite requires stopped service, live measurements and boot capability')
     result=dict(schema=1,ok=False,production_authorization=False,
                 live_measurements=live,require_boot_recovery=require_boot_recovery,service_mode='stopped' if stopped else 'running',checks={})
+    if expected_source is not None:
+        try:
+            result['checks']['source_before']=source_check(expected_source)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            result['checks']['source_before']=dict(ok=False,error='candidate_source_not_verified')
+            return result
     try:
         before=native_integrity.collect()
     except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
@@ -234,6 +270,11 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         if stopped and final!=initial:
             result['checks'][prefix+'_after']['ok']=False
             result['checks'][prefix+'_after']['error']='stopped_state_changed'
+        if expected_source is not None:
+            try:
+                result['checks']['source_after']=source_check(expected_source)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                result['checks']['source_after']=dict(ok=False,error='candidate_source_changed')
         try:
             delta=native_integrity.compare(before,native_integrity.collect())
             result['integrity']=dict(unchanged=not any(delta.values()),**delta)
@@ -278,6 +319,7 @@ def main():
                         help='full stopped acceptance plus experimental observation suite; extra probes')
     suites.add_argument('--candidate-suite',action='store_true',
                         help='same core and offline regressions, omit non-installed native research backends')
+    parser.add_argument('--expect-source-commit',help='require exact reviewed clean Git checkout before and after checks')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
@@ -286,7 +328,8 @@ def main():
         parser.error('Extended suite requires explicit --stopped-service')
     row=collect(args.fixture_user,args.live_measurements or extended,
                 args.stopped_service,args.require_boot_recovery or extended,
-                development=extended,candidate_only=args.candidate_suite)
+                development=extended,candidate_only=args.candidate_suite,
+                expected_source=args.expect_source_commit)
     print(json.dumps(row,sort_keys=True,indent=2,allow_nan=False))
     return 0 if row['ok'] else 2
 

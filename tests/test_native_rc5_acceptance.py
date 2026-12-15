@@ -243,3 +243,50 @@ class AcceptanceTests(unittest.TestCase):
                 result=gate.collect('nobody',True,True,True,development=True,candidate_only=True)
             self.assertFalse(result['ok'])
             self.assertFalse(result['core_ok'])
+
+    def test_source_pin_checks_head_clean_status_and_version(self):
+        import subprocess
+        from unittest.mock import Mock
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'RELEASE_VERSION').write_text(gate.sqm.VERSION+'\n')
+            expected='a'*40
+            good=[str(root.resolve()).encode()+b'\n',expected.encode()+b'\n',b'']
+            for values,ok in ((good,True),([good[0],b'b'*40+b'\n',b''],False),
+                              ([good[0],good[1],b'?? unexpected.py\n'],False)):
+                run=Mock(side_effect=[subprocess.CompletedProcess([],0,v,b'') for v in values])
+                if ok:
+                    self.assertEqual(gate.source_check(expected,root=root,run=run)['source_commit'],expected)
+                    self.assertEqual(run.call_count,3)
+                    for call in run.call_args_list:
+                        self.assertEqual(call.args[0][0],'/usr/local/bin/git')
+                        self.assertTrue(call.kwargs['check'])
+                        self.assertEqual(call.kwargs['env']['GIT_OPTIONAL_LOCKS'],'0')
+                else:
+                    with self.assertRaises(ValueError):
+                        gate.source_check(expected,root=root,run=run)
+
+    def test_source_pin_mismatch_prevents_any_native_checks(self):
+        with patch.object(gate,'source_check',side_effect=ValueError('fixture')), \
+                patch.object(gate.native_integrity,'collect') as capture, \
+                patch.object(gate,'run_one') as run:
+            row=gate.collect('nobody',expected_source='a'*40)
+        self.assertFalse(row['ok'])
+        self.assertFalse(row['checks']['source_before']['ok'])
+        capture.assert_not_called()
+        run.assert_not_called()
+
+    def test_source_changed_after_fixtures_invalidates_core_acceptance(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        with patch.object(gate,'source_check',side_effect=[dict(ok=True),ValueError('fixture')]), \
+                patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                patch.object(gate,'stopped_state',return_value=initial), \
+                patch.object(gate,'run_one',return_value={'ok':True}):
+            row=gate.collect('nobody',True,True,True,development=True,candidate_only=True,
+                             expected_source='a'*40)
+        self.assertTrue(row['integrity']['unchanged'])
+        self.assertFalse(row['core_ok'])
+        self.assertFalse(row['ok'])
+        self.assertFalse(row['checks']['source_after']['ok'])
