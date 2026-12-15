@@ -25,10 +25,12 @@ class MeasurementSources:
     Native adapters enforce their own terminal fault rules. A retired pair
     cannot be used by a stale Collector or a surviving callback.
     """
-    def __init__(self,counters,probes):
-        if not callable(counters) or not callable(probes):
+    def __init__(self,counters,probes,*,verified_counters=None):
+        if (not callable(counters) or not callable(probes) or
+                (verified_counters is not None and not callable(verified_counters))):
             raise ValueError('Invalid trusted measurement sources')
         self._counters,self._probes=counters,probes
+        self._verified_counters=verified_counters
         self.closed=False
         self._collector=None
 
@@ -40,6 +42,10 @@ class MeasurementSources:
         self.require_open()
         return self._counters()
 
+    def verified_counters(self):
+        self.require_open()
+        return (self._verified_counters or self._counters)()
+
     def probes(self):
         self.require_open()
         return self._probes()
@@ -48,19 +54,20 @@ class MeasurementSources:
         self.require_open()
         if self._collector is not None:
             raise ValueError('Measurement sources already bound')
-        self._collector=Collector(reader,self.counters,self.probes,identity,route,floors,**options)
+        self._collector=Collector(reader,self.counters,self.probes,identity,route,floors,
+            verified_counters=self.verified_counters if self._verified_counters is not None else None,**options)
         return self._collector
 
     def retire(self):
         self.closed=True
         if self._collector is not None:
             self._collector.retire()
-        self._counters=self._probes=None
+        self._counters=self._probes=self._verified_counters=None
 
 
 @contextmanager
-def owned_sources(counters,probes):
-    sources=MeasurementSources(counters,probes)
+def owned_sources(counters,probes,*,verified_counters=None):
+    sources=MeasurementSources(counters,probes,verified_counters=verified_counters)
     try:
         yield sources
     finally:
@@ -221,7 +228,7 @@ class Collector:
     Quorum loss never produces a measurement or authorizes a write.
     """
     def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False,
-                 lean_idle=False,lean_demand=False):
+                 lean_idle=False,lean_demand=False,verified_counters=None):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
                 len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
             raise ValueError('Invalid trusted measurement epoch')
@@ -235,6 +242,9 @@ class Collector:
         self.was_idle=False
         self.was_low_demand=False
         self.baseline_hints=[0,0,0]
+        if verified_counters is not None and not callable(verified_counters):
+            raise ValueError('Invalid verified counter source')
+        self.verified_counters=verified_counters
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -291,9 +301,11 @@ class Collector:
         if observed!=self.route:
             raise RouteEpochChanged('Verified route fingerprint changed')
 
-    def read_counters(self):
+    def read_counters(self,*,verify=False):
         self.require_open()
-        values=self.counters()
+        if type(verify) is not bool:
+            raise ValueError('Invalid counter verification policy')
+        values=(self.verified_counters if verify and self.verified_counters is not None else self.counters)()
         if (type(values) is not tuple or len(values)!=2 or
                 not all(integer(v,0,2**64-1) for v in values)):
             raise ValueError('Invalid interface counters')
@@ -313,7 +325,7 @@ class Collector:
         self.require_open()
         start=self.clock()
         self.state(rates)
-        counters=self.read_counters()
+        counters=self.read_counters(verify=True)
         # A caller in an explicitly no-write WAN pause may start a new
         # counter epoch. Never use these counters as a throughput sample.
         if previous_counters is not None and any(a<b for a,b in zip(counters,previous_counters)):
@@ -334,7 +346,7 @@ class Collector:
         self.baseline_hints=[0,0,0]
         start=self.clock()
         self.state(rates)
-        counters=self.read_counters()
+        counters=self.read_counters(verify=True)
         if minimum_counters is not None and any(a<b for a,b in zip(counters,minimum_counters)):
             raise ValueError('Counter regressed during quorum pause')
         at=self.clock()
@@ -395,7 +407,7 @@ class Collector:
                 self._state(rates,route_before=True,route_after=False)
             else:
                 self.state(rates)
-            counters=self.read_counters()
+            counters=self.read_counters(verify=True)
             at=self.clock()
         gap=at-old_at
         # Keep the exact fail-closed bounds; distinguish the trusted cause.
