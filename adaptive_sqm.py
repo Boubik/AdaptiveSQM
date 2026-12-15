@@ -1554,8 +1554,17 @@ def read_recovery(path):
         raise ValueError('Invalid recovery journal') from exc
 
 
-def restore_journal(path, *, guard=None, expected=None):
-    """Caller holds the writer lock. Never overwrite unrelated live rules."""
+def restore_journal(path, *, guard=None, expected=None, local_stop=False):
+    """Caller holds the writer lock. Never overwrite unrelated live rules.
+
+    Local stop is reserved for the isolated broker's orderly shutdown under
+    its existing writer/vendor leases and independently pinned source. It
+    restores only the journal initial pair, never authorizes regulation.
+    """
+    if type(local_stop) is not bool or (local_stop and (
+            guard is None or expected is None or BINDING is None or
+            not re.fullmatch(r'[a-f0-9]{64}',BINDING_TOKEN))):
+        raise ValueError('Local stop requires explicit verified binding and guard')
     check = guard if guard is not None else lambda: None
     check()
     path = Path(path)
@@ -1567,7 +1576,7 @@ def restore_journal(path, *, guard=None, expected=None):
         raise RuntimeError('Recovery refused: probe targets changed; restore original targets')
     if j.get('binding_token','legacy')!=BINDING_TOKEN:
         raise RuntimeError('Recovery refused: saved binding identity changed')
-    if j.get('schema') != 1 or route_identity() != j['route']:
+    if j.get('schema') != 1 or (not local_stop and route_identity() != j['route']):
         raise RuntimeError('Recovery refused: route identity changed')
     state = snapshot()
     if normalized((state[0],state[2])) != j['identity']:
@@ -1580,7 +1589,8 @@ def restore_journal(path, *, guard=None, expected=None):
     for i in range(2):
         if not same_rates((state[1][i],),(initial[i],)):
             next_rates = list(state[1]); next_rates[i]=initial[i]
-            verify_online(j['route'])
+            if not local_stop:
+                verify_online(j['route'])
             j['suspended']=False
             j['allowed']=[list(state[1]),next_rates]
             atomic_json(path,j)
@@ -1588,16 +1598,22 @@ def restore_journal(path, *, guard=None, expected=None):
             if guard is not None and read_recovery(path)!=j:
                 raise RuntimeError('Recovery refused: prepared journal changed')
             state=write_rate(state,i,initial[i])
-            checked_route(j['route'])
+            if not local_stop:
+                checked_route(j['route'])
     check()
     if guard is not None:
         observed=snapshot()
         if (normalized((observed[0],observed[2]))!=j['identity'] or
                 not same_rates(observed[1],initial) or read_recovery(path)!=j):
             raise RuntimeError('Recovery refused: final verification failed')
-        checked_route(j['route'])
+        if not local_stop:
+            checked_route(j['route'])
         check()
     path.unlink()
+    if local_stop:
+        fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try: os.fsync(fd)
+        finally: os.close(fd)
     return state[1]
 
 
