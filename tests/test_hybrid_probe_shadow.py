@@ -223,3 +223,45 @@ class HybridProbeTests(unittest.TestCase):
                 if row['max_detection_delay_seconds'] is not None:
                     self.assertLess(row['max_detection_delay_seconds'],5)
             self.assertTrue(all(r['missed']==0 for r in relaxed['groups'] if r['duration_seconds']==5))
+
+
+    def test_cautious_mode_changes_requalify_without_external_transition_flag(self):
+        tracker=CadenceTracker(cautious=True)
+        fields=context(mode='idle')
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        tracker.begin(0.,**fields)
+        tracker.complete(0.,3,excess_ms=1.)
+        tracker.begin(1.,**fields)
+        tracker.complete(1.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(2.,**fields),'skip_idle')
+        low=dict(fields,mode='low_demand')
+        self.assertEqual(tracker.begin(3.,**low),'demand_transition')
+        tracker.complete(3.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(4.,**low),'active_requalification')
+        tracker.complete(4.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(5.,**low),'skip_low')
+        self.assertEqual(tracker.begin(6.,**fields),'demand_transition')
+        tracker.complete(6.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(7.,**fields),'active_requalification')
+
+    def test_cautious_ineligible_rounds_cannot_requalify_skipping(self):
+        for fault in (dict(pending=True),dict(ready=False),dict(passive_warning=True),
+                      dict(passive_comparable=False),
+                      dict(passive=dict(recent_samples=0,latest_age_seconds=None,saturated=False))):
+            tracker=CadenceTracker(cautious=True)
+            fields=context()
+            fields.pop('active_age')
+            fields.pop('active_quorum')
+            for i in range(2):
+                tracker.begin(float(i),**fields)
+                tracker.complete(float(i),3,excess_ms=1.)
+            self.assertEqual(tracker.begin(2.,**fields),'skip_low')
+            for i in range(3,6):
+                self.assertFalse(tracker.begin(float(i),**dict(fields,**fault)).startswith('skip_'))
+                tracker.complete(float(i),3,excess_ms=1.)
+                self.assertEqual(tracker.clean_rounds,0)
+            for i in (6,7):
+                self.assertEqual(tracker.begin(float(i),**fields),'active_requalification')
+                tracker.complete(float(i),3,excess_ms=1.)
+            self.assertEqual(tracker.begin(8.,**fields),'skip_low')
