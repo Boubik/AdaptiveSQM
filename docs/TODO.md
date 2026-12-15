@@ -570,3 +570,18 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Evaluate endpoint coverage on real WAN and compare the full-evidence
   bracket policy with periodic checks. Never authorize a write using
   an unverified prior endpoint merely because the current read is bracketed.
+
+
+- [x] Add internal finite native probe factory alongside the counter factory.
+  Check scope and initial quorum under the same writer/vendor leases before
+  journaling. Own raw socket lifetime in source-only native_echo module,
+  pin exact local IPv4 and targets, check address before/after each round,
+  reject malformed replies and retire on typed transport/result/scope fault.
+  No CLI pool for native Collector probes; independent CLI broker evidence
+  and recovery checks remain unchanged. Native echo is still excluded from
+  installed bundle. Combined native counters + echo possible only via
+  explicit internal finite injection; no mixed fallback or continuous mode.
+- [x] Exercise finite probe ownership, setup refusal, local scope drift,
+  no CLI probe pool and terminal failure during an unconfirmed increase.
+- [ ] Target acceptance of the native probe factory, including scope-check
+  overhead and raw descriptor isolation, before any installed selector.
