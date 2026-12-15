@@ -89,7 +89,9 @@ def run_one(argv,report_json,timeout):
             # aggregate or being interpreted as successful checks.
             json.dumps(row,allow_nan=False)
             if (type(row) is not dict or type(row.get('schema')) is not int or
-                    row['schema']!=1 or row.get('ok') is not True):
+                    row['schema']!=1 or row.get('ok') is not True or
+                    any(key in row and row[key] is not False
+                        for key in ('production_authorization','native_backend_active'))):
                 result['ok']=False
             if type(row) is dict:
                 # All fixture outputs are already sanitized by the source

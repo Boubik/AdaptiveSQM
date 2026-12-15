@@ -186,3 +186,14 @@ class AcceptanceTests(unittest.TestCase):
             row=gate.collect('nobody',True,True,True,development=True)
         self.assertFalse(row['ok'])
         self.assertFalse(row['integrity']['unchanged'])
+
+    def test_explicit_fixture_activation_claim_is_never_accepted(self):
+        import json
+        import subprocess
+        for key in ('production_authorization','native_backend_active'):
+            for value in (True,0,None,'false'):
+                data=dict(schema=1,ok=True)
+                data[key]=value
+                with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                        [],0,json.dumps(data).encode(),b'')):
+                    self.assertFalse(gate.run_one(('fixture',),True,1)['ok'])

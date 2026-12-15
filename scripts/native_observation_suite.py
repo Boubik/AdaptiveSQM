@@ -72,6 +72,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if not 1<=len(proc.stdout)<=16384:
                 raise ValueError('Invalid report length')
             row=json.loads(proc.stdout,object_pairs_hook=unique,parse_constant=invalid_constant)
+            # Overflowed numeric literals are not handled by parse_constant.
+            # Reject the entire report before projecting any success fields.
+            json.dumps(row,allow_nan=False)
             if (type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1 or
                     type(row.get('ok')) is not bool or row.get('production_authorization') is not False or
                     row.get('native_backend_active') is not False):
@@ -132,8 +135,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state'):
                 item['failed_stage']=row['failed_stage']
-        except (OSError,ValueError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError):
-            item['error']='shadow_failed_or_invalid_report'
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
+            item.clear()
+            item.update(stage=name,ok=False,error='shadow_failed_or_invalid_report')
         item['elapsed_seconds']=round(time.monotonic()-started,3)
         if not item['ok'] and not continue_on_failure:
             return report

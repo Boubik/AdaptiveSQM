@@ -171,6 +171,12 @@ regulation or safety benefit.
 - [x] Enforce exact typed worker readiness and one absolute header/payload
   receive deadline inside the sandbox (parent already bounded). Reject
   partial/trickled frames without extending the session wait.
+- [x] Expand installer preflight to fixed newer runtime state paths;
+  reject special mode bits on privileged files. Negative fixtures for
+  symlink/writable state paths and installed exclusion of research backends.
+- [x] Harden shadow acceptance result parsing: reject overflowing numbers
+  anywhere, clear preliminary success on projection errors, refuse any
+  explicit activation/authorization claim in core fixture reports.
 - [ ] Audit worker isolation, bounded IPC, root write paths, UUID ownership,
   concurrency, recovery receipts, install/upgrade and untrusted input.
   PF/NAT/listener integrity remains stopped acceptance diagnostics, not

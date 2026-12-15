@@ -104,3 +104,21 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertFalse(row['ok'])
         self.assertFalse(row['stages'][-1]['ok'])
         self.assertEqual(row['stages'][-1]['stage'],'echo')
+
+    def test_overflowed_number_anywhere_refuses_report(self):
+        bad=subprocess.CompletedProcess([],0,b'{"schema":1,"ok":true,"samples":20,'
+            b'"production_authorization":false,"native_backend_active":false,"extra":1e999}',b'')
+        with patch.object(suite.subprocess,'run',return_value=bad) as run:
+            row=suite.run()
+        self.assertFalse(row['ok'])
+        self.assertFalse(row['stages'][0]['ok'])
+        run.assert_called_once()
+
+    def test_projection_failure_cannot_preserve_preliminary_success(self):
+        valid=self.child(20)
+        with patch.object(suite.subprocess,'run',return_value=valid), \
+                patch.object(suite.json,'dumps',side_effect=ValueError('fixture')):
+            row=suite.run()
+        self.assertFalse(row['ok'])
+        self.assertEqual(row['stages'][0]['error'],'shadow_failed_or_invalid_report')
+        self.assertFalse(row['stages'][0]['ok'])

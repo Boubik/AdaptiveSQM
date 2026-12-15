@@ -25,6 +25,17 @@ BUNDLE_MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
 BUNDLE_PATHS=BUNDLE_CORE+tuple('contrib/experimental/'+name for name in BUNDLE_MODULES)
 BUNDLE_MANIFEST='isolated-bundle.json'
 
+# Fixed state paths touched by the privileged runtime or installer. Optional
+# legacy files may be absent. The consuming code still verifies exact private
+# modes, schema and ownership when opening them.
+STATE_FILES=('recovery.json','supervisor.lock','management.lock','upgrade-pending.json',
+    'reload-pending.json','installer.lock','install-resume.json','service-identity.json',
+    'service-identity.lock','isolated-metrics.json','broker-pending.json','binding.json',
+    'setup-receipt.json','learned-rates.json','last-boot-recovery.json',
+    'last-wan-adapted-recovery.json','last-wan-recovery.json','last-reload-recovery.json',
+    'isolated-pause.json','status.json','heartbeat','metrics.json','state.json',
+    'availability.json','history.jsonl','history.previous.jsonl')
+
 
 def inspect(path, directory, uid):
     try:
@@ -32,7 +43,7 @@ def inspect(path, directory, uid):
     except FileNotFoundError:
         return
     kind=stat.S_ISDIR if directory else stat.S_ISREG
-    if not kind(st.st_mode) or st.st_uid!=uid or st.st_mode&0o022 or (not directory and st.st_nlink!=1):
+    if not kind(st.st_mode) or st.st_uid!=uid or st.st_mode&0o022 or (not directory and (st.st_nlink!=1 or st.st_mode&0o7000)):
         raise ValueError('Unsafe installation destination: '+str(path))
 
 def check(root=Path('/'),uid=None):
@@ -51,7 +62,7 @@ def check(root=Path('/'),uid=None):
     if base.exists():
         for p in base.glob('*.bak'):
             inspect(p,False,uid)
-    for name in ('recovery.json','supervisor.lock','management.lock','upgrade-pending.json','reload-pending.json','installer.lock','install-resume.json','service-identity.json','service-identity.lock','isolated-metrics.json'):
+    for name in STATE_FILES:
         inspect(root/'var/db/adaptive_sqm'/name,False,uid)
 
 if __name__=='__main__':

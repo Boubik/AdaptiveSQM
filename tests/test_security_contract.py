@@ -93,3 +93,47 @@ class SecurityContractTests(unittest.TestCase):
             base.parent.chmod(0o755)
             (base/'unsafe.bak').symlink_to(root/'missing')
             with self.assertRaises(ValueError): guard.check(root)
+
+    def test_all_fixed_runtime_state_paths_refuse_unsafe_install_destinations(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            state=root/'var/db/adaptive_sqm'
+            state.mkdir(parents=True)
+            victim=root/'outside'
+            victim.write_text('unchanged')
+            for name in guard.STATE_FILES:
+                with self.subTest(name=name):
+                    path=state/name
+                    path.symlink_to(victim)
+                    with self.assertRaises(ValueError):
+                        guard.check(root)
+                    path.unlink()
+                    path.write_text('{}')
+                    path.chmod(0o666)
+                    with self.assertRaises(ValueError):
+                        guard.check(root)
+                    path.chmod(0o600)
+                    guard.check(root)
+                    path.unlink()
+            self.assertEqual(victim.read_text(),'unchanged')
+
+    def test_special_mode_bits_refused_on_privileged_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            path=root/'var/db/adaptive_sqm/broker-pending.json'
+            path.parent.mkdir(parents=True)
+            path.touch()
+            for mode in (0o4600,0o2600,0o1600):
+                path.chmod(mode)
+                with self.assertRaises(ValueError):
+                    guard.check(root)
+
+    def test_research_capture_echo_and_cadence_are_not_installed(self):
+        import upgrade
+        installed={Path(v).name for v in upgrade.target_modes()}
+        research={'native_echo.py','native_passive_reader.py','native_passive_bpf.c',
+                  'passive_sandbox.py','passive_rtt.py','passive_ipv4.py',
+                  'passive_capture_batch.py','passive_stream_merge.py',
+                  'hybrid_probe_shadow.py','native_echo_shadow.py','native_passive_shadow.py'}
+        self.assertFalse(installed & research)
+        self.assertFalse({Path(v).name for v in guard.BUNDLE_PATHS} & research)
