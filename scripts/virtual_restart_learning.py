@@ -108,7 +108,9 @@ def interrupted_warm_retrace(directory,direction=0,*,uncertain=False):
                 resumed=True
                 idle=False
             traffic=(.1,.1) if idle else ((rate*.98,.1) if direction==0 else (.1,rate*.98))
-            excess=80. if uncertain and v.backend.gain.probe is not None else 0.
+            # Inject uncertainty only during the interrupted first probe;
+            # resumed demand must have clean RTT to test a fresh confirmed gain.
+            excess=80. if uncertain and not rolled and v.backend.gain.probe is not None else 0.
             v.advance(traffic,(10.+excess,12.+excess,14.+excess))
             row=cycle.step()
             memory.observe(row)
