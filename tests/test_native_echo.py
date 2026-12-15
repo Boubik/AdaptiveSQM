@@ -229,3 +229,68 @@ class EchoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source()
         rounds.collect.assert_not_called()
+
+
+    def test_finite_factory_pins_scope_and_retires_before_transport_exit(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock
+        from broker_policy import ProbeEpochFault
+        names=tuple(echo.socket.inet_ntoa(v) for v in TARGETS)
+        for fault in ('none','scope_before','scope_after','transport','observer'):
+            with self.subTest(fault=fault):
+                guard=Mock()
+                rounds=Mock()
+                rounds.collect.return_value=(10.,12.,14.)
+                observe=Mock(return_value=LOCAL)
+                opened=[]
+                @contextmanager
+                def transport(local,targets):
+                    self.assertEqual((local,targets),(LOCAL,TARGETS))
+                    opened.append(True)
+                    try:
+                        yield Mock()
+                    finally:
+                        opened.pop()
+                with patch.object(echo,'freebsd_echo_transport',side_effect=transport), \
+                        patch.object(echo,'EchoRounds',return_value=rounds):
+                    factory=echo.finite_echo_factory(LOCAL,observe)
+                    with factory('pppoe0',names,guard) as probe:
+                        self.assertTrue(opened)
+                        self.assertEqual(guard.call_count,2)
+                        if fault=='scope_before':
+                            observe.return_value=TARGETS[0]
+                        elif fault=='scope_after':
+                            observe.side_effect=[LOCAL,TARGETS[0]]
+                        elif fault=='transport':
+                            rounds.collect.side_effect=OSError('/private/path')
+                        elif fault=='observer':
+                            observe.side_effect=OSError('/private/path')
+                        if fault=='none':
+                            self.assertEqual(probe(),(10.,12.,14.))
+                        else:
+                            with self.assertRaises(ProbeEpochFault) as caught:
+                                probe()
+                            self.assertEqual(caught.exception.reason,
+                                'echo_transport' if fault=='transport' else 'echo_scope')
+                            self.assertNotIn('/private/path',str(caught.exception))
+                            with self.assertRaises(ValueError):
+                                probe()
+                    self.assertFalse(opened)
+                    with self.assertRaises(ValueError):
+                        probe()
+                    self.assertEqual(rounds.collect.call_count,0 if fault in ('scope_before','observer') else 1)
+                    self.assertTrue(all(c.args==('pppoe0',) for c in observe.call_args_list))
+
+    def test_echo_source_reports_fixed_fault_not_raw_exception(self):
+        from unittest.mock import Mock
+        from broker_policy import ProbeEpochFault
+        for failure,reason in ((OSError('/private/path'),'echo_transport'),
+                               ((float('nan'),None,None),'echo_result')):
+            rounds=Mock()
+            rounds.collect.side_effect=[failure]
+            source=echo.EchoSource(rounds,Mock())
+            with self.assertRaises(ProbeEpochFault) as caught:
+                source()
+            self.assertEqual((caught.exception.reason,source.failure),(reason,reason))
+            self.assertTrue(source.closed)
+            self.assertEqual(source.completed,0)
