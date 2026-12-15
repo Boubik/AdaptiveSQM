@@ -136,6 +136,99 @@ class SupervisorConfigTests(unittest.TestCase):
         self.assertAlmostEqual(times[0],12.7)
 
 
+class StartupObservationTests(unittest.TestCase):
+    def setUp(self):
+        from contextlib import contextmanager
+        self.now=0.
+        self.stop=False
+        self.held=False
+        self.gate=Mock()
+        self.gate.path=Path('/tmp/rules.debug')
+        self.reader=Mock()
+        self.progress=Mock()
+        self.gate_calls=0
+        self.errors=[]
+        @contextmanager
+        def hold(epoch,**kwargs):
+            self.gate_calls+=1
+            if self.errors:
+                raise self.errors.pop(0)
+            self.assertFalse(self.held)
+            self.held=True
+            try:
+                yield 'stamp'
+            finally:
+                self.held=False
+        self.gate.hold.side_effect=hold
+
+    def sleep(self,seconds):
+        self.assertFalse(self.held)
+        self.now+=seconds
+
+    def context(self,retry=True):
+        return runtime.startup_observation(self.gate,None,self.reader,
+            stopping=lambda:self.stop,progress=self.progress,retry=retry,
+            clock=lambda:self.now,sleep=self.sleep)
+
+    def test_waits_for_boot_firewall_and_network_without_holding_vendor_lock(self):
+        self.errors=[FileNotFoundError(2,'missing','/tmp/rules.debug'),
+                     ValueError('Vendor reload lock busy')]
+        self.reader.collect.side_effect=[
+            sqm.RouteUnavailable('fixture','wan_no_ipv4'),
+            sqm.WANInterrupted('fixture','probe_quorum_lost'),
+            runtime.broker_evidence.RouteObservationChanged('fixture'),
+            'evidence']
+        with self.context() as result:
+            self.assertTrue(self.held)
+            self.assertEqual(result,('stamp','evidence'))
+        self.assertFalse(self.held)
+        self.assertEqual(self.gate_calls,6)
+        self.assertEqual(self.now,10.)
+
+    def test_unknown_source_or_vendor_failure_is_not_retried(self):
+        for exc in (ValueError('Trusted configuration changed'),
+                    sqm.WANInterrupted('fixture','route_check_failed')):
+            self.reader.collect.side_effect=exc
+            with self.assertRaises(type(exc)):
+                with self.context():
+                    self.fail('must not yield')
+        self.assertEqual(self.now,0.)
+        self.assertFalse(self.held)
+        self.errors=[FileNotFoundError(2,'missing','/tmp/other')]
+        with self.assertRaises(FileNotFoundError):
+            with self.context():
+                self.fail('must not yield')
+
+    def test_post_yield_network_error_never_retries_or_replays_mutation(self):
+        self.reader.collect.return_value='evidence'
+        with self.assertRaises(sqm.WANInterrupted):
+            with self.context():
+                self.assertTrue(self.held)
+                raise sqm.WANInterrupted('fixture','probe_quorum_lost')
+        self.assertEqual(self.gate_calls,1)
+        self.reader.collect.assert_called_once()
+        self.assertFalse(self.held)
+
+    def test_stop_while_waiting_yields_no_evidence(self):
+        self.reader.collect.side_effect=sqm.RouteUnavailable('fixture','wan_no_ipv4')
+        def sleep(seconds):
+            self.assertFalse(self.held)
+            self.now+=seconds
+            self.stop=True
+        with runtime.startup_observation(self.gate,None,self.reader,
+                stopping=lambda:self.stop,progress=self.progress,retry=True,
+                clock=lambda:self.now,sleep=sleep) as result:
+            self.assertEqual(result,(None,None))
+        self.assertFalse(self.held)
+
+    def test_finite_acceptance_does_not_retry(self):
+        self.reader.collect.side_effect=sqm.RouteUnavailable('fixture','wan_no_ipv4')
+        with self.assertRaises(sqm.RouteUnavailable):
+            with self.context(False):
+                self.fail('must not yield')
+        self.assertEqual(self.gate_calls,1)
+
+
 class LaunchIdentityTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
