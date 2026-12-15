@@ -55,7 +55,7 @@ run_rc_command() { printf '%s:%s\\n' "$1" "$adaptive_sqm_configured_enable"; }
                              'FIXTURE_PROMOTION':str(code)},
                         capture_output=True,text=True,timeout=5)
                     self.assertEqual(result.returncode,1 if code==2 else 0)
-                    self.assertEqual(result.stdout,'promoted\\n' if code==2 else 'promoted\\nloaded\\nonestart:YES\\n')
+                    self.assertEqual(result.stdout,'promoted\n' if code==2 else 'promoted\nloaded\nonestart:YES\n')
                     if code==3:
                         self.assertIn('deferred',result.stderr)
 
