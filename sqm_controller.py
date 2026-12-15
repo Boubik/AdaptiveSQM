@@ -168,7 +168,7 @@ class Controller:
     def window(self, now, seconds):
         return [x for x in self.hist if now-x[0] <= seconds]
 
-    def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False):
+    def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False, fast_retrace=False):
         p=self.probe; i=p['i']; self.probe=None
         if outcome == 'no_confirmed_gain':
             retry = self.retry_delay[i]
@@ -180,7 +180,7 @@ class Controller:
             # fresh RTT and independent broker confirmation for every step.
             hint=self.learned_hint[i]
             if hint is not None and p['new']<hint and retry==20:
-                retry=5
+                retry=2 if fast_retrace else 5
         if not retain_hint and outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt','trusted_evidence_lost'):
             self.learned_hint[i]=None
         if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','trusted_evidence_lost'):
@@ -359,7 +359,10 @@ class Controller:
                     sum(v>=p['before']+needed for v in p['samples'])>=math.ceil(2*n/3) and
                     max(p['delays'])<self.high)
             if local_gain and trusted_gain in (None,'confirm'):
-                return self.finish_probe(now,'gain_observed',20,False)
+                return self.finish_probe(now,'gain_observed',20,False,
+                    fast_retrace=(trusted_gain=='confirm' and trusted_hint_ceiling is True and
+                                  baseline_ready is True and probe_quality_ok is True and
+                                  max(p['delays'])<=self.low))
             if trusted_gain=='confirm':
                 # Independent evidence is necessary, not sufficient to
                 # override a disagreeing local controller. Roll back.
