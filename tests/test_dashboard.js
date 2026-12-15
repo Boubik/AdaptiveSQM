@@ -225,7 +225,7 @@ function settingsReply(i,running,recovery){
 }
 settingsReply(0,true,true);
 assert.equal(settingsUI.control("apply").props.disabled,false);
-assert.equal(settingsUI.control("save").props.disabled,true);
+assert.equal(settingsUI.control("apply").label,"Apply & Restart");
 assert.equal(settingsUI.control("setting-profile").props.disabled,false);
 assert.ok(settingsUI.control("start").classes.has("btn-success"));
 settingsUI.control("setting-profile").val("balanced");
@@ -242,12 +242,22 @@ assert.equal(settingsUI.posts.length,1);
 settingsUI.posts[0].callback({status:"failed",message:"Journal retained"});
 settingsReply(1,false,true);
 assert.equal(settingsUI.control("apply").props.disabled,true);
-assert.equal(settingsUI.control("save").props.disabled,true);
 assert.ok(settingsUI.control("stop").classes.has("btn-danger"));
 settingsUI.event("load","click");
 settingsReply(2,false,false);
-assert.equal(settingsUI.control("save").props.disabled,false);
-assert.equal(settingsUI.control("apply").props.disabled,true);
+assert.equal(settingsUI.control("apply").props.disabled,false);
+assert.equal(settingsUI.control("apply").label,"Apply settings");
+settingsUI.control("setting-profile").val("balanced");
+settingsUI.window.confirm=()=>{throw new Error("Stopped apply must not request restart");};
+settingsUI.event("apply","click");
+assert.equal(settingsUI.posts.length,2);
+assert.equal(settingsUI.posts[1].payload.operation,undefined);
+assert.equal(settingsUI.posts[1].payload.settings.profile,"balanced");
+assert.ok(!settings.includes('id="asqm-save"'));
+assert.ok(settings.includes('.asqm-rate-policy-text[hidden]'));
+assert.ok(settings.includes('display: none !important'));
+assert.equal((settings.match(/data-width="12em"/g)||[]).length,4);
+assert.ok(!settings.includes('data-width="auto"'));
 console.log("Settings apply confirmation, status colors and recovery gates passed");
 
 
