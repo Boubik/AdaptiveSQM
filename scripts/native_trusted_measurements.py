@@ -251,11 +251,12 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         traffic_peak=[0.,0.]
         cadence_rows=[]
         previous_cadence=None
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            collector=trusted_measurements.Collector(reader,
-                counter_source if counter_source is not None else
-                    lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
-                probe_source if probe_source is not None else lambda:tuple(pool.map(sqm.ping,sqm.TARGETS)),
+        sources=(trusted_measurements.owned_sources(counter_source,probe_source)
+            if counter_source is not None else trusted_measurements.cli_sources(
+                lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
+                tuple(sqm.TARGETS),sqm.ping))
+        with sources as measurements:
+            collector=measurements.collector(reader,
                 evidence.identity,evidence.route,tuple(round(v*1000) for v in floors),
                 compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll)
             with cycle_boundary():
