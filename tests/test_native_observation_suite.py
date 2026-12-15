@@ -284,3 +284,15 @@ class ObservationSuiteTests(unittest.TestCase):
                 reason if reason in ('cli_parity','native_epoch') else None)
             self.assertEqual(row['stages'][-1]['measurement_failure'],'measurement_epoch')
             self.assertNotIn('/private/path',str(row))
+
+
+    def test_passive_startup_failure_code_is_bounded(self):
+        for code in ('sandbox_child_rights','sandbox_stage','/private/path'):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            replies[-1]=self.child(40,ok=False,failed_stage='capture_open',failure_code=code)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                result=suite.run(include_latency=True,guard=lambda:True)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['stages'][-1].get('failure_code'),
+                             code if not code.startswith('/') else None)
+            self.assertNotIn('/private/path',str(result))
