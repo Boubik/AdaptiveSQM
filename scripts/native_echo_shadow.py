@@ -2,12 +2,13 @@
 """Explicit stopped-service ICMP benchmark; no install or shaper writes."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from ipaddress import IPv4Address
 import json
 import math
 import os
 import platform
 import re
-import socket
 import statistics
 import subprocess
 import time
@@ -27,11 +28,7 @@ def local_address(text):
     rows=re.findall(r'(?m)^\s*inet\s+(\S+)',text)
     if len(rows)!=1:
         raise ValueError('Ambiguous IPv4 echo source')
-    return socket.inet_aton(rows[0]) if re.fullmatch(r'\d+\.\d+\.\d+\.\d+',rows[0]) else _invalid()
-
-
-def _invalid():
-    raise ValueError('Invalid IPv4 echo source')
+    return IPv4Address(rows[0]).packed
 
 
 def cpu():
@@ -67,7 +64,8 @@ def summary(native,cli):
         max_absolute_rtt_difference_ms=round(max(differences),3) if differences else None)
 
 
-def measure(count,native,cli,guard,*,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep):
+def measure(count,native,cli,guard,*,boundary=nullcontext,clock=time.monotonic,
+            cpu_clock=cpu,sleep=time.sleep):
     budget(count)
     observations={'native':[],'cli':[]}
     elapsed={'native':[],'cli':[]}
@@ -76,14 +74,15 @@ def measure(count,native,cli,guard,*,clock=time.monotonic,cpu_clock=cpu,sleep=ti
     for i in range(count):
         # Alternate order to reduce systematic bias; no probes overlap.
         for name in ('native','cli') if i%2==0 else ('cli','native'):
-            guard()
-            start,usage=clock(),cpu_clock()
-            row=methods[name]()
-            end,used=clock(),cpu_clock()
-            if not (0<=end-start<=5 and 0<=used-usage<=20):
-                raise ValueError('Invalid shadow timing')
-            guard()
-            valid_replies(row)
+            with boundary():
+                guard()
+                start,usage=clock(),cpu_clock()
+                row=methods[name]()
+                end,used=clock(),cpu_clock()
+                if not (0<=end-start<=5 and 0<=used-usage<=20):
+                    raise ValueError('Invalid shadow timing')
+                guard()
+                valid_replies(row)
             observations[name].append(row)
             elapsed[name].append((end-start)*1000)
             costs[name]+=used-usage
@@ -114,7 +113,7 @@ def collect(count):
             route=sqm.route_identity()
             local=local_address(sqm.wan_interface_observation())
             names=tuple(sqm.TARGETS)
-            targets=tuple(socket.inet_aton(v) for v in names)
+            targets=tuple(IPv4Address(v).packed for v in names)
             scope(local,targets)
             gate=FirewallEpoch()
             with gate.hold() as generation:
@@ -128,19 +127,9 @@ def collect(count):
                     if (sqm.route_identity()!=route or tuple(sqm.TARGETS)!=names or
                             local_address(sqm.wan_interface_observation())!=local):
                         raise ValueError('Echo route/source changed')
-                def native():
-                    with gate.hold(generation):
-                        guard()
-                        row=rounds.collect(transport)
-                        guard()
-                        return row
-                def cli():
-                    with gate.hold(generation):
-                        guard()
-                        row=tuple(pool.map(sqm.ping,names))
-                        guard()
-                        return row
-                report=measure(count,native,cli,guard)
+                report=measure(count,lambda:rounds.collect(transport),
+                    lambda:tuple(pool.map(sqm.ping,names)),guard,
+                    boundary=lambda:gate.hold(generation))
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')

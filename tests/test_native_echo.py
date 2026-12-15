@@ -74,6 +74,17 @@ class EchoTests(unittest.TestCase):
         self.assertEqual(tuple(round(v,3) for v in second),(40.,50.,60.))
         self.assertNotEqual(io.sent[0][1],io.sent[3][1])
 
+    def test_large_monotonic_clock_preserves_receive_deadline(self):
+        io,rounds=self.fixture()
+        io.now=1000000000.
+        original=io.receive
+        def receive(timeout):
+            self.assertGreater(timeout,0)
+            self.assertLessEqual(timeout,echo.DEADLINE)
+            return original(timeout)
+        io.receive=receive
+        self.assertTrue(all(v is not None for v in rounds.collect(io)))
+
     def test_missing_or_flooded_replies_never_invent_quorum(self):
         io,rounds=self.fixture()
         send=io.send

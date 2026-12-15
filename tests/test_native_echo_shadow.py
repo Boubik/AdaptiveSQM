@@ -35,6 +35,33 @@ class EchoShadowTests(unittest.TestCase):
         self.assertEqual(row['timing']['native']['median_wall_ms'],100.)
         self.assertEqual(row['timing']['native']['cpu_seconds'],.02)
 
+    def test_boundary_and_guard_costs_excluded_from_timed_methods(self):
+        from contextlib import contextmanager
+        now=[0.]
+        held=[False]
+        @contextmanager
+        def boundary():
+            self.assertFalse(held[0])
+            held[0]=True
+            now[0]+=.2
+            try:
+                yield
+            finally:
+                now[0]+=.2
+                held[0]=False
+        def guard():
+            self.assertTrue(held[0])
+            now[0]+=.3
+        def probe():
+            self.assertTrue(held[0])
+            now[0]+=.1
+            return (1.,2.,3.)
+        row=shadow.measure(1,probe,probe,guard,boundary=boundary,
+            clock=lambda:now[0],cpu_clock=lambda:now[0]/10)
+        self.assertEqual(row['timing']['native']['median_wall_ms'],100.)
+        self.assertEqual(row['timing']['cli']['cpu_seconds'],.01)
+        self.assertAlmostEqual(now[0],2.2)
+
     def test_refusal_before_raw_socket(self):
         with patch.object(shadow.platform,'system',return_value='Linux'), \
                 patch.object(shadow.acceptance,'stopped_lease') as lease, \

@@ -60,7 +60,7 @@ regulation or safety benefit.
 - [x] Reconcile simultaneous vendor generation and WAN renewal when the
   exact settled pair survives. Recheck after each generation, restart the
   quiet interval, bound churn and retain strict journal/source checks.
-  Offline regression tests; CI/native validation pending.
+  Offline CI 49460141399 passed; native validation pending.
 - [ ] Extend remaining generation reconciliation to rotation/pause/stop
   boundaries, and combined configured-rate reset plus WAN renewal.
   Verify native ambiguous edits. Do not adopt unexplained rates.
@@ -112,7 +112,7 @@ regulation or safety benefit.
   reject whole invalid batch and quarantine stale associations; CI 49459425255 passed.
 - [x] Generate bounded classic BPF instruction arrays for DLT_RAW IPv4
   with pinned address/direction and exact header-only SYN/SYN+ACK filtering.
-  Offline parser parity, mutation and jump-bound tests. Native installation
+  Offline CI 49460293883 passed parser parity and mutation tests. Native installation
   and kernel interpreter parity still pending.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
@@ -128,7 +128,7 @@ regulation or safety benefit.
 - [x] Experimental native echo round backend: exact IPv4/ICMP reply
   validation, fresh per-target challenges, fixed three connected sockets,
   one request per target per round, bounded deadlines/read budget.
-  Not installed or broker-wired; native route/privilege acceptance pending.
+  Offline CI 49460466490 passed; not installed or broker-wired.
 - [x] Add explicit stopped-service native/CLI echo comparison with
   alternating rounds, source and vendor generation checks, reply coverage,
   paired RTT difference, CPU and wall time. Native target run pending.

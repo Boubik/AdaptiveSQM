@@ -114,7 +114,7 @@ class EchoRounds:
             previous=start
             for i,(request,_) in enumerate(requests):
                 at=tick(self.clock)
-                if not previous<=at<start+DEADLINE:
+                if not previous<=at or at-start>=DEADLINE:
                     raise ValueError('Echo send deadline or clock violation')
                 transport.send(i,request)
                 sent.append(at)
@@ -125,7 +125,7 @@ class EchoRounds:
                 if now<previous:
                     raise ValueError('Echo clock regressed')
                 previous=now
-                remaining=start+DEADLINE-now
+                remaining=DEADLINE-(now-start)
                 if remaining<=0 or all(v is not None for v in replies):
                     break
                 received=transport.receive(remaining)
@@ -133,7 +133,7 @@ class EchoRounds:
                 if at<now:
                     raise ValueError('Echo clock regressed')
                 previous=at
-                if received is None or at>start+DEADLINE:
+                if received is None or at-start>DEADLINE:
                     break
                 if (type(received) is not tuple or len(received)!=2 or
                         type(received[0]) is not int or not 0<=received[0]<3):
