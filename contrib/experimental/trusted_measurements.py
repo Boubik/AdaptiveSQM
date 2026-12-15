@@ -198,7 +198,9 @@ class Collector:
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
-        if any(a<b for a,b in zip(counters,previous_counters)):
+        # A caller in an explicitly no-write WAN pause may start a new
+        # counter epoch. Never use these counters as a throughput sample.
+        if previous_counters is not None and any(a<b for a,b in zip(counters,previous_counters)):
             raise ValueError('Counter regressed during quorum pause')
         replies=self.probe_replies()
         self.state(rates)
