@@ -9,7 +9,7 @@ from contextlib import ExitStack, nullcontext
 from broker_evidence import snapshot_fields
 
 
-def restore_clean(backend,initial):
+def restore_clean(backend,initial,*,local_stop=False):
     """Restore only an orderly, fully accounted session under the writer lease.
 
     The normal recovery implementation remains the sole restore writer.
@@ -19,8 +19,12 @@ def restore_clean(backend,initial):
     if p.closed or backend.prepared is not None or p.pending is not None:
         raise ValueError('Unresolved transaction at clean stop')
     backend.guard()
-    evidence=backend.evidence()
-    p.verify(evidence,p.rates,p.clock())
+    if local_stop:
+        if backend.reader.sources()!=backend.reader.source:
+            raise ValueError('Local stop configuration changed')
+    else:
+        evidence=backend.evidence()
+        p.verify(evidence,p.rates,p.clock())
     live=backend.snapshot(p.rates)
     row=backend.journal(live)
     if (row['allowed']!=[list(live[1])] or
@@ -28,23 +32,32 @@ def restore_clean(backend,initial):
         raise ValueError('Clean stop recovery state changed')
     # An unconfirmed increase can be restored to the pinned session initial
     # rates, but is never accepted as a successful gain on shutdown.
-    backend.ops.checked_route(p.route)
+    if not local_stop:
+        backend.ops.checked_route(p.route)
+        p.verify(evidence,p.rates,p.clock())
     backend.guard()
-    p.verify(evidence,p.rates,p.clock())
     if backend.ops.read_recovery(backend.path)!=row:
         raise ValueError('Clean stop journal changed')
     def recovery_guard():
         backend.guard()
         if (backend.reader.sources()!=backend.reader.source or
-                backend.reader.route()!=p.route):
+                (not local_stop and backend.reader.route()!=p.route)):
             raise ValueError('Recovery source or route changed')
-    restored=backend.ops.restore_journal(backend.path,guard=recovery_guard,expected=row)
+    kwargs=dict(guard=recovery_guard,expected=row)
+    if local_stop:
+        kwargs['local_stop']=True
+    restored=backend.ops.restore_journal(backend.path,**kwargs)
     backend.guard()
     _,rates=snapshot_fields(backend.snapshot(initial))
     if (restored is None or tuple(restored)!=tuple(v/1000 for v in initial) or
             rates!=initial or backend.path.exists() or backend.path.is_symlink()):
         raise ValueError('Clean stop restoration not verified')
-    backend.ops.checked_route(p.route)
+    if not local_stop:
+        backend.ops.checked_route(p.route)
+
+
+class StopDuringPause(Exception):
+    """Requested termination at a no-write pause boundary."""
 
 
 def run(cycle,*,count,stopping,wait,publish,progress):
@@ -96,7 +109,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  worker_budget=3600,rotate_at=3500,boundary=nullcontext,
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
                  extended_quorum_wait=None, recover_worker_exit=False,
-                 observation=nullcontext,config_wait=None,wan_wait=None):
+                 observation=nullcontext,config_wait=None,wan_wait=None,
+                 local_shutdown=False,continuous_wan_wait=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -115,6 +129,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
         raise ValueError('Invalid rotation budget')
+    if (type(local_shutdown) is not bool or type(continuous_wan_wait) is not bool or
+            (continuous_wan_wait and (count is not None or wan_wait is None))):
+        raise ValueError('Invalid continuous lifecycle settings')
     initial=policy.rates
     cycle=None
     steps=commits=gains=rotations=0
@@ -150,7 +167,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         while extended_quorum_wait is not None or attempts<30:
             attempts+=1
             if stopping():
-                raise ValueError('Quorum pause interrupted by stop')
+                raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
             if extended_quorum_wait is None:
                 quorum_wait()
             else:
@@ -158,7 +175,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 # reports genuine progress. No sleeping with a vendor lease.
                 extended_quorum_wait(2. if policy.clock()-started<60. else 5.)
             if stopping():
-                raise ValueError('Quorum pause interrupted by stop')
+                raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
             if extended_quorum_wait is None and policy.clock()>=deadline:
                 break
             with boundary():
@@ -172,7 +189,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 consecutive=consecutive+1 if available else 0
                 if consecutive>=2:
                     if stopping():
-                        raise ValueError('Quorum pause interrupted by stop')
+                        raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
                     client,alive=enter(stack,holds)
                     cycle.replace_worker(client,alive,receipt,holds,
                                          reset_measurements=True,minimum_counters=counters)
@@ -189,10 +206,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         # sleeping, and never authorize from the pre-pause receipt alone.
         for _ in range(30):
             if stopping():
-                raise ValueError('Config pause interrupted by stop')
+                raise StopDuringPause() if local_shutdown else ValueError('Config pause interrupted by stop')
             config_wait(2.)
             if stopping():
-                raise ValueError('Config pause interrupted by stop')
+                raise StopDuringPause() if local_shutdown else ValueError('Config pause interrupted by stop')
             if policy.clock()-started>=60.:
                 break
             with boundary():
@@ -225,13 +242,15 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         # A different route token or other security failure is terminal.
         consecutive=0
         deadline=started+120.
-        for _ in range(60):
+        attempts=0
+        while continuous_wan_wait or attempts<60:
+            attempts+=1
             if stopping():
-                raise ValueError('WAN pause interrupted by stop')
+                raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
             wan_wait(2.)
             if stopping():
-                raise ValueError('WAN pause interrupted by stop')
-            if policy.clock()>=deadline:
+                raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
+            if not continuous_wan_wait and policy.clock()>=deadline:
                 break
             with boundary():
                 try:
@@ -250,8 +269,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     continue
                 consecutive=consecutive+1 if available else 0
                 if stopping():
-                    raise ValueError('WAN pause interrupted by stop')
-                if policy.clock()>=deadline:
+                    raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
+                if not continuous_wan_wait and policy.clock()>=deadline:
                     break
                 if consecutive>=2:
                     client,alive=enter(stack,holds)
@@ -348,7 +367,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             raise
                         now=policy.clock()
                         resync_times=[t for t in resync_times if now-t<300.]
-                        if awaiting_sample or len(resync_times)>=3:
+                        if not continuous_wan_wait and (awaiting_sample or len(resync_times)>=3):
                             raise ValueError('WAN pause budget exhausted') from exc
                         receipt=cycle.config_pause_candidate(initial,kind='WAN')
                         previous=collector.previous
@@ -436,22 +455,27 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         gains+=int(row['gain_confirmed'])
                         publish(row)
                         progress()
-                if wan_pause is not None:
-                    recover_wan(stack,*wan_pause)
-                    awaiting_sample=True
-                    rotations+=1
-                if config_pause is not None:
-                    recover_config(stack,*config_pause)
-                    awaiting_sample=True
-                    rotations+=1
-                if pause is not None:
-                    recover_quorum(stack,*pause)
-                    awaiting_sample=True
-                    rotations+=1
+                try:
+                    if wan_pause is not None:
+                        recover_wan(stack,*wan_pause)
+                        awaiting_sample=True
+                        rotations+=1
+                    if config_pause is not None:
+                        recover_config(stack,*config_pause)
+                        awaiting_sample=True
+                        rotations+=1
+                    if pause is not None:
+                        recover_quorum(stack,*pause)
+                        awaiting_sample=True
+                        rotations+=1
+                except StopDuringPause:
+                    if not local_shutdown or not stopping():
+                        raise
+                    break
             cycle.client.close()
             stack.close()
             with boundary():
-                restore_clean(backend,initial)
+                restore_clean(backend,initial,local_stop=local_shutdown and stopping())
                 notice('restored',reason='isolated_clean_stop',limit_mbps=[v/1000 for v in initial])
             return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
                         samples=steps,commits=commits,gain_confirmations=gains,
