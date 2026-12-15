@@ -1,5 +1,6 @@
 """Synthetic lifecycle tests; no native commands, signals or shaper writes."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -32,6 +33,11 @@ class IsolatedStopTests(unittest.TestCase):
                     argparse.Namespace(state_dir=directory),'a'*64,count,Mock(),status,stopping,
                     clock=clock,sleep=Mock(),stop_signal=lambda:signal_name)
             terminal=status.call_args
+            receipt=json.loads(Path(directory,'last-isolated-stop.json').read_text())
+            self.assertEqual(receipt['schema'],1)
+            self.assertEqual(receipt['runtime_session'],terminal.kwargs['runtime_session'])
+            self.assertEqual(receipt['reason'],terminal.kwargs['reason'])
+            self.assertEqual(receipt['fault'],bool(result))
             return result,terminal,log,child
 
     def test_requested_signals(self):
