@@ -153,6 +153,22 @@ class WanEpochTests(unittest.TestCase):
         self.assertEqual(self.v.restore(self.v.path),(200.,40.))
         self.assertFalse(self.v.path.exists())
 
+    def test_config_drift_after_first_restore_write_blocks_second(self):
+        self.adapted()
+        original=self.v.write
+        def change(live,i,rate):
+            result=original(live,i,rate)
+            sqm.config_bytes.return_value=b'changed fixture'
+            return result
+        self.v.write=change
+        with self.assertRaisesRegex(ValueError,'WAN adapted recovery source or route changed'):
+            self.settle()
+        self.assertEqual(self.v.writes,[(0,200.)])
+        row=self.v.journal()
+        self.assertEqual(row['route'],NEW_ROUTE)
+        self.assertEqual(row['initial'],[200.,40.])
+        self.assertIn(list(self.v.live[1]),row['allowed'])
+
     def test_changed_route_after_atomic_replacement_never_writes(self):
         self.adapted()
         atomic=sqm.atomic_json
