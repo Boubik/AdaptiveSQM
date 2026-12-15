@@ -15,6 +15,17 @@ TOKEN = re.compile(r'[0-9a-f]{64}\Z')
 DIRECTIONS = ('down', 'up')
 
 
+class CounterEpochFault(ValueError):
+    """Trusted counter adapter fault; no raw native data in the reason."""
+    REASONS=('native_read','native_schema','native_epoch','cli_before','cli_after','cli_parity')
+
+    def __init__(self,reason):
+        if reason not in self.REASONS:
+            raise ValueError('Invalid counter failure category')
+        self.reason=reason
+        super().__init__(reason)
+
+
 def integer(value, lo, hi):
     return type(value) is int and lo <= value <= hi
 
