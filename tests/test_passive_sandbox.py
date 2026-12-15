@@ -123,3 +123,39 @@ class SandboxTests(unittest.TestCase):
         data['freshness'].update(recent_samples=256,latest_age_seconds=.12345678901234567)
         sandbox.aggregate(data,60)
         self.assertLessEqual(len(json.dumps(data,separators=(',',':'),allow_nan=False).encode('ascii')),512)
+
+
+    def test_sandbox_startup_reports_fixed_stage_without_leaking_exception(self):
+        with patch.object(sandbox.platform,'system',return_value='FreeBSD'), \
+                patch.object(sandbox.os,'geteuid',return_value=0), \
+                patch.object(sandbox,'stage_sources',side_effect=OSError('/private/path')), \
+                patch.object(sandbox,'NativeReader') as reader:
+            with self.assertRaises(sandbox.SandboxOpenError) as caught:
+                with sandbox.open_sandbox(None,Path('/tmp/stage'),'pppoe0',b'1234',lambda:None,1,2,1):
+                    self.fail('unexpected')
+            self.assertEqual(caught.exception.code,'sandbox_stage')
+            self.assertNotIn('/private/path',str(caught.exception))
+            reader.assert_not_called()
+
+    def test_child_startup_exit_category_and_descriptor_cleanup(self):
+        reader=Mock()
+        reader.acquire.side_effect=[(20,16384,4),(21,16384,4)]
+        parent,child=MagicMock(),MagicMock()
+        child.fileno.return_value=9
+        proc=Mock()
+        proc.wait.return_value=46
+        proc.poll.return_value=46
+        with patch.object(sandbox.platform,'system',return_value='FreeBSD'), \
+                patch.object(sandbox.os,'geteuid',return_value=0), \
+                patch.object(sandbox,'stage_sources'), \
+                patch.object(sandbox,'NativeReader',return_value=reader), \
+                patch.object(sandbox.socket,'socketpair',return_value=(parent,child)), \
+                patch.object(sandbox.subprocess,'Popen',return_value=proc), \
+                patch.object(sandbox.os,'close') as close, \
+                patch.object(sandbox.broker_ipc,'read_frame',side_effect=EOFError):
+            with self.assertRaises(sandbox.SandboxOpenError) as caught:
+                with sandbox.open_sandbox(None,Path('/tmp/stage'),'pppoe0',b'1234',lambda:None,1,2,1):
+                    self.fail('unexpected')
+            self.assertEqual(caught.exception.code,'sandbox_child_rights')
+            self.assertEqual([c.args[0] for c in close.call_args_list],[21,20])
+            proc.kill.assert_not_called()
