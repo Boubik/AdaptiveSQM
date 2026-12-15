@@ -100,7 +100,7 @@ regulation or safety benefit.
 - [x] Offline passive TCP handshake RTT prototype using bounded normalized
   metadata and aggregate-only output; no packet capture, runtime wiring
   or authority over rates. Add nominal IPv4 echo traffic to trial report.
-- [x] Add offline bounded raw IPv4 handshake normalizer, keyed flow IDs,
+- [x] Add offline bounded raw IPv4 handshake normalizer with opaque flow identifiers,
   direction/length/fragment checks, explicit capture discontinuity and
   freshness metadata; no capture permissions or runtime wiring.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
@@ -135,7 +135,9 @@ Detailed rationale: [lean measurement](1.17-lean-measurement.md),
 
 Security CI note: run 49456630392 passed Python 3.11/3.12/3.13 but
 reported one reachable-history Gitleaks finding without file/commit metadata.
-The failure remains blocking. Added strictly redacted, allowlisted location
-metadata to offline CI on failure and included new experimental Python files
-in the existing compilation/security scan lists. No exclusions, history
-rewrite, or change to release security policy.
+Run 49456854324 identified the exact historical documentation location:
+commit f35761e, docs/TODO.md line 103, generic-api-key. Reviewed the
+immutable source and commit diff: prose only, no credential. Record one
+commit-specific fingerprint in .gitleaksignore; retain full-history
+redacted scanning, all rules, failure exit status and release gating.
+No history rewrite. CI verification of this correction pending.

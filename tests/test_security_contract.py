@@ -29,6 +29,15 @@ class SecurityContractTests(unittest.TestCase):
             self.assertNotIn('continue-on-error',security)
             self.assertNotIn('|| true',security)
 
+    def test_secret_scan_exception_is_exact_historical_fingerprint(self):
+        entries=[line.strip() for line in (ROOT/'.gitleaksignore').read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        # Immutable commit-specific documentation false positive only.
+        self.assertEqual(entries,[
+            'f35761eaf7a2c89006349fd38e2624d21cd1a5cf'
+            ':docs/TODO.md:generic-api-key:103'])
+        self.assertFalse((ROOT/'.gitleaks.toml').exists())
+
     def test_configd_exact_commands(self):
         cfg=configparser.ConfigParser(interpolation=None)
         cfg.read(ROOT/'contrib/opnsense/service/conf/actions.d/actions_adaptivesqm.conf')
