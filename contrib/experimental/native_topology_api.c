@@ -1,0 +1,238 @@
+/*
+ * Experimental Dummynet topology observation, never installed or authoritative.
+ * Validate the selected link/scheduler/child relationships using two fixed
+ * read-only dumps. Rule ownership and FQ-CoDel extra parameters still require
+ * independent checks. Synthetic fixture declarations are not a kernel ABI.
+ */
+#ifdef ASQM_TOPOLOGY_FIXTURE
+#include "native_topology_fixture.h"
+#else
+#include <sys/param.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/ip_fw.h>
+#include <netinet/ip_dummynet.h>
+#endif
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define EXPORT __attribute__((visibility("default")))
+#define LIMIT (1024u*1024u)
+
+static int
+selected(uint32_t value,const uint32_t ids[2])
+{
+    return value==ids[0]?0:value==ids[1]?1:-1;
+}
+
+static int
+valid_ids(const uint32_t ids[2])
+{
+    return ids && ids[0] && ids[1] && ids[0]<DN_MAX_ID &&
+        ids[1]<DN_MAX_ID && ids[0]!=ids[1];
+}
+
+static int
+header(const unsigned char *buf,size_t len,uint8_t subtype)
+{
+    struct dn_id h;
+    if (!buf || len<sizeof(h) || len>LIMIT)
+        return -1;
+    memcpy(&h,buf,sizeof(h));
+    return h.len==sizeof(h) && h.type==DN_CMD_GET && h.subtype==subtype &&
+        h.id>=len && h.id<=LIMIT ? 0:-1;
+}
+
+static int
+next(const unsigned char *buf,size_t len,size_t off,struct dn_id *h)
+{
+    if (off>len || len-off<sizeof(*h))
+        return -1;
+    memcpy(h,buf+off,sizeof(*h));
+    return h->len>=sizeof(*h) && h->len<=len-off ? 0:-1;
+}
+
+/* Kernel copy_data_helper exports LINK, optional PROFILE/internal FS,
+ * SCH, TEXT(child IDs), then FLOW instances for each scheduler. */
+static int
+scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
+    const uint32_t queues[2],uint64_t rates[2])
+{
+    if (header(buf,len,DN_SCH)!=0)
+        return -1;
+    unsigned links[2]={0},schedulers[2]={0},children[2]={0};
+    uint64_t found[2]={0};
+    uint32_t current=0;
+    int phase=0;
+    for (size_t off=sizeof(struct dn_id);off<len;) {
+        struct dn_id h;
+        if (next(buf,len,off,&h)!=0)
+            return -1;
+        int i=selected(current,ids);
+        switch (h.type) {
+        case DN_LINK: {
+            struct dn_link link;
+            if ((phase!=0 && phase!=3) || h.len!=sizeof(link))
+                return -1;
+            memcpy(&link,buf+off,sizeof(link));
+            if (link.link_nr<=0 || (uint32_t)link.link_nr>=DN_MAX_ID)
+                return -1;
+            current=(uint32_t)link.link_nr;
+            i=selected(current,ids);
+            if (i>=0) {
+                if (++links[i]!=1 || !link.bandwidth || link.delay || link.burst)
+                    return -1;
+                found[i]=link.bandwidth;
+            }
+            phase=1;
+            break;
+        }
+        case DN_PROFILE:
+            if (phase!=1 || i>=0)
+                return -1;
+            break;
+        case DN_FS:
+            if (phase!=1 || h.len!=sizeof(struct dn_fs))
+                return -1;
+            break;
+        case DN_SCH: {
+            struct dn_sch sch;
+            if (phase!=1 || h.len!=sizeof(sch))
+                return -1;
+            memcpy(&sch,buf+off,sizeof(sch));
+            if (sch.sched_nr!=current || !memchr(sch.name,0,sizeof(sch.name)))
+                return -1;
+            if (i>=0 && (++schedulers[i]!=1 || sch.flags || sch.buckets ||
+                memcmp(sch.name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0))
+                return -1;
+            phase=2;
+            break;
+        }
+        case DN_TEXT: {
+            if (phase!=2 || (h.len-sizeof(h))%sizeof(uint32_t))
+                return -1;
+            size_t n=(h.len-sizeof(h))/sizeof(uint32_t);
+            if (i>=0 && (n!=1 || ++children[i]!=1))
+                return -1;
+            for (size_t j=0;j<n;++j) {
+                uint32_t q;
+                memcpy(&q,buf+off+sizeof(h)+j*sizeof(q),sizeof(q));
+                if (!q || q>=DN_MAX_ID ||
+                    (i>=0 && q!=queues[i]) ||
+                    (i<0 && selected(q,queues)>=0))
+                    return -1;
+            }
+            phase=3;
+            break;
+        }
+        case DN_FLOW:
+            if (phase!=3 || h.len!=sizeof(struct dn_flow))
+                return -1;
+            break;
+        default:
+            return -1;
+        }
+        off+=h.len;
+    }
+    if (phase!=3 || links[0]!=1 || links[1]!=1 ||
+        schedulers[0]!=1 || schedulers[1]!=1 || children[0]!=1 || children[1]!=1)
+        return -1;
+    rates[0]=found[0];
+    rates[1]=found[1];
+    return 0;
+}
+
+/* Independent queue dump covers all user-visible flowsets, not just the
+ * two expected ones. Reject an additional attachment to a selected scheduler. */
+static int
+queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
+    const uint32_t queues[2])
+{
+    if (header(buf,len,DN_FS)!=0)
+        return -1;
+    unsigned seen[2]={0};
+    int have_fs=0;
+    for (size_t off=sizeof(struct dn_id);off<len;) {
+        struct dn_id h;
+        if (next(buf,len,off,&h)!=0)
+            return -1;
+        if (h.type==DN_FS) {
+            struct dn_fs fs;
+            if (h.len!=sizeof(fs))
+                return -1;
+            memcpy(&fs,buf+off,sizeof(fs));
+            if (!fs.fs_nr || fs.fs_nr>=DN_MAX_ID)
+                return -1;
+            int q=selected(fs.fs_nr,queues);
+            int s=selected(fs.sched_nr,ids);
+            if (q!=s || (q>=0 && ++seen[q]!=1))
+                return -1;
+            have_fs=1;
+        } else if (h.type!=DN_FLOW || !have_fs || h.len!=sizeof(struct dn_flow))
+            return -1;
+        off+=h.len;
+    }
+    return seen[0]==1 && seen[1]==1 ? 0:-1;
+}
+
+static int
+decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fslen,
+    const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2])
+{
+    uint64_t rates[2];
+    if (!out || !valid_ids(ids) || !valid_ids(queues) ||
+        scheduler_dump(sch,schlen,ids,queues,rates)!=0 ||
+        queue_dump(fs,fslen,ids,queues)!=0)
+        return -1;
+    out[0]=rates[0];
+    out[1]=rates[1];
+    return 0;
+}
+
+EXPORT uint32_t asqm_topology_abi(void) { return 1; }
+
+#ifdef ASQM_TOPOLOGY_FIXTURE
+EXPORT int fixture_topology(const unsigned char *sch,size_t sl,
+    const unsigned char *fs,size_t fl,const uint32_t ids[2],
+    const uint32_t queues[2],uint64_t out[2])
+{
+    return decode(sch,sl,fs,fl,ids,queues,out);
+}
+#else
+static int
+get_dump(int fd,uint8_t subtype,unsigned char *buf,socklen_t *len)
+{
+    struct dn_id req={.len=sizeof(req),.type=DN_CMD_GET,
+        .subtype=subtype,.id=DN_API_VERSION};
+    memcpy(buf,&req,sizeof(req));
+    *len=LIMIT;
+    return getsockopt(fd,IPPROTO_IP,IP_DUMMYNET3,buf,len)==0 &&
+        *len>sizeof(req) && *len<LIMIT-4096 ? 0:-1;
+}
+
+EXPORT int
+asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2])
+{
+    const uint32_t ids[2]={down,up},queues[2]={dq,uq};
+    if (!out || !valid_ids(ids) || !valid_ids(queues))
+        return -1;
+    unsigned char *sch=calloc(1,LIMIT),*fs=calloc(1,LIMIT);
+    int result=-1;
+    if (sch && fs) {
+        int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
+        if (fd>=0) {
+            socklen_t sl,fl;
+            if (get_dump(fd,DN_SCH,sch,&sl)==0 && get_dump(fd,DN_FS,fs,&fl)==0)
+                result=decode(sch,sl,fs,fl,ids,queues,out);
+            close(fd);
+        }
+    }
+    free(sch);
+    free(fs);
+    return result;
+}
+#endif
