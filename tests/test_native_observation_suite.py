@@ -386,3 +386,20 @@ class ObservationSuiteTests(unittest.TestCase):
         row.update(native_quorum_samples=9,cli_quorum_samples=8,matching_quorum_samples=7,
                    quorum_comparison=dict(both=7,native_only=2,cli_only=1,neither=0))
         self.assertIsNotNone(suite.echo_pair_projection(row,10))
+
+
+    def test_passive_read_fault_codes_are_fixed_and_stage_specific(self):
+        for stage,code,expected in (
+            ('capture_read','bpf_drop','bpf_drop'),
+            ('capture_read','capture_merge','capture_merge'),
+            ('capture_read','bpf_lock',None),
+            ('capture_open','bpf_lock','bpf_lock'),
+            ('capture_open','bpf_drop',None),
+            ('capture_read','/private/path',None)):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            replies[-1]=self.child(40,ok=False,failed_stage=stage,failure_code=code)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                result=suite.run(include_latency=True,guard=lambda:True)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['stages'][-1].get('failure_code'),expected)
+            self.assertNotIn('/private/path',str(result))
