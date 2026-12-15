@@ -113,7 +113,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  observation=nullcontext,config_wait=None,wan_wait=None,
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
-                 pause_boundary=None,accept_pause_generation=None):
+                 pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -132,7 +132,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
         raise ValueError('Invalid rotation budget')
-    if (type(local_shutdown) is not bool or type(continuous_wan_wait) is not bool or
+    if (type(shorten_confirmed_rotation_hold) is not bool or
+            type(local_shutdown) is not bool or type(continuous_wan_wait) is not bool or
             (continuous_wan_wait and (count is not None or wan_wait is None))):
         raise ValueError('Invalid continuous lifecycle settings')
     initial=policy.rates
@@ -415,7 +416,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             continue
                         receipt=cycle.rotation_receipt()
                         if receipt is not None:
-                            holds=cycle.rotation_holds()
+                            holds=cycle.rotation_holds(planned=shorten_confirmed_rotation_hold)
                             notice('isolated_worker_rotation',outcome='started',
                                    reason='sample_budget',valid_samples=cycle.client.sequence)
                             cycle.client.close()
@@ -424,7 +425,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             if stopping():
                                 break
                             client,alive=enter(stack,holds)
-                            cycle.replace_worker(client,alive,receipt,holds)
+                            cycle.replace_worker(client,alive,receipt,holds,
+                                planned_rotation=shorten_confirmed_rotation_hold)
                             rotations+=1
                             notice('isolated_worker_rotation',outcome='completed',
                                    reason='sample_budget',limit_mbps=[v/1000 for v in policy.rates])
