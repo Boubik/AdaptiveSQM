@@ -280,10 +280,14 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
         ioctl(fd,BIOCVERSION,&version)!=0 || version.bv_major!=BPF_MAJOR_VERSION ||
         version.bv_minor<BPF_MINOR_VERSION)
         goto refused;
-    failure=-3;
-    if (ioctl(fd,BIOCSETF,&reject)!=0 ||
-        ioctl(fd,BIOCGETBUFMODE,&mode)!=0 || mode!=BPF_BUFMODE_BUFFER ||
-        ioctl(fd,BIOCSBLEN,&size)!=0 || size==0 || size>MAX_BUFFER)
+    failure=-13;
+    if (ioctl(fd,BIOCSETF,&reject)!=0)
+        goto refused;
+    failure=-14;
+    if (ioctl(fd,BIOCGETBUFMODE,&mode)!=0 || mode!=BPF_BUFMODE_BUFFER)
+        goto refused;
+    failure=-15;
+    if (ioctl(fd,BIOCSBLEN,&size)!=0 || size==0 || size>MAX_BUFFER)
         goto refused;
     failure=-4;
     if (ioctl(fd,BIOCSETIF,&ifr)!=0)
@@ -305,16 +309,29 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
     if (ioctl(fd,BIOCSTSTAMP,&stamp)!=0 ||
         ioctl(fd,BIOCGTSTAMP,&verify)!=0 || verify!=stamp)
         goto refused;
-    failure=-8;
-    if (ioctl(fd,BIOCIMMEDIATE,&one)!=0 ||
-        ioctl(fd,BIOCGBLEN,&size)!=0 || size==0 || size>MAX_BUFFER ||
-        ioctl(fd,BIOCSETF,&filter)!=0 || if_nametoindex(name)!=index)
+    failure=-16;
+    if (ioctl(fd,BIOCIMMEDIATE,&one)!=0)
         goto refused;
-    failure=-9;
-    if (ioctl(fd,BIOCLOCK)!=0 ||
-        cap_ioctls_limit(fd,allowed,1)!=0 ||
-        cap_rights_limit(fd,cap_rights_init(&rights,CAP_READ,CAP_EVENT,CAP_IOCTL))!=0 ||
-        asqm_bpf_verify(fd)!=0)
+    failure=-17;
+    if (ioctl(fd,BIOCGBLEN,&size)!=0 || size==0 || size>MAX_BUFFER)
+        goto refused;
+    failure=-8;
+    if (ioctl(fd,BIOCSETF,&filter)!=0)
+        goto refused;
+    failure=-18;
+    if (if_nametoindex(name)!=index)
+        goto refused;
+    failure=-19;
+    if (ioctl(fd,BIOCLOCK)!=0)
+        goto refused;
+    failure=-20;
+    if (cap_ioctls_limit(fd,allowed,1)!=0)
+        goto refused;
+    failure=-21;
+    if (cap_rights_limit(fd,cap_rights_init(&rights,CAP_READ,CAP_EVENT,CAP_IOCTL))!=0)
+        goto refused;
+    failure=-22;
+    if (asqm_bpf_verify(fd)!=0)
         goto refused;
     *buffer_size=size;
     *layout_out=layout;
@@ -337,19 +354,22 @@ asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,un
     struct asqm_record rows[MAX_RECORDS];
     if (fd<0 || buffer_size==0 || buffer_size>MAX_BUFFER ||
         !valid_scope(local,out) || records==NULL || capacity==0 ||
-        capacity>MAX_RECORDS || drops==NULL ||
-        ioctl(fd,BIOCGSTATS,&first)!=0)
+        capacity>MAX_RECORDS || drops==NULL)
         return -1;
+    if (ioctl(fd,BIOCGSTATS,&first)!=0)
+        return -2;
     ssize_t length=read(fd,buffer,buffer_size);
     if (length<0 && (errno==EAGAIN || errno==EWOULDBLOCK))
         length=0;
     else if (length<=0)
-        return -1; /* EOF/detach is not a successful empty observation. */
-    if (ioctl(fd,BIOCGSTATS,&last)!=0 || first.bs_drop!=last.bs_drop)
-        return -1;
+        return -3; /* EOF/detach is not a successful empty observation. */
+    if (ioctl(fd,BIOCGSTATS,&last)!=0)
+        return -4;
+    if (first.bs_drop!=last.bs_drop || last.bs_drop!=0)
+        return -5;
     int n=asqm_bpf_decode_layout(buffer,(size_t)length,local,out,layout,rows,capacity);
     if (n<0)
-        return -1;
+        return -6;
     memcpy(records,rows,(size_t)n*sizeof(*rows));
     *drops=last.bs_drop;
     return n;
