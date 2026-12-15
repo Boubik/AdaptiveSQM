@@ -341,6 +341,7 @@ class System:
         self._local_records=None
         self._observing=False
         self._observation_cache=None
+        self._account_observation=None
 
     @contextmanager
     def observation(self):
@@ -353,10 +354,12 @@ class System:
             raise ValueError('Invalid configuration observation scope')
         self._observing=True
         self._observation_cache=None
+        self._account_observation=None
         try:
             yield
         finally:
             self._observation_cache=None
+            self._account_observation=None
             self._observing=False
 
     def records(self):
@@ -373,6 +376,7 @@ class System:
                 return self._records()
             except IdentitySourceError as exc:
                 self._observation_cache=None
+                self._account_observation=None
                 if attempt==len(delays) or exc.code not in transient:
                     raise
                 time.sleep(delays[attempt])
@@ -383,7 +387,7 @@ class System:
         master=source_step('master_read',read_fixed,MASTER,private=True)
         group=source_step('group_read',read_fixed,GROUP)
         # Cache parsing by content digest only, never retain raw password files.
-        # Fresh reads and NSS observations remain mandatory.
+        # Fresh local reads remain mandatory; NSS may be reused within one sample.
         # Scope mode is read-only and never mutates the cached records.
         source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
         if self.configuration_scope is not None and self._local_digest==source:
@@ -408,8 +412,19 @@ class System:
                 raise IdentitySourceError('runtime_scope_invalid')
             if self.scope is not None and scope!=self.scope:
                 raise IdentitySourceError('runtime_scope_changed')
-        nss=source_step('nss_lookup',identity.system_records)
-        result=source_step('local_nss_reconcile',reconcile,local,nss)
+        # NSS enumeration is expensive and does not change the credentials
+        # of an already isolated process. Reuse it only inside this one
+        # pre-dispatch read-only sample, with identical account bytes and
+        # a freshly locked, identical config snapshot. All write, launch,
+        # recovery and provisioning calls remain outside this scope.
+        from copy import deepcopy
+        key=(source,before_stamp) if self._observing else None
+        cached=self._account_observation
+        if key is not None and cached is not None and cached[0]==key and not changed:
+            result=deepcopy(cached[1])
+        else:
+            nss=source_step('nss_lookup',identity.system_records)
+            result=source_step('local_nss_reconcile',reconcile,local,nss)
         if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
                 source_step('group_recheck',read_fixed,GROUP)!=group):
             raise IdentitySourceError('account_sources_changed')
@@ -428,6 +443,7 @@ class System:
         self.scope,self.projection=scope,projection
         if self._observing:
             self._observation_cache=(before_stamp,before)
+            self._account_observation=(key,deepcopy(result))
         return result
 
     def verify_row(self,row):
