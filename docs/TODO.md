@@ -467,7 +467,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   demote higher advice to this step; do not carry it across changed epochs.
   Schema 1/2 readable; RC2 cannot read schema 3, so a downgrade would
   conservatively lose advice, not recovery authority. No write policy change.
-- [ ] Design rapid warm-start ramp with current demand and independent
-  full evidence, no direct restoration of stale rates.
+- [x] Shorten warm retrace success cooldown from 5 to 2 seconds only with
+  broker confirmation, supplied live advisory ceiling, clean qualified full
+  evidence, and a remaining higher hint. New proposal still requires five
+  fresh samples and independent gain eligibility; no wider rate envelope.
+  Compare both directions to the previous five-second path in virtual tests.
+- [x] Extract native counter ABI and pinned adapter into a dependency-free
+  trusted module; move periodic parity budget into source, allow irreversible
+  retirement. Guarded stopped profile uses it, no installation/activation.
+- [ ] Further warm-start ramp after real load tests; no direct restoration of
+  stale rates.
 - [ ] Native runtime integration: stopped parity, controlled epoch switch,
   independent guards and lifecycle/rollback tests before live activation.
