@@ -637,3 +637,61 @@ class LearnedRatesTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.learned.hints(),(None,None))
                 self.assertEqual(runtime.sqm.bounded_private_json(self.path,4096)['schema'],2)
+
+
+class PreparedCounterTests(unittest.TestCase):
+    def test_continuous_or_rotating_injection_refused_before_preflight(self):
+        for count,rotate,factory in ((None,True,Mock()),(32,True,Mock()),(32,False,True)):
+            cfg=runtime.from_supervisor(args(),'a'*64,count)
+            with patch.object(runtime.native_backend,'native_preflight') as preflight:
+                with self.assertRaisesRegex(ValueError,'explicit finite trial'):
+                    runtime.run(cfg,9,2,stopping=lambda:False,publish=Mock(),progress=Mock(),
+                                rotate_workers=rotate,counter_source_factory=factory)
+                preflight.assert_not_called()
+
+    def test_preparation_guard_before_after_and_retire_on_failure(self):
+        from contextlib import ExitStack,contextmanager
+        from types import SimpleNamespace
+        evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
+        changed=SimpleNamespace(identity=evidence.identity,route='c'*64,rates=evidence.rates)
+        for fault in ('none','guard','route','source','journal','counter','invalid'):
+            reader=Mock()
+            reader.collect.return_value=evidence
+            entered=[]
+            retired=[]
+            counter=Mock(return_value=(100,200))
+            if fault=='counter':
+                counter.side_effect=ValueError('fixture')
+            if fault=='invalid':
+                counter.return_value=(True,200)
+            @contextmanager
+            def factory(interface,cli,guard):
+                entered.append(interface)
+                guard()
+                if fault=='source':
+                    raise ValueError('fixture source')
+                try:
+                    yield counter
+                finally:
+                    retired.append(True)
+            if fault=='route':
+                reader.collect.side_effect=[evidence,evidence,changed]
+            verify=Mock(side_effect=[None,None,ValueError('fixture')] if fault=='guard' else None)
+            with patch.object(runtime.native_backend,'lifecycle_guard'), \
+                    patch.object(runtime.os.path,'lexists',return_value=fault=='journal'):
+                if fault=='none':
+                    with ExitStack() as stack:
+                        self.assertIs(runtime.prepare_counter_epoch(stack,factory,'pppoe0',Mock(),
+                            reader,evidence,verify,lambda:False),counter)
+                        self.assertEqual(retired,[])
+                    self.assertEqual(retired,[True])
+                    self.assertEqual(reader.collect.call_count,3)
+                else:
+                    with self.assertRaises(ValueError):
+                        with ExitStack() as stack:
+                            runtime.prepare_counter_epoch(stack,factory,'pppoe0',Mock(),
+                                reader,evidence,verify,lambda:False)
+                    if fault=='journal':
+                        self.assertEqual(entered,[])
+                    elif fault!='source':
+                        self.assertEqual(retired,[True])
