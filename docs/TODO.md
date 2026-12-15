@@ -549,3 +549,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Expose no finite trial activation until native acceptance and
   lifecycle review. Continuous runtime fallback and production parity
   optimization remain separate work.
+
+
+- [x] Add elapsed-time native counter parity budget in addition to read
+  count (stopped profile: 10 reads or 10 seconds, whichever comes first).
+  Refuse clock regression and native-only reads that cross the deadline.
+  Publish only the last successful endpoint's bracket provenance; clear on
+  retirement and failures. Finite writable trial still brackets every read.
+- [x] Report both/one/neither independently bracketed traffic interval
+  endpoints separately for full, idle and low-demand observations in
+  stopped native profiles. Validate totals and feasible parity counts in
+  compact acceptance. Not a proof of traffic correctness or authority.
+- [ ] Evaluate endpoint coverage on real WAN and compare a full-evidence
+  bracket policy with periodic checks. Never authorize a write using
+  an unverified prior endpoint merely because the current read is bracketed.
