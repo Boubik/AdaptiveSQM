@@ -24,7 +24,6 @@ from hybrid_probe_shadow import freshness,PairedChanges
 import passive_sandbox
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_passive_bpf.c'
-PERIOD=.25
 PERIODS_MS=(250,500)
 
 
@@ -119,6 +118,8 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
         stale_windows+=int(rtt['samples']>0 and recent_rtt['samples']==0)
         if fresh['saturated']:
             raise CaptureReadError('capture_merge')
+        # Freshness is the capture-time observation, not a promise that
+        # all samples are still recent after parent-side validation.
         if fresh_enough:
             category='fresh'
             fresh_medians.append(recent_rtt['median_ms'])
@@ -195,7 +196,7 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             cpu_percent_of_one_core=round(100*used/elapsed,3) if elapsed>0 else None),
         median_collect_wall_ms=round(statistics.median(durations),3),
         max_collect_wall_ms=round(max(durations),3),
-        note='Overlapping passive windows; counts are coverage, not unique RTT samples. CPU includes route/lease checks and reaped children, excludes setup and kernel capture cost outside this process.')
+        note='Overlapping passive windows; counts are coverage, not unique RTT samples. CPU includes route/lease checks and reaped children, excludes parent setup and kernel capture cost outside this process. Freshness describes capture-time coverage; cadence reports observed delivery gaps.')
     if reference is not None:
         result.update(reference_rounds=rounds,reference_quorum_rounds=quorums,
             paired_fresh_windows=paired,reference_quorum_without_fresh_pair=uncovered,
