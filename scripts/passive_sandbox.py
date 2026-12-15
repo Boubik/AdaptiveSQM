@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 import native_api_shadow as shadow
-from native_passive_reader import NativeReader
+from native_passive_reader import NativeReader,CaptureOpenError
 from hybrid_probe_shadow import freshness,number
 import broker_ipc
 import controller_channel as channel
@@ -154,9 +154,10 @@ def aggregate(row,sequence):
 
 
 class Client:
-    def __init__(self,sock,proc,guard,count):
+    def __init__(self,sock,proc,guard,count,*,datalink=None):
         self.sock,self.proc,self.guard,self.count=sock,proc,guard,count
         self.sequence=0
+        self.datalink=datalink
         self.closed=False
 
     def collect(self):
@@ -204,8 +205,9 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                 raise ValueError('Invalid capture descriptor')
             handles.append(item)
         if handles[0][2]!=handles[1][2]:
-            raise ValueError('Capture datalink changed')
+            raise CaptureOpenError(-11)
         guard()
+        datalink='null' if handles[0][2]==4 else 'raw'
         parent,child=socket.socketpair()
         with parent,child:
             proc=subprocess.Popen([sys.executable,'-I','-S','-B','-c',BOOT,
@@ -226,7 +228,7 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                     row['ready'] is not True or row['capsicum'] is not True or proc.poll() is not None):
                 raise ValueError('Capture sandbox not ready')
             guard()
-            yield Client(parent,proc,guard,count)
+            yield Client(parent,proc,guard,count,datalink=datalink)
     finally:
         try:
             if proc is not None:
