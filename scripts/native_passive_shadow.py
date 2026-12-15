@@ -247,11 +247,13 @@ def build_native_scope(interface,index,local,names,route):
     return ScopeGuard(native,cli)
 
 
-def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_scope_guard=False):
+def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_scope_guard=False,
+            event_driven=False):
     budget(count)
     period_seconds(period_ms)
     if (type(compare_active) is not bool or type(native_scope_guard) is not bool or
-            (native_scope_guard and sandbox_user is None)):
+            type(event_driven) is not bool or (native_scope_guard and sandbox_user is None) or
+            (event_driven and (sandbox_user is None or compare_active))):
         raise ValueError('Invalid passive comparison mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
@@ -306,7 +308,8 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                     stage='capture_open'
                     with gate.hold() as generation:
                         pair=stack.enter_context(open_pair(handle,interface,local,guard) if identity is None
-                            else passive_sandbox.open_sandbox(handle,Path(tmp),interface,local,guard,*identity,count))
+                            else passive_sandbox.open_sandbox(handle,Path(tmp),interface,local,guard,*identity,count,
+                                **({'event_wait_ms':period_ms} if event_driven else {})))
                     stage='capture_read'
                     def sample():
                         with gate.hold(generation):
@@ -324,7 +327,14 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                         command_start=dict(sqm.COMMAND_COUNTS)
                     guard_count_start=guard_calls
                     parity_start=scope.parity_checks if scope is not None else 0
-                    report=measure(count,sample,reference=reference,period_ms=period_ms)
+                    report=measure(count,sample,reference=reference,period_ms=period_ms,
+                        **({'sleep':lambda _:time.sleep(.1)} if event_driven else {}))
+                    if event_driven:
+                        if pair.ready_wakes+pair.timeout_wakes!=count:
+                            raise ValueError('Incomplete passive readiness accounting')
+                        report['event_wait']=dict(timeout_ms=period_ms,min_pause_ms=100,
+                            ready_wakes=pair.ready_wakes,timeout_wakes=pair.timeout_wakes)
+                        report['note']+=' Event mode waits for readiness or bounded timeout before full drain; 100 ms pause between cycles; timing includes waiting.'
                     with sqm.COMMAND_LOCK:
                         report['collection_commands']={name:sqm.COMMAND_COUNTS.get(name,0)-command_start.get(name,0)
                             for name in sqm.NATIVE_COMMANDS
@@ -367,6 +377,8 @@ def main():
                         help='bounded sleep between collections (250 or 500 ms)')
     parser.add_argument('--compare-active',action='store_true',
                         help='add a bounded independent CLI echo reference every nominal second')
+    parser.add_argument('--event-driven',action='store_true',
+                        help='sandbox-only readiness wait experiment; no active reference')
     parser.add_argument('--native-scope-guard',action='store_true',
                         help='experimental sandbox-only native route/address checks with periodic CLI parity')
     parser.add_argument('--sandbox-user',help='existing non-login user for explicit Capsicum capture lab')
@@ -374,7 +386,7 @@ def main():
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=MAX_SAMPLES:
         parser.error('Requires root on FreeBSD, stopped service and 1–60 samples')
     row=collect(args.samples,compare_active=args.compare_active,sandbox_user=args.sandbox_user,
-                period_ms=args.period_ms,native_scope_guard=args.native_scope_guard)
+                period_ms=args.period_ms,native_scope_guard=args.native_scope_guard,event_driven=args.event_driven)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 
