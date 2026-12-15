@@ -137,33 +137,34 @@ def reset_observation(backend,config,initial):
 def route_rebind_observation(backend,config,initial):
     """Read-only new WAN epoch proof; never authorize old-route restoration.
 
-    Initially support only the original configured pair, not adapted rates.
     Old policy must be closed and completely settled, with no pending gain.
+    Preserve the original recovery target even when the live pair is adapted.
     """
     p=backend.policy
     if (not p.closed or p.pending is not None or backend.prepared is not None or
-            backend.gain.probe is not None or p.rates!=initial or
+            backend.gain.probe is not None or
             not broker_policy.token(config.binding)):
-        raise ValueError('WAN rebind requires settled original rates')
+        raise ValueError('WAN rebind requires settled policy')
     backend.guard()
     evidence=backend.reader.collect()
     if (evidence.identity!=p.identity or evidence.route==p.route or
-            not broker_policy.token(evidence.route) or evidence.rates!=initial or
+            not broker_policy.token(evidence.route) or evidence.rates!=p.rates or
             evidence.quorum is not True or not 0<=p.clock()-evidence.measured_at<=2):
         raise ValueError('WAN rebind evidence mismatch')
-    live=backend.snapshot(initial)
+    live=backend.snapshot(p.rates)
     journal=backend.journal(live)
     required={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
     if (not required<=set(journal) or set(journal)-required-{'suspended'} or
             journal.get('suspended',False) is not False or
             journal['initial']!=[v/1000 for v in initial] or
-            journal['allowed']!=[journal['initial']] or
+            journal['allowed']!=[[v/1000 for v in p.rates]] or
             journal['binding_token']!=config.binding or
             tuple(journal['probe_targets'])!=config.targets):
         raise ValueError('WAN rebind receipt not settled')
     data=sqm.config_bytes()
     inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
-    configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route)
+    configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route,
+        authorized_live_rates=tuple(v/1000 for v in p.rates))
     if (configured['binding_token']!=config.binding or
             configured['route']!=evidence.route or
             configured['interface']!=config.interface or
@@ -172,7 +173,9 @@ def route_rebind_observation(backend,config,initial):
             sqm.config_bytes()!=data or backend.reader.sources()!=backend.reader.source or
             backend.reader.route()!=evidence.route or backend.ops.read_recovery(backend.path)!=journal):
         raise ValueError('WAN rebind configured pair or source changed')
-    config.bounds(initial)
+    floors,caps=config.bounds(initial)
+    if not all(lo<=v<=hi for lo,v,hi in zip(floors,p.rates,caps)):
+        raise ValueError('WAN rebind settled pair outside original bounds')
     backend.guard()
     return journal,configured,live
 
@@ -209,7 +212,10 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
     with gate.hold(epoch,stopping=stopping):
         if read()!=first:
             raise ValueError('WAN rebind evidence changed during quiet interval')
-        archive_reset(backend,first,read,wan=True)
+        if backend.policy.rates==initial:
+            archive_reset(backend,first,read,wan=True)
+        else:
+            restore_rebound_pair(backend,first,read,stopping=stopping)
     return first[1]['route']
 
 
@@ -221,7 +227,7 @@ def sync_dir(path):
         os.close(fd)
 
 
-def archive_reset(backend,observation,read,*,wan=False):
+def archive_reset(backend,observation,read,*,wan=False,adapted=False):
     """Archive the old settled receipt durably, with no kernel writes."""
     journal,configured,_=observation
     if read()!=observation:
@@ -230,8 +236,10 @@ def archive_reset(backend,observation,read,*,wan=False):
     # Bound automatic disk use: retain the most recent verified automatic
     # archive only. Administrator-created recovery-retired-* archives are
     # never touched. Never adopt or overwrite an unrecognized file.
-    archive=state/('last-wan-recovery.json' if wan else 'last-reload-recovery.json')
-    reason=('configured_initial_after_wan_epoch_change' if wan else
+    archive=state/('last-wan-adapted-recovery.json' if adapted else
+                   'last-wan-recovery.json' if wan else 'last-reload-recovery.json')
+    reason=('settled_adapted_after_wan_epoch_change' if adapted else
+            'configured_initial_after_wan_epoch_change' if wan else
             'configured_reset_after_vendor_generation_change')
     if archive.exists() or archive.is_symlink():
         previous=sqm.bounded_private_json(archive,131072)
@@ -248,8 +256,51 @@ def archive_reset(backend,observation,read,*,wan=False):
     if read()!=observation:
         raise ValueError('Reload evidence changed after archive')
     backend.guard()
-    backend.path.unlink()
-    sync_dir(state)
+    if not adapted:
+        backend.path.unlink()
+        sync_dir(state)
+
+
+def restore_rebound_pair(backend,observation,read,*,stopping):
+    """Durable route-only journal replacement, then guarded original-pair restore.
+
+    Never remove an adapted receipt before its successor is durable. A crash
+    before replacement leaves the old route receipt; after replacement the
+    existing recovery writer can resume on the newly verified route.
+    """
+    journal,configured,live=observation
+    p=backend.policy
+    if (not p.closed or p.pending is not None or backend.prepared is not None or
+            backend.gain.probe is not None or stopping() or
+            journal['route']==configured['route'] or
+            journal['allowed']!=[list(live[1])] or
+            configured['rates_mbps']!=journal['initial'] or
+            journal['initial']==list(live[1])):
+        raise ValueError('WAN adapted recovery requires settled receipt')
+    archive_reset(backend,observation,read,wan=True,adapted=True)
+    # archive_reset has rechecked the complete observation. Retain original
+    # identity, initial rates and allowed live pair; change only route token.
+    replacement=dict(journal,route=configured['route'])
+    if stopping() or read()!=observation:
+        raise ValueError('WAN adapted recovery evidence changed before replacement')
+    sqm.atomic_json(backend.path,replacement)
+    if backend.ops.read_recovery(backend.path)!=replacement:
+        raise ValueError('WAN adapted recovery journal verification failed')
+    def guard():
+        backend.guard()
+        if (stopping() or backend.reader.sources()!=backend.reader.source or
+                backend.reader.route()!=replacement['route'] or
+                sqm.hashlib.sha256(sqm.config_bytes()).hexdigest()!=configured['config_sha256']):
+            raise ValueError('WAN adapted recovery source or route changed')
+    guard()
+    restored=backend.ops.restore_journal(backend.path,guard=guard,expected=replacement)
+    guard()
+    initial=tuple(sqm.creation_rate(v) for v in journal['initial'])
+    if (restored is None or tuple(sqm.creation_rate(v) for v in restored)!=initial or
+            backend.path.exists() or backend.path.is_symlink()):
+        raise ValueError('WAN adapted restoration not verified')
+    backend.snapshot(initial)
+    sync_dir(backend.path.parent)
 
 
 def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
