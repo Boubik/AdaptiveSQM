@@ -26,6 +26,30 @@ def live():
     return sqm.inventory_from_text(rules,QUEUES,SCHED,'auto',('igc0',)*3)
 
 class SetupTests(unittest.TestCase):
+    def test_configured_recovery_anchor_uses_exact_selected_pipes_only(self):
+        from copy import deepcopy
+        persistent=sqm.persistent_shaper(config())
+        binding=sqm.binding_from_plan(sqm.setup_plan(persistent,live()))
+        self.assertEqual(sqm.configured_binding_rates(persistent,binding),(200000,41000))
+        independent=dict(persistent['pipes'][0],uuid='77777777-7777-4777-8777-777777777777')
+        persistent['pipes'].append(independent)
+        self.assertEqual(sqm.configured_binding_rates(persistent,binding),(200000,41000))
+        for value,unit,expected in (('200123','Kbit',200123),('1.5','Gbit',1500000)):
+            changed=deepcopy(persistent)
+            pipe=changed['pipes'][0]
+            pipe.update(bandwidth=value,bandwidthMetric=unit)
+            self.assertEqual(sqm.configured_binding_rates(changed,binding),(expected,41000))
+        for value,unit in (('1.5001','Gbit'),('nan','Mbit'),('inf','Mbit'),
+                           ('200.0001','Mbit'),('200','unknown'),('0','Mbit')):
+            changed=deepcopy(persistent)
+            changed['pipes'][0].update(bandwidth=value,bandwidthMetric=unit)
+            with self.subTest(value=value,unit=unit),self.assertRaises(ValueError):
+                sqm.configured_binding_rates(changed,binding)
+        for pipes in (persistent['pipes'][1:],persistent['pipes']+[persistent['pipes'][0]]):
+            changed=dict(persistent,pipes=pipes)
+            with self.assertRaises(ValueError):
+                sqm.configured_binding_rates(changed,binding)
+
     def test_reload_evidence_keeps_configured_target_separate_from_settled_live(self):
         inventory=live()
         binding=sqm.binding_from_plan(sqm.setup_plan(sqm.persistent_shaper(config()),inventory))
