@@ -413,6 +413,8 @@ class RotationTests(unittest.TestCase):
                 def wait():
                     self.v.advance((.1,.1),(None,None,14.) if kind=='quorum' and
                         not polls else (10.,12.,14.))
+                    if lost is not None and len(self.clients)==1 and self.clients[0].sequence==2:
+                        lost[0]=True
                     if len(self.clients)>1 and self.clients[-1].sequence>=2:
                         self.stop=True
                 def paused(seconds):

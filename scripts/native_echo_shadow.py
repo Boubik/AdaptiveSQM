@@ -2,7 +2,7 @@
 """Explicit stopped-service ICMP benchmark; no install or shaper writes."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack,nullcontext
 from ipaddress import IPv4Address
 import json
 import math
@@ -116,17 +116,21 @@ def collect(count):
             targets=tuple(IPv4Address(v).packed for v in names)
             scope(local,targets)
             gate=FirewallEpoch()
-            with gate.hold() as generation:
-                if sqm.route_identity()!=route or local_address(sqm.wan_interface_observation())!=local:
-                    raise ValueError('Echo source changed before open')
+            def guard():
+                lease()
+                if (sqm.route_identity()!=route or tuple(sqm.TARGETS)!=names or
+                        local_address(sqm.wan_interface_observation())!=local):
+                    raise ValueError('Echo route/source changed')
             stage='observation'
-            with freebsd_echo_transport(local,targets) as transport,ThreadPoolExecutor(max_workers=3) as pool:
+            with ExitStack() as stack:
+                # Descriptor setup is bracketed under the same vendor lease
+                # used by each independent round, not just checked beforehand.
+                with gate.hold() as generation:
+                    guard()
+                    transport=stack.enter_context(freebsd_echo_transport(local,targets))
+                    guard()
+                pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
                 rounds=EchoRounds(local,targets)
-                def guard():
-                    lease()
-                    if (sqm.route_identity()!=route or tuple(sqm.TARGETS)!=names or
-                            local_address(sqm.wan_interface_observation())!=local):
-                        raise ValueError('Echo route/source changed')
                 report=measure(count,lambda:rounds.collect(transport),
                     lambda:tuple(pool.map(sqm.ping,names)),guard,
                     boundary=lambda:gate.hold(generation))

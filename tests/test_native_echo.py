@@ -153,3 +153,14 @@ class EchoTests(unittest.TestCase):
                     self.fail('Unexpected open')
         first.__exit__.assert_called_once()
         second.__exit__.assert_called_once()
+
+    def test_receive_round_robin_and_transient_empty_socket(self):
+        sockets=tuple(MagicMock() for _ in range(3))
+        for i,sock in enumerate(sockets):
+            sock.recv.return_value=bytes([i])
+        transport=echo.ConnectedEchoTransport(sockets)
+        with patch.object(echo.select,'select',return_value=(list(sockets),[],[])):
+            self.assertEqual([transport.receive(.1)[0] for _ in range(6)],[0,1,2,0,1,2])
+            sockets[0].recv.side_effect=BlockingIOError()
+            self.assertEqual(transport.receive(.1),(1,b'\\x01'))
+            self.assertEqual(transport.receive(.1),(2,b'\\x02'))

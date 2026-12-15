@@ -162,6 +162,7 @@ class ConnectedEchoTransport:
         if type(sockets) is not tuple or len(sockets)!=3 or len(set(sockets))!=3:
             raise ValueError('Invalid echo sockets')
         self.sockets=sockets
+        self.next_read=0
 
     def send(self,index,data):
         if self.sockets[index].send(data)!=len(data):
@@ -173,13 +174,21 @@ class ConnectedEchoTransport:
         ready,_,_=select.select(self.sockets,(),(),timeout)
         if not ready:
             return None
-        sock=ready[0]
-        # Receive cap exceeds any supported reply. Truncated or unrelated
-        # datagrams fail exact length, address and challenge validation.
-        try:
-            return self.sockets.index(sock),sock.recv(256)
-        except BlockingIOError:
-            return None
+        # Round-robin among ready sockets. A noisy target must not starve
+        # other targets merely because its socket appears first in select().
+        for offset in range(3):
+            i=(self.next_read+offset)%3
+            sock=self.sockets[i]
+            if sock not in ready:
+                continue
+            self.next_read=(i+1)%3
+            # The receive cap exceeds any supported reply. Truncated or
+            # unrelated datagrams fail exact length and challenge validation.
+            try:
+                return i,sock.recv(256)
+            except BlockingIOError:
+                continue
+        return None
 
 
 @contextmanager

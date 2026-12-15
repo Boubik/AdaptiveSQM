@@ -219,6 +219,9 @@ regulation or safety benefit.
 - [x] Add explicit stopped-service native/CLI echo comparison with
   alternating rounds, source and vendor generation checks, reply coverage,
   paired RTT difference, CPU and wall time. Native target run pending.
+- [x] Native echo lab: guard raw socket setup inside vendor lease and
+  round-robin ready descriptors to avoid one noisy target starving others.
+  Raw send-capable sockets stay in trusted lab owner, never controller.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.
