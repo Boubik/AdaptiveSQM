@@ -74,6 +74,34 @@ def echo_target_projection(row,count):
     return projected
 
 
+def passive_cost_projection(row,count):
+    cadence=row.get('cadence')
+    commands=row.get('collection_commands')
+    guards=row.get('collection_guard_calls')
+    keys=('period_ms','reference_stride','empty_header_windows','cycles_over_period',
+          'median_start_gap_ms','max_start_gap_ms','cpu_percent_of_one_core')
+    if (type(cadence) is not dict or set(cadence)!=set(keys) or
+            type(cadence['period_ms']) is not int or cadence['period_ms'] not in (250,500) or
+            type(cadence['reference_stride']) is not int or
+            cadence['reference_stride']!=1000//cadence['period_ms'] or
+            any(type(cadence[k]) is not int or not 0<=cadence[k]<=count
+                for k in ('empty_header_windows','cycles_over_period')) or
+            type(guards) is not int or not 2*count<=guards<=10000 or
+            type(commands) is not dict or set(commands)-{'route','ifconfig','netstat','ping','ipfw'} or
+            any(type(v) is not int or not 1<=v<=100000 for v in commands.values())):
+        return None
+    gaps=(cadence['median_start_gap_ms'],cadence['max_start_gap_ms'])
+    if (count==1 and gaps!=(None,None)) or (count>1 and (
+            any(type(v) not in (int,float) or not 0<=v<=60000 for v in gaps) or gaps[0]>gaps[1])):
+        return None
+    cpu=cadence['cpu_percent_of_one_core']
+    if cpu is not None and (type(cpu) not in (int,float) or not 0<=cpu<=100000):
+        return None
+    if commands.get('ping',0)!=row.get('reference_echo_requests',0):
+        return None
+    return dict(cadence=cadence,collection_commands=commands,collection_guard_calls=guards)
+
+
 def passive_coverage_projection(row,count):
     """Reconcile overlapping-window coverage, never export raw RTT series."""
     coverage=row.get('coverage_breakdown')
@@ -271,6 +299,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
+            if name=='passive' and (sandbox_user is not None or 'cadence' in row):
+                cost=passive_cost_projection(row,count)
+                item['ok']=item['ok'] and cost is not None and cost['cadence']['period_ms']==250
+                if cost is not None:
+                    item.update(cost)
             if name=='passive' and (sandbox_user is not None or 'coverage_breakdown' in row or 'fresh_rtt_summary' in row):
                 coverage=passive_coverage_projection(row,count)
                 item['ok']=item['ok'] and coverage is not None
