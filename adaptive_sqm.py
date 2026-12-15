@@ -2000,6 +2000,21 @@ def read_history(state, limit):
     if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
         raise ValueError('History limit must be 1–1440')
     records=[]
+    seen_times=set()
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError('Duplicate history field')
+            result[key]=value
+        return result
+    def invalid_constant(value):
+        raise ValueError('Nonfinite history constant')
+    def finite_float(value):
+        parsed=float(value)
+        if not math.isfinite(parsed):
+            raise ValueError('Nonfinite history number')
+        return parsed
     # Read newest segment first, parse newest complete records first. Do
     # not decode the entire archive when the GUI requests a short window.
     for name in ('history.jsonl','history.previous.jsonl'):
@@ -2019,9 +2034,11 @@ def read_history(state, limit):
             start=data.rfind(b'\n',0,end-1)+1
             if end-start<=4096:
                 try:
-                    row=json.loads(data[start:end])
+                    row=json.loads(data[start:end],object_pairs_hook=unique,
+                                   parse_constant=invalid_constant,parse_float=finite_float)
                     ts=row.get('updated_at') if type(row) is dict else None
-                    if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
+                    if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts) and ts not in seen_times:
+                        seen_times.add(ts)
                         records.append(row)
                 except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
                     pass
