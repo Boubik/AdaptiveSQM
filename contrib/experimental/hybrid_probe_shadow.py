@@ -85,6 +85,8 @@ class CadenceTracker:
             raise ValueError('Invalid cautious cadence policy')
         self.cautious,self.high_ms=cautious,high_ms
         self.clean_rounds=0
+        self.previous_mode=None
+        self.pending_qualifies=False
         self.idle_seconds,self.low_seconds=idle_seconds,low_seconds
         self.previous=None
         self.last_active=None
@@ -98,6 +100,8 @@ class CadenceTracker:
         self.quorum=False
         self.pending=None
         self.clean_rounds=0
+        self.previous_mode=None
+        self.pending_qualifies=False
 
     def begin(self,at,*,mode,passive,**fields):
         if (self.pending is not None or not number(at,0,2**53) or
@@ -111,6 +115,21 @@ class CadenceTracker:
             active_quorum=self.quorum and not gap,
             idle_seconds=self.idle_seconds,low_seconds=self.low_seconds,
             **dict(fields,strict=True) if gap else fields)
+        # For cautious scheduling, do not carry qualification from an
+        # old demand mode, an unresolved write or invalid passive context.
+        # The planner remains offline; no cached replies are returned.
+        if self.cautious:
+            changed=self.previous_mode is not None and mode!=self.previous_mode
+            eligible=(mode in ('idle','low_demand') and fields['ready'] and
+                      not fields['pending'] and not fields['passive_warning'] and
+                      not passive['saturated'] and (mode=='idle' or
+                      (fields['passive_comparable'] and freshness(passive))))
+            if changed or not eligible or fields['transition'] or fields['strict']:
+                self.clean_rounds=0
+            if changed and reason.startswith('skip_'):
+                reason='demand_transition'
+            self.pending_qualifies=eligible
+            self.previous_mode=mode
         self.previous=at
         if gap:
             self.last_active=None
@@ -130,8 +149,10 @@ class CadenceTracker:
         self.last_active=at
         self.quorum=replies>=2
         self.clean_rounds=(min(2,self.clean_rounds+1) if replies==3 and
-                           excess_ms is not None and excess_ms<self.high_ms else 0)
+                           excess_ms is not None and excess_ms<self.high_ms and
+                           (not self.cautious or self.pending_qualifies) else 0)
         self.pending=None
+        self.pending_qualifies=False
 
 
 class PairedChanges:
