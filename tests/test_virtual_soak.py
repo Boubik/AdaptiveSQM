@@ -28,6 +28,21 @@ class VirtualSoakTests(unittest.TestCase):
         self.assertEqual(report['worker_starts'],2)
         self.assertEqual(report['events']['isolated_worker_rotation:completed'],1)
 
+    def test_measurement_comparison_keeps_verified_regulation_and_reports_counts(self):
+        result=virtual_soak.compare(900,inject_recovery=False)
+        strict,lean=result['strict'],result['lean']
+        for report in (strict,lean):
+            self.assertTrue(report['ok'] and report['restored'])
+            self.assertEqual(report['samples'],900)
+            self.assertEqual(sum(report['observations'].values()),900)
+            self.assertGreater(report['decreases'],0)
+            self.assertGreater(report['gain_confirmations'],0)
+        self.assertEqual(strict['observations']['full'],900)
+        self.assertGreater(lean['observations']['idle'],0)
+        self.assertGreater(lean['observations']['low_demand'],0)
+        self.assertGreater(result['operations_saved']['reader_snapshots'],0)
+        self.assertGreater(result['operations_saved']['reader_routes'],0)
+
     def test_invalid_budgets(self):
         for budget in (0,True,86401,1.5):
             with self.subTest(budget=budget),self.assertRaises(ValueError):

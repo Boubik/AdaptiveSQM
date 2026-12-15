@@ -48,12 +48,24 @@ def workload(index,rates):
     return (.4,.2),(10.,12.,14.)
 
 
-def run(samples=12000,*,inject_recovery=True):
-    if type(samples) is not int or not 1<=samples<=86400 or type(inject_recovery) is not bool:
+def run(samples=12000,*,inject_recovery=True,lean=False,mixed_light=False):
+    if (type(samples) is not int or not 1<=samples<=86400 or
+            any(type(v) is not bool for v in (inject_recovery,lean,mixed_light))):
         raise ValueError('Invalid virtual soak budget')
     with tempfile.TemporaryDirectory(prefix='sqm-soak-') as directory:
         v=Virtual(directory,INITIAL,FLOORS,CAPS)
         v.collector.compact_poll=True
+        v.collector.lean_idle=lean
+        v.collector.lean_demand=lean
+        operations=Counter()
+        def counted(name,operation):
+            def call(*args,**kwargs):
+                operations[name]+=1
+                return operation(*args,**kwargs)
+            return call
+        v.reader.snapshot=counted('reader_snapshots',v.reader.snapshot)
+        v.reader.route=counted('reader_routes',v.reader.route)
+        v.backend.ops.snapshot=counted('backend_snapshots',v.backend.ops.snapshot)
         events=Counter()
         totals=Counter()
         starts=0
@@ -85,6 +97,8 @@ def run(samples=12000,*,inject_recovery=True):
             # Faults are injected only in idle phases, outside a probe.
             # A timing gap and a quorum loss are far apart in each repeat.
             phase=sample_index%900
+            if mixed_light and 570<=phase<660:
+                traffic=(6.,1.2)
             if inject_recovery and phase in (40,680):
                 require(v.backend.gain.probe is None,'Fault fixture overlaps pending gain')
                 injected.add(sample_index)
@@ -108,6 +122,11 @@ def run(samples=12000,*,inject_recovery=True):
         def publish(row):
             nonlocal previous,last_write_count
             totals['samples']+=1
+            kind=('full' if row.get('full_observation',True) else
+                  'low_demand' if row.get('low_demand_observation',False) else 'idle')
+            totals[kind]+=1
+            require(kind=='full' or not (row['committed'] or row['gain_confirmed']),
+                    'Telemetry-only sample authorized mutation')
             before=tuple(row['observed_rates_kbit'])
             after=tuple(row['verified_rates_kbit'])
             require(row['sequence']==totals['samples'],'Noncontiguous published samples')
@@ -152,16 +171,41 @@ def run(samples=12000,*,inject_recovery=True):
         return dict(result,virtual_elapsed_seconds=v.now,worker_starts=starts,
                     fault_injections=len(injected),increases=totals['increases'],
                     decreases=totals['decreases'],rollbacks=totals['rollbacks'],
-                    events=dict(sorted(events.items())))
+                    events=dict(sorted(events.items())),
+                    measurement_mode='lean' if lean else 'strict_compact',
+                    observations={k:totals[k] for k in ('full','idle','low_demand')},
+                    virtual_operations={k:operations[k] for k in
+                        ('reader_snapshots','reader_routes','backend_snapshots')})
+
+
+def compare(samples=3600,*,inject_recovery=True):
+    """Same phase schedule and seed, independently regulated virtual links.
+
+    Demand in saturated phases follows each run's current limits; therefore
+    this is not an identical packet trace or a physical performance result.
+    Never claim equivalent outcomes just because operation counts decrease.
+    """
+    strict=run(samples,inject_recovery=inject_recovery,mixed_light=True)
+    lean=run(samples,inject_recovery=inject_recovery,lean=True,mixed_light=True)
+    delta={k:strict['virtual_operations'][k]-lean['virtual_operations'][k]
+           for k in strict['virtual_operations']}
+    return dict(schema=1,strict=strict,lean=lean,operations_saved=delta,
+                note='Virtual operation counts, not CPU or native commands; traffic phases are rate-relative.')
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=12000)
     parser.add_argument('--no-recovery-injections',action='store_true')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--lean',action='store_true')
+    modes.add_argument('--compare-measurement',action='store_true')
     args=parser.parse_args()
-    print(json.dumps(run(args.samples,inject_recovery=not args.no_recovery_injections),
-                     sort_keys=True,allow_nan=False))
+    if args.compare_measurement:
+        result=compare(args.samples,inject_recovery=not args.no_recovery_injections)
+    else:
+        result=run(args.samples,inject_recovery=not args.no_recovery_injections,lean=args.lean)
+    print(json.dumps(result,sort_keys=True,allow_nan=False))
 
 
 if __name__=='__main__':
