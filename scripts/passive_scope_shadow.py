@@ -1,6 +1,27 @@
 """Stopped passive lab scope checks; never a broker write authority."""
+import hashlib
+import json
 import math
+import re
 import time
+
+
+def cli_scope_fingerprint(interface,names,output,routes):
+    """Same exact IPv4 route identity as the CLI broker, from one snapshot."""
+    if (type(interface) is not str or type(names) is not tuple or len(names)!=3 or
+            len(set(names))!=3 or type(output) is not str or type(routes) is not tuple or
+            len(routes)!=len(names)):
+        raise ValueError('Invalid passive CLI scope')
+    addresses=sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)',output))
+    if not addresses:
+        raise ValueError('Missing passive CLI address')
+    pairs=[]
+    for name,row in zip(names,routes):
+        if (type(row) is not tuple or len(row)!=2 or row[0]!=interface or
+                type(row[1]) is not str):
+            raise ValueError('Passive CLI route changed')
+        pairs.append((name,row[1]))
+    return hashlib.sha256(json.dumps([interface,addresses,pairs]).encode()).hexdigest()
 
 
 class ScopeGuard:
@@ -40,6 +61,7 @@ class ScopeGuard:
                     raise ValueError('Passive native scope parity mismatch')
             end=self.clock()
             if (type(end) not in (int,float) or not math.isfinite(end) or end<at or
+                    (bracket and end-at>=2.) or
                     (not bracket and end-self.last_parity>=2.)):
                 raise ValueError('Passive native scope deadline exceeded')
             self.pinned=observed
