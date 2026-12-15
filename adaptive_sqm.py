@@ -199,9 +199,19 @@ def emit(**fields):
 
 
 def snapshot(queue_stats=None,*,persistent_reader=None):
+    return snapshot_with_rules(queue_stats,persistent_reader=persistent_reader)[0]
+
+
+def snapshot_with_rules(queue_stats=None,*,persistent_reader=None):
+    """Return the verified snapshot and its exact rule listing, without reread."""
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
+    verified=_verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader)
+    return verified,rules
+
+
+def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
     if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
         raise RuntimeError('Saved binding changed during session; stop and inspect')
     if BINDING is None:
