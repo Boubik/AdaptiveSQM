@@ -125,3 +125,18 @@ class EchoShadowTests(unittest.TestCase):
         self.assertEqual(row['active_cycles'],4)
         self.assertEqual(row['skipped_cycles'],8)
         self.assertEqual(row['quorum_cycles'],4)
+
+
+    def test_per_target_accounting_exposes_asymmetric_missing_replies(self):
+        row=shadow.summary([(10.,None,30.),(20.,21.,None)],
+                           [(11.,20.,None),(None,23.,None)])
+        self.assertEqual(row['target_comparison'],[
+            dict(slot=1,paired=1,native_only=1,cli_only=0,neither=0,
+                 median_difference_ms=1.,max_difference_ms=1.),
+            dict(slot=2,paired=1,native_only=0,cli_only=1,neither=0,
+                 median_difference_ms=2.,max_difference_ms=2.),
+            dict(slot=3,paired=0,native_only=1,cli_only=0,neither=1,
+                 median_difference_ms=None,max_difference_ms=None)])
+        self.assertEqual(row['paired_replies'],2)
+        self.assertEqual(row['native_replies'],4)
+        self.assertEqual(row['cli_replies'],3)
