@@ -1,4 +1,4 @@
-"""IPv4 ICMP echo backend; dormant in installed bundle, lab use only.
+"""Lab-only IPv4 ICMP echo backend; not installed or used by the broker.
 
 No subprocesses, worker interfaces or packet injection beyond one fixed
 echo request per configured target per explicitly requested round.
