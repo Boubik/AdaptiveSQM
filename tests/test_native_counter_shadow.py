@@ -179,3 +179,14 @@ class CounterShadowTests(unittest.TestCase):
             pinned.read(verify=True)
         self.assertEqual(pinned.native_reads,1)
         self.assertTrue(pinned.closed)
+
+
+    def test_pinned_counter_preserves_trailing_cli_high_water_mark(self):
+        reader=Mock()
+        reader.collect.side_effect=[dict(schema=1,ifindex=7,counters=[110,210]),
+                                    dict(schema=1,ifindex=7,counters=[119,230])]
+        pinned=shadow.PinnedCounter(reader,'pppoe0',Mock(side_effect=[(100,200),(120,220)]))
+        pinned()
+        with self.assertRaises(ValueError):
+            pinned()
+        self.assertTrue(pinned.closed)
