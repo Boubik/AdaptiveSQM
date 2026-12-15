@@ -266,6 +266,21 @@ regulation or safety benefit.
   after clean load end and revoked advice after verified reduction or
   unsuccessful rollback. Redact provenance; keep latest per direction in
   compact trial reports. No change to hint authority or recovery.
+- [x] Add explicit stopped-lab collector replacement boundary: retire the
+  old collector irreversibly, discard all calibration/quality/counters,
+  prime the new CLI collector under guard before and after, enforce old
+  observed counter floor plus independently provided lower bound. Virtual
+  native counter fault, route change, regression, failed guard and fresh
+  interval coverage. Not wired to the live broker, no automatic retry.
+- [x] Classify native counter epoch faults (CLI before/after/parity,
+  native read/schema/epoch) and retain fixed failure labels through
+  guarded profile and compact acceptance; never export counter values
+  or interface identities in failure descriptions.
+- [x] Retry transient nonblocking echo readiness within original deadline
+  and fixed four-select budget; retain target round-robin and outer
+  request/read budget. Add mocked deadline and persistent race tests.
+- [x] Compare cautious and original cadence on successful always-probe
+  lab Collector reference rows, separately from synthetic fault matrix.
 - [ ] Native-run both guarded profiles, compare CPU and command counts under
   matched traffic, confirm route/vendor bracket, quorum and counter parity.
   Setup and final parity excluded from measured CPU, extra guard costs
