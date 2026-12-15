@@ -146,3 +146,13 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertFalse(row['ok'])
             self.assertEqual(row['stages'][-1].get('failure_code'),expected)
             self.assertNotIn('/private/path',str(row))
+
+
+    def test_passive_datalink_projection_never_exports_unknown_value(self):
+        for layout in ('null','raw','/private/path'):
+            replies=[self.child(n,datalink=layout) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_latency=True)
+            self.assertEqual(row['stages'][-1].get('datalink'),layout if layout in ('null','raw') else None)
+            self.assertNotIn('datalink',row['stages'][0])
+            self.assertNotIn('/private/path',str(row))
