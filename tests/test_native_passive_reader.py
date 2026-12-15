@@ -15,12 +15,13 @@ S=1000000000
 class ReaderTests(unittest.TestCase):
     def library(self):
         lib=Mock()
-        lib.asqm_bpf_abi.return_value=1
-        def open_fd(interface,local,out,size):
+        lib.asqm_bpf_abi.return_value=2
+        def open_fd(interface,local,out,size,layout):
+            ctypes.cast(layout,ctypes.POINTER(ctypes.c_uint32))[0]=4
             ctypes.cast(size,ctypes.POINTER(ctypes.c_uint32))[0]=16384
             return 20+out
         lib.asqm_bpf_open.side_effect=open_fd
-        def read(fd,size,local,out,rows,capacity,drops):
+        def read(fd,size,local,out,layout,rows,capacity,drops):
             ctypes.cast(drops,ctypes.POINTER(ctypes.c_uint32))[0]=0
             return 0
         lib.asqm_bpf_read.side_effect=read
@@ -30,10 +31,10 @@ class ReaderTests(unittest.TestCase):
         lib=self.library()
         reader=native.NativeReader(lib,'pppoe0',LOCAL)
         handle=reader.acquire(1)
-        self.assertEqual(handle,(21,16384))
+        self.assertEqual(handle,(21,16384,4))
         self.assertEqual(lib.asqm_bpf_open.call_args.args[:3],(b'pppoe0',LOCAL,1))
         data=packet()
-        def read(fd,size,local,out,rows,capacity,drops):
+        def read(fd,size,local,out,layout,rows,capacity,drops):
             rows[0].sec=1
             rows[0].nsec=20
             rows[0].len=len(data)
@@ -51,7 +52,7 @@ class ReaderTests(unittest.TestCase):
             lib=self.library()
             if failure=='open':
                 original=lib.asqm_bpf_open.side_effect
-                lib.asqm_bpf_open.side_effect=lambda i,a,d,s:original(i,a,d,s) if d==0 else -1
+                lib.asqm_bpf_open.side_effect=lambda i,a,d,s,l:original(i,a,d,s,l) if d==0 else -1
             guard=Mock(side_effect=[None,ValueError('changed source')]) if failure=='guard' else Mock()
             with patch.object(native.platform,'system',return_value='FreeBSD'), \
                     patch.object(native.os,'geteuid',return_value=0), \
@@ -67,7 +68,7 @@ class ReaderTests(unittest.TestCase):
         close=Mock()
         clock=Mock(side_effect=[S,2*S,2*S+1000000])
         random=iter((b'e'*16,b'z'*32))
-        pair=native.Pair(reader,((20,16384),(21,16384)),LOCAL,Mock(),
+        pair=native.Pair(reader,((20,16384,4),(21,16384,4)),LOCAL,Mock(),
                          clock=clock,close=close,random_bytes=lambda n:next(random))
         return reader,close,pair
 
@@ -121,3 +122,20 @@ class ReaderTests(unittest.TestCase):
                     reader.acquire(0)
                 self.assertEqual(caught.exception.code,label)
                 close.assert_not_called()
+
+
+    def test_datalink_change_closes_both_descriptors(self):
+        lib=self.library()
+        original=lib.asqm_bpf_open.side_effect
+        def opened(i,a,d,s,l):
+            fd=original(i,a,d,s,l)
+            ctypes.cast(l,ctypes.POINTER(ctypes.c_uint32))[0]=4*d
+            return fd
+        lib.asqm_bpf_open.side_effect=opened
+        with patch.object(native.platform,'system',return_value='FreeBSD'), \
+                patch.object(native.os,'geteuid',return_value=0), \
+                patch.object(native.os,'close') as close:
+            with self.assertRaises(ValueError):
+                with native.open_pair(lib,'pppoe0',LOCAL,lambda:None):
+                    self.fail('unexpected capture')
+        self.assertEqual([c.args[0] for c in close.call_args_list],[20,21])
