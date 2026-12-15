@@ -170,3 +170,25 @@ class BaselineWindowTests(unittest.TestCase):
                 window.append(bad)
             self.assertEqual(list(window),[1.,2.,3.])
             self.assertEqual(window.percentile(),1.)
+
+
+class CompilerDiagnosticTests(unittest.TestCase):
+    def test_fixed_categories_never_export_compiler_text(self):
+        import subprocess
+        for diagnostic,expected in (
+                (b'/private/path: fatal error: header file not found','missing_header'),
+                (b'error: no member named private_field','missing_member'),
+                (b'error: use of undeclared identifier private_name','undeclared_identifier'),
+                (b'error: comparison of integers of different signedness','signedness'),
+                (b'error: unused function [-Wunused-function]','unused_declaration'),
+                (b'error: incompatible pointer types','type_mismatch'),
+                (b'undefined symbol: private_name','link_failure'),
+                (b'private unrecognized message','compiler_rejected')):
+            exc=subprocess.CalledProcessError(1,['private'],stderr=diagnostic)
+            self.assertEqual(shadow.compile_failure(exc),expected)
+        self.assertEqual(shadow.compile_failure(subprocess.TimeoutExpired('private',30)),
+                         'compiler_timeout')
+        self.assertEqual(shadow.compile_failure(FileNotFoundError('private')),
+                         'compiler_unavailable')
+        self.assertEqual(shadow.compile_failure(subprocess.CalledProcessError(
+            1,[],stderr=b'x'*16384+b'no member named')),'compiler_rejected')
