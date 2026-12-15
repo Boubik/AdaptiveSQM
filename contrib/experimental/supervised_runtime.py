@@ -648,6 +648,9 @@ class LearnedRates:
     def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None):
         self.path,self.policy,self.clock=Path(path),policy,clock
         self.entries=[None,None]
+        # Latest independently confirmed step within this policy epoch.
+        # Keep it separately from a higher persisted retracing target.
+        self.last_confirmed=[None,None]
         self.pending=None
         self.pending_clean=False
         self.low=low
@@ -807,12 +810,28 @@ class LearnedRates:
                 self.pending=None
                 self.pending_clean=False
                 entry=self.entries[i]
+                recent=self.last_confirmed[i]
+                self.last_confirmed[i]=None
                 # Clean disappearance of demand is not negative capacity
                 # evidence. Retain only already confirmed, unexpired advice,
                 # never the rolled-back trial value or a refreshed timestamp.
                 if preserve and self.valid(i,entry):
                     return self.decision(i,'retained','rollback_clean_load_ended',entry,after[i])
                 if entry is not None and entry['rate_kbit']>after[i]:
+                    # Invalidate the higher target, but preserve a separate
+                    # exact-rate gain confirmed in this policy epoch if the
+                    # entire rolled-back probe was clean. Never learn a trial.
+                    if (clean and row.get('verified_rollback') is True and
+                            recent is not None and recent[1]==(self.policy.identity,self.policy.route) and
+                            recent[0]['rate_kbit']==after[i] and
+                            self.clock()-self.MAX_AGE<=recent[0]['confirmed_at']<=self.clock() and
+                            self.policy.floors[i]<=after[i]<=self.policy.caps[i] and
+                            broker_policy.observable_rate_kbit(after[i])):
+                        self.entries[i]=recent[0]
+                        self.provenance[i]=recent[1]
+                        self.last_confirmed[i]=recent
+                        self.save()
+                        return self.decision(i,'lowered','rollback_confirmed_step',entry,after[i])
                     self.entries[i]=None
                     self.provenance[i]=None
                     self.load_reason='expired_or_invalidated'
@@ -828,11 +847,13 @@ class LearnedRates:
             self.pending_clean=False
             if after[i]==rate:
                 prior=self.entries[i]
+                confirmed=dict(rate_kbit=rate,confirmed_at=self.clock())
+                self.last_confirmed[i]=(confirmed,(self.policy.identity,self.policy.route))
                 # Preserve a higher valid target during successful retracing.
                 # Never renew its age with a lower confirmed step.
                 if self.valid(i,prior) and prior['rate_kbit']>rate:
                     return
-                self.entries[i]=dict(rate_kbit=rate,confirmed_at=self.clock())
+                self.entries[i]=confirmed
                 self.provenance[i]=(self.policy.identity,self.policy.route)
                 self.save()
                 return self.decision(i,'confirmed','independent_gain',prior,after[i])
