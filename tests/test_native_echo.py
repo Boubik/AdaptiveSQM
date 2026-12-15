@@ -164,3 +164,30 @@ class EchoTests(unittest.TestCase):
             sockets[0].recv.side_effect=BlockingIOError()
             self.assertEqual(transport.receive(.1),(1,bytes([1])))
             self.assertEqual(transport.receive(.1),(2,bytes([2])))
+
+
+    def test_transient_empty_readiness_rechecks_with_original_deadline(self):
+        sockets=tuple(MagicMock() for _ in range(3))
+        sockets[0].recv.side_effect=BlockingIOError()
+        sockets[1].recv.return_value=b'fixture'
+        transport=echo.ConnectedEchoTransport(sockets)
+        with patch.object(echo.time,'monotonic',side_effect=(10.,10.,10.02)), \
+                patch.object(echo.select,'select',side_effect=(
+                    ([sockets[0]],[],[]),([sockets[1]],[],[]))) as wait:
+            self.assertEqual(transport.receive(.1),(1,b'fixture'))
+            self.assertAlmostEqual(wait.call_args_list[0].args[3],.1)
+            self.assertAlmostEqual(wait.call_args_list[1].args[3],.08)
+
+    def test_false_readiness_cannot_spin_or_extend_timeout(self):
+        sockets=tuple(MagicMock() for _ in range(3))
+        for sock in sockets:
+            sock.recv.side_effect=BlockingIOError()
+        transport=echo.ConnectedEchoTransport(sockets)
+        with patch.object(echo.time,'monotonic',return_value=10.), \
+                patch.object(echo.select,'select',return_value=(list(sockets),[],[])) as wait:
+            self.assertIsNone(transport.receive(.1))
+            self.assertEqual(wait.call_count,4)
+        with patch.object(echo.time,'monotonic',side_effect=(10.,10.,10.2)), \
+                patch.object(echo.select,'select',return_value=(list(sockets),[],[])) as wait:
+            self.assertIsNone(transport.receive(.1))
+            wait.assert_called_once()
