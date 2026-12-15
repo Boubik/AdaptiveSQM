@@ -16,7 +16,7 @@ UPLOAD_CAPS=(CAPS[0],35500)
 WALL=100000.
 
 
-def session(directory,*,route,wall,learn,capacity=None,idle_only=False,direction=0,legacy_cooldown=False):
+def session(directory,*,route,wall,learn,capacity=None,idle_only=False,direction=0):
     if type(direction) is not int or direction not in (0,1):
         raise ValueError('Invalid restart fixture direction')
     caps=CAPS if direction==0 else UPLOAD_CAPS
@@ -28,12 +28,6 @@ def session(directory,*,route,wall,learn,capacity=None,idle_only=False,direction
     memory=LearnedRates(path,v.policy,clock=lambda:wall+v.now,scope=v.reader.source) if learn else None
     hints=memory.hints() if memory else (None,None)
     client=LocalClient(INITIAL,floors=FLOORS,caps=caps,learned=hints)
-    if legacy_cooldown:
-        finish=client.engine.ctl.finish_probe
-        def old_cooldown(*args,**kwargs):
-            kwargs['fast_retrace']=False
-            return finish(*args,**kwargs)
-        client.engine.ctl.finish_probe=old_cooldown
     cycle=v.cycle(client,lambda:None,learned_ceiling=memory.hints if memory else None)
     gains=0
     reached=None
@@ -160,27 +154,26 @@ def run(direction=0):
     with tempfile.TemporaryDirectory() as tmp,patch.object(sqm,'run',
             side_effect=ValueError('Native I/O prohibited')):
         root=Path(tmp)
-        dirs={name:root/name for name in ('seed','cold','warm','warm_legacy','idle','reduced','expired')}
+        dirs={name:root/name for name in ('seed','cold','warm','idle','reduced','expired')}
         for d in dirs.values():
             d.mkdir(mode=0o700)
         seed=session(dirs['seed'],route='b'*64,wall=WALL,learn=True,direction=direction)
         if seed['target_confirmed_at_sample'] is None:
             raise ValueError('Seed capacity not confirmed')
         data=(dirs['seed']/'learned-rates.json').read_bytes()
-        for name in ('warm','warm_legacy','idle','reduced','expired'):
+        for name in ('warm','idle','reduced','expired'):
             p=dirs[name]/'learned-rates.json'
             p.write_bytes(data)
             p.chmod(0o600)
         args=dict(route='d'*64,wall=WALL+600,direction=direction)
         cold=session(dirs['cold'],learn=False,**args)
         warm=session(dirs['warm'],learn=True,**args)
-        legacy=session(dirs['warm_legacy'],learn=True,legacy_cooldown=True,**args)
         idle=session(dirs['idle'],learn=True,idle_only=True,**args)
         reduced=session(dirs['reduced'],learn=True,capacity=130. if direction==0 else 24.,**args)
         expired=session(dirs['expired'],learn=True,idle_only=True,
             **dict(args,wall=WALL+4*3600))
         return dict(schema=1,direction=('down','up')[direction],seed=seed,cold=cold,warm=warm,
-                    warm_legacy=legacy,idle=idle,reduced=reduced,expired=expired,
+                    idle=idle,reduced=reduced,expired=expired,
                     note='Virtual one-second samples and synthetic rate-relative demand; no native CPU or physical throughput claim.')
 
 
