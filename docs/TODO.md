@@ -540,7 +540,8 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Collector and native source; under same vendor generation verify closed
   policy, no pending/prepared write or gain marker, fresh online evidence,
   original route and exact journal. Restore initial pair via existing
-  recovery writer. Recheck epoch before fresh CLI worker; no replay.
+  recovery writer and sync receipt removal before replacement. Recheck
+  epoch before fresh CLI worker; no replay.
   Preserve remaining sample budget, cumulative report sequence, commits
   and gains; conservative 1800/30-second restart holds. Second failure,
   startup/after-write counter failure, changed epoch or unresolved gain
