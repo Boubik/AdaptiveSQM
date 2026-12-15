@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 import secrets
+import subprocess
 import time
 
 import adaptive_sqm as sqm
@@ -132,6 +133,137 @@ def reset_observation(backend,config,initial):
     config.bounds(evidence.rates)
     backend.guard()
     return journal,configured,live
+
+
+def kernel_boot_token():
+    """Hash the kernel's random per-boot ID; wall-clock changes are irrelevant."""
+    try:
+        result=subprocess.run(['/sbin/sysctl','-b','kern.boot_id'],
+            env={'PATH':'/sbin:/bin:/usr/sbin:/usr/bin','LC_ALL':'C'},
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=3,check=True,
+            close_fds=True)
+        if len(result.stdout)==16 and not result.stderr and any(result.stdout):
+            return sqm.hashlib.sha256(result.stdout).hexdigest()
+    except (OSError,subprocess.SubprocessError):
+        pass
+    return None
+
+
+def boot_receipt(boot,source,journal):
+    """Stable ownership fields, independent of the WAN route and rate intents."""
+    return dict(schema=1,boot=boot,source=source,
+                identity=journal['identity'],initial=journal['initial'],
+                binding_token=journal['binding_token'],probe_targets=journal['probe_targets'])
+
+
+def record_boot_epoch(state,boot,reader,config,evidence,live):
+    path=state/'recovery.json'
+    if os.path.lexists(path):
+        raise ValueError('Existing recovery journal')
+    row=boot_receipt(boot,reader.source,dict(
+        identity=sqm.normalized((live[0],live[2])),
+        initial=[v/1000 for v in evidence.rates],binding_token=config.binding,
+        probe_targets=list(config.targets)))
+    # Even unsupported boot ID overwrites a stale marker with an explicitly
+    # unavailable value; it can never accidentally authorize later recovery.
+    sqm.atomic_json(state/'boot-epoch.json',row)
+    if sqm.bounded_private_json(state/'boot-epoch.json',131072)!=row:
+        raise ValueError('Boot receipt verification failed')
+
+
+def boot_recovery_candidate(journal,receipt,boot,reader,config,live,configured):
+    """No write authority: only discard an obsolete receipt after real reboot."""
+    fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+    if (not broker_policy.token(boot) or type(receipt) is not dict or
+            not broker_policy.token(receipt.get('boot')) or receipt['boot']==boot or
+            type(journal.get('schema')) is not int or journal['schema']!=1 or
+            not fields<=set(journal) or set(journal)-fields-{'suspended','unconfirmed_increase'} or
+            not broker_policy.token(journal['route']) or
+            journal.get('suspended',False) is not False or
+            journal['binding_token']!=config.binding or
+            tuple(journal['probe_targets'])!=config.targets or
+            receipt!=boot_receipt(receipt['boot'],reader.source,journal)):
+        raise ValueError('Boot recovery provenance not verified')
+    def pair(values):
+        if type(values) is not list or len(values)!=2:
+            raise ValueError('Boot recovery rate receipt invalid')
+        return tuple(sqm.creation_rate(v) for v in values)
+    initial=pair(journal['initial'])
+    allowed=journal['allowed']
+    if type(allowed) is not list or not 1<=len(allowed)<=2:
+        raise ValueError('Boot recovery rate receipt invalid')
+    permitted=[pair(v) for v in allowed]
+    if len(permitted)==2 and sum(a!=b for a,b in zip(*permitted))!=1:
+        raise ValueError('Boot recovery rate receipt invalid')
+    if 'unconfirmed_increase' in journal:
+        marker=journal['unconfirmed_increase']
+        if (type(marker) is not dict or set(marker)!={'direction','before','after'} or
+                type(marker['direction']) is not int or marker['direction'] not in (0,1)):
+            raise ValueError('Boot recovery rate receipt invalid')
+        i=marker['direction']
+        before,after=pair(marker['before']),pair(marker['after'])
+        if after[i]<=before[i] or after[1-i]!=before[1-i]:
+            raise ValueError('Boot recovery rate receipt invalid')
+    _,rates=broker_evidence.snapshot_fields(live)
+    if (sqm.normalized((live[0],live[2]))!=journal['identity'] or rates!=initial or
+            pair(configured['rates_mbps'])!=initial or
+            configured['binding_token']!=config.binding or
+            configured['interface']!=config.interface or
+            tuple(configured['probe_targets'])!=config.targets or
+            not broker_policy.token(configured['route'])):
+        raise ValueError('Boot recovery configured pair not verified')
+    config.bounds(initial)
+    return initial
+
+
+def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=kernel_boot_token):
+    """Caller owns supervisor/writer/vendor leases. Never restore old rates."""
+    path=state/'recovery.json'
+    receipt_path=state/'boot-epoch.json'
+    def read():
+        guard()
+        if stopping() or boot_check()!=boot or reader.sources()!=reader.source:
+            raise ValueError('Boot recovery observation changed')
+        journal=sqm.read_recovery(path)
+        receipt=sqm.bounded_private_json(receipt_path,131072)
+        evidence=reader.collect()
+        live=reader.snapshot()
+        signature,rates=broker_evidence.snapshot_fields(live)
+        if (rates!=evidence.rates or evidence.identity!=broker_evidence.fingerprint(
+                [reader.source,signature]) or evidence.quorum is not True):
+            raise ValueError('Boot recovery observation changed')
+        data=sqm.config_bytes()
+        inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
+        configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route)
+        boot_recovery_candidate(journal,receipt,boot,reader,config,live,configured)
+        if (configured['route']!=evidence.route or reader.snapshot()!=live or
+                reader.route()!=evidence.route or reader.sources()!=reader.source or
+                sqm.config_bytes()!=data or sqm.read_recovery(path)!=journal or
+                sqm.bounded_private_json(receipt_path,131072)!=receipt):
+            raise ValueError('Boot recovery observation changed')
+        guard()
+        return journal,receipt,configured,live
+    first=read()
+    if read()!=first:
+        raise ValueError('Boot recovery observation changed')
+    archive=state/'last-boot-recovery.json'
+    if os.path.lexists(archive):
+        previous=sqm.bounded_private_json(archive,262144)
+        if (type(previous) is not dict or set(previous)!={'schema','reason','journal','boot_receipt','evidence'} or
+                type(previous['schema']) is not int or previous['schema']!=1 or
+                previous['reason']!='verified_new_boot_configured_pair'):
+            raise ValueError('Unknown boot recovery archive')
+    record=dict(schema=1,reason='verified_new_boot_configured_pair',
+                journal=first[0],boot_receipt=first[1],evidence=first[2])
+    sqm.atomic_json(archive,record)
+    if sqm.bounded_private_json(archive,262144)!=record or read()!=first:
+        raise ValueError('Boot recovery observation changed')
+    if stopping():
+        raise ValueError('Boot recovery observation changed')
+    guard()
+    path.unlink()
+    sync_dir(state)
+    sqm.emit(event='isolated_boot_recovery',automatic=True,outcome='completed')
 
 
 def route_rebind_observation(backend,config,initial,*,allow_original_route=False):
@@ -584,6 +716,22 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             raise ValueError('Reload restart evidence changed')
                         if epoch is None:
                             epoch=stamp
+                        if config.count is None:
+                            boot=kernel_boot_token()
+                            if os.path.lexists(STATE/'recovery.json'):
+                                if expected_restart is not None:
+                                    raise ValueError('Existing recovery journal')
+                                retire_boot_recovery(STATE,reader,config,boot,
+                                    lambda:(verify(),native_backend.lifecycle_guard()),stopping)
+                                evidence=reader.collect()
+                            live=reader.snapshot()
+                            signature,rates=broker_evidence.snapshot_fields(live)
+                            if (rates!=evidence.rates or evidence.identity!=broker_evidence.fingerprint(
+                                    [reader.source,signature]) or reader.sources()!=reader.source or
+                                    reader.route()!=evidence.route):
+                                raise ValueError('Boot recovery observation changed')
+                            config.bounds(evidence.rates)
+                            record_boot_epoch(STATE,boot,reader,config,evidence,live)
                         floors,caps=config.bounds(evidence.rates)
                         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
                             evidence.rates,floors,caps,active=True)
