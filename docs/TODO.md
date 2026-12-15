@@ -696,3 +696,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Poll fault, invalid hint or changed generation closes the client with no
   published aggregate. No new descriptors or capture authority. Target
   timing and BPF readiness remain unverified.
+
+- [x] Cautious offline active cadence requalifies after demand-mode
+  changes even if the caller omits transition, and excludes unresolved
+  writes, unready state, passive warning/saturation or insufficient
+  low-demand coverage from the two-clean-round qualification. No
+  live probe skipping or change in control authority.
