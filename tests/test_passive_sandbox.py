@@ -14,6 +14,7 @@ def row():
     return dict(schema=1,ok=True,reason='observed',accepted_headers=6,closed=False,
         sequence=1,watermark_age_seconds=.01,rtt=dict(schema=1,source='passive_tcp_handshake',
             samples=3,median_ms=10.,p90_ms=12.,saturated=False),
+        recent_rtt=dict(samples=3,median_ms=10.,p90_ms=12.),
         freshness=dict(recent_samples=3,latest_age_seconds=.1,saturated=False))
 
 
@@ -29,7 +30,9 @@ class SandboxTests(unittest.TestCase):
                         dict(row(),packet='private'),dict(row(),closed=True),
                         dict(row(),watermark_age_seconds=2),
                         dict(row(),rtt=dict(row()['rtt'],median_ms=float('nan'))),
-                        dict(row(),freshness=dict(row()['freshness'],recent_samples=4))):
+                        dict(row(),freshness=dict(row()['freshness'],recent_samples=4)),
+                        dict(row(),recent_rtt=dict(samples=2,median_ms=10.,p90_ms=12.)),
+                        dict(row(),recent_rtt=dict(samples=3,median_ms=15.,p90_ms=12.))):
             with self.assertRaises(ValueError):
                 sandbox.aggregate(invalid,1)
 
