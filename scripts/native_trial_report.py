@@ -153,7 +153,8 @@ def compact_events(events):
     routine=[row for row in events if row['event'] in ROUTINE_EVENTS]
     startup=[row for row in events if row['event'] in START_EVENTS]
     bounds=[row for row in events if row['event']=='isolated_rate_bounds']
-    fault=[row for row in events if row['event'] in FAULT_EVENTS]
+    fault=[row for row in events if row['event'] in FAULT_EVENTS or
+           (row['event']=='supervisor_finished' and row.get('fault') is True)]
     learned=[row for direction in ('down','up') for row in [next((v for v in reversed(events)
              if v['event']=='isolated_learned_decision' and v.get('direction')==direction),None)] if row is not None]
     keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+learned}
@@ -201,6 +202,33 @@ def learned_projection(state,now):
     if row['schema']==3:
         result['last_confirmed_steps']=project(row['last_confirmed'])
     return result
+
+
+def last_stop_projection(state,now):
+    """Last completed monitor outcome, not proof of the current service state."""
+    path=state/'last-isolated-stop.json'
+    result=dict(present=os.path.lexists(path),readable=False)
+    if not result['present']:
+        return result
+    row=read(path,4096)
+    if (type(row.get('schema')) is not int or row['schema']!=1 or
+            row.get('event')!='supervisor_finished' or
+            type(row.get('runtime_session')) is not str or
+            not re.fullmatch(r'[a-f0-9]{64}',row['runtime_session']) or
+            type(row.get('supervisor_pid')) is not int or row['supervisor_pid']<=1 or
+            type(row.get('version')) is not str or
+            not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?',row['version'])):
+        return result
+    projected=diagnostics.project_event(row)
+    if projected is None or 'fault' not in projected:
+        return result
+    from datetime import datetime
+    try:
+        stamp=datetime.fromisoformat(projected['ts'].replace('Z','+00:00')).timestamp()
+    except (ValueError,OverflowError,OSError):
+        return result
+    return dict(result,readable=True,version=row['version'],age_seconds=age(stamp,now),
+                outcome=projected,note='Historical terminal outcome only; sender and current health not established.')
 
 
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
@@ -256,7 +284,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     return dict(schema=1,installed_version=version,installed_commit=commit,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
-                last_sample=sample,recovery=recovery,events=events,
+                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now),
                 learned_rates=learned_projection(state,now),pause_history=pause_history,
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
@@ -269,7 +297,7 @@ def brief_report(row):
     """
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','error')
+          'pause_history','last_stop','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None
