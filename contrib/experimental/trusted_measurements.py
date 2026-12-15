@@ -51,8 +51,21 @@ class PinnedPersistent:
 
 
 @dataclass(frozen=True)
+class IdleObservation:
+    """Local telemetry, deliberately NOT broker write Evidence."""
+    identity: str
+    route: str
+    rates: tuple
+    measured_at: float
+    quorum: bool
+
+
+IDLE_RECHECK_SECONDS=30.
+
+
+@dataclass(frozen=True)
 class Measurement:
-    evidence: Evidence
+    evidence: Evidence | IdleObservation
     traffic: tuple
     raw: float | None
     delay: float | None
@@ -130,13 +143,18 @@ class Collector:
     The extra snapshots are conservative and must be benchmarked before use.
     Quorum loss never produces a measurement or authorizes a write.
     """
-    def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False):
+    def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False,lean_idle=False):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
                 len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
             raise ValueError('Invalid trusted measurement epoch')
-        if type(compact_poll) is not bool:
+        if type(compact_poll) is not bool or type(lean_idle) is not bool:
             raise ValueError('Invalid measurement route policy')
         self.compact_poll=compact_poll
+        self.lean_idle=lean_idle
+        self.last_full=None
+        self.was_idle=False
+        self.full_polls=0
+        self.idle_polls=0
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -148,6 +166,8 @@ class Collector:
     def discard_calibration(self):
         """Do not use any pre-discontinuity sample or RTT calibration."""
         self.previous=None
+        self.last_full=None
+        self.was_idle=False
         for baseline in self.baseline:
             baseline.clear()
         self.recent.clear()
@@ -211,6 +231,8 @@ class Collector:
     def prime(self,rates,*,minimum_counters=None):
         """Start a new rate interval after commit; retain RTT calibration."""
         self.previous=None
+        self.last_full=None
+        self.was_idle=False
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
@@ -222,20 +244,34 @@ class Collector:
             raise ValueError('Counter prime deadline exceeded')
         self.previous=(at,counters,rates)
 
-    def poll(self,rates):
+    def poll(self,rates,*,force_full=False):
         if self.previous is None:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
-        # The read-only sample has a single outer route bracket. Both
-        # independent native snapshots and both source brackets remain.
-        # Never reuse a previous route result or skip a write/recovery check.
-        if self.compact_poll:
-            self._state(rates,route_before=True,route_after=False)
-        else:
-            self.state(rates)
-        counters=self.read_counters()
-        at=self.clock()
         old_at,old,rates_before=self.previous
+        # Only already calibrated, settled, low-load intervals are eligible.
+        # The tentative read is never used as an authoritative busy sample.
+        light=(self.lean_idle and not force_full and self.was_idle and
+               self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS and
+               rates==rates_before)
+        if light:
+            counters=self.read_counters()
+            at=self.clock()
+            gap=at-old_at
+            light=(.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old)) and
+                   self.idle_traffic(tuple((a-b)*8/1e6/gap for a,b in zip(counters,old)),rates))
+            if not light and any(a<b for a,b in zip(counters,old)):
+                self.previous=None
+                raise ValueError('Counter epoch changed or measurement gap: counter_regressed')
+        if not light:
+            # Full observation is unchanged for load, probe, startup, and
+            # periodic revalidation. Re-read counters inside the bracket.
+            if self.compact_poll:
+                self._state(rates,route_before=True,route_after=False)
+            else:
+                self.state(rates)
+            counters=self.read_counters()
+            at=self.clock()
         gap=at-old_at
         # Keep the exact fail-closed bounds; distinguish the trusted cause.
         reason=None
@@ -262,7 +298,14 @@ class Collector:
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
         replies=self.probe_replies()
-        if self.compact_poll:
+        if light:
+            # No full shaper or route scan. Source changes still fail closed.
+            # Missing quorum requires the original native route/ownership check.
+            if sum(v is not None for v in replies)<2:
+                self.state(rates)
+            elif self.reader.sources()!=self.reader.source:
+                raise ValueError('Measurement source changed during idle observation')
+        elif self.compact_poll:
             self._state(rates,route_before=False,route_after=True)
         else:
             self.state(rates)
@@ -280,7 +323,8 @@ class Collector:
             i for row in self.quality for i,v in enumerate(row) if v is None})<=1
         # Conservative idle threshold (five percent of current rate, capped by
         # ten percent of floor); no cache restoration in this initial runtime.
-        if all(t<min(.05*r,.10*f)/1000 for t,r,f in zip(traffic,rates,self.floors)):
+        idle=self.idle_traffic(traffic,rates)
+        if idle and not light:
             for baseline,v in zip(self.baseline,replies):
                 if v is not None and (len(baseline)<5 or v<=self.base(baseline)+15):
                     baseline.append(v)
@@ -293,8 +337,25 @@ class Collector:
         else:
             self.recent.append(raw)
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
-        return Measurement(Evidence(self.identity,self.route,rates,at,True),
+        self.was_idle=idle and ready
+        if light:
+            self.idle_polls+=1
+        else:
+            self.last_full=end
+            self.full_polls+=1
+        kind=IdleObservation if light else Evidence
+        return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)
+
+    def idle_traffic(self,traffic,rates):
+        return all(0<=t<min(.05*r,.10*f)/1000 for t,r,f in zip(traffic,rates,self.floors))
+
+    def verify_idle(self,sample,rates,now):
+        e=sample.evidence
+        if (not self.lean_idle or type(e) is not IdleObservation or e.identity!=self.identity or
+                e.route!=self.route or e.rates!=rates or e.quorum is not True or
+                not 0<=now-e.measured_at<=2 or not self.idle_traffic(sample.traffic,rates)):
+            raise ValueError('Invalid idle-only observation')
 
     @staticmethod
     def base(values):
