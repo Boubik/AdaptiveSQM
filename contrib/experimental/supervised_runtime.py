@@ -775,6 +775,15 @@ class LearnedRates:
                 all(type(v) in (int,float) and 0<=v<=100000 for v in traffic) and
                 all(v<.50*rate/1000 for v,rate in zip(traffic,after)))
 
+    def decision(self,i,outcome,reason,prior,rate):
+        """Fixed diagnostic event, not evidence or a persistent state field."""
+        entry=self.entries[i]
+        return dict(event='isolated_learned_decision',direction=('down','up')[i],
+            outcome=outcome,reason=reason,
+            prior_hint_mbps=prior['rate_kbit']/1000 if prior is not None else None,
+            hint_mbps=entry['rate_kbit']/1000 if entry is not None else None,
+            verified_rate_mbps=rate/1000,writable=self.writable)
+
     def observe(self,row):
         if self.pending is not None:
             self.pending_clean=self.pending_clean and self.clean_probe_sample(row)
@@ -793,6 +802,8 @@ class LearnedRates:
                 self.pending_clean=self.clean_probe_sample(row)
             else:
                 preserve=self.benign_load_end(row,i,before,after)
+                clean=(self.pending==(i,before[i]) and self.pending_clean and
+                       self.clean_probe_sample(row))
                 self.pending=None
                 self.pending_clean=False
                 entry=self.entries[i]
@@ -800,12 +811,17 @@ class LearnedRates:
                 # evidence. Retain only already confirmed, unexpired advice,
                 # never the rolled-back trial value or a refreshed timestamp.
                 if preserve and self.valid(i,entry):
-                    return
+                    return self.decision(i,'retained','rollback_clean_load_ended',entry,after[i])
                 if entry is not None and entry['rate_kbit']>after[i]:
                     self.entries[i]=None
                     self.provenance[i]=None
                     self.load_reason='expired_or_invalidated'
                     self.save()
+                    reason=('verified_reduction' if row.get('verified_rollback') is not True else
+                            'advice_expired_or_out_of_bounds' if preserve else
+                            'rollback_demand_or_traffic_uncertain' if clean else
+                            'rollback_uncertain_or_congested')
+                    return self.decision(i,'revoked',reason,entry,after[i])
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
@@ -819,6 +835,7 @@ class LearnedRates:
                 self.entries[i]=dict(rate_kbit=rate,confirmed_at=self.clock())
                 self.provenance[i]=(self.policy.identity,self.policy.route)
                 self.save()
+                return self.decision(i,'confirmed','independent_gain',prior,after[i])
 
 
     def refresh(self,row):
@@ -923,7 +940,13 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             nonlocal sequence
             sequence+=1
             if learned is not None:
-                learned.observe(row)
+                decision=learned.observe(row)
+                if decision is not None:
+                    try:
+                        sqm.emit(**decision)
+                    except (OSError,ValueError):
+                        # Advisory logging must not interrupt regulation.
+                        pass
                 row=dict(row,learned_advice=learned.advice())
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
