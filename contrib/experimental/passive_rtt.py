@@ -108,8 +108,19 @@ class HandshakeRTT:
     def freshness(self,at):
         """Separate advisory metadata; never treat an old aggregate as fresh."""
         self._advance(at)
-        return dict(recent_samples=sum(at-t<=2. for t,_ in self._samples),
-                    latest_age_seconds=at-self._samples[-1][0] if self._samples else None,
+        return self.project_freshness(at)
+
+    def project_freshness(self,at):
+        """Nonmutating projection past a committed capture watermark.
+
+        Do not advance packet ordering to the report time. Expired samples
+        cannot provide a fresh passive signal even if the watermark lags.
+        """
+        if not finite_time(at) or (self._last is not None and at<self._last):
+            raise ValueError('Invalid passive freshness time')
+        times=[t for t,_ in self._samples if 0<=at-t<=WINDOW_SECONDS]
+        return dict(recent_samples=sum(at-t<=2. for t in times),
+                    latest_age_seconds=at-times[-1] if times else None,
                     saturated=at<self._blocked_until)
 
     def summary(self,at):

@@ -1,0 +1,182 @@
+"""Lab-only owner of two restricted read-only native BPF descriptors.
+
+No installation, subprocess, network transmission, service integration or
+write authority. The trusted caller supplies a preloaded verified library,
+an independently pinned WAN source and route guard. No untrusted IPC.
+"""
+from contextlib import contextmanager
+import ctypes
+import os
+import platform
+import re
+import secrets
+import time
+
+from passive_ipv4 import IPv4Handshake
+from passive_stream_merge import StreamMerge,MAX_PENDING,ns,drop
+
+MAX_READS_PER_DIRECTION=8
+MAX_BUFFER=16384
+
+
+class Record(ctypes.Structure):
+    _fields_=[('sec',ctypes.c_uint64),('nsec',ctypes.c_uint32),
+              ('len',ctypes.c_uint32),('data',ctypes.c_ubyte*120)]
+
+
+class NativeReader:
+    def __init__(self,library,interface,local):
+        if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+            raise ValueError('Invalid capture interface')
+        # Validate the exact IPv4 scope before any descriptor allocation.
+        IPv4Handshake(local,bytes(32))
+        self.interface,self.local=interface,local
+        self.library=library
+        library.asqm_bpf_abi.argtypes=[]
+        library.asqm_bpf_abi.restype=ctypes.c_uint32
+        if library.asqm_bpf_abi()!=1:
+            raise ValueError('BPF reader ABI mismatch')
+        self.open=library.asqm_bpf_open
+        self.open.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint,
+                            ctypes.POINTER(ctypes.c_uint32)]
+        self.open.restype=ctypes.c_int
+        self.read=library.asqm_bpf_read
+        self.read.argtypes=[ctypes.c_int,ctypes.c_uint32,ctypes.c_char_p,ctypes.c_uint,
+                            ctypes.POINTER(Record),ctypes.c_size_t,
+                            ctypes.POINTER(ctypes.c_uint32)]
+        self.read.restype=ctypes.c_int
+
+    def acquire(self,out):
+        if type(out) is not int or out not in (0,1):
+            raise ValueError('Invalid capture direction')
+        size=ctypes.c_uint32()
+        fd=self.open(self.interface.encode('ascii'),self.local,out,ctypes.byref(size))
+        if fd<0:
+            raise ValueError('Native BPF descriptor refused')
+        if not 0<size.value<=MAX_BUFFER:
+            os.close(fd)
+            raise ValueError('Invalid BPF buffer size')
+        return fd,size.value
+
+    def collect(self,handle,out):
+        fd,size=handle
+        rows=(Record*MAX_PENDING)()
+        drops=ctypes.c_uint32()
+        n=self.read(fd,size,self.local,out,rows,MAX_PENDING,ctypes.byref(drops))
+        if not 0<=n<=MAX_PENDING:
+            raise ValueError('Native BPF read refused')
+        result=[]
+        for row in rows[:n]:
+            at=row.sec*1000000000+row.nsec
+            if not ns(at) or row.nsec>=1000000000 or not 40<=row.len<=120:
+                raise ValueError('Invalid native BPF record')
+            result.append((at,bytes(row.data[:row.len])))
+        return tuple(result),drops.value
+
+
+class Pair:
+    """One pinned capture epoch. Invalidating it closes both descriptors."""
+    def __init__(self,reader,handles,local,guard,*,clock=time.monotonic_ns,
+                 random_bytes=secrets.token_bytes,close=os.close):
+        self.reader,self.handles,self.guard=reader,handles,guard
+        self.clock,self._close=clock,close
+        self.closed=False
+        self.epoch=random_bytes(16)
+        self.merge=StreamMerge(local,random_bytes(32),self.epoch)
+        self.start=clock()
+        if not ns(self.start):
+            raise ValueError('Invalid capture start time')
+
+    def close(self):
+        if not self.closed:
+            self.closed=True
+            error=None
+            for fd,_ in self.handles:
+                try:
+                    self._close(fd)
+                except OSError as exc:
+                    error=exc
+            if error is not None:
+                raise error
+
+    def _drain(self,out,remaining):
+        records=[]
+        previous=None
+        for _ in range(MAX_READS_PER_DIRECTION):
+            rows,drops=self.reader.collect(self.handles[out],out)
+            if not drop(drops) or drops:
+                raise ValueError('Capture drops during native drain')
+            if type(rows) is not tuple or len(rows)>MAX_PENDING:
+                raise ValueError('Invalid native drain batch')
+            if not rows:
+                return tuple(records),drops
+            for at,packet in rows:
+                if not ns(at) or (previous is not None and at<previous):
+                    raise ValueError('Native capture timestamp regression')
+                previous=at
+                # Initial descriptor attachment times differ. Never pair
+                # packets captured before the common epoch began.
+                if at<self.start:
+                    continue
+                records.append((at,packet))
+                if len(records)>remaining:
+                    raise ValueError('Native capture merge budget exceeded')
+        raise ValueError('Native capture drain budget exhausted')
+
+    def collect(self):
+        if self.closed:
+            raise ValueError('Capture descriptor pair closed')
+        try:
+            self.guard()
+            watermark=self.clock()
+            inbound,a=self._drain(0,MAX_PENDING)
+            outbound,b=self._drain(1,MAX_PENDING-len(inbound))
+            now=self.clock()
+            self.guard()
+            row=self.merge.consume(now_ns=now,watermark_ns=watermark,epoch=self.epoch,
+                inbound=inbound,outbound=outbound,drops=(a,b),drained=(True,True))
+            if not row['ok']:
+                self.close()
+            return row
+        except BaseException:
+            self.close()
+            raise
+
+
+@contextmanager
+def open_pair(library,interface,local,guard,*,clock=time.monotonic_ns):
+    """Explicit authorized lab access; no production caller.
+
+    Descriptor rights are restricted in C; this is not yet a non-root
+    process sandbox. A privileged setup owner must not serve untrusted
+    requests or hand descriptors to the controller.
+    """
+    if platform.system()!='FreeBSD' or os.geteuid()!=0 or not callable(guard):
+        raise ValueError('Requires authorized FreeBSD lab capture')
+    reader=NativeReader(library,interface,local)
+    handles=[]
+    pair=None
+    try:
+        guard()
+        for direction in (0,1):
+            handle=reader.acquire(direction)
+            if any(handle[0]==old[0] for old in handles):
+                raise ValueError('Duplicate capture descriptor')
+            handles.append(handle)
+        guard()
+        pair=Pair(reader,tuple(handles),local,guard,clock=clock)
+        yield pair
+    finally:
+        if pair is not None:
+            pair.close()
+        else:
+            # Close every successfully acquired descriptor, even if a
+            # subsequent allocation or source check failed.
+            error=None
+            for fd,_ in handles:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    error=exc
+            if error is not None:
+                raise error

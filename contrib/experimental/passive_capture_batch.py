@@ -37,6 +37,13 @@ class CaptureBatch:
         self._drops=None
         return self._result(now,False,reason,0)
 
+    def invalidate(self,now,reason):
+        """Trusted capture owner rejects an incomplete observation epoch."""
+        return self._invalidate(now,reason)
+
+    def project_freshness(self,now):
+        return self._tracker.project_freshness(now)
+
     def _result(self,now,ok,reason,accepted):
         return dict(schema=1,ok=ok,reason=reason,accepted_headers=accepted,
                     rtt=self._tracker.summary(now),freshness=self._tracker.freshness(now))

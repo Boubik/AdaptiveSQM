@@ -121,6 +121,9 @@ regulation or safety benefit.
   future records, integer timestamp ordering, permanent invalidation on
   late packets/drops/ambiguous ordering. Real driver watermark contract
   and descriptor owner remain native validation tasks.
+- [x] Add bounded two-descriptor native reader owner, fixed ABI, drain
+  budget, aggregate-only output, cleanup on faults and source guard.
+  Offline mocked I/O; no installed caller or process sandbox yet.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

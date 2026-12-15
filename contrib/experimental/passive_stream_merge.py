@@ -43,7 +43,7 @@ class StreamMerge:
         self.closed=True
         self._pending.clear()
         at=now if ns(now) else self._last_now or 0
-        row=self._batch._invalidate(at/1e9,reason)
+        row=self._batch.invalidate(at/1e9,reason)
         return dict(row,closed=True,watermark_age_seconds=None)
 
     def consume(self,*,now_ns,watermark_ns,epoch,inbound,outbound,
@@ -107,11 +107,5 @@ class StreamMerge:
         # Report freshness at actual observation time, not the earlier
         # watermark; do not advance tracker clock beyond committed records.
         age=(now_ns-watermark_ns)/1e9
-        # Conservative bound for recency: the exact count at actual time
-        # is available from the existing estimator without mutating it.
-        times=[t for t,_ in self._batch._tracker._samples]
-        fresh=row['freshness']
-        fresh['recent_samples']=sum(now_ns/1e9-t<=2. for t in times)
-        if fresh['latest_age_seconds'] is not None:
-            fresh['latest_age_seconds']+=age
+        row['freshness']=self._batch.project_freshness(now_ns/1e9)
         return dict(row,closed=False,watermark_age_seconds=age)
