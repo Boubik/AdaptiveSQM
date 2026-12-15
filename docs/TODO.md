@@ -129,6 +129,9 @@ regulation or safety benefit.
   validation, fresh per-target challenges, fixed three connected sockets,
   one request per target per round, bounded deadlines/read budget.
   Not installed or broker-wired; native route/privilege acceptance pending.
+- [x] Add explicit stopped-service native/CLI echo comparison with
+  alternating rounds, source and vendor generation checks, reply coverage,
+  paired RTT difference, CPU and wall time. Native target run pending.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.
