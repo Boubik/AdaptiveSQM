@@ -38,7 +38,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_runtime_activation.py','test_native_rc5_acceptance.py',
        'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py',
        'test_native_config_change_review.py','test_setup.py',
-       'test_controller.py','test_worker_runtime.py','test_diagnostics.py','test_management.py','test_native_trial_report.py',
+       'test_controller.py','test_worker_runtime.py','test_history.py','test_diagnostics.py','test_management.py','test_native_trial_report.py',
        'test_native_api_shadow.py','test_virtual_soak.py','test_virtual_capacity.py','test_wan_epoch_rebind.py','test_boot_recovery.py','test_rc_shutdown_lifecycle.py')
 
 
@@ -306,6 +306,19 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     return result
 
 
+def isolation_projection(check):
+    """Keep permission observations separate from proven sandbox checks."""
+    if type(check) is not dict:
+        return None
+    fields=('config_xml_read_access','configd_socket_write_access','installed_code_write_access')
+    observations=check.get('observations')
+    if (type(observations) is not dict or set(observations)!=set(fields) or
+            any(type(observations[k]) is not bool for k in fields)):
+        observations=None
+    return dict(ok=check.get('ok') is True,pre_capsicum_permissions=observations,
+        note='Fixture-account access observations before Capsicum; not proof of live worker access or complete isolation.')
+
+
 def compact_report(row):
     """Presentation only: preserve verdicts, failed checks and useful measurements."""
     keys=('schema','ok','core_ok','experimental_ok','production_authorization',
@@ -319,6 +332,8 @@ def compact_report(row):
     for name in ('source_before','source_after','stopped_before','stopped_after'):
         if name in checks:
             result[name]=checks[name]
+    if 'native_isolation' in checks:
+        result['isolation']=isolation_projection(checks['native_isolation'])
     result['measurements']={}
     for name in ('measurement_profile','measurement_profile_compact','measurement_profile_lean'):
         if name in checks:
