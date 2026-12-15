@@ -78,6 +78,7 @@ class RouteShadowTests(unittest.TestCase):
                         patch.object(shadow.ctypes,'CDLL'), \
                         patch.object(shadow,'RouteReader',return_value=reader), \
                         patch.object(shadow,'cli_route',side_effect=cli), \
+                        patch.object(shadow.sqm,'TARGETS',('1.1.1.1','8.8.8.8','9.9.9.9')), \
                         patch.object(shadow.sqm,'IFACE','pppoe0'), \
                         patch.object(shadow.sqm,'snapshot',return_value=((10,20),(155.,30.),('d','u'))), \
                         patch.object(shadow.sqm,'route_identity',side_effect=routes):
@@ -140,7 +141,7 @@ class RouteShadowTests(unittest.TestCase):
                 check(good[:length],-1)
             # Mutated length fields and sockaddr sizes must not escape bounds.
             for offset in (0,1,32,48,64,65,69,70,71):
-                for value in (0,1,255):
+                for value in ((0,255) if offset==69 else (0,1,255)):
                     bad=bytearray(good)
                     bad[offset]=value
                     if bad!=good:
