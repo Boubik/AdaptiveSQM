@@ -41,6 +41,35 @@ def invalid_constant(value):
     raise ValueError('Non-finite report field')
 
 
+def echo_target_projection(row,count):
+    """Fixed slot numbers only; validate accounting against global totals."""
+    targets=row.get('target_comparison')
+    if type(targets) is not list or len(targets)!=3:
+        return None
+    keys=('paired','native_only','cli_only','neither')
+    projected=[]
+    for slot,item in enumerate(targets,1):
+        if (type(item) is not dict or set(item)!=set(keys)|{'slot','median_difference_ms','max_difference_ms'} or
+                type(item['slot']) is not int or item['slot']!=slot or
+                any(type(item[k]) is not int or not 0<=item[k]<=count for k in keys) or
+                sum(item[k] for k in keys)!=count):
+            return None
+        lo,hi=item['median_difference_ms'],item['max_difference_ms']
+        if item['paired']:
+            if any(type(v) not in (int,float) or not 0<=v<=60000 for v in (lo,hi)) or lo>hi:
+                return None
+        elif lo is not None or hi is not None:
+            return None
+        projected.append(dict(item))
+    paired=sum(v['paired'] for v in projected)
+    expected=dict(paired_replies=paired,
+        native_replies=paired+sum(v['native_only'] for v in projected),
+        cli_replies=paired+sum(v['cli_only'] for v in projected))
+    if any(type(row.get(k)) is not int or row[k]!=v for k,v in expected.items()):
+        return None
+    return projected
+
+
 def profile_projection(row,name,count):
     """Bounded benchmark fields, never grant native runtime authority."""
     keys=('native_counter_reads_including_final','counter_cli_parity_checks','probe_rounds')
@@ -179,6 +208,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         (error is None if not changes['disjoint_changes'] else
                          type(error) in (int,float) and 0<=error<=62000)):
                     item['paired_changes']=changes
+            if name=='echo' and 'target_comparison' in row:
+                targets=echo_target_projection(row,count)
+                item['ok']=item['ok'] and targets is not None
+                if targets is not None:
+                    item['target_comparison']=targets
             timing=row.get('timing')
             if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
                     all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
