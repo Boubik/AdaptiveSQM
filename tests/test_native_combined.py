@@ -35,6 +35,30 @@ def native(rx,tx):
 
 
 class CombinedTests(unittest.TestCase):
+    def test_fused_shaper_one_read_per_batch_and_no_fallback(self):
+        lib=Mock()
+        lib.asqm_shaper_abi.return_value=1
+        def read(d,u,dq,uq,rates,params):
+            self.assertEqual((d,u,dq,uq),(10,20,1000,2000))
+            rates[:]=[155000000,30000000]
+            params[:]=QUEUE_ROW+QUEUE_ROW
+            return 0
+        lib.asqm_read_shaper.side_effect=read
+        readers={k:Mock() for k in ('route','address','counter','fq','rules')}
+        readers['shaper']=combined.ShaperReader(lib)
+        readers['route'].collect.side_effect=native(110,210)['routes']
+        for name,field in (('address','addresses'),('counter','counters'),('fq','fq'),('rules','rules')):
+            readers[name].collect.return_value=native(110,210)[field]
+        self.assertEqual(combined.native(readers,IFACE,TARGETS,LIVE),native(110,210))
+        lib.asqm_read_shaper.assert_called_once()
+        lib.asqm_read_shaper.side_effect=None
+        lib.asqm_read_shaper.return_value=-1
+        with self.assertRaises(ValueError):
+            combined.native(readers,IFACE,TARGETS,LIVE)
+        self.assertEqual(lib.asqm_read_shaper.call_count,2)
+        self.assertEqual(readers['counter'].collect.call_count,1)
+        self.assertNotIn('queues',dict((name,wrapper) for name,_,wrapper in combined.READERS))
+
     def test_all_readers_agree_on_one_interface(self):
         first,last=cli(100,200),cli(120,220)
         observed=native(110,210)
