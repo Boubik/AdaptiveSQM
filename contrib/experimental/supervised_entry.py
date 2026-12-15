@@ -132,6 +132,12 @@ def migration_request(args):
 # Only fixed diagnostic codes, never raw exception text, arguments, paths,
 # account records, worker frames or traceback contents.
 FAULT_CODES={
+    'echo_transport':'probe_echo_transport',
+    'echo_result':'probe_echo_result',
+    'echo_scope':'probe_echo_scope',
+    'Native probe preparation interrupted':'probe_prepare_interrupted',
+    'Native probe preparation epoch changed':'probe_prepare_epoch_changed',
+    'Unverified prepared probe quorum':'probe_prepare_quorum',
     'native_read':'counter_native_read',
     'native_schema':'counter_native_schema',
     'native_epoch':'counter_native_epoch',
