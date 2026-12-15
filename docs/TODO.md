@@ -533,3 +533,18 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   after target review; no command line or GUI activation yet. Design
   bounded fallback after independently verified recovery and fresh epoch,
   then evaluate reduced parity frequency before any continuous deployment.
+
+
+- [x] Implement internal opt-in finite one-shot CLI fallback for a typed
+  local counter poll fault before worker dispatch. Reap worker, retire
+  Collector and native source; under same vendor generation verify closed
+  policy, no pending/prepared write or gain marker, fresh online evidence,
+  original route and exact journal. Restore initial pair via existing
+  recovery writer. Recheck epoch before fresh CLI worker; no replay.
+  Preserve remaining sample budget, cumulative report sequence, commits
+  and gains; conservative 1800/30-second restart holds. Second failure,
+  startup/after-write counter failure, changed epoch or unresolved gain
+  are terminal. Default installed path remains unchanged.
+- [ ] Expose no finite trial activation until native acceptance and
+  lifecycle review. Continuous runtime fallback and production parity
+  optimization remain separate work.
