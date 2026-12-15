@@ -286,6 +286,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name in COUNTER_PROFILES and row.get('counter_failure') in (
                     'cli_before','native_read','native_schema','native_epoch','cli_after','cli_parity'):
                 item['counter_failure']=row['counter_failure']
+            if (name in ECHO_PROFILES and not item['ok'] and
+                    row.get('probe_failure') in ('echo_scope','echo_transport','echo_result')):
+                item['probe_failure']=row['probe_failure']
             if name in PROFILE_FLAGS and row.get('measurement_failure') in (
                     'trusted_state','local_settings','native_epoch','projection_benchmark','measurement_epoch'):
                 item['measurement_failure']=row['measurement_failure']
