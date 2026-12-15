@@ -182,7 +182,7 @@ $(function () {
         return numeric(v) ? v.toFixed(2) : "—";
     }
     function at(v) {
-        return numeric(v) && Math.abs(v) <= 8640000000000 ? new Date(v * 1000).toLocaleString() : "—";
+        return numeric(v) && Math.abs(v) <= 8640000000000 ? new Date(v * 1000).toLocaleString(undefined,{hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}) : "—";
     }
     function val(row, field, idx) {
         return row && Array.isArray(row[field]) ? fmt(row[field][idx]) : "—";
@@ -216,7 +216,7 @@ $(function () {
         state.cursor.setAttribute("visibility","visible");
         var stamp=new Date(row.updated_at*1000);
         var options={year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",
-            second:"2-digit",timeZoneName:"short"};
+            second:"2-digit",hourCycle:"h23",timeZoneName:"short"};
         if(stamp.getMilliseconds()){options.fractionalSecondDigits=3;}
         var fields=["Recorded "+stamp.toLocaleString(undefined,options)];
         if(numeric(row.bucket_start) && row.bucket_start>=0 && row.bucket_start<=row.updated_at){
@@ -441,7 +441,13 @@ $(function () {
     }
     function history(rows, available, advancedOnly) {
         var now=Date.now()/1000;
-        rows=rows.filter(function(r){return numeric(r.updated_at) && r.updated_at>=now-range*60 && r.updated_at<=now;});
+        // Exact timestamps identify graph points. Keep the last record for
+        // a repeated timestamp; distinct fractional seconds remain distinct.
+        var unique=new Map();
+        rows.forEach(function(r){
+            if(r && numeric(r.updated_at) && r.updated_at>=now-range*60 && r.updated_at<=now){unique.set(r.updated_at,r);}
+        });
+        rows=Array.from(unique.values()).sort(function(a,b){return a.updated_at-b.updated_at;});
         if(!advancedOnly){
             $("#asqm-history-status").text(available ? rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution" : "History unavailable");
             rateChart("asqm-down-chart",rows,0);
@@ -499,7 +505,7 @@ $(function () {
                     historyAvailable=!!(data && data.history_available);
                     history(lastRows,historyAvailable);
                 }
-                $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString() : "Refresh failed");
+                $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString(undefined,{hourCycle:"h23"}) : "Refresh failed");
             })
             .fail(function () {
                 $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
