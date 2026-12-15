@@ -206,6 +206,22 @@ regulation or safety benefit.
   acceptance, install-only review and actual target lifecycle/soak tests.
   Optional research stages remain separate. No stable release.
 
+## 1.17 follow-up during RC1 target soak
+
+- [x] Single contextual Settings action and blank automatic fields; preserve
+  backend rc values and stopped-service behavior. Regression tests added.
+- [x] Compact stopped acceptance report retains verdicts, failed checks,
+  integrity and measurement summaries; no change to acceptance authority.
+- [x] Classify native compiler failures using bounded fixed categories in
+  topology, FQ-CoDel, queue, combined and passive shadows; project only
+  allowlisted labels, never compiler stderr. Regression tests added.
+- [ ] Verify follow-up CI and native compiler categories; repair actual
+  FreeBSD ABI mismatches rather than relaxing compiler warnings.
+- [ ] Diagnose passive capture setup failure without weakening descriptor
+  rights, filter, DLT, namespace or stopped-service guards.
+- [ ] Compare installed RC1 CPU, calls, RSS and latency over matched load
+  and long soak; preserve exact tested commit until operator transition.
+
 ## Optional / deferred until measurements justify complexity
 
 - Native counters: experimental implementation exists; verify real FreeBSD
