@@ -344,7 +344,10 @@ class LearnedRatesTests(unittest.TestCase):
         self.event((155000,30000),(159650,30000),committed=True)
         self.event((159650,30000),(159650,30000),confirmed=True)
         self.assertEqual(self.learned.hints(),(189300,31000))
-        self.assertEqual(runtime.sqm.bounded_private_json(self.path,4096),old)
+        partial=runtime.sqm.bounded_private_json(self.path,4096)
+        self.assertEqual(partial['schema'],3)
+        self.assertEqual(partial['entries'],old['entries'])
+        self.assertEqual(partial['last_confirmed'][0]['rate_kbit'],159650)
         self.event((159650,30000),(189300,30000),committed=True)
         self.event((189300,30000),(189300,30000),confirmed=True)
         saved=runtime.sqm.bounded_private_json(self.path,4096)
@@ -570,3 +573,32 @@ class LearnedRatesTests(unittest.TestCase):
                     else:
                         self.assertIsNone(self.learned.hints()[direction])
                     self.assertIsNone(self.learned.hints()[1-direction])
+
+
+    def test_scoped_secondary_step_survives_restart_without_becoming_startup_target(self):
+        scope='d'*64
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        initial=(155000,30000)
+        high=(186900,30000)
+        lower=(179300,30000)
+        self.event(initial,high,committed=True)
+        self.event(high,high,confirmed=True)
+        self.policy.rates=initial
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.now+=10
+        self.event(initial,lower,committed=True)
+        self.event(lower,lower,confirmed=True)
+        stamp=self.now
+        stored=runtime.sqm.bounded_private_json(self.path,4096)
+        self.assertEqual(stored['schema'],3)
+        self.assertEqual(stored['entries'][0]['rate_kbit'],186900)
+        self.assertEqual(stored['last_confirmed'][0]['rate_kbit'],179300)
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.assertEqual(restored.hints(),(186900,None))
+        self.assertEqual(restored.last_confirmed[0][0]['confirmed_at'],stamp)
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,
+            scope='e'*64).last_confirmed,[None,None])
+        self.policy.route='f'*64
+        changed=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.assertEqual(changed.last_confirmed,[None,None])
+        self.assertEqual(changed.hints(),(186900,None))
