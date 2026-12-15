@@ -22,6 +22,21 @@ class AcceptanceTests(unittest.TestCase):
             self.assertLessEqual(timeout,90)
             self.assertNotIn('--provision-identity',argv)
 
+    def test_boot_capability_gate_is_explicit_and_read_only(self):
+        import native_boot_capability as capability
+        from unittest.mock import Mock
+        self.assertNotIn('boot_recovery_capability',{r[0] for r in gate.commands('nobody',False)})
+        rows={r[0]:r for r in gate.commands('nobody',True,True)}
+        self.assertEqual(rows['boot_recovery_capability'][1][-1],'scripts/native_boot_capability.py')
+        for values,ok,supported in ((['a'*64,'a'*64],True,True),
+                                    (['a'*64,'b'*64],False,True),
+                                    ([None,None],False,False)):
+            result=capability.collect(Mock(side_effect=values))
+            self.assertEqual(result['ok'],ok)
+            self.assertEqual(result['boot_id_supported'],supported)
+            self.assertFalse(result['production_authorization'])
+            self.assertNotIn('a'*64,str(result))
+
     def test_success_never_authorizes_production(self):
         with patch.object(gate.native_integrity,'collect',return_value={}), \
                 patch.object(gate.native_integrity,'compare',return_value={
