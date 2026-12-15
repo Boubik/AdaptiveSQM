@@ -285,10 +285,17 @@ regulation or safety benefit.
 - [x] Add --brief trial projection preserving exact commit verdict, health,
   recovery, counters, learned advice and significant bounded log events.
   Report total telemetry-only share directly; no additional native reads.
-- [ ] Investigate overly conservative worker rotation holds: currently
-  maximum no-gain backoff after any write, including confirmed gain.
-  Change only with independently tracked prior write cooldowns, not
-  worker-supplied timers; no current relaxation.
+- [x] Bound scheduled sample-budget rotation hold after the latest durably
+  confirmed independent gain to 30 seconds after confirmation, preserving
+  every earlier adverse write hold and inherited hold. Unknown writes,
+  rollback, reduction, pause, error, and vendor reconciliation retain the
+  conservative maximum. Trusted broker verifies the same hold at replacement
+  and dispatch; no worker-provided timer. Virtual lifecycle and interrupted
+  retrace coverage; native rotation still to verify.
+- [x] Strict recent-history JSON decoding (duplicate fields, nonfinite
+  constants and overflowed floats); latest record wins on exact repeated
+  timestamp, distinct fractional seconds retained. Align graph selection and
+  24-hour labels; offline history and dashboard regressions added.
 - [ ] RC2 native lifecycle/soak, further warm retrace improvements, GUI and
   security review remain required before release.
 
