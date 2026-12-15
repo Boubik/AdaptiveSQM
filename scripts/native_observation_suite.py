@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Run fixed, independent stopped-service shadows; never activate a backend."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+
+ROOT=Path(__file__).resolve().parents[1]
+STAGES=(
+    ('counters','native_counter_shadow.py',20),
+    ('route','native_route_shadow.py',5),
+    ('addresses','native_address_shadow.py',5),
+    ('bandwidth','native_bandwidth_shadow.py',5),
+    ('original_probe','native_api_shadow.py',5),
+)
+ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
+
+
+def unique(items):
+    result={}
+    for key,value in items:
+        if key in result:
+            raise ValueError('Duplicate report field')
+        result[key]=value
+    return result
+
+
+def invalid_constant(value):
+    raise ValueError('Non-finite report field')
+
+
+def run():
+    results=[]
+    report=dict(schema=1,ok=False,production_authorization=False,
+                native_backend_active=False,stages=results,
+                note='Independent stopped-service checks; not a continuous lease or production authorization.')
+    for name,script,count in STAGES:
+        started=time.monotonic()
+        item=dict(stage=name,ok=False)
+        results.append(item)
+        try:
+            proc=subprocess.run([sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),
+                '--samples',str(count)],cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
+                capture_output=True,timeout=180,close_fds=True)
+            if not 1<=len(proc.stdout)<=16384:
+                raise ValueError('Invalid report length')
+            row=json.loads(proc.stdout,object_pairs_hook=unique,parse_constant=invalid_constant)
+            if (type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1 or
+                    type(row.get('ok')) is not bool or row.get('production_authorization') is not False or
+                    row.get('native_backend_active') is not False):
+                raise ValueError('Invalid report schema')
+            # Child output is produced by these exact fixed scripts. Still
+            # expose only expected stage/failure labels and numeric metrics.
+            item['ok']=proc.returncode==0 and row['ok'] is True and row.get('samples')==count
+            for key in ('samples','address_count','bandwidth_bits','maximum_rounding_bps',
+                        'lookups_per_sample','subprocesses_per_native_lookup','subprocesses_per_native_read',
+                        'counter_mean_ms','cli_counter_mean_ms','bandwidth_mean_ms'):
+                value=row.get(key)
+                if type(value) in (int,float) and 0<=value<=10**12:
+                    item[key]=value
+            for key in ('native','cli','native_batch','cli_batch','full_cli_snapshot'):
+                value=row.get(key)
+                if type(value) is dict and set(value)=={'median_ms','max_ms'} and all(
+                        type(v) in (int,float) and 0<=v<=10**9 for v in value.values()):
+                    item[key]=value
+            if row.get('failed_stage') in ('lease','initial_state','source','compile','load',
+                    'observation','decoder_selftest','counter_observation','bandwidth_observation','final_state'):
+                item['failed_stage']=row['failed_stage']
+        except (OSError,ValueError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError):
+            item['error']='shadow_failed_or_invalid_report'
+        item['elapsed_seconds']=round(time.monotonic()-started,3)
+        if not item['ok']:
+            return report
+    return dict(report,ok=True)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.parse_args()
+    if platform.system()!='FreeBSD' or os.geteuid()!=0:
+        parser.error('Requires root on FreeBSD and a clean stopped service')
+    row=run()
+    print(json.dumps(row,sort_keys=True,allow_nan=False))
+    return 0 if row['ok'] else 2
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
