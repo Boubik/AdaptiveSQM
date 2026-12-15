@@ -27,15 +27,18 @@ $(function () {
         return !busy && running===true && !!revision && recovery!==null &&
             reload===false && setup==="no_pending_receipt";
     }
+    function canSave(){
+        return !busy && running===false && !!revision && recovery===false && reload===false;
+    }
+    var automaticFields=["interface","min_down","min_up","max_down","max_up"];
     function buttons(){
-        $("#asqm-apply").prop("disabled",!canApply());
+        $("#asqm-apply").text(running===true?"Apply & Restart":"Apply").prop("disabled",!canApply() && !canSave());
         $("#asqm-start").removeClass("btn-success btn-default").addClass(running===true?"btn-success":"btn-default")
             .attr("title",running===true?"Service running":"Start")
             .attr("aria-label",running===true?"Service running":"Start");
         $("#asqm-stop").removeClass("btn-danger btn-default").addClass(running===false?"btn-danger":"btn-default")
             .attr("title",running===false?"Service stopped":"Stop")
             .attr("aria-label",running===false?"Service stopped":"Stop");
-        $("#asqm-save").prop("disabled",busy || running!==false || !revision || recovery!==false || reload!==false);
         $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-stop").prop("disabled",busy || running!==true);
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
@@ -58,7 +61,7 @@ $(function () {
             if(recovery===true){state+=running ? " · Recovery journal present (normal during active operation)" : " · Recovery journal retained; resolve before save/start";}
             if(reload===true){state+=" · Shaper reload verification pending; start/save blocked";}
             $("#asqm-setup-state").text(state);
-            fields.forEach(function(k){$("#asqm-setting-"+k).val(r.settings[k]);});
+            fields.forEach(function(k){var v=r.settings[k];$("#asqm-setting-"+k).val(automaticFields.indexOf(k)>=0 && v==="auto"?"":v);});
             $("#asqm-service-state").text(running?"Service running":"Service stopped").removeClass("label-success label-danger").addClass("label "+(running?"label-success":"label-danger"));
         }).fail(function(){unknown();message("Settings unavailable");})
         .always(function(){busy=false;buttons();});
@@ -76,17 +79,15 @@ $(function () {
     function values(){
         var data={};
         fields.forEach(function(k){data[k]=String($("#asqm-setting-"+k).val());});
+        ["interface","min_down","min_up"].forEach(function(k){if(data[k]===""){data[k]="auto";}});
         return data;
     }
     $("#asqm-apply").on("click",function(){
+        if(canSave()){action("save",{revision:revision,settings:values()});return;}
         if(!canApply()){return;}
         if(window.confirm("Apply settings and restart AdaptiveSQM? This briefly interrupts regulation. Use independent console access.")){
             action("save",{revision:revision,settings:values(),operation:"apply_restart"});
         }
-    });
-    $("#asqm-save").on("click",function(){
-        if(running!==false || !revision || recovery!==false || reload!==false){return;}
-        action("save",{revision:revision,settings:values()});
     });
     ["start","stop","restart"].forEach(function(name){
         $("#asqm-"+name).on("click",function(){
@@ -131,19 +132,18 @@ $(function () {
                 <tr><td><label for="asqm-setting-enable">Autostart</label></td><td><select id="asqm-setting-enable" class="selectpicker" data-width="auto"><option value="YES">Enabled</option><option value="NO">Disabled</option></select></td></tr>
                 <tr><td><label for="asqm-setting-active">Operating mode</label></td><td><select id="asqm-setting-active" class="selectpicker" data-width="auto"><option value="YES">Active</option><option value="NO">Observe only</option></select></td></tr>
                 <tr><td><label for="asqm-setting-profile">Profile</label></td><td><select id="asqm-setting-profile" class="selectpicker" data-width="auto"><option value="low-latency">Low latency</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="throughput">Throughput</option></select></td></tr>
-                <tr><td><label for="asqm-setting-interface">WAN interface</label></td><td><input id="asqm-setting-interface" class="form-control" type="text" maxlength="15"><p class="help-block">auto or runtime interface name, e.g. pppoe0.</p></td></tr>
+                <tr><td><label for="asqm-setting-interface">WAN interface</label></td><td><input id="asqm-setting-interface" class="form-control" type="text" maxlength="15" placeholder="Automatic"><p class="help-block">Leave empty for automatic detection, or enter a runtime interface name (e.g. pppoe0).</p></td></tr>
                 <tr><td><label for="asqm-setting-probe_targets">ICMP targets</label></td><td><input id="asqm-setting-probe_targets" class="form-control" type="text" maxlength="60"><p class="help-block">Exactly three distinct IPv4 addresses separated by commas.</p></td></tr>
                 <tr><td><label for="asqm-setting-snapshot_interval">Shaper check interval</label></td><td><select id="asqm-setting-snapshot_interval" class="selectpicker" data-width="auto"><option value="1">1 second</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="4">4 seconds</option><option value="5">5 seconds</option></select></td></tr>
             </tbody>
             <thead><tr><th colspan="2">Bandwidth bounds (Mbit/s)</th></tr></thead>
             <tbody>
-                <tr><td><label for="asqm-setting-min_down">Minimum download</label></td><td><input id="asqm-setting-min_down" class="form-control" type="text" maxlength="9"></td></tr>
-                <tr><td><label for="asqm-setting-min_up">Minimum upload</label></td><td><input id="asqm-setting-min_up" class="form-control" type="text" maxlength="9"><p class="help-block">auto or a positive decimal rate.</p></td></tr>
+                <tr><td><label for="asqm-setting-min_down">Minimum download</label></td><td><input id="asqm-setting-min_down" class="form-control" type="text" maxlength="9" placeholder="Automatic"></td></tr>
+                <tr><td><label for="asqm-setting-min_up">Minimum upload</label></td><td><input id="asqm-setting-min_up" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p class="help-block">Leave empty for automatic minimum, or enter a positive decimal rate.</p></td></tr>
                 <tr><td><label for="asqm-setting-max_down">Maximum download</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum download information" aria-expanded="false" aria-controls="asqm-max-down-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_down" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-down-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
                 <tr><td><label for="asqm-setting-max_up">Maximum upload</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum upload information" aria-expanded="false" aria-controls="asqm-max-up-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_up" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-up-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
-                <tr><td></td><td><button id="asqm-save" class="btn btn-primary" disabled>Save</button>
-                <button id="asqm-apply" class="btn btn-primary" disabled>Apply &amp; Restart</button>
-                <p class="help-block">Save is available while stopped. Apply &amp; Restart is available while running and requires confirmation.</p><p id="asqm-settings-message" role="status"></p></td></tr>
+                <tr><td></td><td><button id="asqm-apply" class="btn btn-primary" disabled>Apply</button>
+                <p class="help-block">Apply saves settings while stopped. While running, Apply &amp; Restart requires confirmation.</p><p id="asqm-settings-message" role="status"></p></td></tr>
             </tbody>
         </table>
     </div>
