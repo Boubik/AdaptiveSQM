@@ -192,10 +192,10 @@ class ResetTests(unittest.TestCase):
 
 
 class RuntimeRestartTests(unittest.TestCase):
-    def exercise(self,wrong=False):
+    def exercise(self,wrong=False,initial_mismatch=False):
         cfg=runtime.Config('igc0','a'*64,tuple(sqm.DEFAULT_TARGETS),
                            (None,None),(None,None),(20.,30.,50.),None)
-        first=SimpleNamespace(identity='b'*64,route='c'*64,rates=(205000,41000))
+        first=SimpleNamespace(identity='b'*64,route='c'*64,rates=(205000 if initial_mismatch else 200000,41000))
         second=SimpleNamespace(identity=first.identity,route=first.route,
                                rates=(199000 if wrong else 200000,41000))
         reader=Mock()
@@ -204,7 +204,7 @@ class RuntimeRestartTests(unittest.TestCase):
         gate.hold.side_effect=lambda expected=None,**kw:nullcontext(
             'first' if expected is None else expected)
         policies=[]
-        def begin(policy,*args):
+        def begin(policy,*args,**kwargs):
             policies.append(policy)
             return nullcontext(Mock(policy=policy))
         rows=[]
@@ -212,6 +212,8 @@ class RuntimeRestartTests(unittest.TestCase):
         def identity_check():
             return 'd'*64
         identity_check.observation=nullcontext
+        identity_check.persistent=lambda: {'pipes':[]}
+
         def rotating(*args,**kw):
             self.assertIs(kw['observation'],identity_check.observation)
             kw['publish']({'sequence':1})
@@ -231,10 +233,19 @@ class RuntimeRestartTests(unittest.TestCase):
                 patch.object(runtime.trusted_measurements,'Collector',return_value=Mock()), \
                 patch.object(runtime.sqm,'configure_targets'), \
                 patch.object(runtime.sqm,'configure_binding'), \
+                patch.object(runtime.sqm,'configured_binding_rates',return_value=(200000,41000)), \
                 patch.object(runtime.sqm,'IFACE','fixture'), \
                 patch.object(runtime,'settle_reset',return_value=('second',(200000,41000))), \
                 patch.object(runtime.session_lifecycle,'run_rotating',side_effect=rotating), \
                 patch.object(runtime.sqm,'emit'):
+            if initial_mismatch:
+                with self.assertRaisesRegex(ValueError,'Initial live rates differ'):
+                    runtime.run(cfg,9,2,stopping=lambda:False,publish=rows.append,
+                                progress=Mock(),rotate_workers=True,rebase=rebase)
+                self.assertEqual(policies,[])
+                self.assertEqual(rows,[])
+                rebase.assert_not_called()
+                return
             if wrong:
                 with self.assertRaisesRegex(ValueError,'restart evidence changed'):
                     runtime.run(cfg,9,2,stopping=lambda:False,publish=rows.append,
@@ -256,3 +267,6 @@ class RuntimeRestartTests(unittest.TestCase):
 
     def test_changed_rates_before_new_journal_fail_closed(self):
         self.exercise(wrong=True)
+
+    def test_wrong_initial_rate_never_opens_native_backend(self):
+        self.exercise(initial_mismatch=True)
