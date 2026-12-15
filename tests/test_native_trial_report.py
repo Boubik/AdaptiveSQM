@@ -299,3 +299,15 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn(rows[0],compact)
         self.assertEqual(compact[0],rows[1])
         self.assertEqual(len(compact),7)
+
+
+    def test_compact_keeps_latest_learned_decision_per_direction(self):
+        rows=[dict(event='isolated_learned_decision',ts='old',direction='up'),
+              dict(event='isolated_learned_decision',ts='new',direction='up'),
+              dict(event='isolated_learned_decision',ts='down',direction='down')]
+        rows.extend(dict(event='isolated_worker_rotation',ts=str(i)) for i in range(20))
+        result=trial.compact_events(rows)
+        self.assertNotIn(rows[0],result)
+        self.assertIn(rows[1],result)
+        self.assertIn(rows[2],result)
+        self.assertEqual(len(result),8)
