@@ -461,3 +461,21 @@ class PublicationTests(unittest.TestCase):
             emit.assert_called_once_with(event='history_error',
                 error='isolated history publication failed',history_kind='recent')
             self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],1)
+
+
+    def test_history_and_diagnostic_failure_does_not_skip_other_sink(self):
+        with patch.object(sqm,'append_history',side_effect=OSError('fixture')), \
+                patch.object(sqm,'append_archive') as archive, \
+                patch.object(sqm,'emit',side_effect=OSError('log unavailable')):
+            self.publisher.baseline_state=True
+            self.publish()
+            archive.assert_called_once()
+            self.assertIn('recent',self.publisher.history_faults)
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],1)
+        with patch.object(sqm,'append_history'),patch.object(sqm,'append_archive') as archive, \
+                patch.object(sqm,'emit',side_effect=OSError('log unavailable')):
+            self.clock=60.
+            self.publish(sample(sequence=2))
+            archive.assert_called_once()
+            self.assertEqual(self.publisher.history_faults,{})
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],2)
