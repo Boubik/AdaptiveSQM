@@ -278,3 +278,26 @@ class ChannelTests(unittest.TestCase):
         for value in (b'{"schema":1,"schema":1}',b'x'*513):
             with self.assertRaises(ValueError): c.decode(value)
         compile(native.child_source(),'<channel-child>','exec')
+
+
+    def test_clean_rollback_keeps_hint_only_until_next_broker_ceiling(self):
+        for ceiling in ([220000,45000],[None,45000]):
+            e=self.engine()
+            e.ctl.learned_hint=[220.,45.]
+            for seq in range(1,6):
+                p=e.step(dict(self.sample(seq),learned_ceiling=[220000,45000],
+                              gain_state='idle',increase_allowed=[True,False]))
+            self.assertEqual(p['decision'],[0,205000,'increase_down'])
+            e.acknowledge(dict(schema=1,kind='applied',sequence=5,rates=[205000,native.RATES[1]]))
+            p=e.step(dict(self.sample(6),rates=list(e.rates),traffic=[.1,.1],
+                          gain_state='rollback',learned_ceiling=[220000,45000]))
+            self.assertEqual(p['decision'],[0,200000,'rollback_probe_trusted_evidence_lost'])
+            e.acknowledge(dict(schema=1,kind='applied',sequence=6,rates=list(native.RATES)))
+            self.assertEqual(e.ctl.learned_hint,[220.,45.])
+            p=e.step(dict(self.sample(7),traffic=[.1,.1],gain_state='idle',
+                          learned_ceiling=ceiling,increase_allowed=[False,False]))
+            self.assertIsNone(p['decision'])
+            self.assertEqual(e.ctl.learned_hint,[220. if ceiling[0] else None,45.])
+            e.step(dict(self.sample(8),traffic=[.1,.1],gain_state='idle',
+                        learned_ceiling=[230000,45000],increase_allowed=[False,False]))
+            self.assertEqual(e.ctl.learned_hint,[220. if ceiling[0] else None,45.])
