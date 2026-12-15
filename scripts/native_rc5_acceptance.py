@@ -332,7 +332,7 @@ def compact_report(row):
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
               'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
               'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
-              'median_absolute_recent_reference_difference_ms')}
+              'median_absolute_recent_reference_difference_ms','paired_changes')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
