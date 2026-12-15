@@ -28,7 +28,7 @@ class CounterEpochFault(ValueError):
 
 class ProbeEpochFault(ValueError):
     """Terminal trusted probe source fault, not ordinary missing replies."""
-    REASONS=('echo_transport','echo_result','echo_scope')
+    REASONS=('echo_setup','echo_transport','echo_result','echo_scope')
     def __init__(self,reason):
         if reason not in self.REASONS:
             raise ValueError('Invalid probe failure category')
