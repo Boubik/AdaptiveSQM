@@ -3,6 +3,7 @@
  * Build against the target FreeBSD headers. No writes, packet transmission,
  * arbitrary sockopts, privilege changes, or user-supplied kernel buffers.
  */
+#ifndef ASQM_DECODER_FIXTURE
 #include <sys/param.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -13,6 +14,7 @@
 #include <netinet/ip_fw.h>
 #include <netinet/ip_dummynet.h>
 #include <ifaddrs.h>
+#endif
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -21,7 +23,27 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifdef ASQM_DECODER_FIXTURE
+/* Synthetic 32-bit bandwidth ABI, only for offline decoder testing.
+ * Never use these declarations for a real kernel query. */
+enum { DN_LINK=1, DN_FS=2, DN_SCH=3, DN_TEXT=9, DN_CMD_GET=0x82 };
+struct dn_id {
+    uint16_t len;
+    uint8_t type, subtype;
+    uint32_t id;
+};
+struct dn_link {
+    struct dn_id oid;
+    int32_t link_nr;
+    uint32_t bandwidth;
+    int delay;
+    uint64_t burst;
+};
+#endif
+
 #define BUFFER_LIMIT (1024u * 1024u)
+
+#ifndef ASQM_DECODER_FIXTURE
 
 static int
 number(const char *s, uint32_t *out)
@@ -76,6 +98,8 @@ counters(const char *name)
     return 0;
 }
 
+#endif
+
 /* The kernel returns variable-length objects. memcpy avoids unaligned loads.
  * Never interpret a partial record or accept ambiguous selected link IDs.
  */
@@ -85,6 +109,9 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
 {
     size_t offset = 0;
     unsigned int seen[2] = {0, 0};
+    uint64_t found[2] = {0, 0};
+    if (buf == NULL || len > BUFFER_LIMIT || ids[0] == ids[1])
+        return -1;
     while (offset < len) {
         struct dn_id oid;
         if (len - offset < sizeof(oid))
@@ -106,7 +133,7 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
                     if (++seen[i] != 1 || link.bandwidth == 0 ||
                         link.delay != 0 || link.burst != 0)
                         return -1;
-                    rates[i] = link.bandwidth;
+                    found[i] = link.bandwidth;
                 }
             }
         } else if (oid.type < DN_FS || oid.type > DN_TEXT) {
@@ -114,7 +141,11 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
         }
         offset += oid.len;
     }
-    return seen[0] == 1 && seen[1] == 1 ? 0 : -1;
+    if (seen[0] != 1 || seen[1] != 1)
+        return -1;
+    rates[0] = found[0];
+    rates[1] = found[1];
+    return 0;
 }
 
 /* Exercise the actual target-header layout and decoder without any socket. */
@@ -143,6 +174,29 @@ selftest(void)
         rates[0] != 1500123456 || rates[1] != 30000000 ||
         links(buf, sizeof(buf) - 1, ids, rates) == 0)
         return -1;
+    for (size_t size = 0; size < sizeof(buf); ++size) {
+        rates[0] = 123;
+        rates[1] = 456;
+        if (links(buf, size, ids, rates) == 0 ||
+            rates[0] != 123 || rates[1] != 456)
+            return -1;
+    }
+    /* Try all single-byte substitutions. Any accepted result must have
+     * two positive rates; failed parses must never publish partial output. */
+    for (size_t i = 0; i < sizeof(buf); ++i) {
+        unsigned char saved = buf[i];
+        for (unsigned int value = 0; value <= 255; ++value) {
+            buf[i] = (unsigned char)value;
+            rates[0] = 123;
+            rates[1] = 456;
+            if (links(buf, sizeof(buf), ids, rates) == 0) {
+                if (rates[0] == 0 || rates[1] == 0)
+                    return -1;
+            } else if (rates[0] != 123 || rates[1] != 456)
+                return -1;
+        }
+        buf[i] = saved;
+    }
     memcpy(buf + sizeof(header) + sizeof(first), &first, sizeof(first));
     if (links(buf, sizeof(buf), ids, rates) == 0)
         return -1;
@@ -154,6 +208,14 @@ selftest(void)
     return 0;
 }
 
+#ifdef ASQM_DECODER_FIXTURE
+/* This build has no socket, interface query or privileged operation. */
+int
+main(void)
+{
+    return selftest() == 0 ? 0 : 2;
+}
+#else
 static int
 bandwidth(const uint32_t ids[2])
 {
@@ -203,3 +265,5 @@ main(int argc, char **argv)
         return bandwidth(ids) == 0 ? 0 : 2;
     return 2;
 }
+
+#endif
