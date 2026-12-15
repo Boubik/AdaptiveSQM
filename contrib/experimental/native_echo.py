@@ -171,24 +171,34 @@ class ConnectedEchoTransport:
     def receive(self,timeout):
         if type(timeout) not in (float,int) or not 0<timeout<=DEADLINE:
             raise ValueError('Invalid echo receive deadline')
-        ready,_,_=select.select(self.sockets,(),(),timeout)
-        if not ready:
-            return None
-        # Round-robin among ready sockets. A noisy target must not starve
-        # other targets merely because its socket appears first in select().
-        start=self.next_read
-        for offset in range(3):
-            i=(start+offset)%3
-            sock=self.sockets[i]
-            if sock not in ready:
-                continue
-            self.next_read=(i+1)%3
-            # The receive cap exceeds any supported reply. Truncated or
-            # unrelated datagrams fail exact length and challenge validation.
-            try:
-                return i,sock.recv(256)
-            except BlockingIOError:
-                continue
+        started=tick(time.monotonic)
+        previous=started
+        # A readiness notification can race with a nonblocking read. Do
+        # not prematurely mark all targets absent on the first empty
+        # notification. Recheck within the original deadline, with a
+        # fixed retry budget even if a descriptor repeatedly reports ready.
+        for _ in range(4):
+            now=tick(time.monotonic)
+            if now<previous:
+                raise ValueError('Echo receive clock regressed')
+            previous=now
+            remaining=timeout-(now-started)
+            if remaining<=0:
+                return None
+            ready,_,_=select.select(self.sockets,(),(),remaining)
+            if not ready:
+                return None
+            start=self.next_read
+            for offset in range(3):
+                i=(start+offset)%3
+                sock=self.sockets[i]
+                if sock not in ready:
+                    continue
+                self.next_read=(i+1)%3
+                try:
+                    return i,sock.recv(256)
+                except BlockingIOError:
+                    continue
         return None
 
 
