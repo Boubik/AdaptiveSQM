@@ -1,0 +1,209 @@
+"""Stopped-lab-only non-root BPF aggregate process; no production caller.
+
+Parent opens locked read-only capture descriptors, pins WAN independently
+and accepts bounded advisory aggregates only. Child cannot authorize rates.
+"""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import socket
+import stat
+import subprocess
+import sys
+
+import native_api_shadow as shadow
+from native_passive_reader import NativeReader
+from hybrid_probe_shadow import freshness,number
+import broker_ipc
+import controller_channel as channel
+
+MODULES=('native_passive_reader','passive_stream_merge','passive_capture_batch',
+         'passive_ipv4','passive_rtt')
+MAX_SAMPLES=60
+
+BOOT=r'''
+import ctypes, json, os, resource, socket, struct, sys
+uid,gid,ipc,count,fd0,size0,fd1,size1=map(int,sys.argv[1:9])
+stage,interface,local=sys.argv[9:12]
+if (uid<=0 or gid<=0 or not 1<=count<=60 or
+        os.getresuid()!=(uid,uid,uid) or os.getresgid()!=(gid,gid,gid) or
+        set(os.getgroups())-{gid} or len({ipc,fd0,fd1})!=3 or
+        min(ipc,fd0,fd1)<3 or not all(0<n<=16384 for n in (size0,size1))):
+    raise RuntimeError("Invalid capture worker identity or descriptor budget")
+for kind,maximum in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
+        (resource.RLIMIT_AS,256*1024*1024),(resource.RLIMIT_NOFILE,64),
+        (resource.RLIMIT_CPU,5)):
+    soft,hard=resource.getrlimit(kind)
+    value=min([maximum]+[v for v in (soft,hard) if v!=resource.RLIM_INFINITY])
+    resource.setrlimit(kind,(value,value))
+sys.path.insert(0,stage)
+from native_passive_reader import NativeReader,Pair
+sys.path.pop(0)
+local=bytes.fromhex(local)
+library=ctypes.CDLL(stage+"/passive.so",mode=os.RTLD_LOCAL|os.RTLD_NOW)
+reader=NativeReader(library,interface,local)
+# Generate epoch and opaque flow salt before entering capability mode.
+pair=Pair(reader,((fd0,size0),(fd1,size1)),local,lambda:None)
+s=socket.socket(fileno=ipc)
+libc=ctypes.CDLL(None,use_errno=True)
+mode=ctypes.c_uint()
+if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
+    raise RuntimeError("Capsicum required")
+def send(row):
+    data=json.dumps(row,separators=(",",":"),allow_nan=False).encode("ascii")
+    if not 1<=len(data)<=512:
+        raise ValueError("Invalid aggregate frame")
+    s.settimeout(2.)
+    s.sendall(struct.pack("!H",len(data))+data)
+try:
+    send(dict(schema=1,ready=True,capsicum=True))
+    for sequence in range(1,count+1):
+        s.settimeout(10.)
+        if s.recv(1)!=b"R":
+            raise ValueError("Invalid fixed capture request")
+        row=pair.collect()
+        if row.get("ok") is not True or pair.closed:
+            raise ValueError("Capture epoch invalid")
+        row["sequence"]=sequence
+        send(row)
+finally:
+    pair.close()
+    s.close()
+'''
+
+
+def fixture_identity(name):
+    if type(name) is not str or not name or len(name)>64:
+        raise ValueError('Invalid existing fixture identity')
+    user=pwd.getpwnam(name)
+    if (user.pw_uid<=0 or user.pw_gid<=0 or user.pw_shell not in
+            ('/usr/sbin/nologin','/sbin/nologin','/bin/false','/usr/bin/false')):
+        raise ValueError('Non-login fixture identity required')
+    return user.pw_uid,user.pw_gid
+
+
+def stage_sources(stage):
+    """Stage only fixed verified program sources, never captured packets."""
+    stage=Path(stage)
+    info=stage.lstat()
+    library=(stage/'passive.so').lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or
+            stat.S_IMODE(info.st_mode)!=0o700 or not stat.S_ISREG(library.st_mode) or
+            library.st_uid!=0 or library.st_nlink!=1 or library.st_mode&0o022):
+        raise ValueError('Unsafe capture sandbox staging')
+    for name in MODULES:
+        data=shadow.read_source(shadow.ROOT/'contrib/experimental'/(name+'.py'))
+        with (stage/(name+'.py')).open('xb') as stream:
+            stream.write(data)
+        (stage/(name+'.py')).chmod(0o444)
+    (stage/'passive.so').chmod(0o555)
+    # Only code needs to be readable by the non-root child. No directory
+    # writes or listing permissions; parent owns all staged source bytes.
+    stage.chmod(0o711)
+
+
+def aggregate(row,sequence):
+    if (type(row) is not dict or set(row)!={'schema','ok','reason','accepted_headers',
+                'rtt','freshness','closed','watermark_age_seconds','sequence'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            type(row['sequence']) is not int or row['sequence']!=sequence or
+            row['ok'] is not True or row['closed'] is not False or row['reason']!='observed' or
+            type(row['accepted_headers']) is not int or not 0<=row['accepted_headers']<=128 or
+            not number(row['watermark_age_seconds'],0,1)):
+        raise ValueError('Invalid sandbox capture frame')
+    rtt=row['rtt']
+    if (type(rtt) is not dict or set(rtt)!={'schema','source','samples','median_ms','p90_ms','saturated'} or
+            type(rtt['schema']) is not int or rtt['schema']!=1 or
+            rtt['source']!='passive_tcp_handshake' or rtt['saturated'] is not False or
+            type(rtt['samples']) is not int or not 0<=rtt['samples']<=256 or
+            any((v is not None if rtt['samples']==0 else not number(v,0,2000))
+                for v in (rtt['median_ms'],rtt['p90_ms']))):
+        raise ValueError('Invalid sandbox RTT aggregate')
+    freshness(row['freshness'])
+    if row['freshness']['saturated'] or row['freshness']['recent_samples']>rtt['samples']:
+        raise ValueError('Inconsistent sandbox freshness')
+    return {k:v for k,v in row.items() if k!='sequence'}
+
+
+class Client:
+    def __init__(self,sock,proc,guard,count):
+        self.sock,self.proc,self.guard,self.count=sock,proc,guard,count
+        self.sequence=0
+        self.closed=False
+
+    def collect(self):
+        if self.closed or self.sequence>=self.count:
+            raise ValueError('Capture sandbox closed')
+        try:
+            self.guard()
+            if self.proc.poll() is not None:
+                raise ValueError('Capture sandbox exited')
+            self.sock.settimeout(1.)
+            self.sock.sendall(b'R')
+            row=aggregate(channel.decode(broker_ipc.read_frame(self.sock)),self.sequence+1)
+            self.guard()
+            self.sequence+=1
+            if self.sequence==self.count:
+                # Reap before the caller accounts CPU. Never accept the
+                # final report from an abnormal child termination.
+                if self.proc.wait(timeout=3)!=0:
+                    raise ValueError('Capture sandbox did not exit cleanly')
+                self.closed=True
+            return row
+        except BaseException:
+            self.closed=True
+            raise
+
+
+@contextmanager
+def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
+    if (platform.system()!='FreeBSD' or os.geteuid()!=0 or not callable(guard) or
+            type(uid) is not int or not 0<uid<2**32-1 or
+            type(gid) is not int or not 0<gid<2**32-1 or
+            type(count) is not int or not 1<=count<=MAX_SAMPLES):
+        raise ValueError('Invalid stopped capture sandbox launch')
+    stage_sources(stage)
+    reader=NativeReader(library,interface,local)
+    handles=[]
+    proc=None
+    try:
+        guard()
+        for direction in (0,1):
+            item=reader.acquire(direction)
+            if item[0]<3 or any(item[0]==v[0] for v in handles):
+                if item[0]<3:
+                    os.close(item[0])
+                raise ValueError('Invalid capture descriptor')
+            handles.append(item)
+        guard()
+        parent,child=socket.socketpair()
+        with parent,child:
+            proc=subprocess.Popen([sys.executable,'-I','-S','-B','-c',BOOT,
+                str(uid),str(gid),str(child.fileno()),str(count),
+                *(str(v) for item in handles for v in item),
+                str(stage),interface,local.hex()],
+                user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
+                env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
+                pass_fds=(child.fileno(),*(fd for fd,_ in handles)),
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            child.close()
+            while handles:
+                fd,_=handles.pop()
+                os.close(fd)
+            row=channel.decode(broker_ipc.read_frame(parent,timeout=2))
+            if (type(row) is not dict or set(row)!={'schema','ready','capsicum'} or
+                    type(row['schema']) is not int or row['schema']!=1 or
+                    row['ready'] is not True or row['capsicum'] is not True or proc.poll() is not None):
+                raise ValueError('Capture sandbox not ready')
+            guard()
+            yield Client(parent,proc,guard,count)
+    finally:
+        if proc is not None:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=3)
+        for fd,_ in handles:
+            os.close(fd)

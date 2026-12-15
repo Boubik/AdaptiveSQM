@@ -144,6 +144,7 @@ class AcceptanceTests(unittest.TestCase):
             self.assertFalse(result['production_authorization'])
             self.assertTrue(shadow.call_args.kwargs['include_latency'])
             self.assertTrue(shadow.call_args.kwargs['continue_on_failure'])
+            self.assertEqual(shadow.call_args.kwargs['sandbox_user'],'nobody')
 
     def test_core_failure_skips_experimental_suite(self):
         initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])

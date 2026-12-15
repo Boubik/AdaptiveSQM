@@ -1,0 +1,67 @@
+"""Offline capture IPC and sandbox launch checks; no live BPF or root actions."""
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import passive_sandbox as sandbox
+
+
+def row():
+    return dict(schema=1,ok=True,reason='observed',accepted_headers=6,closed=False,
+        sequence=1,watermark_age_seconds=.01,rtt=dict(schema=1,source='passive_tcp_handshake',
+            samples=3,median_ms=10.,p90_ms=12.,saturated=False),
+        freshness=dict(recent_samples=3,latest_age_seconds=.1,saturated=False))
+
+
+class SandboxTests(unittest.TestCase):
+    def test_bootstrap_compiles_and_requires_capability_mode(self):
+        compile(sandbox.BOOT,'<capture-worker>','exec')
+        self.assertLess(sandbox.BOOT.index('libc.cap_enter()'),sandbox.BOOT.index('s.recv(1)'))
+
+    def test_exact_aggregate_schema(self):
+        self.assertNotIn('sequence',sandbox.aggregate(row(),1))
+        for invalid in (dict(row(),schema=True),dict(row(),sequence=True),dict(row(),ok=1),
+                        dict(row(),packet='private'),dict(row(),closed=True),
+                        dict(row(),watermark_age_seconds=2),
+                        dict(row(),rtt=dict(row()['rtt'],median_ms=float('nan'))),
+                        dict(row(),freshness=dict(row()['freshness'],recent_samples=4))):
+            with self.assertRaises(ValueError):
+                sandbox.aggregate(invalid,1)
+
+    def test_client_reaps_final_child_and_never_reuses_failed_epoch(self):
+        for code in (0,2):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            proc.wait.return_value=code
+            client=sandbox.Client(sock,proc,guard,1)
+            with patch.object(sandbox.broker_ipc,'read_frame',return_value=json.dumps(row()).encode()):
+                if code:
+                    with self.assertRaises(ValueError):
+                        client.collect()
+                else:
+                    self.assertEqual(client.collect()['accepted_headers'],6)
+            self.assertTrue(client.closed)
+            self.assertEqual(guard.call_count,2)
+            sock.sendall.assert_called_once_with(b'R')
+            with self.assertRaises(ValueError):
+                client.collect()
+
+    def test_nonroot_or_wrong_platform_never_opens_descriptors(self):
+        with patch.object(sandbox.platform,'system',return_value='Linux'), \
+                patch.object(sandbox,'stage_sources') as stage:
+            with self.assertRaises(ValueError):
+                with sandbox.open_sandbox(None,None,'pppoe0',b'1234',lambda:None,1,1,1):
+                    self.fail('unexpected')
+            stage.assert_not_called()
+
+    def test_fixture_user_requires_existing_nonlogin_uid_gid(self):
+        for uid,gid,shell in ((0,1,'/usr/sbin/nologin'),(1,0,'/usr/sbin/nologin'),
+                              (1,1,'/bin/sh')):
+            with patch.object(sandbox.pwd,'getpwnam',return_value=SimpleNamespace(
+                    pw_uid=uid,pw_gid=gid,pw_shell=shell)):
+                with self.assertRaises(ValueError):
+                    sandbox.fixture_identity('fixture')

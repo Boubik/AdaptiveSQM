@@ -80,3 +80,13 @@ class ObservationSuiteTests(unittest.TestCase):
     def test_continue_requires_guard(self):
         with self.assertRaises(ValueError):
             suite.run(continue_on_failure=True)
+
+    def test_extended_suite_requires_sandbox_proof_when_selected(self):
+        stages=suite.STAGES+suite.LATENCY_STAGES
+        for sandboxed in (True,False):
+            results=[self.child(n,sandboxed=sandboxed) for _,_,n in stages]
+            with patch.object(suite.subprocess,'run',side_effect=results) as run:
+                row=suite.run(include_latency=True,guard=lambda:True,sandbox_user='nobody')
+            self.assertEqual(row['ok'],sandboxed)
+            self.assertEqual(run.call_args.args[0][-1],'--sandbox-user=nobody')
+            self.assertEqual(row['stages'][-1]['sandboxed'],sandboxed)

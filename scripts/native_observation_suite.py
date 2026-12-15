@@ -39,9 +39,11 @@ def invalid_constant(value):
     raise ValueError('Non-finite report field')
 
 
-def run(*,include_latency=False,guard=None,continue_on_failure=False):
+def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None):
     if type(include_latency) is not bool or type(continue_on_failure) is not bool or (
-            guard is not None and not callable(guard)) or (continue_on_failure and guard is None):
+            guard is not None and not callable(guard)) or (continue_on_failure and guard is None) or (
+            sandbox_user is not None and (not include_latency or type(sandbox_user) is not str or
+                                         not sandbox_user or len(sandbox_user)>64 or sandbox_user.startswith('-'))):
         raise ValueError('Invalid observation suite policy')
     results=[]
     report=dict(schema=1,ok=False,production_authorization=False,
@@ -61,6 +63,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False):
             argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
             if name=='passive':
                 argv.append('--compare-active')
+                if sandbox_user is not None:
+                    argv.append('--sandbox-user='+sandbox_user)
             proc=subprocess.run(argv,cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
                 capture_output=True,timeout=180,close_fds=True)
             if not 1<=len(proc.stdout)<=16384:
@@ -74,6 +78,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False):
             # expose only expected stage/failure labels and numeric metrics.
             item['ok']=(proc.returncode==0 and row['ok'] is True and
                         type(row.get('samples')) is int and row['samples']==count)
+            if name=='passive' and sandbox_user is not None:
+                item['sandboxed']=row.get('sandboxed') is True
+                item['ok']=item['ok'] and item['sandboxed']
             for key in ('samples','address_count','bandwidth_bits','maximum_rounding_bps',
                         'lookups_per_sample','subprocesses_per_native_lookup','subprocesses_per_native_read',
                         'dummynet_inventory_dumps_per_batch',
@@ -99,7 +106,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False):
                         all(type(x) in (int,float) and 0<=x<=10**9 for x in v.values())
                         for v in timing.values())):
                 item['timing']=timing
-            if row.get('failed_stage') in ('platform','lease','initial_state','source','compile','load',
+            if row.get('failed_stage') in ('platform','identity','lease','initial_state','source','compile','load',
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state'):
                 item['failed_stage']=row['failed_stage']

@@ -21,6 +21,7 @@ from native_backend import FirewallEpoch
 from native_echo_shadow import local_address,cpu,valid_replies
 from native_passive_reader import open_pair
 from hybrid_probe_shadow import freshness
+import passive_sandbox
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_passive_bpf.c'
 PERIOD=.25
@@ -112,7 +113,7 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     return result
 
 
-def collect(count,*,compare_active=False):
+def collect(count,*,compare_active=False,sandbox_user=None):
     budget(count)
     if type(compare_active) is not bool:
         raise ValueError('Invalid passive comparison mode')
@@ -121,6 +122,8 @@ def collect(count,*,compare_active=False):
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
             raise ValueError('Requires authorized stopped FreeBSD lab')
+        stage='identity'
+        identity=passive_sandbox.fixture_identity(sandbox_user) if sandbox_user is not None else None
         stage='lease'
         with acceptance.stopped_lease() as lease:
             stage='initial_state'
@@ -156,7 +159,8 @@ def collect(count,*,compare_active=False):
                 with ExitStack() as stack:
                     stage='capture_open'
                     with gate.hold() as generation:
-                        pair=stack.enter_context(open_pair(handle,interface,local,guard))
+                        pair=stack.enter_context(open_pair(handle,interface,local,guard) if identity is None
+                            else passive_sandbox.open_sandbox(handle,Path(tmp),interface,local,guard,*identity,count))
                     stage='capture_read'
                     def sample():
                         with gate.hold(generation):
@@ -171,11 +175,14 @@ def collect(count,*,compare_active=False):
                                 guard()
                                 return replies
                     report=measure(count,sample,reference=reference)
+                    report['sandboxed']=identity is not None
+                    if identity is not None:
+                        report['note']+=' Child CPU includes setup and reaping; fixed aggregate IPC only.'
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
         return dict(result,ok=True,**report)
-    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,EOFError,
             OverflowError,RecursionError,subprocess.SubprocessError):
         return dict(result,error='passive_shadow_refused_or_incomplete',failed_stage=stage)
 
@@ -185,10 +192,11 @@ def main():
     parser.add_argument('--samples',type=int,default=20)
     parser.add_argument('--compare-active',action='store_true',
                         help='add a bounded independent CLI echo reference every four collections')
+    parser.add_argument('--sandbox-user',help='existing non-login user for explicit Capsicum capture lab')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=MAX_SAMPLES:
         parser.error('Requires root on FreeBSD, stopped service and 1–60 samples')
-    row=collect(args.samples,compare_active=args.compare_active)
+    row=collect(args.samples,compare_active=args.compare_active,sandbox_user=args.sandbox_user)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 
