@@ -406,7 +406,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name=='passive' and item.get('failed_stage')=='capture_read' and row.get('failure_code') in (
                     'bpf_read_scope','bpf_stats_before','bpf_read_io','bpf_stats_after','bpf_drop','bpf_decode',
                     'bpf_read_unknown','capture_record','capture_drop','capture_batch','capture_timestamp',
-                    'capture_budget','capture_drain','capture_merge','capture_internal'):
+                    'capture_budget','capture_drain','capture_merge','capture_internal','capture_wait'):
                 item['failure_code']=row['failure_code']
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
             item.clear()
