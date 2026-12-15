@@ -622,3 +622,22 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Use measured fresh coverage and spread for the advisory GUI once
   actual target BPF and isolation have passed. Do not turn no-traffic or
   stale passive windows into a successful active probe or zero RTT.
+
+
+- [x] Reduce empty-read overhead without skipping either drop-statistics
+  check or changing the drain contract: native decoder initializes only
+  emitted records; empty EAGAIN read bypasses decoding. Python reader
+  reuses bounded ctypes storage, returns independent immutable headers,
+  clears emitted rows (entire storage on native failure), and refuses
+  reentrant collection. Test zero padding, atomic decode, no stale alias.
+- [x] Add stopped passive cost diagnostics: count empty-header windows,
+  guard calls, fixed CLI command deltas, over-period acquisition cycles,
+  actual median/max start gap and one-core CPU. Add explicit 250/500 ms
+  sleep comparison (same nominal one-second reference spacing; actual
+  interval includes acquisition cost). No catch-up burst, no weakening of
+  scope checks, no extra mandatory acceptance stage.
+- [ ] Compare 40 samples at 250 ms versus 20 at 500 ms under comparable
+  activity, then assess real guard overhead and capture drops. Account
+  for kernel BPF cost independently; do not select a production cadence
+  on process CPU alone. Explore event-driven capture only with proven
+  drain/watermark and drop semantics.
