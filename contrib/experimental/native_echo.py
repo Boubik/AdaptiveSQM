@@ -287,8 +287,12 @@ def finite_echo_factory(local_address,observe_local):
         targets=tuple(IPv4Address(v).packed for v in names)
         scope(local_address,targets)
         def check():
-            if observe_local(interface)!=local_address:
-                raise ProbeEpochFault('echo_scope')
+            try:
+                observed=observe_local(interface)
+                if type(observed) is not bytes or observed!=local_address:
+                    raise ValueError('Echo local address changed')
+            except (OSError,ValueError,RuntimeError,TypeError,AttributeError) as exc:
+                raise ProbeEpochFault('echo_scope') from exc
         guard()
         check()
         with freebsd_echo_transport(local_address,targets) as transport:
