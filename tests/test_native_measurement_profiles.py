@@ -129,7 +129,7 @@ class MeasurementProfileTests(unittest.TestCase):
     def test_guarded_profiles_share_collector_boundaries_and_never_activate(self):
         from contextlib import ExitStack,nullcontext
         from unittest.mock import Mock
-        import ctypes
+        import native_library
         import native_rc5_acceptance as acceptance
         import native_counter_shadow as counters
         import native_echo_shadow as echo
@@ -182,7 +182,7 @@ class MeasurementProfileTests(unittest.TestCase):
                     (echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
                     (echo,'EchoRounds',dict(return_value=rounds)),
                     (shadow,'read_source',dict(return_value=b'fixture')),
-                    (ctypes,'CDLL',dict(return_value=Mock())),
+                    (native_library,'counter_library',dict(return_value=nullcontext(Mock()))),
                     (counters,'CounterReader',dict(return_value=native_reader)),
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
@@ -199,7 +199,8 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertEqual(result['counter_cli_parity_checks'],4 if counter_native else 0)
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
                 self.assertEqual(echo.freebsd_echo_transport.call_count,int(echo_native))
-                self.assertEqual(measurement.subprocess.run.call_count,int(counter_native))
+                self.assertEqual(native_library.counter_library.call_count,int(counter_native))
+                measurement.subprocess.run.assert_not_called()
             self.assertFalse(held)
 
 
