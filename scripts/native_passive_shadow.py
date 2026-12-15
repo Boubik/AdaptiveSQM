@@ -335,7 +335,8 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                         if pair.ready_wakes+pair.timeout_wakes!=count:
                             raise ValueError('Incomplete passive readiness accounting')
                         report['event_wait']=dict(timeout_ms=period_ms,min_pause_ms=100,
-                            ready_wakes=pair.ready_wakes,timeout_wakes=pair.timeout_wakes)
+                            ready_wakes=pair.ready_wakes,timeout_wakes=pair.timeout_wakes,
+                            phase_timing=pair.event_timing())
                         report['note']+=' Event mode waits outside the vendor lease for readiness or bounded timeout, then drains under the original generation; 100 ms pause between cycles; timing includes waiting.'
                     with sqm.COMMAND_LOCK:
                         report['collection_commands']={name:sqm.COMMAND_COUNTS.get(name,0)-command_start.get(name,0)
