@@ -340,7 +340,7 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
         raise
 
 
-def native_profile(*,use_native):
+def native_profile(*,use_native,native_counters=None,native_echo=None):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -349,6 +349,14 @@ def native_profile(*,use_native):
     """
     if type(use_native) is not bool:
         raise ValueError('Invalid native profile selection')
+    if any(v is not None and type(v) is not bool for v in (native_counters,native_echo)):
+        raise ValueError('Invalid native source selection')
+    if use_native and (native_counters is not None or native_echo is not None):
+        raise ValueError('Ambiguous native source selection')
+    counter_native=use_native if native_counters is None else native_counters
+    echo_native=use_native if native_echo is None else native_echo
+    mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
+        (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
     import ctypes
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
@@ -358,7 +366,7 @@ def native_profile(*,use_native):
     import native_echo_shadow as echo
     import native_api_shadow as shadow
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False,
-                measurement_mode='guarded_native' if use_native else 'guarded_cli')
+                measurement_mode=mode)
     stage='platform'
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
@@ -384,7 +392,7 @@ def native_profile(*,use_native):
             def cli_counters():
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
             native_reads=parity=echo_rounds=0
-            if use_native:
+            if counter_native:
                 stage='compile'
                 tmp=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='asqm-native-profile-')))
                 source=tmp/'counter.c'
@@ -398,12 +406,12 @@ def native_profile(*,use_native):
                 pinned=counters.PinnedCounter(counters.CounterReader(ctypes.CDLL(str(library),
                     mode=os.RTLD_LOCAL|os.RTLD_NOW)),iface,cli_counters,parity_interval=10)
                 stack.callback(pinned.retire)
-            else:
+            if not echo_native:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
             stage='setup'
             with gate.hold() as generation:
                 guard()
-                if use_native:
+                if echo_native:
                     transport=stack.enter_context(echo.freebsd_echo_transport(local,targets))
                     rounds=echo.EchoSource(echo.EchoRounds(local,targets),transport)
                     stack.callback(rounds.retire)
@@ -415,10 +423,10 @@ def native_profile(*,use_native):
                     yield
                     guard()
             def counter():
-                return pinned() if use_native else cli_counters()
+                return pinned() if counter_native else cli_counters()
             def probe():
                 nonlocal echo_rounds
-                values=rounds() if use_native else tuple(pool.map(sqm.ping,names))
+                values=rounds() if echo_native else tuple(pool.map(sqm.ping,names))
                 echo.valid_replies(values)
                 echo_rounds+=1
                 return values
@@ -427,12 +435,12 @@ def native_profile(*,use_native):
                              probe_source=probe,cycle_boundary=boundary)
             if measured.get('ok') is not True:
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
-                if use_native and pinned.failure is not None:
+                if counter_native and pinned.failure is not None:
                     refused['counter_failure']=pinned.failure
                 return refused
             stage='final_state'
             with boundary():
-                if use_native:
+                if counter_native:
                     pinned.read(verify=True)
                     native_reads=pinned.native_reads
                     parity=pinned.parity_checks
@@ -456,11 +464,14 @@ def native_profile(*,use_native):
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode in (['--native-poll'],['--guarded-cli-poll']):
+    if mode in (['--native-counter-poll'],['--native-echo-poll']):
+        report=native_profile(use_native=False,native_counters=mode==['--native-counter-poll'],
+                              native_echo=mode==['--native-echo-poll'])
+    elif mode in (['--native-poll'],['--guarded-cli-poll']):
         report=native_profile(use_native=mode==['--native-poll'])
     else:
         report=benchmark_only() if mode==['--projection-only'] else collect(
