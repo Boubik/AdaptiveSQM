@@ -93,6 +93,13 @@ def sample_projection(row,now):
     v=row.get('excess_rtt_ms')
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
+    obs=row.get('observation')
+    if (type(obs) is dict and set(obs)=={'full_samples','idle_samples','last_full'} and
+            type(obs['last_full']) is bool and all(type(obs[k]) is int and
+                0<=obs[k]<=2**53-1 for k in ('full_samples','idle_samples')) and
+            obs['full_samples']+obs['idle_samples']==result['samples_total'] and
+            obs['full_samples' if obs['last_full'] else 'idle_samples']>0):
+        result['observation']=dict(obs,scope='last verified rates; idle sample has no fresh full native snapshot')
     replies=row.get('probe_replies')
     result['probe_replies']=replies if type(replies) is int and 2<=replies<=3 else None
     return result
