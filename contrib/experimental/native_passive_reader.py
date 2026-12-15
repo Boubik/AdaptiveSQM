@@ -99,6 +99,7 @@ class NativeReader:
         if self._reading:
             raise CaptureReadError('capture_internal')
         self._reading=True
+        n=None
         try:
             self._drops.value=0
             n=self.read(fd,size,self.local,out,layout,self._rows,MAX_PENDING,ctypes.byref(self._drops))
@@ -117,7 +118,7 @@ class NativeReader:
         finally:
             # Do not retain previously observed headers in the reusable buffer.
             # The empty fast path does not touch the record storage.
-            if 'n' not in locals() or not 0<=n<=MAX_PENDING:
+            if type(n) is not int or not 0<=n<=MAX_PENDING:
                 ctypes.memset(self._rows,0,ctypes.sizeof(self._rows))
             elif n:
                 ctypes.memset(self._rows,0,n*ctypes.sizeof(Record))
