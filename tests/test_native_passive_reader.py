@@ -139,3 +139,23 @@ class ReaderTests(unittest.TestCase):
                 with native.open_pair(lib,'pppoe0',LOCAL,lambda:None):
                     self.fail('unexpected capture')
         self.assertEqual([c.args[0] for c in close.call_args_list],[20,21])
+
+
+    def test_invalid_descriptor_metadata_is_closed_before_use(self):
+        lib=self.library()
+        original=lib.asqm_bpf_open.side_effect
+        def opened(i,a,d,s,l):
+            fd=original(i,a,d,s,l)
+            ctypes.cast(l,ctypes.POINTER(ctypes.c_uint32))[0]=99
+            return fd
+        lib.asqm_bpf_open.side_effect=opened
+        reader=native.NativeReader(lib,'pppoe0',LOCAL)
+        with patch.object(native.os,'close') as close:
+            with self.assertRaises(ValueError):
+                reader.acquire(0)
+            close.assert_called_once_with(20)
+        for handle,out in (((20,16384,99),0),((20,0,4),0),((1,16384,4),0),
+                           ((20,16384,4),True),((20,16384),0)):
+            with self.assertRaises(ValueError):
+                reader.collect(handle,out)
+        lib.asqm_bpf_read.assert_not_called()
