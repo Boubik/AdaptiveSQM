@@ -21,10 +21,10 @@ run_rc_command() { printf '%s:%s\\n' "$1" "$adaptive_sqm_configured_enable"; }
             runner=root/'rc'
             runner.write_text(script.replace('. /etc/rc.subr','. "$ASQM_RC_FIXTURE"'))
             for command,running,expected in (
-                    ('faststop','yes','onestop:NO\\n'),
+                    ('faststop','yes','onestop:NO\n'),
                     ('faststop','no',''),
-                    ('start','yes','start:NO\\n'),
-                    ('onestart','no','onestart:NO\\n')):
+                    ('start','yes','start:NO\n'),
+                    ('onestart','no','onestart:NO\n')):
                 with self.subTest(command=command,running=running):
                     result=subprocess.run(['/bin/sh',str(runner),command],
                         env={'PATH':'/usr/bin:/bin','ASQM_RC_FIXTURE':str(fixture),
