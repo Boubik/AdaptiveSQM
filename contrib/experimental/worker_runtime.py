@@ -59,8 +59,22 @@ for kind,limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
                    (resource.RLIMIT_AS,512*1024*1024),(resource.RLIMIT_NOFILE,64),
                    (resource.RLIMIT_CPU,5+(count+59)//60)):
     ceiling(kind,limit)
+if fd<3:
+    raise RuntimeError("Invalid worker IPC descriptor")
 s=socket.socket(fileno=fd)
+if s.family!=socket.AF_UNIX or s.getsockopt(socket.SOL_SOCKET,socket.SO_TYPE)!=socket.SOCK_STREAM:
+    raise RuntimeError("Invalid worker IPC socket")
+s.getpeername()  # Require a connected socket before entering capability mode.
 s.settimeout(5)
+# Enter capability mode before evaluating the pinned controller/channel
+# source, not merely before their first IPC request. All of their imports
+# are preloaded above. No request can be processed outside the sandbox.
+if capsicum:
+    import ctypes
+    libc=ctypes.CDLL(None,use_errno=True)
+    mode=ctypes.c_uint()
+    if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
+        raise RuntimeError("Capsicum required")
 def exact(n,deadline):
     data=bytearray()
     while len(data)<n:
@@ -80,12 +94,6 @@ def send(row):
 '''
 
 LOOP=r'''
-if capsicum:
-    import ctypes
-    libc=ctypes.CDLL(None,use_errno=True)
-    mode=ctypes.c_uint()
-    if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
-        raise RuntimeError("Capsicum required")
 def receive():
     deadline=time.monotonic()+5.
     size,=struct.unpack("!H",exact(2,deadline))
@@ -149,15 +157,18 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
             (capsicum and platform.system()!='FreeBSD')):
         raise ValueError('Invalid trusted worker launch')
     config=settings(rates,floors,caps,thresholds)
+    fd=child.fileno()
+    if not channel.integer(fd,3,2**31-1):
+        raise ValueError('Invalid trusted worker descriptor')
     return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
-        str(uid),str(gid),str(child.fileno()),str(count),str(int(capsicum)),
+        str(uid),str(gid),str(fd),str(count),str(int(capsicum)),
         json.dumps(config,separators=(',',':'),allow_nan=False),
         json.dumps(validate_holds(holds),separators=(',',':'),allow_nan=False),
         json.dumps(validate_learned(learned,floors,caps),separators=(',',':'),allow_nan=False),
         str(int(diagnostic_history))],
         user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
         env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
-        pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,
+        pass_fds=(fd,),stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
@@ -179,9 +190,9 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
     with parent,child:
         proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned,
                    diagnostic_history=False)
-        child.close()
         client=None
         try:
+            child.close()
             client=controller_client.Client(parent,rates,floors,caps)
             ready(parent,True)
             def alive():
@@ -193,16 +204,26 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
             alive()
             yield client,alive
         finally:
-            # Report only a fixed event and kernel-observed process exit
-            # status. Do not forward the untrusted worker's stderr or text.
+            # Cleanup is mandatory even if IPC close or advisory logging
+            # fails. Never allow a broken log sink to leave a child alive.
             exited=proc.poll()
+            try:
+                if client is not None:
+                    client.close()
+            finally:
+                try:
+                    if proc.poll() is None:
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
+                finally:
+                    proc.wait(timeout=3)
             if exited is not None and exited!=0:
                 from datetime import datetime, timezone
-                print(json.dumps(dict(schema=1,event='isolated_worker_exit',
-                    ts=datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                    exit_status=exited)),flush=True)
-            if client is not None:
-                client.close()
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=3)
+                try:
+                    print(json.dumps(dict(schema=1,event='isolated_worker_exit',
+                        ts=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                        exit_status=exited)),flush=True)
+                except OSError:
+                    pass
