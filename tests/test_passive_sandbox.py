@@ -250,13 +250,13 @@ assert CaptureReadError.__module__=='native_passive_reader'
         proc.wait.return_value=0
         client=sandbox.Client(sock,proc,guard,2,event_wait_ms=500)
         with patch.object(sandbox.broker_ipc,'read_frame',side_effect=[
-                json.dumps(dict(row(),readable=True)).encode(),
-                json.dumps(dict(row(),sequence=2,readable=False)).encode()]):
+                b'{"schema":1,"sequence":1,"readable":true}',json.dumps(row()).encode(),
+                b'{"schema":1,"sequence":2,"readable":false}',json.dumps(dict(row(),sequence=2)).encode()]):
             self.assertEqual(client.collect()['accepted_headers'],6)
             self.assertEqual(client.collect()['accepted_headers'],6)
         self.assertEqual((client.ready_wakes,client.timeout_wakes),(1,1))
         self.assertTrue(client.closed)
-        self.assertEqual([c.args for c in sock.sendall.call_args_list],[(b'W',),(b'W',)])
+        self.assertEqual([c.args for c in sock.sendall.call_args_list],[(b'W',),(b'R',),(b'W',),(b'R',)])
         self.assertEqual(guard.call_count,4)
 
     def test_event_frame_rejects_missing_or_nonboolean_hint_and_default_rejects_extra(self):
@@ -281,3 +281,64 @@ assert CaptureReadError.__module__=='native_passive_reader'
         self.assertLessEqual(len(json.dumps(data,separators=(',',':')).encode('ascii')),512)
         self.assertLess(sandbox.BOOT.index('verify(fd0)'),sandbox.BOOT.index('pair.wait_readable'))
         self.assertLess(sandbox.BOOT.index('pair.wait_readable'),sandbox.BOOT.index('row=pair.collect()'))
+
+
+    def test_wait_outside_vendor_boundary_and_drain_inside(self):
+        from contextlib import contextmanager
+        for fault in ('none','enter','exit'):
+            held=[]
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            proc.wait.return_value=0
+            client=sandbox.Client(sock,proc,guard,1,event_wait_ms=500)
+            @contextmanager
+            def boundary():
+                if fault=='enter':
+                    raise ValueError('changed vendor generation')
+                held.append(True)
+                try:
+                    yield
+                    if fault=='exit':
+                        raise ValueError('changed vendor generation')
+                finally:
+                    held.pop()
+            def send(command):
+                self.assertEqual(bool(held),command==b'R')
+            sock.sendall.side_effect=send
+            def receive(*args,**kwargs):
+                if held:
+                    return json.dumps(row()).encode()
+                return b'{"schema":1,"sequence":1,"readable":true}'
+            guard.side_effect=lambda:self.assertTrue(held)
+            with patch.object(sandbox.broker_ipc,'read_frame',side_effect=receive):
+                if fault=='none':
+                    self.assertEqual(client.collect(boundary=boundary)['accepted_headers'],6)
+                else:
+                    with self.assertRaises(ValueError):
+                        client.collect(boundary=boundary)
+            self.assertTrue(client.closed)
+            self.assertFalse(held)
+            self.assertEqual(client.sequence,int(fault=='none'))
+            self.assertEqual(client.ready_wakes,int(fault=='none'))
+            self.assertEqual([c.args[0] for c in sock.sendall.call_args_list],
+                             [b'W'] if fault=='enter' else [b'W',b'R'])
+            self.assertEqual(guard.call_count,0 if fault=='enter' else 2)
+
+    def test_readiness_wrong_sequence_or_fault_never_authorizes_drain(self):
+        from contextlib import nullcontext
+        for hint in (dict(schema=1,sequence=2,readable=True),
+                     dict(schema=True,sequence=1,readable=True),
+                     dict(schema=1,sequence=True,readable=True),
+                     dict(schema=1,sequence=1,ok=False,failure_code='capture_wait')):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            boundary=Mock(return_value=nullcontext())
+            client=sandbox.Client(sock,proc,guard,1,event_wait_ms=250)
+            with patch.object(sandbox.broker_ipc,'read_frame',return_value=json.dumps(hint).encode()):
+                with self.assertRaises(ValueError):
+                    client.collect(boundary=boundary)
+            boundary.assert_not_called()
+            guard.assert_not_called()
+            sock.sendall.assert_called_once_with(b'W')
+            self.assertTrue(client.closed)
+            self.assertEqual(client.sequence,0)
