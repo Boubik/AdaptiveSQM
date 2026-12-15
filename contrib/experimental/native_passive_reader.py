@@ -19,7 +19,7 @@ MAX_READS_PER_DIRECTION=8
 MAX_BUFFER=16384
 
 
-OPEN_FAILURES={-1:'bpf_scope',-2:'bpf_version',-3:'bpf_buffer',
+OPEN_FAILURES={-11:'bpf_layout_changed',-12:'bpf_descriptor_metadata',-1:'bpf_scope',-2:'bpf_version',-3:'bpf_buffer',
                -4:'bpf_attach',-5:'bpf_datalink',-6:'bpf_direction',
                -7:'bpf_timestamp',-8:'bpf_filter',-9:'bpf_rights',-10:'bpf_device'}
 
@@ -67,7 +67,7 @@ class NativeReader:
             raise CaptureOpenError(fd)
         if fd<3 or not 0<size.value<=MAX_BUFFER or layout.value not in (0,4):
             os.close(fd)
-            raise ValueError('Invalid BPF descriptor metadata')
+            raise CaptureOpenError(-12)
         return fd,size.value,layout.value
 
     def collect(self,handle,out):
@@ -96,6 +96,11 @@ class Pair:
     def __init__(self,reader,handles,local,guard,*,clock=time.monotonic_ns,
                  random_bytes=secrets.token_bytes,close=os.close):
         self.reader,self.handles,self.guard=reader,handles,guard
+        if (type(handles) is not tuple or len(handles)!=2 or
+                any(type(h) is not tuple or len(h)!=3 or h[2] not in (0,4) for h in handles) or
+                handles[0][2]!=handles[1][2]):
+            raise CaptureOpenError(-11)
+        self.datalink='null' if handles[0][2]==4 else 'raw'
         self.clock,self._close=clock,close
         self.closed=False
         self.epoch=random_bytes(16)
@@ -181,7 +186,7 @@ def open_pair(library,interface,local,guard,*,clock=time.monotonic_ns):
                 raise ValueError('Duplicate capture descriptor')
             handles.append(handle)
         if handles[0][2]!=handles[1][2]:
-            raise ValueError('Capture datalink changed')
+            raise CaptureOpenError(-11)
         guard()
         pair=Pair(reader,tuple(handles),local,guard,clock=clock,close=os.close)
         yield pair
