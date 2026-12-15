@@ -585,3 +585,13 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   no CLI probe pool and terminal failure during an unconfirmed increase.
 - [ ] Target acceptance of the native probe factory, including scope-check
   overhead and raw descriptor isolation, before any installed selector.
+
+
+- [x] Use actual finite echo factory in stopped guarded echo/native profiles.
+  Include scope observer cost in the measured acquisition; preserve bounded
+  setup/transport/result/scope diagnostics through compact acceptance.
+- [x] Record paired CLI/native quorum disagreement in both directions and
+  sequential probe gap/span median and maximum; reject inconsistent counts
+  and invalid timing. Pair spans up to 30 seconds are descriptive only,
+  never proof of equivalent network conditions. Require this accounting
+  in development acceptance. No additional probes in this comparison.
