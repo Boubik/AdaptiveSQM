@@ -86,7 +86,8 @@ class SandboxTests(unittest.TestCase):
                 patch.object(sandbox.os,'close') as close, \
                 patch.object(sandbox.broker_ipc,'read_frame',
                     return_value=b'{"schema":1,"ready":true,"capsicum":true}'):
-            with sandbox.open_sandbox(None,Path('/tmp/stage'),'pppoe0',b'1234',lambda:None,1,2,1):
+            with sandbox.open_sandbox(None,Path('/tmp/stage'),'pppoe0',b'1234',lambda:None,1,2,1) as client:
+                self.assertEqual(client.datalink,'null')
                 self.assertEqual([c.args[0] for c in close.call_args_list],[21,20])
         options=popen.call_args.kwargs
         self.assertEqual(options['pass_fds'],(9,20,21))
