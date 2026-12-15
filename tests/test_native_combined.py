@@ -35,6 +35,24 @@ def native(rx,tx):
 
 
 class CombinedTests(unittest.TestCase):
+    def test_core_snapshot_with_rules_preserves_verification_and_single_triplet(self):
+        core=combined.sqm
+        stats=[]
+        persistent=Mock()
+        with patch.object(core,'run',side_effect=['rules','queues','schedulers']) as run, \
+                patch.object(core,'_verify_snapshot_text',return_value=LIVE) as verify:
+            self.assertEqual(core.snapshot_with_rules(stats,persistent_reader=persistent),(LIVE,'rules'))
+            verify.assert_called_once_with('rules','queues','schedulers',stats,persistent)
+            self.assertEqual([c.args for c in run.call_args_list],
+                [('/sbin/ipfw','list'),('/sbin/ipfw','queue','show'),('/sbin/ipfw','sched','show')])
+        with patch.object(core,'run',side_effect=['rules','queues','schedulers']), \
+                patch.object(core,'_verify_snapshot_text',side_effect=ValueError('unsafe binding')):
+            with self.assertRaisesRegex(ValueError,'unsafe binding'):
+                core.snapshot_with_rules()
+        with patch.object(core,'snapshot_with_rules',return_value=(LIVE,'rules')) as read:
+            self.assertEqual(core.snapshot(stats,persistent_reader=persistent),LIVE)
+            read.assert_called_once_with(stats,persistent_reader=persistent)
+
     def test_cli_reuses_verified_rule_listing_without_extra_ipfw_call(self):
         with patch.object(combined.sqm,'snapshot_with_rules',return_value=(LIVE,DOWN+'\n'+UP)) as snapshot, \
                 patch.object(combined.route,'cli_route',side_effect=ROUTES), \
