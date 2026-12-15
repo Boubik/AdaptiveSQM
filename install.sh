@@ -1,6 +1,9 @@
 #!/bin/sh
 # Version-aware install/update; preserve existing service configuration.
 set -eu
+# Ignore caller PATH overrides for privileged shell utilities.
+PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
 mode=auto
 force=NO
 ui=YES
@@ -60,76 +63,76 @@ if [ "$mode" = check-identity ]; then
     [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible identity options' >&2; exit 2; }
     exec "$python" -I -B scripts/identity_preflight.py
 fi
-"$python" install_guard.py
+"$python" -E -s -B install_guard.py
 # Read-only operations never create a lock file. Mutating commands hold
 # one inherited BSD flock through preflight, stop, copy, start and UI.
 case "$mode" in
     check|check-updates|check-updates-rc|uninstall-check|backup-check) ;;
     *)
-        lockpath=$("$python" upgrade.py lock-prepare)
+        lockpath=$("$python" -E -s -B upgrade.py lock-prepare)
         exec 9<>"$lockpath"
-        "$python" upgrade.py lock-acquire || { echo 'Installer lock unavailable; inspect concurrent installation.' >&2; exit 1; }
-        "$python" install_guard.py ;;
+        "$python" -E -s -B upgrade.py lock-acquire || { echo 'Installer lock unavailable; inspect concurrent installation.' >&2; exit 1; }
+        "$python" -E -s -B install_guard.py ;;
 esac
 case "$mode" in
     cancel-resume)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible resume options' >&2; exit 2; }
-        "$python" upgrade.py recover
-        exec "$python" upgrade.py resume-cancel ;;
+        "$python" -E -s -B upgrade.py recover
+        exec "$python" -E -s -B upgrade.py resume-cancel ;;
 esac
 case "$mode" in
     check-updates|check-updates-rc)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible update check options' >&2; exit 2; }
         if [ -f "$base/adaptive_sqm.py" ]; then
-            installed=$("$python" "$base/adaptive_sqm.py" --version)
+            installed=$("$python" -E -s -B "$base/adaptive_sqm.py" --version)
             installed=${installed#AdaptiveSQM }
         else
-            installed=$("$python" upgrade.py detect-missing-controller)
+            installed=$("$python" -E -s -B upgrade.py detect-missing-controller)
         fi
         [ "$installed" != none ] || { echo 'AdaptiveSQM is not installed.' >&2; exit 1; }
         channel=stable
         [ "$mode" != check-updates-rc ] || channel=candidate
-        exec "$python" release_check.py --channel "$channel" --installed "$installed" ;;
+        exec "$python" -E -s -B release_check.py --channel "$channel" --installed "$installed" ;;
     uninstall-check|backup-check|prune-backups)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
-        exec "$python" upgrade.py "$mode" ;;
+        exec "$python" -E -s -B upgrade.py "$mode" ;;
     uninstall)
         [ "$force:$ui:$ui_restart" = NO:YES:YES ] || { echo 'Incompatible maintenance options' >&2; exit 2; }
-        "$python" upgrade.py recover
-        "$python" upgrade.py uninstall-check
+        "$python" -E -s -B upgrade.py recover
+        "$python" -E -s -B upgrade.py uninstall-check
         # Require an explicit stopped service; do not kill a trial or
         # reset an active shaper as part of removal.
-        exec "$python" upgrade.py uninstall --stamp "$(date +%Y%m%d-%H%M%S)-$$" ;;
+        exec "$python" -E -s -B upgrade.py uninstall --stamp "$(date +%Y%m%d-%H%M%S)-$$" ;;
 esac
 # Repair only a provably interrupted core transaction; --check is read-only.
-if [ "$mode" != check ]; then "$python" upgrade.py recover; fi
+if [ "$mode" != check ]; then "$python" -E -s -B upgrade.py recover; fi
 upgrade_step() {
-    if [ "$ui" = YES ]; then "$python" upgrade.py "$@" --with-ui
-    else "$python" upgrade.py "$@"
+    if [ "$ui" = YES ]; then "$python" -E -s -B upgrade.py "$@" --with-ui
+    else "$python" -E -s -B upgrade.py "$@"
     fi
 }
 upgrade_step check
-candidate=$("$python" adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
+candidate=$("$python" -E -s -B adaptive_sqm.py --version | sed 's/^AdaptiveSQM //')
 if [ -f "$base/adaptive_sqm.py" ]; then
-    installed=$("$python" "$base/adaptive_sqm.py" --version | sed 's/^AdaptiveSQM //')
+    installed=$("$python" -E -s -B "$base/adaptive_sqm.py" --version | sed 's/^AdaptiveSQM //')
 else
-    installed=$("$python" upgrade.py detect-missing-controller)
+    installed=$("$python" -E -s -B upgrade.py detect-missing-controller)
 fi
 printf 'Installed version: %s\nSource version:    %s\n' "$installed" "$candidate"
 # Strict version precedence: 1.0.0-rc1 < 1.0.0; legacy 0.5/0.6 supported.
-comparison=$("$python" release_check.py --compare "$installed" "$candidate")
+comparison=$("$python" -E -s -B release_check.py --compare "$installed" "$candidate")
 if [ "$mode" = check ]; then
     printf 'Version comparison: %s\n' "$comparison"
     exit 0
 fi
 [ "$comparison" != older ] || { echo 'Downgrade refused; use a newer source checkout.' >&2; exit 1; }
-resume=$("$python" upgrade.py resume-check --previous-version "$installed" --target-version "$candidate")
+resume=$("$python" -E -s -B upgrade.py resume-check --previous-version "$installed" --target-version "$candidate")
 if [ "$resume" = YES ] && [ "$mode" != auto ]; then
     echo 'Interrupted normal upgrade; rerun install.sh without mode options or cancel resume while stopped.' >&2
     exit 1
 fi
 report_health() {
-    if "$python" "$base/adaptive_sqm.py" --health --health-wait 15; then
+    if "$python" -E -s -B "$base/adaptive_sqm.py" --health --health-wait 15; then
         echo 'Worker reports fresh metrics, probe quorum and calibrated baseline.'
     else
         echo 'Files installed; worker readiness not confirmed. Check service adaptive_sqm health and diagnostics.' >&2
@@ -138,27 +141,27 @@ report_health() {
 ui_deploy() {
     [ "$ui" = YES ] || return 0
     if [ "$ui_restart" = NO ] || [ "$mode" = install-only ]; then
-        "$python" deploy_ui.py --activate-only --no-restart
+        "$python" -E -s -B deploy_ui.py --activate-only --no-restart
     elif [ "$copy" = YES ]; then
-        "$python" deploy_ui.py --activate-only --reload
+        "$python" -E -s -B deploy_ui.py --activate-only --reload
     else
-        "$python" deploy_ui.py --activate-only
+        "$python" -E -s -B deploy_ui.py --activate-only
     fi
 }
-if [ "$ui" = YES ]; then "$python" deploy_ui.py --check; fi
+if [ "$ui" = YES ]; then "$python" -E -s -B deploy_ui.py --check; fi
 copy=YES
 if [ "$comparison" = same ] && [ "$force" = NO ]; then
     # Repair interrupted/incomplete same-version installation instead of
     # assuming the version string proves that all components are present.
-    if "$python" -c 'import upgrade,sys; sys.exit(not upgrade.metadata_matches(sys.argv[2]) or bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui" "$candidate"; then copy=NO; fi
+    if "$python" -E -s -B -c 'import upgrade,sys; sys.exit(not upgrade.metadata_matches(sys.argv[2]) or bool(upgrade.plan(with_ui=sys.argv[1]=="YES")))' "$ui" "$candidate"; then copy=NO; fi
 fi
 if [ "$copy" = NO ] && [ "$mode" = auto ]; then
     if [ "$resume" = YES ]; then
         # Reuse the normal start path only when the receipt and rc hashes
         # remain valid. Never restart an already running daemon.
-        "$python" upgrade.py resume-start 9>&-
+        "$python" -E -s -B upgrade.py resume-start 9>&-
         ui_deploy
-        "$python" upgrade.py resume-complete
+        "$python" -E -s -B upgrade.py resume-complete
         report_health
         echo 'Interrupted upgrade completed; previous running state restored.'
     else
@@ -171,21 +174,21 @@ if [ "$copy" = NO ] && [ "$mode" = install-only ]; then
     ui_deploy
     echo 'Already up to date; nothing to install.'; exit 0
 fi
-"$python" -m py_compile sqm_controller.py adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py release_check.py
+"$python" -E -s -B -m py_compile sqm_controller.py adaptive_sqm.py supervise.py overview.py deploy_ui.py management.py diagnostics.py upgrade.py release_check.py
 sh -n contrib/freebsd/adaptive_sqm
 [ -f stage_shaper.php ] || { echo "Missing native setup helper"; exit 1; }
 /usr/local/bin/php -l stage_shaper.php >/dev/null
 /usr/local/bin/php -l activate_shaper.php >/dev/null
 was_running=NO
 if [ -x "$rcfile" ]; then
-    was_running=$("$python" -c 'import management as m; print("YES" if m.running() else "NO")' 9>&-)
+    was_running=$("$python" -E -s -B -c 'import management as m; print("YES" if m.running() else "NO")' 9>&-)
 fi
 if [ "$mode" = install-only ] && [ "$was_running" = YES ]; then
     echo 'Stop AdaptiveSQM before an install-only upgrade'; exit 1
 fi
 # Record the normal-upgrade restart intent before stopping the old daemon.
 if [ "$mode" = auto ] && [ "$was_running" = YES ] && [ "$resume" = NO ]; then
-    "$python" upgrade.py resume-prepare --previous-version "$installed" --target-version "$candidate"
+    "$python" -E -s -B upgrade.py resume-prepare --previous-version "$installed" --target-version "$candidate"
     resume=YES
 fi
 # A foreground trial must not be killed. Managed stop performs guarded recovery.
@@ -222,7 +225,7 @@ if [ -f "$rcconf" ]; then cp -p "$rcconf" "$base/rc.conf.$stamp.bak"; fi
 start=NO
 # A new installation without a verified compatible shaper must not start
 # the active writer or loop forever in waiting_wan.
-if [ "$installed" = none ] && ! "$python" "$base/adaptive_sqm.py" --setup-plan >/dev/null; then
+if [ "$installed" = none ] && ! "$python" -E -s -B "$base/adaptive_sqm.py" --setup-plan >/dev/null; then
     sysrc -f "$rcconf" adaptive_sqm_enable=NO adaptive_sqm_active=NO
     echo "Installed $candidate; setup required. Service and autostart remain disabled."
     echo "Run service adaptive_sqm setup; see docs/setup-wizard.md."
@@ -237,17 +240,17 @@ elif [ "$was_running" = YES ] || [ "$resume" = YES ]; then
     start=YES
 fi
 if [ "$resume" = YES ]; then
-    [ "$("$python" upgrade.py resume-check --previous-version "$candidate" --target-version "$candidate")" = YES ]
+    [ "$("$python" -E -s -B upgrade.py resume-check --previous-version "$candidate" --target-version "$candidate")" = YES ]
 fi
 if [ "$start" = YES ]; then
-    if [ "$resume" = YES ]; then "$python" upgrade.py resume-start 9>&-
+    if [ "$resume" = YES ]; then "$python" -E -s -B upgrade.py resume-start 9>&-
     else service adaptive_sqm onestart 9>&-
     fi
 fi
 # GUI files were already installed in the same transaction as the core.
 # Activate configd after restoring the previous service state.
 ui_deploy
-if [ "$resume" = YES ]; then "$python" upgrade.py resume-complete; fi
+if [ "$resume" = YES ]; then "$python" -E -s -B upgrade.py resume-complete; fi
 printf 'Installed version: %s\n' "$candidate"
 echo 'Service configuration:'
 if [ -f "$rcconf" ]; then cat "$rcconf"; else echo "No local rc fragment; existing system rc settings retained."; fi

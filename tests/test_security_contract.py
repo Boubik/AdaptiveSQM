@@ -137,3 +137,22 @@ class SecurityContractTests(unittest.TestCase):
                   'hybrid_probe_shadow.py','native_echo_shadow.py','native_passive_shadow.py'}
         self.assertFalse(installed & research)
         self.assertFalse({Path(v).name for v in guard.BUNDLE_PATHS} & research)
+
+    def test_installer_ignores_inherited_python_import_overrides(self):
+        script=(ROOT/'install.sh').read_text()
+        self.assertIn('PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin\nexport PATH',script)
+        launches=re.findall(r'"\$python" ([^\n]+)',script)
+        self.assertGreater(len(launches),20)
+        for launch in launches:
+            self.assertTrue(launch.startswith(('-E -s -B ','-I -B ','-I -S -B ')),launch)
+
+    def test_candidate_package_job_cannot_publish(self):
+        workflow=(ROOT/'.github/workflows/ci.yml').read_text()
+        if '  candidate-package:' not in workflow:
+            self.fail('Missing candidate packaging gate')
+        job=workflow.split('  candidate-package:',1)[1]
+        self.assertIn('needs: [test, security]',job)
+        self.assertIn('contents: read',job)
+        self.assertIn('scripts/package_release.sh',job)
+        self.assertNotIn('contents: write',job)
+        self.assertNotIn('gh release',job)

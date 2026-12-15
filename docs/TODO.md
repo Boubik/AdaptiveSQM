@@ -195,8 +195,13 @@ regulation or safety benefit.
   offline tests, no live non-installed research) from full development suite.
   Missing planned checks cannot count as a successful suite. Report core
   and experimental outcomes separately; neither authorizes deployment.
-- [ ] Freeze and test 1.17 candidate separately from 1.16; native target
-  acceptance and release packaging before stable release.
+- [x] Prepare 1.17.0-rc1 version marker and accurate candidate changelog;
+  branch-only package build after test/security jobs, no publication.
+  Installer uses fixed system PATH and ignores inherited Python environment
+  and user site packages, with existing isolated migration preserved.
+- [ ] Freeze exact green 1.17 candidate commit; complete stopped core/native
+  acceptance, install-only review and actual target lifecycle/soak tests.
+  Optional research stages remain separate. No stable release.
 
 ## Optional / deferred until measurements justify complexity
 

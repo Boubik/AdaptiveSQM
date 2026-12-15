@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.0-rc1 — controlled test candidate (not released)
+- Reduce repeated native route, shaper and identity checks during settled idle and sub-threshold traffic. Light observations never authorize writes; full evidence remains required for changes, pending gains, recovery and periodic rechecks.
+- Preserve scoped, time-limited independently confirmed capacity advice across eligible restarts. Revalidate demand and every gain; do not restore a stored target directly.
+- Reconcile verified unchanged firewall generations and WAN transitions, including worker rotation, continuous pauses and exact configured-pair reset. Retain durable journal and fail closed on ambiguous ownership or rates.
+- Reduce controller and telemetry statistics overhead; add exact recorded-time graph inspection, shared cursors, clearer diagnostic views, interval accounting and isolated history errors.
+- Tighten IPC, installer state paths and acceptance result validation. Keep raw ICMP, native decoder, passive capture and adaptive probe cadence as non-installed experiments. Live installed ICMP cadence is unchanged.
+- First 1.17 test candidate: offline checks and package build required on exact commit; stopped native acceptance and real workload, stop/restart, reboot and security validation remain required. Not a stable release or automatic deployment. Use independent console and reviewed backup.
+
 ## 1.16.0-rc5 — candidate for controlled native acceptance
 - Add explicit opt-in isolated runtime with a root broker and dedicated, bounded Capsicum workers, verified installed source bundle, independent write authorization, durable recovery, gain verification and worker rotation. Normal upgrades remain legacy by default; no automatic migration or fallback from isolated faults.
 - Add explicit stopped UUID/service-identity migration, scoped numeric ownership review, pinned confirmation, and separately verified account commands. No automatic account deletion or adoption. ACL and live account persistence require operator verification.

@@ -11,6 +11,13 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 - Background service, autostart, watchdog and WAN recovery logic
 - No external Python dependencies or periodic speedtests
 
+## Development candidate
+
+The 1.17 development branch is preparing an unpublished test candidate.
+Use the exact reviewed Git commit and [candidate checklist](docs/1.17-candidate-checklist.md), not the latest-release download, for controlled native testing.
+Experimental capture/native echo modules are not installed. Candidate acceptance
+does not certify production safety.
+
 ## Requirements
 
 OPNsense/FreeBSD, Python 3.11+, single IPv4 WAN, and two dedicated FQ-CoDel pipes and queues for active operation.
