@@ -194,3 +194,51 @@ class SandboxTests(unittest.TestCase):
                     client.collect()
             self.assertNotIsInstance(caught.exception,sandbox.CaptureReadError)
             self.assertTrue(client.closed)
+
+
+    def test_real_staged_imports_without_directory_listing_or_checkout_path(self):
+        import os
+        import pwd
+        import subprocess
+        import tempfile
+
+        # Execute the exact child import phase in a fresh isolated interpreter.
+        # Root test runners drop only the fixture child to nobody; ordinary
+        # runners use an execute-only directory owned by the test user.
+        with tempfile.TemporaryDirectory(prefix='asqm-import-fixture-',dir='/tmp') as tmp:
+            stage=Path(tmp)
+            options={}
+            if os.geteuid()==0:
+                account=pwd.getpwnam('nobody')
+                options=dict(user=account.pw_uid,group=account.pw_gid,extra_groups=[])
+                mode=0o711
+            else:
+                mode=0o111
+            for name in sandbox.MODULES:
+                source=sandbox.shadow.ROOT/'contrib/experimental'/(name+'.py')
+                target=stage/(name+'.py')
+                target.write_bytes(source.read_bytes())
+                target.chmod(0o444)
+            stage.chmod(mode)
+            try:
+                prefix="import os,sys\nstage=sys.argv[1]\n"
+                check="""try:
+    os.listdir(stage)
+except PermissionError:
+    pass
+else:
+    raise AssertionError('fixture directory is listable')
+"""
+                phase=sandbox.BOOT.split('phase=42\n',1)[1].split('local=bytes.fromhex(local)',1)[0]
+                code=prefix+check+"original=list(sys.path)\n"+phase+"""
+assert sys.path==original
+assert NativeReader.__module__=='native_passive_reader'
+assert Pair.__module__=='native_passive_reader'
+assert CaptureReadError.__module__=='native_passive_reader'
+"""
+                result=subprocess.run([sys.executable,'-I','-S','-B','-c',code,str(stage)],
+                    cwd='/',env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},
+                    capture_output=True,timeout=15,**options)
+                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+            finally:
+                stage.chmod(0o700)
