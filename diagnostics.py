@@ -22,7 +22,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
-    'isolated_learned_rates','isolated_rate_bounds'))
+    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -39,6 +39,28 @@ def project_event(row):
     if not isinstance(ts,str) or not STAMP.fullmatch(ts):
         return None
     out=dict(ts=ts,event=row['event'])
+    if row['event']=='isolated_learned_decision':
+        outcomes={'retained':('rollback_clean_load_ended',),
+                  'revoked':('verified_reduction','advice_expired_or_out_of_bounds',
+                             'rollback_demand_or_traffic_uncertain','rollback_uncertain_or_congested'),
+                  'confirmed':('independent_gain',)}
+        outcome,reason,direction=(row.get(k) for k in ('outcome','reason','direction'))
+        if (type(outcome) is not str or outcome not in outcomes or
+                reason not in outcomes[outcome] or direction not in ('down','up') or
+                type(row.get('writable')) is not bool):
+            return None
+        prior,hint,rate=(row.get(k) for k in ('prior_hint_mbps','hint_mbps','verified_rate_mbps'))
+        if (not all(k in row for k in ('prior_hint_mbps','hint_mbps','verified_rate_mbps')) or
+                any(v is not None and (num(v) is None or not .001<=v<=sqm.TECH_MAX)
+                    for v in (prior,hint)) or
+                num(rate) is None or not .001<=rate<=sqm.TECH_MAX or
+                (outcome=='revoked' and (hint is not None or prior is None or prior<=rate)) or
+                (outcome=='retained' and (prior is None or hint!=prior)) or
+                (outcome=='confirmed' and hint!=rate)):
+            return None
+        return dict(out,direction=direction,outcome=outcome,reason=reason,
+                    prior_hint_mbps=prior,hint_mbps=hint,verified_rate_mbps=rate,
+                    writable=row['writable'])
     for key in ('reason','outcome','direction'):
         value=row.get(key)
         if isinstance(value,str) and LABEL.fullmatch(value):
