@@ -14,6 +14,7 @@ import platform
 import secrets
 import select
 import socket
+import subprocess
 import struct
 import time
 
@@ -291,12 +292,16 @@ def finite_echo_factory(local_address,observe_local):
                 observed=observe_local(interface)
                 if type(observed) is not bytes or observed!=local_address:
                     raise ValueError('Echo local address changed')
-            except (OSError,ValueError,RuntimeError,TypeError,AttributeError) as exc:
+            except (OSError,ValueError,RuntimeError,TypeError,AttributeError,subprocess.SubprocessError) as exc:
                 raise ProbeEpochFault('echo_scope') from exc
         guard()
         check()
-        with freebsd_echo_transport(local_address,targets) as transport:
-            source=EchoSource(EchoRounds(local_address,targets),transport)
+        with ExitStack() as stack:
+            try:
+                transport=stack.enter_context(freebsd_echo_transport(local_address,targets))
+                source=EchoSource(EchoRounds(local_address,targets),transport)
+            except (OSError,ValueError,RuntimeError,TypeError,AttributeError) as exc:
+                raise ProbeEpochFault('echo_setup') from exc
             def probe():
                 if source.closed:
                     raise ValueError('Native echo source retired')
