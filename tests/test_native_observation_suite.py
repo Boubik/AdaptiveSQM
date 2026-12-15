@@ -15,7 +15,7 @@ import native_observation_suite as suite
 class ObservationSuiteTests(unittest.TestCase):
     def child(self,count,**extra):
         row=dict(schema=1,ok=True,samples=count,production_authorization=False,
-                 native_backend_active=False,native=dict(median_ms=.5,max_ms=1.))
+                 native_backend_active=False,native=dict(median_ms=.5,max_ms=1.),datalink='null')
         row.update(extra)
         return subprocess.CompletedProcess([],0,json.dumps(row).encode(),b'')
 
@@ -153,6 +153,7 @@ class ObservationSuiteTests(unittest.TestCase):
             replies=[self.child(n,datalink=layout) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
             with patch.object(suite.subprocess,'run',side_effect=replies):
                 row=suite.run(include_latency=True)
+            self.assertEqual(row['ok'],layout in ('null','raw'))
             self.assertEqual(row['stages'][-1].get('datalink'),layout if layout in ('null','raw') else None)
             self.assertNotIn('datalink',row['stages'][0])
             self.assertNotIn('/private/path',str(row))
