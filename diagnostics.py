@@ -20,7 +20,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
-    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind',
+    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
@@ -90,7 +90,7 @@ def project_event(row):
 PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy')
 PAUSE_BOUNDARIES=frozenset(('startup','preflight_ready','supervisor_started',
     'supervisor_finished','supervisor_fatal','isolated_runtime_fault','fatal',
-    'restored','active_finished','observe_finished','isolated_configured_reset','isolated_wan_rebind'))
+    'restored','active_finished','observe_finished','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery'))
 
 
 def pause_history(events):
