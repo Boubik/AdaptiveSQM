@@ -8,6 +8,7 @@
 #else
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <net/route.h>
 #include <net/if.h>
 #include <net/if_dl.h>
@@ -20,8 +21,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <poll.h>
-#include <fcntl.h>
-#include <errno.h>
+#include <stdatomic.h>
 
 #define EXPORT __attribute__((visibility("default")))
 #define LIMIT 8192u
@@ -111,6 +111,8 @@ fixture_decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
     return decode(buf, len, pid, seq, index, has_gateway, gateway);
 }
 #else
+static _Atomic uint32_t sequence = 0;
+
 static int64_t
 millis(void)
 {
@@ -145,7 +147,7 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
     request.h.rtm_type = RTM_GET;
     request.h.rtm_addrs = RTA_DST | RTA_IFP;
     request.h.rtm_pid = getpid();
-    request.h.rtm_seq = 1;
+    request.h.rtm_seq = (int32_t)(atomic_fetch_add(&sequence, 1) % INT32_MAX + 1);
     request.dst.sin_len = sizeof(request.dst);
     request.dst.sin_family = AF_INET;
     memcpy(&request.dst.sin_addr, target, 4);
@@ -175,7 +177,7 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
         ssize_t n=recvmsg(fd,&msg,0);
         if (n <= 0 || (msg.msg_flags & MSG_TRUNC))
             break;
-        int parsed=decode(response,(size_t)n,request.h.rtm_pid,1,index,has_gateway,gateway);
+        int parsed=decode(response,(size_t)n,request.h.rtm_pid,request.h.rtm_seq,index,has_gateway,gateway);
         if (parsed==0) {
             result=0;
             break;
