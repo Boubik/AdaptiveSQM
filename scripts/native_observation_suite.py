@@ -135,6 +135,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state'):
                 item['failed_stage']=row['failed_stage']
+            if item.get('failed_stage')=='compile' and row.get('failure_code') in (
+                    'compiler_timeout','compiler_unavailable','missing_header','missing_member',
+                    'undeclared_identifier','type_mismatch','signedness','unused_declaration',
+                    'link_failure','compiler_rejected'):
+                item['failure_code']=row['failure_code']
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
             item.clear()
             item.update(stage=name,ok=False,error='shadow_failed_or_invalid_report')
