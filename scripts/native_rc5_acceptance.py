@@ -306,6 +306,35 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     return result
 
 
+def compact_report(row):
+    """Presentation only: preserve verdicts, failed checks and useful measurements."""
+    keys=('schema','ok','core_ok','experimental_ok','production_authorization',
+          'service_mode','development_suite','candidate_suite','summary','integrity','error')
+    result={k:row[k] for k in keys if k in row}
+    checks=row.get('checks',{})
+    result['failed_checks']={name:value for name,value in checks.items()
+                             if value.get('ok') is not True}
+    result['check_counts']=dict(passed=sum(v.get('ok') is True for v in checks.values()),
+                                failed=sum(v.get('ok') is not True for v in checks.values()))
+    for name in ('source_before','source_after','stopped_before','stopped_after'):
+        if name in checks:
+            result[name]=checks[name]
+    result['measurements']={}
+    for name in ('measurement_profile','measurement_profile_compact','measurement_profile_lean'):
+        if name in checks:
+            fields=('ok','samples','measurement_mode','measurement_combined_cpu_ms',
+                    'measurement_elapsed_seconds','measurement_commands','observations',
+                    'traffic_mean_mbps','traffic_peak_mbps','collection_timing')
+            result['measurements'][name]={k:checks[name][k] for k in fields if k in checks[name]}
+    if 'native_shadows' in row:
+        result['experimental_stages']=[
+            {k:v for k,v in stage.items() if k in
+             ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
+              'cli_batch','full_cli_snapshot','timing','sandboxed')}
+            for stage in row['native_shadows'].get('stages',[])]
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixture-user',required=True)
@@ -320,6 +349,7 @@ def main():
     suites.add_argument('--candidate-suite',action='store_true',
                         help='same core and offline regressions, omit non-installed native research backends')
     parser.add_argument('--expect-source-commit',help='require exact reviewed clean Git checkout before and after checks')
+    parser.add_argument('--compact',action='store_true',help='short report with unchanged acceptance verdict and exit code')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
@@ -330,7 +360,8 @@ def main():
                 args.stopped_service,args.require_boot_recovery or extended,
                 development=extended,candidate_only=args.candidate_suite,
                 expected_source=args.expect_source_commit)
-    print(json.dumps(row,sort_keys=True,indent=2,allow_nan=False))
+    print(json.dumps(compact_report(row) if args.compact else row,sort_keys=True,
+                     indent=None if args.compact else 2,allow_nan=False))
     return 0 if row['ok'] else 2
 
 
