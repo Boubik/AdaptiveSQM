@@ -43,7 +43,7 @@ struct dn_link {
 
 #define BUFFER_LIMIT (1024u * 1024u)
 
-#ifndef ASQM_DECODER_FIXTURE
+#if !defined(ASQM_DECODER_FIXTURE) && !defined(ASQM_BANDWIDTH_LIBRARY)
 
 static int
 number(const char *s, uint32_t *out)
@@ -149,6 +149,7 @@ links(const unsigned char *buf, size_t len, const uint32_t ids[2],
 }
 
 /* Exercise the actual target-header layout and decoder without any socket. */
+#ifndef ASQM_BANDWIDTH_LIBRARY
 static int
 selftest(void)
 {
@@ -230,6 +231,8 @@ selftest(void)
     return 0;
 }
 
+#endif
+
 #ifdef ASQM_DECODER_FIXTURE
 /* This build has no socket, interface query or privileged operation. */
 int
@@ -239,8 +242,11 @@ main(void)
 }
 #else
 static int
-bandwidth(const uint32_t ids[2])
+read_bandwidth(const uint32_t ids[2], uint64_t out[2])
 {
+    if (!ids || !out || !ids[0] || !ids[1] || ids[0]>=DN_MAX_ID ||
+        ids[1]>=DN_MAX_ID || ids[0]==ids[1])
+        return -1;
     unsigned char *buf = calloc(1, BUFFER_LIMIT);
     if (buf == NULL)
         return -1;
@@ -250,7 +256,7 @@ bandwidth(const uint32_t ids[2])
     };
     memcpy(buf, &request, sizeof(request));
     socklen_t len = BUFFER_LIMIT;
-    int fd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+    int fd = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_RAW);
     int result = -1;
     uint64_t rates[2] = {0, 0};
     if (fd >= 0) {
@@ -258,16 +264,48 @@ bandwidth(const uint32_t ids[2])
         if (getsockopt(fd, IPPROTO_IP, IP_DUMMYNET3, buf, &len) == 0 &&
             len > sizeof(request) && len < BUFFER_LIMIT - 4096 &&
             links(buf, len, ids, rates) == 0) {
-            printf("{\"schema\":1,\"ids\":[%" PRIu32 ",%" PRIu32
-                "],\"bps\":[%" PRIu64 ",%" PRIu64 "],\"bandwidth_bits\":%zu}\n",
-                ids[0], ids[1], rates[0], rates[1],
-                8 * sizeof(((struct dn_link *)0)->bandwidth));
+            out[0]=rates[0];
+            out[1]=rates[1];
             result = 0;
         }
         close(fd);
     }
     free(buf);
     return result;
+}
+
+#ifdef ASQM_BANDWIDTH_LIBRARY
+#define EXPORT __attribute__((visibility("default")))
+EXPORT uint32_t
+asqm_bandwidth_abi(void)
+{
+    return 1;
+}
+
+EXPORT uint32_t
+asqm_bandwidth_bits(void)
+{
+    return 8 * sizeof(((struct dn_link *)0)->bandwidth);
+}
+
+EXPORT int
+asqm_read_bandwidth(uint32_t first, uint32_t second, uint64_t rates[2])
+{
+    const uint32_t ids[2]={first,second};
+    return read_bandwidth(ids,rates);
+}
+#else
+static int
+bandwidth(const uint32_t ids[2])
+{
+    uint64_t rates[2];
+    if (read_bandwidth(ids,rates)!=0)
+        return -1;
+    printf("{\"schema\":1,\"ids\":[%" PRIu32 ",%" PRIu32
+        "],\"bps\":[%" PRIu64 ",%" PRIu64 "],\"bandwidth_bits\":%zu}\n",
+        ids[0],ids[1],rates[0],rates[1],
+        8 * sizeof(((struct dn_link *)0)->bandwidth));
+    return 0;
 }
 
 int
@@ -288,4 +326,5 @@ main(int argc, char **argv)
     return 2;
 }
 
+#endif
 #endif
