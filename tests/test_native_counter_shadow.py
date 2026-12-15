@@ -292,7 +292,7 @@ class CounterShadowTests(unittest.TestCase):
         for invalid in (0,True,61,float('nan'),float('inf'),'5'):
             with self.assertRaises(ValueError):
                 shadow.PinnedCounter(reader,'pppoe0',Mock(),max_parity_seconds=invalid)
-        for bad in (float('nan'),float('inf'),True,9.):
+        for bad in (None,float('nan'),float('inf'),True,9.):
             clock=Mock(side_effect=(10.,10.,bad))
             pinned=shadow.PinnedCounter(reader,'pppoe0',Mock(return_value=(100,200)),
                 max_parity_seconds=5,clock=clock)
