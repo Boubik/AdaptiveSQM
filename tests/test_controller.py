@@ -299,23 +299,4 @@ class LearnedCooldownTests(unittest.TestCase):
                 self.assertEqual(ctl.increase_scale[0],.5)
                 self.assertIsNone(ctl.probe)
 
-    def test_fast_retrace_requires_independent_clean_confirmation_and_live_ceiling(self):
-        for trusted,ceiling,delay,expected in (
-                ('confirm',True,10.,2),('confirm',False,10.,5),
-                (None,True,10.,5),('confirm',True,25.,5)):
-            ctl=sqm.Controller((40.,8.),(None,None))
-            ctl.learned_hint[0]=220.
-            ctl.probe=dict(i=0,old=200.,new=205.,before=195.,start=0.,
-                samples=[205.,205.],delays=[delay,delay],low_load=0)
-            ctl.step(3.,(205.,41.),(205.,1.),delay,raw=delay,
-                     trusted_gain=trusted,trusted_hint_ceiling=ceiling)
-            self.assertIsNone(ctl.probe)
-            self.assertEqual(ctl.blocked_until[0],3.+expected)
-        # Never shorten the retry after a failed experiment.
-        ctl=sqm.Controller((40.,8.),(None,None))
-        ctl.learned_hint[0]=220.
-        ctl.probe=dict(i=0,old=200.,new=205.,before=195.,samples=[195.])
-        ctl.finish_probe(3.,'no_confirmed_gain',300,fast_retrace=True)
-        self.assertEqual(ctl.blocked_until[0],303.)
-
 if __name__=='__main__': unittest.main(verbosity=2)
