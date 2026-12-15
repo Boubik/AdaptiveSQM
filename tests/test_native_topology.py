@@ -1,0 +1,127 @@
+"""Compiled binary topology tests. Synthetic records, no kernel calls."""
+import ctypes
+from pathlib import Path
+from random import Random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import native_topology_shadow as topology
+
+
+def record(kind,body=b'',subtype=0,ident=0):
+    return struct.pack('=HBBI',8+len(body),kind,subtype,ident)+body
+
+
+def dump(kind,records):
+    body=b''.join(records)
+    return record(130,subtype=kind,ident=8+len(body))+body
+
+
+def link(sid,rate=155000000,delay=0,burst=0):
+    return record(1,struct.pack('=iIi4xQ',sid,rate,delay,burst))
+
+
+def sch(sid,flags=0,buckets=0,name=b'FQ_CODEL'):
+    return record(3,struct.pack('=III16s',sid,buckets,flags,name))
+
+
+def children(*ids):
+    return record(9,struct.pack('='+str(len(ids))+'I',*ids))
+
+
+def fs(q,s):
+    return record(2,struct.pack('=II',q,s))
+
+
+def group(s,q,rate=155000000):
+    return [link(s,rate),sch(s),children(q)]
+
+
+class TopologyTests(unittest.TestCase):
+    def test_wrapper_checks_selected_pairs_and_exact_width(self):
+        lib=Mock()
+        lib.asqm_topology_abi.return_value=1
+        def read(d,u,dq,uq,out):
+            self.assertEqual((d,u,dq,uq),(10,20,100,200))
+            out[:]=[155000000,30000000]
+            return 0
+        lib.asqm_read_topology.side_effect=read
+        reader=topology.TopologyReader(lib)
+        self.assertEqual(reader.collect((10,20),(100,200))['bps'],[155000000,30000000])
+        for ids,queues in (((10,10),(100,200)),((10,20),(100,100)),
+                           ((True,20),(100,200)),((10,20),(0,200))):
+            with self.assertRaises(ValueError):
+                reader.collect(ids,queues)
+        lib.asqm_read_topology.assert_called_once()
+        self.assertEqual(topology.selected_queues(((10,20),(155.,30.),(('p','100'),('p','200')))),
+                         (100,200))
+
+    def test_compiled_parser_refuses_unexpected_attachments_and_truncations(self):
+        cc=shutil.which('cc')
+        if not cc:
+            self.skipTest('C compiler unavailable')
+        with tempfile.TemporaryDirectory() as tmp:
+            lib=Path(tmp)/'topology.so'
+            subprocess.run([cc,'-std=c11','-Wall','-Wextra','-Werror','-fPIC','-shared',
+                '-DASQM_TOPOLOGY_FIXTURE','-I',str(ROOT/'tests/fixtures'),
+                str(topology.SOURCE),'-o',str(lib)],capture_output=True,check=True,timeout=30)
+            handle=ctypes.CDLL(str(lib))
+            fn=handle.fixture_topology
+            fn.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_uint64)]
+            fn.restype=ctypes.c_int
+            ids=(ctypes.c_uint32*2)(10,20)
+            queues=(ctypes.c_uint32*2)(100,200)
+            a=group(10,100)
+            b=group(20,200,30000000)
+            good_s=dump(3,a+b)
+            good_q=dump(2,[fs(100,10),fs(200,20)])
+            def check(s,q,expected):
+                out=(ctypes.c_uint64*2)(99,98)
+                result=fn(ctypes.create_string_buffer(s),len(s),
+                          ctypes.create_string_buffer(q),len(q),ids,queues,out)
+                self.assertEqual(result,expected)
+                self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
+            check(good_s,good_q,0)
+            check(dump(3,b+group(30,300)+a),dump(2,[fs(300,30),fs(200,20),fs(100,10)]),0)
+            for bad in (a+a+b,a, [link(10),sch(10),children(100,101)]+b,
+                        [link(10),sch(10),children(200)]+b,
+                        [link(10),sch(11),children(100)]+b,
+                        [link(10),sch(10,flags=1),children(100)]+b,
+                        [link(10),sch(10,name=b'FIFO'),children(100)]+b,
+                        [link(10,delay=1),sch(10),children(100)]+b,
+                        [link(10),record(7),sch(10),children(100)]+b,
+                        a+b+group(30,100),a+b+[record(130)]):
+                check(dump(3,bad),good_q,-1)
+            for bad in ([fs(100,20),fs(200,10)],[fs(100,10)],
+                        [fs(100,10),fs(200,20),fs(101,10)],
+                        [fs(100,10),fs(200,20),fs(100,30)],
+                        [fs(100,10),fs(200,20),fs(200,20)]):
+                check(good_s,dump(2,bad),-1)
+            for n in range(len(good_s)):
+                check(good_s[:n],good_q,-1)
+            for n in range(len(good_q)):
+                check(good_s,good_q[:n],-1)
+            rng=Random(117)
+            for _ in range(5000):
+                s=bytearray(good_s)
+                q=bytearray(good_q)
+                target=rng.choice([s,q])
+                for _ in range(3):
+                    target[rng.randrange(len(target))]=rng.randrange(256)
+                out=(ctypes.c_uint64*2)(99,98)
+                result=fn(ctypes.create_string_buffer(bytes(s)),len(s),
+                          ctypes.create_string_buffer(bytes(q)),len(q),ids,queues,out)
+                self.assertIn(result,(-1,0))
+                if result:
+                    self.assertEqual(list(out),[99,98])
+                else:
+                    self.assertTrue(all(0<v<2**32 for v in out))
