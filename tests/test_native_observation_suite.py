@@ -361,7 +361,7 @@ class ObservationSuiteTests(unittest.TestCase):
 
 
     def test_native_probe_refusal_category_is_scoped_and_redacted(self):
-        for reason in ('echo_scope','echo_transport','echo_result','/private/path'):
+        for reason in ('echo_setup','echo_scope','echo_transport','echo_result','/private/path'):
             replies=[self.child(n) for _,_,n in suite.STAGES+suite.PROFILE_STAGES]
             replies[-1]=self.child(20,ok=False,failed_stage='measurement',
                 measurement_failure='measurement_epoch',probe_failure=reason)
