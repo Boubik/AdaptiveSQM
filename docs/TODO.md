@@ -31,8 +31,8 @@ regulation or safety benefit.
 - [x] Reuse verified CLI rule listing within one triplet; fuse native topology
   and queue observations in the experimental benchmark.
 - [x] Add full/idle observation counters and read-only diagnostic report.
-- [ ] Reduce repeated NSS enumeration inside a single read-only measurement.
-  Implemented in current branch; verify CI. No reuse across IPC or writes.
+- [x] Reduce repeated NSS enumeration inside a single read-only measurement.
+  CI 49453958765 passed. No reuse across IPC or writes.
 - [ ] Measure remaining identity overhead; eliminate redundant local account
   reads if feasible without retaining unverified privileges or stale binding
   proof. Full checks at worker launch, privileged transactions and recovery.
