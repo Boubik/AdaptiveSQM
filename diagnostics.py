@@ -168,18 +168,25 @@ def read_events(path=LOG):
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022 or info.st_nlink!=1:
             raise ValueError('Unsafe log file')
         offset=max(0,info.st_size-MAX_BYTES)
+        # A bounded tail can start exactly at a complete record. Inspect
+        # one preceding byte so that record is not silently discarded.
+        partial=False
+        if offset:
+            stream.seek(offset-1)
+            partial=stream.read(1)!=b'\n'
         stream.seek(offset)
         data=stream.read(MAX_BYTES)
     lines=data.splitlines(keepends=True)
-    if offset: lines=lines[1:]
-    rows=[]
+    if partial: lines=lines[1:]
+    from collections import deque
+    rows=deque(maxlen=MAX_EVENTS)
     for line in lines:
         if not line.endswith(b'\n') or len(line)>16384: continue
         try:
             item=project_event(json.loads(line))
             if item is not None: rows.append(item)
-        except (ValueError,TypeError,OverflowError): continue
-    tail=rows[-MAX_EVENTS:]
+        except (ValueError,TypeError,OverflowError,RecursionError): continue
+    tail=list(rows)
     return dict(schema=1,available=True,tail_bytes=len(data),tail_truncated=offset>0,
                 events=tail,pause_history=pause_history(tail))
 

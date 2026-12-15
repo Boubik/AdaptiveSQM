@@ -198,8 +198,11 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                         boot_provenance=sqm.valid_boot_epoch(journal.get('boot_epoch')))
     pause_history=None
     try:
-        tail=diagnostics.read_events()['events']
-        pause_history=diagnostics.pause_history(tail)
+        log=diagnostics.read_events()
+        tail=log['events']
+        # The diagnostics reader already computed this over the full tail.
+        # Do not repeat timestamp parsing in the trial report.
+        pause_history=log['pause_history'] if 'pause_history' in log else diagnostics.pause_history(tail)
         events=compact_events(tail) if compact else tail[-10:]
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         events=None

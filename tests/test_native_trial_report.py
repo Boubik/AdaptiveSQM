@@ -157,6 +157,17 @@ class TrialReportTests(unittest.TestCase):
         self.assertIn(rows[1],compact)
         self.assertNotIn(rows[0],compact)
 
+    def test_report_reuses_pause_projection_from_bounded_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            history=trial.diagnostics.pause_history([])
+            with patch.object(trial.diagnostics,'read_events',
+                              return_value={'events':[],'pause_history':history}), \
+                    patch.object(trial.diagnostics,'pause_history') as recompute:
+                result=trial.report(state,state/'installed.json',1000.)
+            self.assertEqual(result['pause_history'],history)
+            recompute.assert_not_called()
+
     def test_compact_report_preserves_health_sample_and_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

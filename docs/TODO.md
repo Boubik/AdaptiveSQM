@@ -57,9 +57,12 @@ regulation or safety benefit.
   probe cooldown and worker rotations under mixed traffic; avoid regression.
 - [x] Add read-only trial report idle share, total native calls per sample and
   average sample cadence for matched-load comparisons; regression tests added.
-- [ ] Review diagnostics and logs for duplicate checks/messages, bounded
-  retention, inexpensive publication and useful distinction between current
-  telemetry and last verified shaper limits.
+- [x] Reuse existing pause projection in trial report; bound retained parsed
+  events, preserve complete records at tail boundary, isolate malformed deeply
+  nested records. Offline regressions added; CI pending.
+- [ ] Review remaining runtime log duplication, retention, inexpensive
+  publication and useful distinction between current telemetry and last
+  verified shaper limits.
 - [ ] Simplify GUI overview: important connection metrics first, advanced
   diagnostics collapsed; verify dark/light themes, responsive selects and
   graph readability. Review screenshot footer overlap in actual browser,

@@ -31,6 +31,27 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertLessEqual(r['tail_bytes'],600)
                 self.assertEqual(len(r['events']),3)
                 self.assertEqual(r['events'][-1]['limit_mbps'],[31,41])
+    def test_exact_tail_boundary_keeps_first_complete_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'service.jsonl'
+            row=lambda i: (json.dumps(dict(ts=STAMP,event='applied',limit_mbps=[i,41]))+'\n').encode()
+            path.write_bytes(row(1)+row(2)+row(3))
+            with patch.object(d,'MAX_BYTES',len(row(2)+row(3))):
+                result=d.read_events(path)
+            self.assertTrue(result['tail_truncated'])
+            self.assertEqual([r['limit_mbps'][0] for r in result['events']],[2,3])
+            with patch.object(d,'MAX_BYTES',len(row(2)+row(3))-1):
+                result=d.read_events(path)
+            self.assertEqual([r['limit_mbps'][0] for r in result['events']],[3])
+
+    def test_deep_invalid_record_does_not_hide_other_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'service.jsonl'
+            row=(json.dumps(dict(ts=STAMP,event='applied'))+'\n').encode()
+            path.write_bytes(row+b'['*4000+b'0'+b']'*4000+b'\n'+row)
+            result=d.read_events(path)
+            self.assertEqual(len(result['events']),2)
+
     def test_unsafe_log_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'log'
