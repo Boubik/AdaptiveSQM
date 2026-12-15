@@ -16,6 +16,7 @@ class EchoShadowTests(unittest.TestCase):
         self.assertEqual(row['cli_replies'],3)
         self.assertEqual(row['paired_replies'],2)
         self.assertEqual(row['matching_quorum_samples'],2)
+        self.assertEqual(row['quorum_comparison'],dict(both=1,native_only=0,cli_only=0,neither=1))
         self.assertEqual(row['median_absolute_rtt_difference_ms'],3.)
         self.assertIsNone(shadow.summary([(None,)*3],[(None,)*3])['max_absolute_rtt_difference_ms'])
 
@@ -61,6 +62,8 @@ class EchoShadowTests(unittest.TestCase):
         self.assertEqual(row['timing']['native']['median_wall_ms'],100.)
         self.assertEqual(row['timing']['cli']['cpu_seconds'],.01)
         self.assertAlmostEqual(now[0],2.2)
+        self.assertEqual(row['pair_timing'],dict(pairs=1,median_gap_ms=1000.,max_gap_ms=1000.,
+            median_span_ms=1200.,max_span_ms=1200.))
 
     def test_refusal_before_raw_socket(self):
         with patch.object(shadow.platform,'system',return_value='Linux'), \
@@ -140,3 +143,21 @@ class EchoShadowTests(unittest.TestCase):
         self.assertEqual(row['paired_replies'],2)
         self.assertEqual(row['native_replies'],4)
         self.assertEqual(row['cli_replies'],3)
+
+
+    def test_asymmetric_quorum_and_paired_interval_refusal(self):
+        row=shadow.summary([(1.,2.,None),(None,None,3.)],
+                           [(None,None,3.),(1.,2.,None)])
+        self.assertEqual(row['quorum_comparison'],dict(both=0,native_only=1,cli_only=1,neither=0))
+        self.assertEqual(row['matching_quorum_samples'],0)
+        now=[0.]
+        calls=[0]
+        def guard():
+            calls[0]+=1
+            if calls[0]==3:
+                now[0]+=31.
+        def probe():
+            now[0]+=.01
+            return (1.,2.,3.)
+        with self.assertRaisesRegex(ValueError,'Invalid paired echo interval'):
+            shadow.measure(1,probe,probe,guard,clock=lambda:now[0],cpu_clock=lambda:0.)
