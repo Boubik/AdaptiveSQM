@@ -322,3 +322,14 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(report['failed_checks'],row['checks'])
         self.assertNotIn('core_ok',report)
         self.assertNotIn('integrity',report)
+
+
+    def test_compact_preserves_echo_and_passive_quality_metrics(self):
+        echo=dict(stage='echo',ok=True,samples=10,matching_quorum_samples=9,
+            paired_replies=28,target_comparison=[dict(slot=1,paired=9)],
+            idle_cadence=dict(active_cycles=10,skipped_cycles=10))
+        passive=dict(stage='passive',ok=True,samples=40,accepted_headers=10,
+            windows_with_fresh_coverage=4,reference_quorum_rounds=39,
+            paired_fresh_windows=4,reference_quorum_without_fresh_pair=35)
+        out=gate.compact_report(dict(native_shadows=dict(stages=[echo,passive])))
+        self.assertEqual(out['experimental_stages'],[echo,passive])
