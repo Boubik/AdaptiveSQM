@@ -429,7 +429,7 @@ def apply_restart(payload,state,rc=RC):
     # A normal stop may intentionally retain an unresolved receipt.
     # Existing save() rechecks state, receipt, revision and writer locks.
     try:
-        save(dict(revision=payload['revision'],settings=values),state,rc)
+        save(dict(revision=payload['revision'],settings=values),state,rc,allow_running=False)
     except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
         return dict(status='failed',message='Service stopped; settings not confirmed saved. Check recovery and CLI status before retrying.')
     try:
@@ -439,7 +439,7 @@ def apply_restart(payload,state,rc=RC):
     return dict(status='ok',message='Settings saved; start requested. Check Overview for readiness.')
 
 
-def save(payload,state,rc=RC):
+def save(payload,state,rc=RC,*,allow_running=True):
     if not isinstance(payload,dict) or set(payload)!= {'revision','settings'}:
         raise ValueError('Invalid request')
     values=validate(payload['settings'])
@@ -451,6 +451,8 @@ def save(payload,state,rc=RC):
         validate_service_edit(data,values)
         edit_guard(state)
         if running():
+            if not allow_running:
+                raise ValueError('Service restarted during apply; settings not applied')
             if read_rc(rc)!=data:
                 raise ValueError('Settings changed; reload the page')
             stage_settings(state,data,values)
