@@ -73,14 +73,14 @@ def echo_target_projection(row,count):
 def profile_projection(row,name,count):
     """Bounded benchmark fields, never grant native runtime authority."""
     keys=('native_counter_reads_including_final','counter_cli_parity_checks','probe_rounds')
-    if (name not in ('guarded_cli','guarded_native') or row.get('measurement_mode')!=name or
+    if (name not in PROFILE_FLAGS or row.get('measurement_mode')!=name or
             any(type(row.get(k)) is not int or not 0<=row[k]<=100 for k in keys) or
             row['probe_rounds']!=count):
         return None
     reads,checks=(row[k] for k in keys[:2])
-    if ((name=='guarded_native' and not count+2<=reads<=2*count+2) or
-            (name=='guarded_native' and not 2<=checks<=reads) or
-            (name=='guarded_cli' and (reads or checks))):
+    if ((name in COUNTER_PROFILES and not count+2<=reads<=2*count+2) or
+            (name in COUNTER_PROFILES and not 2<=checks<=reads) or
+            (name not in COUNTER_PROFILES and (reads or checks))):
         return None
     out={k:row[k] for k in keys}
     for key in ('measurement_combined_cpu_ms','measurement_elapsed_seconds'):
@@ -93,6 +93,10 @@ def profile_projection(row,name,count):
     commands=row.get('measurement_commands')
     if (type(commands) is not dict or set(commands)-{'route','ifconfig','netstat','ping','ipfw'} or
             any(type(v) is not int or not 0<=v<=100000 for v in commands.values())):
+        return None
+    if name in ECHO_PROFILES and commands.get('ping',0)!=0:
+        return None
+    if name not in ECHO_PROFILES and commands.get('ping',0)!=3*count:
         return None
     out['measurement_commands']=commands
     for key in ('traffic_mean_mbps','traffic_peak_mbps'):
@@ -136,8 +140,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
         results.append(item)
         try:
             argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
-            if name in ('guarded_cli','guarded_native'):
-                argv=argv[:-2]+['--native-poll' if name=='guarded_native' else '--guarded-cli-poll']
+            if name in PROFILE_FLAGS:
+                argv=argv[:-2]+[PROFILE_FLAGS[name]]
             if name=='echo' and sandbox_user is not None:
                 argv.append('--idle-cadence')
             if name=='passive':
@@ -163,7 +167,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name=='passive' and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
-            if name in ('guarded_cli','guarded_native'):
+            if name in PROFILE_FLAGS:
                 profile=profile_projection(row,name,count)
                 item['ok']=item['ok'] and profile is not None
                 if profile is not None:
@@ -258,10 +262,10 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state','setup','measurement'):
                 item['failed_stage']=row['failed_stage']
-            if name=='guarded_native' and row.get('counter_failure') in (
+            if name in COUNTER_PROFILES and row.get('counter_failure') in (
                     'cli_before','native_read','native_schema','native_epoch','cli_after','cli_parity'):
                 item['counter_failure']=row['counter_failure']
-            if name in ('guarded_cli','guarded_native') and row.get('measurement_failure') in (
+            if name in PROFILE_FLAGS and row.get('measurement_failure') in (
                     'trusted_state','local_settings','native_epoch','projection_benchmark','measurement_epoch'):
                 item['measurement_failure']=row['measurement_failure']
             if item.get('failed_stage')=='compile' and row.get('failure_code') in (
