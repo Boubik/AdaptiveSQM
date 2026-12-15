@@ -270,3 +270,17 @@ class ObservationSuiteTests(unittest.TestCase):
                     continue_on_failure=True)
             self.assertFalse(result['ok'])
             self.assertFalse(result['stages'][position]['ok'])
+
+
+    def test_native_counter_refusal_category_is_scoped_and_fixed(self):
+        for reason in ('cli_parity','native_epoch','/private/path'):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.PROFILE_STAGES]
+            replies[-1]=self.child(20,ok=False,failed_stage='measurement',
+                measurement_failure='measurement_epoch',counter_failure=reason)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_profiles=True,guard=lambda:True,continue_on_failure=True)
+            self.assertFalse(row['ok'])
+            self.assertEqual(row['stages'][-1].get('counter_failure'),
+                reason if reason in ('cli_parity','native_epoch') else None)
+            self.assertEqual(row['stages'][-1]['measurement_failure'],'measurement_epoch')
+            self.assertNotIn('/private/path',str(row))
