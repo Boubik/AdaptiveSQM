@@ -27,7 +27,7 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertFalse(row['production_authorization'])
         self.assertFalse(row['native_backend_active'])
         self.assertNotIn('not exported',str(row))
-        self.assertEqual(len(row['stages']),8)
+        self.assertEqual(len(row['stages']),10)
         for call,(_,script,n) in zip(run.call_args_list,suite.STAGES):
             self.assertEqual(call.args[0][-3:],[str(ROOT/'scripts'/script),'--samples',str(n)])
             self.assertEqual(call.kwargs['timeout'],180)
