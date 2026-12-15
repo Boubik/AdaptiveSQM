@@ -71,6 +71,65 @@ class WanEpochTests(unittest.TestCase):
             self.config,INITIAL,stopping=stopping,progress=lambda:None,
             clock=lambda:self.v.now,sleep=sleep or self.sleep,continuous=True)
 
+    def follow_generation(self,stopping=lambda:False,sleep=None):
+        sqm.reload_evidence.side_effect=lambda data,live,binding,route,**kw:dict(
+            self.configured,route=route)
+        return runtime.settle_route_rebind(self.gate,'epoch',self.v.backend,
+            self.config,INITIAL,stopping=stopping,progress=lambda:None,
+            clock=lambda:self.v.now,sleep=sleep or self.sleep,continuous=True,
+            follow_generation=True)
+
+    def generation_gate(self,generation):
+        @contextmanager
+        def hold(expected=None,**kw):
+            self.assertIsNone(expected)
+            self.assertFalse(self.held)
+            self.held=True
+            try:
+                yield generation()
+            finally:
+                self.held=False
+        self.gate.hold.side_effect=hold
+
+    def test_concurrent_generation_change_restarts_quiet_proof(self):
+        old=self.adapted()
+        self.generation_gate(lambda:'second' if self.v.now>=4. else 'first')
+        def sleep(seconds):
+            self.assertEqual(self.v.journal(),old)
+            self.assertEqual(self.v.writes,[])
+            self.sleep(seconds)
+        self.assertEqual(self.follow_generation(sleep=sleep),('second',NEW_ROUTE))
+        self.assertGreaterEqual(self.v.now,30.)
+        self.assertEqual(self.v.writes,[(0,200.),(1,40.)])
+        self.assertFalse(self.v.path.exists())
+
+    def test_generation_churn_is_bounded_and_preserves_receipt(self):
+        old=self.adapted()
+        self.generation_gate(lambda:str(int(self.v.now//15)))
+        with self.assertRaisesRegex(ValueError,'Excessive firewall generations'):
+            self.follow_generation()
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
+    def test_changed_pair_on_new_generation_is_not_adopted(self):
+        old=self.adapted()
+        self.generation_gate(lambda:'second' if self.v.now>=4. else 'first')
+        def sleep(seconds):
+            self.sleep(seconds)
+            self.v.live=(self.v.live[0],(207.,39.),self.v.live[2])
+        with self.assertRaisesRegex(ValueError,'WAN rebind evidence mismatch'):
+            self.follow_generation(sleep=sleep)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
+    def test_stop_during_concurrent_generation_wait_retains_receipt(self):
+        old=self.adapted()
+        self.generation_gate(lambda:'second' if self.v.now>=2. else 'first')
+        with self.assertRaises(runtime.WanRenewalStopped):
+            self.follow_generation(stopping=lambda:self.v.now>=3.)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
     def test_continuous_wan_churn_waits_until_stable_even_if_original_ip_returns(self):
         old=self.v.journal()
         old_route=old['route']

@@ -346,16 +346,35 @@ def same_rebind_scope(first,second):
 
 
 def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
-                        clock=time.monotonic,sleep=time.sleep,continuous=False):
-    """Fresh stable route proof under an unchanged vendor generation.
+                        clock=time.monotonic,sleep=time.sleep,continuous=False,
+                        follow_generation=False):
+    """Fresh stable route proof under a single verified vendor generation.
+
+    In opt-in continuous recovery, a new generation restarts the quiet
+    interval. Each observation still pins the same owned shaper and exact
+    settled pair. Never authorize an unknown rate or an unresolved receipt.
 
     Continuous service waits without writes for ordinary network churn.
     A finite fixture retains the original 120-second/60-attempt budget.
     Once mutation begins, no error can restart this procedure.
     """
+    if type(follow_generation) is not bool or (follow_generation and not continuous):
+        raise ValueError('Invalid WAN generation recovery policy')
     started=clock()
     deadline=started+120.
     committing=False
+    observed_generation=epoch
+    generation_times=[]
+
+    def generation(stamp):
+        nonlocal observed_generation,generation_times
+        if stamp!=observed_generation:
+            now=clock()
+            generation_times=[t for t in generation_times if now-t<300.]
+            if len(generation_times)>=6:
+                raise ValueError('Excessive firewall generations during WAN recovery')
+            generation_times.append(now)
+            observed_generation=stamp
     def check_time():
         if stopping():
             if continuous and not committing:
@@ -380,7 +399,8 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
         attempts+=1
         check_time()
         try:
-            with gate.hold(epoch,stopping=stopping):
+            with gate.hold(None if follow_generation else epoch,stopping=stopping) as stamp:
+                generation(stamp)
                 first=read()
         except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
             if not retryable(exc):
@@ -396,7 +416,11 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
             progress()
             sleep(min(1.,max(0.,quiet-clock())))
         check_time()
-        with gate.hold(epoch,stopping=stopping):
+        with gate.hold(None if follow_generation else epoch,stopping=stopping) as confirmed:
+            generation(confirmed)
+            if confirmed!=stamp:
+                # Do not bridge a quiet proof across a vendor reload.
+                continue
             try:
                 second=read()
             except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
@@ -415,7 +439,7 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
             else:
                 restore_rebound_pair(backend,first,read,allow_original_route=continuous,
                     stopping=lambda:stopping() or clock()>=deadline)
-            return first[1]['route']
+            return (confirmed,first[1]['route']) if follow_generation else first[1]['route']
     raise ValueError('WAN rebind interrupted or expired')
 
 
@@ -503,7 +527,7 @@ def restore_rebound_pair(backend,observation,read,*,stopping,allow_original_rout
     sync_dir(backend.path.parent)
 
 
-def verify_unchanged_generation(backend):
+def verify_unchanged_generation(backend,*,allow_wan_boundary=False):
     """Classify a vendor generation hint, without granting write authority.
 
     Only the existing settled native pair on the original route may keep
@@ -514,8 +538,24 @@ def verify_unchanged_generation(backend):
     if (p.closed or p.pending is not None or backend.prepared is not None or
             backend.gain.probe is not None):
         raise native_backend.ReloadBoundary('Vendor generation intersects unresolved state')
-    evidence=backend.evidence()
-    if evidence.rates!=p.rates or evidence.route!=p.route:
+    try:
+        evidence=backend.evidence()
+    except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+        if allow_wan_boundary and (isinstance(exc,broker_evidence.RouteObservationChanged) or
+                getattr(exc,'reason',None) in ('wan_interface_missing','wan_no_ipv4',
+                    'probe_route_mismatch','probe_quorum_lost','route_changed')):
+            # This is a transition hint only. The closed-epoch path must
+            # establish fresh quorum, exact identity, rates and journal.
+            raise regulation_cycle.RouteRebindBoundary('WAN unavailable at vendor boundary') from exc
+        raise
+    if evidence.rates!=p.rates:
+        raise native_backend.ReloadBoundary('Vendor generation requires full reconciliation')
+    if evidence.route!=p.route:
+        if (allow_wan_boundary and isinstance(evidence,broker_policy.Evidence) and
+                evidence.identity==p.identity and broker_policy.token(evidence.route) and
+                evidence.quorum is True and type(evidence.measured_at) in (int,float) and
+                math.isfinite(evidence.measured_at) and 0<=p.clock()-evidence.measured_at<=2):
+            raise regulation_cycle.RouteRebindBoundary('WAN changed at vendor boundary')
         raise native_backend.ReloadBoundary('Vendor generation requires full reconciliation')
     p.verify(evidence,p.rates,p.clock())
 
@@ -833,7 +873,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             with gate.hold() as stamp:
                                 changed=stamp!=epoch
                                 if changed:
-                                    verify_unchanged_generation(backend)
+                                    verify_unchanged_generation(backend,allow_wan_boundary=True)
                                 yield changed
                                 if changed:
                                     epoch=stamp
@@ -859,12 +899,16 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             rebase()
                             pause_notice('started','wan_route_unavailable')
                             try:
-                                new_route=settle_route_rebind(gate,epoch,backend,config,initial,
-                                    stopping=stopping,progress=progress,continuous=True)
+                                epoch,new_route=settle_route_rebind(gate,epoch,backend,config,initial,
+                                    stopping=stopping,progress=progress,continuous=True,
+                                    follow_generation=True)
                             except WanRenewalStopped:
                                 # Only raised before replacement; old worker
                                 # reaped and original journal still active.
-                                with gate.hold(epoch):
+                                # A new generation does not prove changed
+                                # ownership. The local stop path independently
+                                # verifies the exact live pair/source/receipt.
+                                with gate.hold():
                                     session_lifecycle.restore_clean(backend,initial,
                                         local_stop=True,closed_epoch=True)
                                 pause_notice('completed','wan_route_unavailable')

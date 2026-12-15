@@ -122,6 +122,29 @@ class ResetTests(unittest.TestCase):
         self.backend.prepare.assert_not_called()
         self.assertTrue(self.backend.path.exists())
 
+    def test_simultaneous_wan_hint_is_not_write_evidence(self):
+        from virtual_regulation_fixture import Virtual
+        with tempfile.TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            v.route='d'*64
+            before=v.journal()
+            with self.assertRaises(runtime.regulation_cycle.RouteRebindBoundary):
+                runtime.verify_unchanged_generation(v.backend,allow_wan_boundary=True)
+            self.assertEqual(v.journal(),before)
+            self.assertEqual(v.writes,[])
+            v.reader.verify_online=Mock(side_effect=sqm.WANInterrupted('fixture','probe_quorum_lost'))
+            with self.assertRaises(runtime.regulation_cycle.RouteRebindBoundary):
+                runtime.verify_unchanged_generation(v.backend,allow_wan_boundary=True)
+            v.reader.verify_online=Mock(side_effect=sqm.WANInterrupted('fixture','route_check_failed'))
+            with self.assertRaises(sqm.WANInterrupted):
+                runtime.verify_unchanged_generation(v.backend,allow_wan_boundary=True)
+            v.reader.verify_online=Mock()
+            v.live=(v.live[0],(207.,40.),v.live[2])
+            with self.assertRaises(native.ReloadBoundary):
+                runtime.verify_unchanged_generation(v.backend,allow_wan_boundary=True)
+            self.assertEqual(v.journal(),before)
+            self.assertEqual(v.writes,[])
+
     def test_only_exact_configured_rates_can_be_adopted(self):
         obs=self.observation()
         self.assertEqual(obs[1]['rates_mbps'],[200.,41.])

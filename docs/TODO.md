@@ -57,9 +57,13 @@ regulation or safety benefit.
   exact settled receipt. Rotate worker, recalibrate, retain original recovery
   anchor and verified rates; virtual repeated-generation tests added.
   Offline CI 49455228360 passed; native validation pending.
-- [ ] Extend generation reconciliation to rotation/pause/stop boundaries and
-  simultaneous WAN renewal; verify configured-rate reset and ambiguous edits
-  on native target. Do not adopt unexplained rates.
+- [x] Reconcile simultaneous vendor generation and WAN renewal when the
+  exact settled pair survives. Recheck after each generation, restart the
+  quiet interval, bound churn and retain strict journal/source checks.
+  Offline regression tests; CI/native validation pending.
+- [ ] Extend remaining generation reconciliation to rotation/pause/stop
+  boundaries, and combined configured-rate reset plus WAN renewal.
+  Verify native ambiguous edits. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [x] Light idle samples request earlier strict baseline refresh after two
@@ -105,7 +109,7 @@ regulation or safety benefit.
   freshness metadata; no capture permissions or runtime wiring.
 - [x] Offline capture-batch boundary: bounded header-only batches,
   cumulative drop counter, pinned epoch and monotonic timestamps,
-  reject whole invalid batch and quarantine stale associations.
+  reject whole invalid batch and quarantine stale associations; CI 49459425255 passed.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes
@@ -113,10 +117,10 @@ regulation or safety benefit.
 - [x] Offline counterfactual probe cadence: idle max 5 s, comparable fresh
   passive low-demand max 3 s, always probe during loaded/strict/pending
   work and uncertainty. Report skipped reference failures/high RTT,
-  never treat skipped data as fresh quorum. Synthetic-only, CI pending.
+  never treat skipped data as fresh quorum. Synthetic-only, offline CI 49459538964 passed.
 - [x] Compare bounded cadence variants against the same synthetic trace:
   distinguish missed complete episodes, observed detection delay, censored
-  end and discontinuity. No interpolated outage duration or runtime changes.
+  end and discontinuity. Offline CI 49459538964 passed.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.
