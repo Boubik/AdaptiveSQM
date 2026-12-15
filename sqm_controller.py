@@ -207,33 +207,47 @@ class Controller:
 
     def classify(self, now, rates, ready):
         """Attribute elevated RTT only to contemporaneous loaded directions."""
-        recent=self.window(now, 4.5)
-        medium=self.window(now, 12.5)
-        long=self.window(now, 30.)
-        extended=self.window(now,120.)
+        recent=self.window(now,4.5)
+        # Every existing trigger requires a currently loaded direction with
+        # high raw RTT. Do not traverse old history when that gate is false.
+        if not recent or not recent[-1][2]>=self.high:
+            return []
+        active=[i for i in range(2) if self.loaded(recent[-1],i,rates)]
+        if not active:
+            return []
+        fast=recent[-3:]
+        medium=long=extended=None
         out=[]
-        for i in range(2):
-            fast=recent[-3:]
-            severe=[x for x in fast if x[2]>=self.severe[i] and self.loaded(x,i,rates)]
-            high=[x for x in recent if x[3] is not None and x[3]>=self.high and x[2]>=self.high and self.loaded(x,i,rates)]
-            bursts=[x for x in medium if x[2]>=self.severe[i] and self.loaded(x,i,rates)]
-            chronic=[x for x in long if x[2]>=self.high and self.loaded(x,i,rates)]
-            prolonged=[x for x in extended if x[2]>=self.high and self.loaded(x,i,rates)]
-            # Require recent evidence, even for a long-window trigger. Counts
-            # cannot be accumulated forever, nor across a write/reset/gap.
-            active=bool(recent and self.loaded(recent[-1],i,rates) and recent[-1][2]>=self.high)
+        for i in active:
             kind=None
-            if active and len(severe)>=2:
+            if sum(x[2]>=self.severe[i] and self.loaded(x,i,rates) for x in fast)>=2:
                 kind='severe'
-            elif ready and active and len(bursts)>=3:
-                kind='repeated_spikes'
-            elif ready and active and len(high)>=3:
-                kind='sustained'
-            elif ready and active and len(chronic)>=6 and len(chronic)>=.25*len(long):
-                kind='chronic'
-            elif ready and active and len(extended)>=30 and len(prolonged)>=12 and len(prolonged)>=.15*len(extended):
-                kind='chronic_long'
+            elif ready:
+                # Keep the exact trigger precedence and windows. Allocate
+                # longer windows lazily only if earlier triggers fail.
+                if medium is None:
+                    medium=self.window(now,12.5)
+                if sum(x[2]>=self.severe[i] and self.loaded(x,i,rates) for x in medium)>=3:
+                    kind='repeated_spikes'
+                elif sum(x[3] is not None and x[3]>=self.high and x[2]>=self.high and
+                         self.loaded(x,i,rates) for x in recent)>=3:
+                    kind='sustained'
+                else:
+                    if long is None:
+                        long=self.window(now,30.)
+                    chronic=sum(x[2]>=self.high and self.loaded(x,i,rates) for x in long)
+                    if chronic>=6 and chronic>=.25*len(long):
+                        kind='chronic'
+                    else:
+                        if extended is None:
+                            extended=self.window(now,120.)
+                        if len(extended)>=30:
+                            prolonged=sum(x[2]>=self.high and self.loaded(x,i,rates) for x in extended)
+                            if prolonged>=12 and prolonged>=.15*len(extended):
+                                kind='chronic_long'
             if kind:
+                if medium is None:
+                    medium=self.window(now,12.5)
                 relevant=[x for x in medium if x[2]>=self.high and self.loaded(x,i,rates)]
                 score=statistics.median(x[1][i]/rates[i] for x in relevant)
                 out.append((i,kind,score))

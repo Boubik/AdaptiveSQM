@@ -92,6 +92,10 @@ regulation or safety benefit.
   from native controller worker (broker owns public telemetry). Preserve
   full legacy/replay mode, bounded decision evidence and broker authorization.
   Exact synthetic control parity and virtual recovery tests; native CPU pending.
+- [x] Short-circuit congestion classification when the current RTT/demand
+  gate is false; lazily traverse longer windows only for unresolved active
+  congestion. Preserve exact direction, priority and score; randomized parity
+  against previous implementation, existing capacity/recovery tests.
 - [ ] Benchmark baseline convergence and mixed traffic/rotation/cooldown on
   native target; keep strict write evidence.
 - [x] Add read-only trial report idle share, total native calls per sample and
