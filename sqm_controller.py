@@ -168,7 +168,7 @@ class Controller:
     def window(self, now, seconds):
         return [x for x in self.hist if now-x[0] <= seconds]
 
-    def finish_probe(self, now, outcome, retry, rollback=True):
+    def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False):
         p=self.probe; i=p['i']; self.probe=None
         if outcome == 'no_confirmed_gain':
             retry = self.retry_delay[i]
@@ -181,7 +181,7 @@ class Controller:
             hint=self.learned_hint[i]
             if hint is not None and p['new']<hint and retry==20:
                 retry=5
-        if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt','trusted_evidence_lost'):
+        if not retain_hint and outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','missing_rtt','trusted_evidence_lost'):
             self.learned_hint[i]=None
         if outcome in ('congestion','no_confirmed_gain','unstable_probe_replies','trusted_evidence_lost'):
             self.increase_scale[i]=max(.25,self.increase_scale[i]*.5)
@@ -305,7 +305,7 @@ class Controller:
         self.metrics['window_samples']=self.metrics['samples_30s']
         self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
 
-    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None):
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None, trusted_hint_ceiling=False):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
         if self.probe and trusted_gain=='hold':
@@ -314,7 +314,20 @@ class Controller:
         if self.probe and trusted_gain=='no_gain':
             return self.finish_probe(now,'no_confirmed_gain',300)
         if self.probe and trusted_gain=='rollback':
-            return self.finish_probe(now,'trusted_evidence_lost',30)
+            # A clean disappearance of demand may retain a prior launch
+            # hint in the broker. Do not irreversibly discard the worker
+            # copy before the next trusted ceiling arrives. This changes
+            # neither the required rollback, cooldown nor increase scale.
+            # Only the channel with an independently supplied ceiling may
+            # defer revocation; the next sample can only shrink that hint.
+            i=self.probe['i']
+            original=list(rates)
+            original[i]=self.probe['old']
+            keep=(trusted_hint_ceiling is True and self.learned_hint[i] is not None and
+                  baseline_ready is True and probe_quality_ok is True and
+                  all(type(v) in (int,float) and 0<=v<=self.low for v in (raw,delay)) and
+                  all(0<=v<.50*r for v,r in zip(traffic,original)))
+            return self.finish_probe(now,'trusted_evidence_lost',30,retain_hint=keep)
         raw=delay if raw is None else raw
         if raw is None:
             self.capacity_evidence.interrupt()
