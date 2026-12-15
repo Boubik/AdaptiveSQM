@@ -773,7 +773,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         collector=trusted_measurements.Collector(reader,
                             lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
                             lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors,
-                            compact_poll=config.count is None)
+                            compact_poll=config.count is None,lean_idle=config.count is None)
                         identity_check()
                         if not rotate_workers:
                             with worker_runtime.session(uid,gid,config.count,list(policy.rates),
