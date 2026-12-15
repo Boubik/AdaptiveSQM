@@ -54,12 +54,13 @@ class MonitorTests(unittest.TestCase):
             self.stop=True
         self.assertEqual(self.run_monitor(sleep),0)
         self.child.terminate.assert_called_once()
-        self.child.wait.assert_called_once_with(timeout=20)
+        self.child.wait.assert_called_once_with(timeout=30)
 
     def test_watchdog_fault_with_no_matching_heartbeat(self):
         self.assertEqual(self.run_monitor(),1)
         self.assertGreater(self.now,30)
         self.child.terminate.assert_called_once()
+        self.child.wait.assert_called_once_with(timeout=20)
         self.assertEqual(self.status.call_args.args,('fault',))
 
     def test_success_exit_with_journal_is_fault_and_preserves_journal(self):
@@ -91,7 +92,7 @@ class MonitorTests(unittest.TestCase):
     def test_unresponsive_stop_forces_kill_and_reports_fault(self):
         self.child.terminate.side_effect=None
         def wait(timeout):
-            if timeout==20:
+            if timeout==30:
                 raise subprocess.TimeoutExpired('fixture',timeout)
             return self.child.returncode
         self.child.wait.side_effect=wait
