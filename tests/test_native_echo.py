@@ -294,3 +294,18 @@ class EchoTests(unittest.TestCase):
             self.assertEqual((caught.exception.reason,source.failure),(reason,reason))
             self.assertTrue(source.closed)
             self.assertEqual(source.completed,0)
+
+
+    def test_finite_echo_setup_failure_is_typed_and_never_yields_source(self):
+        from unittest.mock import Mock
+        from broker_policy import ProbeEpochFault
+        names=tuple(echo.socket.inet_ntoa(v) for v in TARGETS)
+        guard=Mock()
+        with patch.object(echo,'freebsd_echo_transport',side_effect=OSError('/private/path')):
+            factory=echo.finite_echo_factory(LOCAL,Mock(return_value=LOCAL))
+            with self.assertRaises(ProbeEpochFault) as caught:
+                with factory('pppoe0',names,guard):
+                    self.fail('unverified echo source')
+            self.assertEqual(caught.exception.reason,'echo_setup')
+            self.assertNotIn('/private/path',str(caught.exception))
+            guard.assert_called_once()
