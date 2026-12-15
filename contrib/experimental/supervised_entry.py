@@ -170,6 +170,8 @@ FAULT_CODES={
     'Boot recovery observation changed':'boot_recovery_drift',
     'Unknown boot recovery archive':'boot_recovery_archive',
     'Invalid boot epoch provenance':'boot_recovery_provenance',
+    'Initial live rates differ from configured recovery target':'initial_configured_rate_mismatch',
+    'Configured recovery pipe missing or disabled':'initial_configured_pipe_missing',
     'WAN has no IPv4 address':'wan_no_ipv4',
     'Shaped WAN interface unavailable':'wan_interface_missing',
     'Probe route does not use shaped WAN':'probe_route_mismatch',
