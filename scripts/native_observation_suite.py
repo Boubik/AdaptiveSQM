@@ -74,6 +74,36 @@ def echo_target_projection(row,count):
     return projected
 
 
+def passive_coverage_projection(row,count):
+    """Reconcile overlapping-window coverage, never export raw RTT series."""
+    coverage=row.get('coverage_breakdown')
+    keys=('empty','stale_only','sparse','aged','fresh')
+    if (type(coverage) is not dict or set(coverage)!=set(keys) or
+            any(type(v) is not int or not 0<=v<=count for v in coverage.values()) or
+            sum(coverage.values())!=count):
+        return None
+    expected=dict(windows_with_rtt=count-coverage['empty'],
+                  windows_with_recent_rtt=coverage['sparse']+coverage['aged']+coverage['fresh'],
+                  stale_only_windows=coverage['stale_only'],
+                  windows_with_fresh_coverage=coverage['fresh'])
+    if any(type(row.get(k)) is not int or row[k]!=v for k,v in expected.items()):
+        return None
+    percent=row.get('fresh_coverage_percent')
+    if type(percent) not in (int,float) or percent!=round(100*coverage['fresh']/count,2):
+        return None
+    summary=row.get('fresh_rtt_summary')
+    fields=('median_of_medians_ms','median_of_p90_ms','median_p90_spread_ms')
+    if type(summary) is not dict or set(summary)!=set(fields):
+        return None
+    if coverage['fresh']:
+        if (any(type(summary[k]) not in (int,float) or not 0<=summary[k]<=2000 for k in fields) or
+                summary[fields[0]]>summary[fields[1]]):
+            return None
+    elif any(v is not None for v in summary.values()):
+        return None
+    return dict(coverage_breakdown=coverage,fresh_rtt_summary=summary)
+
+
 def echo_pair_projection(row,count):
     """Quorum confusion matrix and sequential timing, no raw samples."""
     q=row.get('quorum_comparison')
@@ -241,6 +271,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
+            if name=='passive' and (sandbox_user is not None or 'coverage_breakdown' in row or 'fresh_rtt_summary' in row):
+                coverage=passive_coverage_projection(row,count)
+                item['ok']=item['ok'] and coverage is not None
+                if coverage is not None:
+                    item.update(coverage)
             if name=='passive' and (sandbox_user is not None or 'reference_exclusions' in row):
                 exclusions=row.get('reference_exclusions')
                 keys=('no_quorum','insufficient_freshness','reference_too_slow','capture_too_late')
