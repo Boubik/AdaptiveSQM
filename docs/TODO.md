@@ -143,6 +143,9 @@ regulation or safety benefit.
 - [x] Isolate recent/archive history sink failures independently; corrupted
   nested archive is nonfatal, repeated identical sink failure logged at most
   every 15 minutes, recovery logged once. Preserve live heartbeat and writes.
+- [x] Project history sink error/recovery transitions and fixed newer
+  recovery fault codes, keep last fault in compact bounded tail even after
+  newer lifecycle events, refuse duplicate/nonfinite diagnostic records.
 - [ ] Review remaining runtime log duplication, retention and inexpensive
   publication; consider safe directory scan reduction after measurements.
 - [x] Prioritize connection graphs above technical diagnostics, shorten graph

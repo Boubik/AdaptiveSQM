@@ -138,6 +138,8 @@ def sample_projection(row,now):
 
 ROUTINE_EVENTS=frozenset(('applied','probe_result','decrease_result'))
 START_EVENTS=frozenset(('preflight_ready','isolated_worker_ready','isolated_baseline'))
+FAULT_EVENTS=frozenset(('fatal','supervisor_fatal','isolated_runtime_fault','isolated_worker_exit',
+    'restore_failed','watchdog_timeout','watchdog_recovery_timeout'))
 
 
 def compact_events(events):
@@ -150,7 +152,8 @@ def compact_events(events):
     routine=[row for row in events if row['event'] in ROUTINE_EVENTS]
     startup=[row for row in events if row['event'] in START_EVENTS]
     bounds=[row for row in events if row['event']=='isolated_rate_bounds']
-    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]}
+    fault=[row for row in events if row['event'] in FAULT_EVENTS]
+    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]}
     return [row for row in events if id(row) in keep]
 
 

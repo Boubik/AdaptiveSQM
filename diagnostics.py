@@ -19,7 +19,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored','wan_readiness_restored',
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
-    'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','availability_error',
+    'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds'))
@@ -83,6 +83,8 @@ def project_event(row):
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
         out['module']=row['module']
+    if row['event'] in ('history_error','history_recovered') and row.get('history_kind') in ('recent','archive'):
+        out['history_kind']=row['history_kind']
     if type(row.get('accepted')) is bool: out['accepted']=row['accepted']
     if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
@@ -161,6 +163,19 @@ def pause_history(events):
                 note='Observed regulation pauses in bounded log tail, not WAN uptime. Unpaired events have no duration.')
 
 
+def unique_fields(items):
+    result={}
+    for key,value in items:
+        if key in result:
+            raise ValueError('Duplicate diagnostic field')
+        result[key]=value
+    return result
+
+
+def invalid_constant(value):
+    raise ValueError('Nonfinite diagnostic constant')
+
+
 def read_events(path=LOG):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
@@ -183,7 +198,8 @@ def read_events(path=LOG):
     for line in lines:
         if not line.endswith(b'\n') or len(line)>16384: continue
         try:
-            item=project_event(json.loads(line))
+            item=project_event(json.loads(line,object_pairs_hook=unique_fields,
+                                          parse_constant=invalid_constant))
             if item is not None: rows.append(item)
         except (ValueError,TypeError,OverflowError,RecursionError): continue
     tail=list(rows)

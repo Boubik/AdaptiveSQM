@@ -123,3 +123,14 @@ class BundleTests(unittest.TestCase):
                 str(self.base/'contrib/experimental/supervised_entry.py'),
                 str(self.base),str(self.uid)],capture_output=True,text=True,timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_recovery_faults_have_fixed_codes_without_exception_text(self):
+        for message,code in (
+                ('Reload configured pair not restored','reload_pair_not_restored'),
+                ('Excessive unchanged vendor generations','vendor_generation_budget'),
+                ('Vendor reconciliation evidence unavailable','vendor_reconciliation_evidence'),
+                ('Clean stop journal changed','local_stop_journal_changed')):
+            row=entry.fault_report(ValueError(message))
+            self.assertEqual(row['reason'],code)
+            self.assertNotIn(message,str(row))
+        self.assertEqual(entry.fault_report(ValueError('private config path'))['reason'],'unclassified_fault')

@@ -291,3 +291,11 @@ class TrialReportTests(unittest.TestCase):
                 trial.interval_delta((key,a),(key,dict(b,traffic_sample_sum_milli_mbps=totals)))
         b.pop('traffic_sample_sum_milli_mbps')
         self.assertIsNone(trial.interval_delta((key,a),(key,b))['traffic_sample_mean_mbps'])
+
+    def test_compact_retains_latest_fault_even_after_many_lifecycle_events(self):
+        rows=[dict(event='fatal',ts='first'),dict(event='isolated_runtime_fault',ts='last')]
+        rows.extend(dict(event='isolated_worker_rotation',ts=str(i)) for i in range(20))
+        compact=trial.compact_events(rows)
+        self.assertNotIn(rows[0],compact)
+        self.assertEqual(compact[0],rows[1])
+        self.assertEqual(len(compact),7)

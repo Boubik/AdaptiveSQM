@@ -6,7 +6,8 @@ $(function(){
         isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",
         isolated_configured_reset:"Verified configured reset",isolated_wan_rebind:"Verified WAN epoch renewal",isolated_boot_recovery:"Verified reboot recovery",isolated_runtime_fault:"Runtime fault",
         isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
-        probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready"};
+        probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready",
+        history_error:"History unavailable",history_recovered:"History recovered"};
     var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_finished","active_finished",
         "observe_finished","isolated_worker_ready","isolated_worker_rotation","isolated_baseline","isolated_learned_rates","isolated_rate_bounds"];
     var recovery=["isolated_measurement_resync","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","recovery","restored",
@@ -22,7 +23,7 @@ $(function(){
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery"].indexOf(r.event)<0){return;}
             if(type==="lifecycle" && lifecycle.indexOf(r.event)<0){return;}
             if(type==="recovery" && recovery.indexOf(r.event)<0){return;}
-            if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event)){return;}
+            if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
             var label=Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
             if(query && [r.ts,r.event,label,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
             var tr=$("<tr>");

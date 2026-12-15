@@ -218,3 +218,18 @@ class DiagnosticsTests(unittest.TestCase):
             h=d.pause_history([start,end])
             self.assertEqual(h['reasons']['wan_route_unavailable']['completed'],0)
             self.assertEqual(h['reasons']['wan_route_unavailable']['incomplete'],1)
+
+    def test_history_sink_events_are_visible_without_raw_error(self):
+        for name in ('history_error','history_recovered'):
+            row=dict(ts=STAMP,event=name,history_kind='archive',error='private path')
+            self.assertEqual(d.project_event(row),dict(ts=STAMP,event=name,history_kind='archive'))
+            self.assertNotIn('history_kind',d.project_event(dict(row,history_kind='private')))
+
+    def test_duplicate_and_nonfinite_diagnostic_records_are_not_projected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'service.jsonl'
+            good=(json.dumps(dict(ts=STAMP,event='applied'))+'\n').encode()
+            duplicate=good.replace(b'"event":',b'"event":"fatal","event":')
+            invalid=good.replace(b'}',b',"unknown":NaN}')
+            path.write_bytes(good+duplicate+invalid+good)
+            self.assertEqual(len(d.read_events(path)['events']),2)
