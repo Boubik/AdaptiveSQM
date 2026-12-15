@@ -16,6 +16,14 @@ class ObservationSuiteTests(unittest.TestCase):
     def child(self,count,**extra):
         row=dict(schema=1,ok=True,samples=count,production_authorization=False,
                  native_backend_active=False,native=dict(median_ms=.5,max_ms=1.),datalink='null')
+        if count==10:
+            row.update(target_comparison=[dict(slot=i,paired=10,native_only=0,cli_only=0,
+                neither=0,median_difference_ms=.5,max_difference_ms=1.) for i in (1,2,3)],
+                paired_replies=30,native_replies=30,cli_replies=30)
+        if count==40:
+            row.update(reference_rounds=10,reference_quorum_rounds=10,paired_fresh_windows=0,
+                reference_quorum_without_fresh_pair=10,reference_exclusions=dict(no_quorum=0,
+                    insufficient_freshness=10,reference_too_slow=0,capture_too_late=0))
         row.update(extra)
         return subprocess.CompletedProcess([],0,json.dumps(row).encode(),b'')
 
@@ -245,3 +253,20 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(result['ok'],good)
             self.assertEqual(result['stages'][-1].get('reference_exclusions'),
                              base['reference_exclusions'] if good else None)
+
+
+    def test_development_requires_explicit_echo_and_passive_quality_accounting(self):
+        lab=dict(samples=20,idle_samples=20,active_cycles=5,skipped_cycles=15,
+            quorum_cycles=5,nominal_echo_requests=15,avoided_echo_requests=45,
+            elapsed_seconds=20.,cpu_seconds=.1,traffic_peak_mbps=[0.,0.])
+        for position,field in ((-2,'target_comparison'),(-1,'reference_exclusions')):
+            replies=[self.child(n,sandboxed=True,idle_cadence=lab)
+                     for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            row=json.loads(replies[position].stdout)
+            row.pop(field)
+            replies[position]=subprocess.CompletedProcess([],0,json.dumps(row).encode(),b'')
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                result=suite.run(include_latency=True,guard=lambda:True,sandbox_user='nobody',
+                    continue_on_failure=True)
+            self.assertFalse(result['ok'])
+            self.assertFalse(result['stages'][position]['ok'])
