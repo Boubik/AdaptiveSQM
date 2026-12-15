@@ -939,7 +939,36 @@ class LearnedRates:
             self.save()
 
 
+def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,stopping):
+    """Prepare an explicit finite-trial source before creating any journal.
+
+    No fallback after an attempted source change. A failed preparation
+    cannot create a worker or a recovery receipt. The normal backend
+    independently verifies the same evidence again before journaling.
+    """
+    def guard():
+        verify()
+        native_backend.lifecycle_guard()
+        if stopping() or os.path.lexists(STATE/'recovery.json'):
+            raise ValueError('Native counter preparation interrupted')
+        observed=reader.collect()
+        if (observed.identity,observed.route,observed.rates)!=(
+                evidence.identity,evidence.route,evidence.rates):
+            raise ValueError('Native counter preparation epoch changed')
+    guard()
+    counter=stack.enter_context(factory(interface,cli,guard))
+    if not callable(counter):
+        raise ValueError('Invalid prepared counter source')
+    values=counter()
+    if (type(values) is not tuple or len(values)!=2 or
+            not all(broker_policy.integer(v,0,2**64-1) for v in values)):
+        raise ValueError('Invalid prepared counter observation')
+    guard()
+    return counter
+
+
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
+        counter_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
@@ -952,6 +981,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     if (type(rotate_workers) is not bool or
             (not rotate_workers and (config.count is None or config.count>worker_runtime.MAX_SAMPLES))):
         raise ValueError('Invalid trusted rotation mode or budget')
+    if counter_source_factory is not None and (not callable(counter_source_factory) or
+            config.count is None or rotate_workers):
+        raise ValueError('Native counter source requires explicit finite trial')
     selection_check()
     native_backend.native_preflight()
     parent=native_backend.inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
@@ -1049,14 +1081,19 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         sqm.emit(event='isolated_rate_bounds',limit_mbps=[v/1000 for v in initial],
                                  floor_mbps=[v/1000 for v in floors],cap_mbps=[v/1000 for v in caps],
                                  cap_auto=[v is None for v in config.caps])
+                        def cli_counters():
+                            return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface))
+                        counter=cli_counters
+                        if counter_source_factory is not None:
+                            counter=prepare_counter_epoch(stack,counter_source_factory,
+                                config.interface,cli_counters,reader,evidence,verify,stopping)
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
                         low=config.thresholds[0],scope=reader.source) if config.count is None else None
                     with trusted_measurements.cli_sources(
-                            lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
-                            config.targets,sqm.ping) as measurements:
+                            counter,config.targets,sqm.ping) as measurements:
                         collector=measurements.collector(reader,policy.identity,policy.route,floors,
                             compact_poll=config.count is None,lean_idle=config.count is None,
                             lean_demand=config.count is None)
