@@ -2,7 +2,9 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
+from contextlib import contextmanager, nullcontext
+import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import native_api_shadow as shadow
@@ -41,10 +43,65 @@ class NativeShadowTests(unittest.TestCase):
         self.assertEqual(shadow.decode(b'{"schema":1}'),{'schema':1})
 
     def test_unverified_stopped_state_never_compiles_or_reads_native(self):
-        with patch.object(shadow.acceptance,'stopped_state',return_value={'ok':False}), \
+        with patch.object(shadow.acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                patch.object(shadow.acceptance,'stopped_observation',return_value={'ok':False}), \
                 patch.object(shadow.subprocess,'run') as run:
             self.assertFalse(shadow.collect(5)['ok'])
             run.assert_not_called()
+
+
+    def test_shadow_lease_failure_never_compiles(self):
+        with patch.object(shadow.acceptance,'stopped_lease',side_effect=BlockingIOError), \
+                patch.object(shadow.subprocess,'run') as run:
+            self.assertFalse(shadow.collect(5)['ok'])
+            run.assert_not_called()
+
+    def test_shadow_keeps_lease_and_rejects_sub_display_drift(self):
+        for drift in (False,True):
+            held=[]
+            @contextmanager
+            def lease():
+                held.append(True)
+                try:
+                    yield lambda:self.assertTrue(held)
+                finally:
+                    held.pop()
+            state={'ok':True,'fingerprint':'a'*64}
+            live=((10,20),(1500.,30.),('down','up'))
+            counter=dict(schema=1,ifindex=7,counters=[120,240])
+            rate=dict(schema=1,ids=[10,20],bps=[1500000000,30000000],bandwidth_bits=32)
+            changed=dict(rate,bps=[1500200000,30000000]) if drift else rate
+            responses=[({'schema':1,'ok':True},1.),(counter,1.),(rate,1.),
+                       (counter,1.),(changed,1.)]
+            def run(argv,**kwargs):
+                self.assertTrue(held)
+                self.assertEqual(Path(argv[-3]).read_bytes(),b'fixture')
+            def invoke(*args):
+                self.assertTrue(held)
+                return responses.pop(0)
+            def observe(_verify):
+                self.assertTrue(held)
+                return state
+            with patch.object(shadow.acceptance,'stopped_lease',side_effect=lease), \
+                    patch.object(shadow.acceptance,'stopped_observation',side_effect=observe), \
+                    patch.object(shadow,'read_source',return_value=b'fixture'), \
+                    patch.object(shadow.subprocess,'run',side_effect=run), \
+                    patch.object(shadow,'invoke',side_effect=invoke), \
+                    patch.object(sqm,'snapshot',return_value=live), \
+                    patch.object(sqm,'run'), \
+                    patch.object(sqm,'parse_counters',side_effect=[(100,200),(140,280)]*2):
+                result=shadow.collect(2)
+            self.assertEqual(result['ok'],not drift)
+            self.assertFalse(result['production_authorization'])
+            self.assertFalse(held)
+
+    def test_source_under_untrusted_parent_is_not_compiled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'probe.c'
+            path.write_text('fixture')
+            # System temp directory is writable by other users.
+            with self.assertRaises(ValueError):
+                shadow.read_source(path)
 
 
 class NativeTextValidationTests(unittest.TestCase):
