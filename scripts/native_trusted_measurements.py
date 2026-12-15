@@ -404,7 +404,8 @@ def native_profile(*,use_native):
                 guard()
                 if use_native:
                     transport=stack.enter_context(echo.freebsd_echo_transport(local,targets))
-                    rounds=echo.EchoRounds(local,targets)
+                    rounds=echo.EchoSource(echo.EchoRounds(local,targets),transport)
+                    stack.callback(rounds.retire)
                 guard()
             @contextmanager
             def boundary():
@@ -416,7 +417,7 @@ def native_profile(*,use_native):
                 return pinned() if use_native else cli_counters()
             def probe():
                 nonlocal echo_rounds
-                values=rounds.collect(transport) if use_native else tuple(pool.map(sqm.ping,names))
+                values=rounds() if use_native else tuple(pool.map(sqm.ping,names))
                 echo.valid_replies(values)
                 echo_rounds+=1
                 return values
