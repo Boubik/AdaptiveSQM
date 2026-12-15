@@ -209,10 +209,49 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     return result
 
 
-def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250):
+def build_native_scope(interface,index,local,names,route):
+    """Build only fixed lab readers; no installed binary or write authority."""
+    import native_route_shadow as routes
+    import native_address_shadow as addresses
+    from passive_scope_shadow import ScopeGuard
+
+    with tempfile.TemporaryDirectory(prefix='asqm-passive-scope-',dir='/tmp') as tmp:
+        def load(module):
+            source=Path(tmp)/(module.SOURCE.stem+'.c')
+            library=source.with_suffix('.so')
+            source.write_bytes(shadow.read_source(module.SOURCE))
+            subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra','-Werror',
+                '-fPIC','-shared','-fvisibility=hidden',str(source),'-o',str(library)],
+                env=shadow.ENV,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
+                check=True,close_fds=True)
+            return ctypes.CDLL(str(library),mode=os.RTLD_LOCAL|os.RTLD_NOW)
+        rr=routes.RouteReader(load(routes))
+        ar=addresses.AddressReader(load(addresses))
+
+    def native():
+        observed,rows=ar.collect(interface)
+        values=tuple(rr.collect(t) for t in names)
+        if observed!=index or any(v[0]!=interface or v[2]!=index for v in values):
+            raise ValueError('Passive native scope interface changed')
+        if len(rows)!=1 or rows[0][:4]!=local:
+            raise ValueError('Passive native scope local address changed')
+        return observed,rows,tuple(v[:2] for v in values)
+
+    def cli():
+        output=sqm.wan_interface_observation()
+        if sqm.route_identity()!=route or local_address(output)!=local:
+            raise ValueError('Passive CLI scope changed')
+        return socket.if_nametoindex(interface),addresses.cli_addresses(output),tuple(
+            routes.cli_route(t) for t in names)
+
+    return ScopeGuard(native,cli)
+
+
+def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_scope_guard=False):
     budget(count)
     period_seconds(period_ms)
-    if type(compare_active) is not bool:
+    if (type(compare_active) is not bool or type(native_scope_guard) is not bool or
+            (native_scope_guard and sandbox_user is None)):
         raise ValueError('Invalid passive comparison mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
@@ -234,13 +273,17 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250):
             names=tuple(sqm.TARGETS)
             gate=FirewallEpoch()
             guard_calls=0
+            scope=None
             def guard():
                 nonlocal guard_calls
                 guard_calls+=1
                 lease()
                 if (sqm.IFACE!=interface or socket.if_nametoindex(interface)!=index or
-                        tuple(sqm.TARGETS)!=names or sqm.route_identity()!=route or
-                        local_address(sqm.wan_interface_observation())!=local):
+                        tuple(sqm.TARGETS)!=names):
+                    raise ValueError('Passive source changed')
+                if scope is not None:
+                    scope()
+                elif sqm.route_identity()!=route or local_address(sqm.wan_interface_observation())!=local:
                     raise ValueError('Passive source changed')
             stage='source'
             data=shadow.read_source(SOURCE)
@@ -255,6 +298,9 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250):
                     check=True,close_fds=True)
                 stage='load'
                 handle=ctypes.CDLL(str(library),mode=os.RTLD_LOCAL|os.RTLD_NOW)
+                if native_scope_guard:
+                    stage='scope_setup'
+                    scope=build_native_scope(interface,index,local,names,route)
                 from contextlib import ExitStack
                 with ExitStack() as stack:
                     stage='capture_open'
@@ -277,12 +323,21 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250):
                     with sqm.COMMAND_LOCK:
                         command_start=dict(sqm.COMMAND_COUNTS)
                     guard_count_start=guard_calls
+                    parity_start=scope.parity_checks if scope is not None else 0
                     report=measure(count,sample,reference=reference,period_ms=period_ms)
                     with sqm.COMMAND_LOCK:
                         report['collection_commands']={name:sqm.COMMAND_COUNTS.get(name,0)-command_start.get(name,0)
                             for name in sqm.NATIVE_COMMANDS
                             if sqm.COMMAND_COUNTS.get(name,0)>command_start.get(name,0)}
                     report['collection_guard_calls']=guard_calls-guard_count_start
+                    if scope is not None:
+                        report['native_scope_checks']=scope.checks
+                        report['collection_scope_parity_checks']=scope.parity_checks-parity_start
+                        with gate.hold(generation):
+                            lease()
+                            scope(force=True)
+                            lease()
+                        report['note']+=' Native scope is advisory; periodic independent CLI parity and final check required.'
                     if pair.datalink not in ('raw','null'):
                         raise ValueError('Unverified capture datalink')
                     report['datalink']=pair.datalink
@@ -312,12 +367,14 @@ def main():
                         help='bounded sleep between collections (250 or 500 ms)')
     parser.add_argument('--compare-active',action='store_true',
                         help='add a bounded independent CLI echo reference every nominal second')
+    parser.add_argument('--native-scope-guard',action='store_true',
+                        help='experimental sandbox-only native route/address checks with periodic CLI parity')
     parser.add_argument('--sandbox-user',help='existing non-login user for explicit Capsicum capture lab')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=MAX_SAMPLES:
         parser.error('Requires root on FreeBSD, stopped service and 1–60 samples')
     row=collect(args.samples,compare_active=args.compare_active,sandbox_user=args.sandbox_user,
-                period_ms=args.period_ms)
+                period_ms=args.period_ms,native_scope_guard=args.native_scope_guard)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 
