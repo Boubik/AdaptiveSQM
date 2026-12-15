@@ -5,6 +5,19 @@
 . /etc/rc.subr
 name=adaptive_sqm
 rcvar=adaptive_sqm_enable
+# Apply a staged, validated settings receipt before reading boot flags and
+# runtime arguments. Never change the old rc source while recovery is pending.
+case "$1" in
+    start|onestart|faststart)
+        if [ -e /var/db/adaptive_sqm/pending-settings.json ] || [ -L /var/db/adaptive_sqm/pending-settings.json ]; then
+            /usr/local/bin/python3 -E -s -B /usr/local/opnsense/scripts/adaptive_sqm/management.py promote-pending
+            case $? in
+                0) ;;
+                3) echo 'Pending settings deferred until recovery is resolved; using previous settings.' >&2 ;;
+                *) echo 'Pending settings could not be applied; inspect CLI.' >&2; exit 1 ;;
+            esac
+        fi ;;
+esac
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
 # run_rc_command temporarily forces rcvar=YES for one* commands.
@@ -132,6 +145,24 @@ adaptive_sqm_start() {
     "$command" -P "$pidfile" -H -o /var/log/adaptive_sqm/service.jsonl \
         "$adaptive_sqm_python" -E -s -u /usr/local/opnsense/scripts/adaptive_sqm/supervise.py "$@"
 }
+# rc.subr restarts in the same shell, where settings were loaded before stop.
+# With a pending receipt, use a fresh start invocation after the normal stop.
+case "$1" in
+    restart|onerestart|fastrestart)
+        if [ -e /var/db/adaptive_sqm/pending-settings.json ] || [ -L /var/db/adaptive_sqm/pending-settings.json ]; then
+            if [ "$1" != restart ] || checkyesno adaptive_sqm_enable; then
+                case "$1" in
+                    restart) next=start ;;
+                    onerestart) next=onestart ;;
+                    fastrestart) next=faststart ;;
+                esac
+                if [ -n "$(check_pidfile "$pidfile" "$command")" ]; then
+                    "$0" onestop || exit 1
+                fi
+                exec "$0" "$next"
+            fi
+        fi ;;
+esac
 # rc.shutdown uses faststop. A manually started service can be running
 # while its persistent boot flag is NO. Check the real daemon pid and use
 # the normal stop path without changing that persistent flag.
