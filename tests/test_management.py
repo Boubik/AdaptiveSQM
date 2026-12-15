@@ -238,7 +238,8 @@ class ManagementTests(unittest.TestCase):
             order=[]
             def stop(_):
                 order.append('stop')
-            def save(payload,_,path):
+            def save(payload,_,path,*,allow_running):
+                self.assertFalse(allow_running)
                 order.append('save')
                 self.assertEqual(path,rc)
                 rc.write_bytes(mg.render(data,payload['settings']))
