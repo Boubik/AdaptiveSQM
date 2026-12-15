@@ -122,6 +122,68 @@ class BootRecoveryTests(unittest.TestCase):
                 self.assertEqual(self.v.journal(),row)
         self.assertEqual(self.v.writes,[])
 
+    def test_process_exit_at_durable_boot_archive_boundaries(self):
+        # Child uses actual file operations and virtual native observations.
+        # A process exit is not a physical power-loss/fs test.
+        code=r"""
+import json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,str(Path.cwd()/'scripts'))
+from virtual_regulation_fixture import sqm,broker_evidence
+import supervised_runtime as runtime
+state=Path(sys.argv[1])
+stage=sys.argv[2]
+journal=sqm.read_recovery(state/'recovery.json')
+live=(tuple(journal['identity'][0]),tuple(journal['initial']),
+      tuple(tuple(v) for v in journal['identity'][1]))
+source=journal['boot_epoch']['source']
+route='d'*64
+reader=broker_evidence.Reader(lambda:source,lambda:live,lambda:route,
+                             lambda _:None,clock=lambda:0.)
+config=runtime.Config('pppoe0',journal['binding_token'],tuple(journal['probe_targets']),
+                      (None,None),(300.,60.),(20.,30.,50.),None)
+configured=dict(binding_token=config.binding,interface=config.interface,
+                probe_targets=list(config.targets),rates_mbps=list(live[1]),
+                route=route,config_sha256='c'*64)
+atomic=sqm.atomic_json
+sync=runtime.sync_dir
+def archive(path,row):
+    atomic(path,row)
+    if stage=='archive' and Path(path).name=='last-boot-recovery.json':
+        os._exit(91)
+def directory_sync(path):
+    if stage=='unlink':
+        os._exit(91)
+    sync(path)
+    os._exit(91)
+with patch.object(sqm,'config_bytes',return_value=b'fixture'), \
+        patch.object(sqm,'binding_rules',return_value=('a','b')), \
+        patch.object(sqm,'collect_inventory',return_value={}), \
+        patch.object(sqm,'reload_evidence',return_value=configured), \
+        patch.object(sqm,'atomic_json',side_effect=archive), \
+        patch.object(runtime,'sync_dir',side_effect=directory_sync), \
+        patch.object(sqm,'write_rate',side_effect=AssertionError('native write forbidden')):
+    runtime.retire_boot_recovery(state,reader,config,'f'*64,lambda:None,
+                                 lambda:False,boot_check=lambda:'f'*64)
+os._exit(92)
+"""
+        old=self.v.journal()
+        root=Path(__file__).resolve().parents[1]
+        for stage in ('archive','unlink','sync'):
+            with self.subTest(stage=stage):
+                sqm.atomic_json(self.v.path,old)
+                result=subprocess.run([sys.executable,'-B','-c',code,str(self.state),stage],
+                    cwd=root,stdin=subprocess.DEVNULL,capture_output=True,timeout=15)
+                self.assertEqual(result.returncode,91,result.stderr.decode(errors='replace'))
+                archive=sqm.bounded_private_json(self.state/'last-boot-recovery.json',262144)
+                self.assertEqual(archive['journal'],old)
+                self.assertEqual(self.v.path.exists(),stage=='archive')
+                if stage=='archive':
+                    self.assertEqual(self.v.journal(),old)
+                    self.retire()
+                    self.assertFalse(self.v.path.exists())
+
     def test_archive_failure_leaves_active_receipt(self):
         old=self.v.journal()
         with patch.object(sqm,'atomic_json',side_effect=OSError('disk full')):
