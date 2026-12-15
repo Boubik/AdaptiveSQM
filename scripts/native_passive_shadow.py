@@ -103,7 +103,13 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
                 active_median=statistics.median(v for v in replies if v is not None)
                 differences.append(abs(median-active_median))
                 recent_differences.append(abs(recent_rtt['median_ms']-active_median))
-                change_agreement.observe(collect_start,finished,active_median,recent_rtt['median_ms'])
+                # A changing ICMP target subset can move the median without
+                # a path change. Trend comparison requires the same three
+                # targets; the general two-of-three coverage remains separate.
+                if all(v is not None for v in replies):
+                    change_agreement.observe(collect_start,finished,active_median,recent_rtt['median_ms'])
+                else:
+                    change_agreement.observe(finished,finished)
             else:
                 if quorum:
                     uncovered+=1
