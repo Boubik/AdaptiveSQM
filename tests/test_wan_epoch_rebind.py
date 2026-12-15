@@ -153,6 +153,21 @@ class WanEpochTests(unittest.TestCase):
         self.assertEqual(self.v.restore(self.v.path),(200.,40.))
         self.assertFalse(self.v.path.exists())
 
+    def test_changed_route_after_atomic_replacement_never_writes(self):
+        self.adapted()
+        atomic=sqm.atomic_json
+        def drift(path,row):
+            atomic(path,row)
+            if Path(path)==self.v.path:
+                self.v.route='e'*64
+        with patch.object(sqm,'atomic_json',side_effect=drift):
+            with self.assertRaises(ValueError):
+                self.settle()
+        self.assertEqual(self.v.journal()['route'],NEW_ROUTE)
+        self.assertEqual(self.v.journal()['initial'],[200.,40.])
+        self.assertEqual(self.v.journal()['allowed'],[[205.,39.]])
+        self.assertEqual(self.v.writes,[])
+
     def test_unresolved_or_externally_changed_pair_never_rebinds(self):
         self.adapted()
         row=self.v.journal()
