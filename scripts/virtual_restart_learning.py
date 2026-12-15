@@ -68,6 +68,81 @@ def session(directory,*,route,wall,learn,capacity=None,idle_only=False,direction
         cycle.close()
 
 
+def interrupted_warm_retrace(directory,direction=0,*,uncertain=False):
+    """A short load burst stops mid-probe, then returns in the same worker.
+
+    Seed a previously confirmed hint through the real virtual controller;
+    no fabricated capacity, native I/O, or direct rate restoration.
+    """
+    if type(direction) is not int or direction not in (0,1) or type(uncertain) is not bool:
+        raise ValueError('Invalid interrupted retrace fixture')
+    root=Path(directory)
+    seed=root/'seed'
+    work=root/'work'
+    seed.mkdir(mode=0o700)
+    work.mkdir(mode=0o700)
+    caps=CAPS if direction==0 else UPLOAD_CAPS
+    target=caps[direction]
+    session(seed,route='b'*64,wall=WALL,learn=True,direction=direction)
+    path=work/'learned-rates.json'
+    path.write_bytes((seed/'learned-rates.json').read_bytes())
+    path.chmod(0o600)
+    v=Virtual(work,INITIAL,FLOORS,caps,route='d'*64)
+    memory=LearnedRates(path,v.policy,clock=lambda:WALL+600+v.now,scope=v.reader.source)
+    client=LocalClient(INITIAL,floors=FLOORS,caps=caps,learned=memory.hints())
+    cycle=v.cycle(client,lambda:None,learned_ceiling=memory.hints)
+    old_hint=memory.hints()
+    initial=v.journal()['initial']
+    rolled=False
+    hint_after=None
+    worker_after=None
+    gains=0
+    resumed=False
+    idle_writes=None
+    try:
+        cycle.start()
+        for i in range(1,241):
+            rate=v.live[1][direction]
+            idle=i<=16 or (not resumed and bool(v.writes))
+            if rolled and not resumed and i>=rollback_at+35:
+                resumed=True
+                idle=False
+            traffic=(.1,.1) if idle else ((rate*.98,.1) if direction==0 else (.1,rate*.98))
+            excess=80. if uncertain and v.backend.gain.probe is not None else 0.
+            v.advance(traffic,(10.+excess,12.+excess,14.+excess))
+            row=cycle.step()
+            memory.observe(row)
+            receipt=v.journal()
+            if receipt['initial']!=initial or receipt['allowed']!=[list(v.live[1])]:
+                raise ValueError('Interrupted retrace changed recovery anchor')
+            if row['verified_rollback'] and not rolled:
+                rolled=True
+                rollback_at=i
+                idle_writes=len(v.writes)
+                hint_after=memory.hints()[direction]
+            if rolled and i==rollback_at+1:
+                worker_after=client.engine.ctl.learned_hint[direction]
+            if rolled and not resumed and len(v.writes)!=idle_writes:
+                raise ValueError('Idle retrace wrote after rollback')
+            if resumed:
+                gains+=int(row['gain_confirmed'])
+                if gains:
+                    break
+        if not rolled or not resumed or not gains:
+            raise ValueError('Interrupted retrace did not complete')
+        if v.policy.rates[1-direction]!=INITIAL[1-direction]:
+            raise ValueError('Interrupted retrace changed other direction')
+        client.close()
+        restore_clean(v.backend,INITIAL)
+        if v.path.exists() or v.live[1]!=tuple(x/1000 for x in INITIAL):
+            raise ValueError('Interrupted retrace failed recovery')
+        return dict(launch_hint_kbit=old_hint[direction],broker_after_kbit=hint_after,
+                    worker_after_mbps=worker_after,rollback_at=rollback_at,
+                    resumed_gain_at=i,gains=gains,restored=True)
+    finally:
+        cycle.close()
+
+
 def run(direction=0):
     with tempfile.TemporaryDirectory() as tmp,patch.object(sqm,'run',
             side_effect=ValueError('Native I/O prohibited')):
