@@ -64,6 +64,28 @@ class Tests(unittest.TestCase):
             self.assertEqual(sqm.write_rate(expected,0,1505.),after)
             run.assert_called_once_with('/sbin/ipfw','pipe','10000','config','bw','1505000Kbit/s')
 
+    def test_rtt_window_metrics_matches_original_on_irregular_timestamps(self):
+        import math
+        from collections import deque
+        from random import Random
+        from sqm_controller import rtt_window_metrics
+        rng=Random(61215)
+        rows=deque(maxlen=1800)
+        now=0.
+        for i in range(2000):
+            now+=rng.choice((.5,1.,1.5,2.5,12.))
+            raw=rng.choice((0.,10.,29.9,30.,30.1,80.))
+            rows.append((now,(1.,2.),raw,raw))
+            while rows and now-rows[0][0]>120:
+                rows.popleft()
+            expected={}
+            for seconds in (10,30,120):
+                values=sorted(x[2] for x in rows if now-x[0]<=seconds)
+                expected.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
+                                 f'spikes_{seconds}s':sum(v>=30 for v in values),
+                                 f'samples_{seconds}s':len(values)})
+            self.assertEqual(rtt_window_metrics(rows,now,30),expected)
+
     def test_single_spike_no_cut(self):
         s=Sim()
         for raw in [10,10,200,10,10,10]: s.sample((0,40),raw)
