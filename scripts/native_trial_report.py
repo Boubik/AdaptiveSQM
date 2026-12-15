@@ -148,12 +148,14 @@ def compact_events(events):
     The bounded log tail can span service sessions. Never infer a fault-free
     session from absence of a fault in this projection.
     """
-    significant=[row for row in events if row['event'] not in ROUTINE_EVENTS|START_EVENTS]
+    significant=[row for row in events if row['event'] not in ROUTINE_EVENTS|START_EVENTS|{'isolated_learned_decision'}]
     routine=[row for row in events if row['event'] in ROUTINE_EVENTS]
     startup=[row for row in events if row['event'] in START_EVENTS]
     bounds=[row for row in events if row['event']=='isolated_rate_bounds']
     fault=[row for row in events if row['event'] in FAULT_EVENTS]
-    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]}
+    learned=[row for direction in ('down','up') for row in [next((v for v in reversed(events)
+             if v['event']=='isolated_learned_decision' and v.get('direction')==direction),None)] if row is not None]
+    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+learned}
     return [row for row in events if id(row) in keep]
 
 
