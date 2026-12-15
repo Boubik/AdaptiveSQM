@@ -174,7 +174,6 @@ asqm_bpf_decode_layout(const uint8_t *buffer,size_t length,const uint8_t local[4
         (layout!=RAW_LAYOUT && layout!=NULL_LAYOUT) ||
         records==NULL || capacity>MAX_RECORDS || capacity==0)
         return -1;
-    memset(rows,0,sizeof(rows));
     while (pos<length) {
         struct bpf_xhdr h;
         size_t remaining=length-pos;
@@ -195,6 +194,8 @@ asqm_bpf_decode_layout(const uint8_t *buffer,size_t length,const uint8_t local[4
             if (family!=INET_FAMILY)
                 return -1;
         }
+        /* Initialize only records actually emitted; preserve zero padding. */
+        memset(&rows[n],0,sizeof(rows[n]));
         rows[n].sec=(uint64_t)h.bh_tstamp.bt_sec;
         rows[n].nsec=(uint32_t)h.bh_tstamp.bt_frac;
         rows[n].len=h.bh_caplen-layout;
@@ -367,6 +368,11 @@ asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,un
         return -4;
     if (first.bs_drop!=last.bs_drop || last.bs_drop!=0)
         return -5;
+    /* Empty nonblocking read still passed both statistics checks. */
+    if (length==0) {
+        *drops=last.bs_drop;
+        return 0;
+    }
     int n=asqm_bpf_decode_layout(buffer,(size_t)length,local,out,layout,rows,capacity);
     if (n<0)
         return -6;
