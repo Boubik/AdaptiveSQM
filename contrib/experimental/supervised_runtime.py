@@ -751,6 +751,13 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 evidence=reader.collect()
                                 if (evidence.identity,evidence.route,evidence.rates)!=recovered:
                                     raise ValueError('Boot recovery observation changed')
+                        if config.count is None:
+                            # Never adopt arbitrary externally adapted live
+                            # rates as the original power-loss recovery target.
+                            # persistent() revalidates the pinned source; the
+                            # backend independently checks the live pair again.
+                            if sqm.configured_binding_rates(persistent(),sqm.BINDING)!=evidence.rates:
+                                raise ValueError('Initial live rates differ from configured recovery target')
                         floors,caps=config.bounds(evidence.rates)
                         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
                             evidence.rates,floors,caps,active=True)
