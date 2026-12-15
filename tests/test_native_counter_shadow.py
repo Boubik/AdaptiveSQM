@@ -244,3 +244,60 @@ class CounterShadowTests(unittest.TestCase):
         p=subprocess.run([sys.executable,'-E','-s','-B','-c',command],
                          cwd=root/'contrib/experimental',capture_output=True,timeout=10)
         self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
+
+
+    def test_elapsed_parity_budget_forces_check_even_with_few_reads(self):
+        now=[0.]
+        reader=Mock(return_value=None)
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        cli=Mock(return_value=(100,200))
+        pinned=shadow.PinnedCounter(reader,'pppoe0',cli,parity_interval=10,
+            max_parity_seconds=5,clock=lambda:now[0])
+        pinned()
+        self.assertTrue(pinned.last_bracketed)
+        now[0]=4.9
+        pinned()
+        self.assertFalse(pinned.last_bracketed)
+        now[0]=5.
+        pinned()
+        self.assertTrue(pinned.last_bracketed)
+        self.assertEqual((pinned.native_reads,pinned.parity_checks,cli.call_count),(3,2,4))
+        pinned.retire()
+        self.assertFalse(pinned.last_bracketed)
+
+    def test_native_only_read_must_finish_before_parity_expiry_or_close(self):
+        now=[0.]
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        cli=Mock(return_value=(100,200))
+        pinned=shadow.PinnedCounter(reader,'pppoe0',cli,max_parity_seconds=5,
+            clock=lambda:now[0])
+        pinned()
+        now[0]=4.9
+        def slow(_):
+            now[0]=5.
+            return dict(schema=1,ifindex=7,counters=[100,200])
+        reader.collect.side_effect=slow
+        with self.assertRaises(shadow.CounterEpochFault) as caught:
+            pinned()
+        self.assertEqual(caught.exception.reason,'native_epoch')
+        self.assertTrue(pinned.closed)
+        self.assertFalse(pinned.last_bracketed)
+        self.assertEqual(pinned.native_reads,1)
+        self.assertEqual(cli.call_count,2)
+
+    def test_parity_clock_regression_and_invalid_limits(self):
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        for invalid in (0,True,61,float('nan'),float('inf'),'5'):
+            with self.assertRaises(ValueError):
+                shadow.PinnedCounter(reader,'pppoe0',Mock(),max_parity_seconds=invalid)
+        for bad in (float('nan'),float('inf'),True,9.):
+            clock=Mock(side_effect=(10.,10.,bad))
+            pinned=shadow.PinnedCounter(reader,'pppoe0',Mock(return_value=(100,200)),
+                max_parity_seconds=5,clock=clock)
+            pinned()
+            with self.assertRaises(shadow.CounterEpochFault):
+                pinned()
+            self.assertTrue(pinned.closed)
+            self.assertFalse(pinned.last_bracketed)
