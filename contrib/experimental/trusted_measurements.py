@@ -10,6 +10,7 @@ import hashlib
 from dataclasses import dataclass
 import math
 import statistics
+import subprocess
 
 from broker_evidence import fingerprint,snapshot_fields
 from broker_policy import Evidence,integer,token,MAX_KBIT
@@ -153,8 +154,6 @@ class Collector:
         self.lean_idle=lean_idle
         self.last_full=None
         self.was_idle=False
-        self.full_polls=0
-        self.idle_polls=0
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -255,12 +254,19 @@ class Collector:
                self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS and
                rates==rates_before)
         if light:
-            counters=self.read_counters()
+            try:
+                counters=self.read_counters()
+            except (ValueError,OSError,subprocess.SubprocessError):
+                # Only the original strict observation can classify an actual
+                # missing WAN/route transition. Do not mask counter errors.
+                self.state(rates)
+                raise
             at=self.clock()
             gap=at-old_at
             light=(.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old)) and
                    self.idle_traffic(tuple((a-b)*8/1e6/gap for a,b in zip(counters,old)),rates))
             if not light and any(a<b for a,b in zip(counters,old)):
+                self.state(rates)
                 self.previous=None
                 raise ValueError('Counter epoch changed or measurement gap: counter_regressed')
         if not light:
@@ -338,11 +344,8 @@ class Collector:
             self.recent.append(raw)
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
         self.was_idle=idle and ready
-        if light:
-            self.idle_polls+=1
-        else:
+        if not light:
             self.last_full=end
-            self.full_polls+=1
         kind=IdleObservation if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)
@@ -354,6 +357,7 @@ class Collector:
         e=sample.evidence
         if (not self.lean_idle or type(e) is not IdleObservation or e.identity!=self.identity or
                 e.route!=self.route or e.rates!=rates or e.quorum is not True or
+                type(sample.traffic) is not tuple or len(sample.traffic)!=2 or
                 not 0<=now-e.measured_at<=2 or not self.idle_traffic(sample.traffic,rates)):
             raise ValueError('Invalid idle-only observation')
 
