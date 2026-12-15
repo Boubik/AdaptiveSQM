@@ -100,6 +100,9 @@ regulation or safety benefit.
 - [x] Offline passive TCP handshake RTT prototype using bounded normalized
   metadata and aggregate-only output; no packet capture, runtime wiring
   or authority over rates. Add nominal IPv4 echo traffic to trial report.
+- [x] Add offline bounded raw IPv4 handshake normalizer, keyed flow IDs,
+  direction/length/fragment checks, explicit capture discontinuity and
+  freshness metadata; no capture permissions or runtime wiring.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

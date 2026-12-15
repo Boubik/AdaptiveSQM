@@ -98,6 +98,20 @@ class HandshakeRTT:
         if 0<elapsed<=MAX_RTT_MS:
             self._samples.append((at,elapsed))
 
+    def discontinuity(self,at):
+        """Discard associations on capture drops, epoch changes or filter loss."""
+        self._advance(at)
+        self._pending.clear()
+        self._samples.clear()
+        self._blocked_until=at+TTL_SECONDS
+
+    def freshness(self,at):
+        """Separate advisory metadata; never treat an old aggregate as fresh."""
+        self._advance(at)
+        return dict(recent_samples=sum(at-t<=2. for t,_ in self._samples),
+                    latest_age_seconds=at-self._samples[-1][0] if self._samples else None,
+                    saturated=at<self._blocked_until)
+
     def summary(self,at):
         self._advance(at)
         values=sorted(v for _,v in self._samples)

@@ -86,6 +86,25 @@ class PassiveRTTTests(unittest.TestCase):
         p.observe(2.,a,'syn_ack',2)
         self.assertEqual(p.summary(2.)['samples'],0)
 
+    def test_discontinuity_discards_old_rtt_and_requires_new_associations(self):
+        p=HandshakeRTT()
+        a,b=self.key(1),self.key(2)
+        p.observe(0.,a,'syn',1)
+        p.observe(.01,a,'syn_ack',2)
+        p.observe(.02,b,'syn',3)
+        self.assertEqual(p.freshness(.03)['recent_samples'],1)
+        self.assertAlmostEqual(p.freshness(.03)['latest_age_seconds'],.02)
+        self.assertEqual(p.freshness(2.1)['recent_samples'],0)
+        p.discontinuity(2.2)
+        p.observe(2.3,b,'syn_ack',4)
+        self.assertEqual(p.summary(2.3)['samples'],0)
+        self.assertTrue(p.freshness(2.3)['saturated'])
+        p.observe(7.21,b,'syn_ack',4)
+        self.assertIsNone(p.freshness(7.21)['latest_age_seconds'])
+        p.observe(7.22,b,'syn',3)
+        p.observe(7.23,b,'syn_ack',4)
+        self.assertEqual(p.freshness(7.23)['recent_samples'],1)
+
     def test_invalid_capacity(self):
         for capacity in (0,True,MAX_PENDING+1):
             with self.assertRaises(ValueError):
