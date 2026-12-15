@@ -1524,11 +1524,19 @@ def read_recovery(path):
                 raise ValueError('Duplicate recovery field')
             result[key]=value
         return result
-    fd=history_file(Path(path),os.O_RDONLY)
+    path=Path(path)
+    fd=history_file(path,os.O_RDONLY)
     with os.fdopen(fd,'rb') as stream:
+        before=os.fstat(stream.fileno())
+        if before.st_size>65536:
+            raise ValueError('Oversized recovery journal')
         data=stream.read(65537)
-    if len(data)>65536:
-        raise ValueError('Oversized recovery journal')
+        after=os.fstat(stream.fileno())
+        if (len(data)>65536 or len(data)!=before.st_size or
+                (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns) or
+                not os.path.samestat(after,path.lstat())):
+            raise ValueError('Recovery journal changed during read')
     def pair(values):
         return (isinstance(values,list) and len(values)==2 and
                 all(type(v) in (int,float) and math.isfinite(v) and 0<v<=TECH_MAX for v in values))
