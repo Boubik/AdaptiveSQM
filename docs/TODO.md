@@ -488,3 +488,14 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   widths, caret spacing and explicit default theme. Widen Overview/Log
   selectors; honor hidden rate-policy help. Markup and behavior regression
   tests; verify rendered layout on the actual OPNsense dark/light theme.
+
+
+- [x] Use a single-owner source pair for the installed CLI broker and
+  read-only Collector profiles. Retire the collector and source callbacks
+  on all exits, freeze target tuple, no unused nested CLI pool when
+  explicit sources supplied. CLI recovery semantics unchanged.
+- [x] Add optional stopped guarded counter-only and echo-only profiles to
+  separate costs from the combined native profile. No production toggle,
+  no extra mandatory target tests; four-way mock lifecycle coverage.
+  Exact stopped target results and safe installed native library provenance
+  are still required before activating a native source in the broker.
