@@ -50,6 +50,10 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     change_agreement=PairedChanges()
     stale_windows=0
     recent_windows=0
+    coverage=dict(empty=0,stale_only=0,sparse=0,aged=0,fresh=0)
+    fresh_medians=[]
+    fresh_p90=[]
+    fresh_spread=[]
     exclusions=dict(no_quorum=0,insufficient_freshness=0,reference_too_slow=0,capture_too_late=0)
     for i in range(count):
         at=clock()
@@ -93,6 +97,22 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             raise ValueError('Invalid recent passive aggregate')
         recent_windows+=int(recent_rtt['samples']>0)
         stale_windows+=int(rtt['samples']>0 and recent_rtt['samples']==0)
+        if fresh['saturated']:
+            raise CaptureReadError('capture_merge')
+        if fresh_enough:
+            category='fresh'
+            fresh_medians.append(recent_rtt['median_ms'])
+            fresh_p90.append(recent_rtt['p90_ms'])
+            fresh_spread.append(recent_rtt['p90_ms']-recent_rtt['median_ms'])
+        elif not rtt['samples']:
+            category='empty'
+        elif not recent_rtt['samples']:
+            category='stale_only'
+        elif recent_rtt['samples']<3:
+            category='sparse'
+        else:
+            category='aged'
+        coverage[category]+=1
         if replies is not None:
             quorum=sum(v is not None for v in replies)>=2
             quorums+=int(quorum)
@@ -141,6 +161,10 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
         windows_with_fresh_coverage=recent,last_window_median_ms=last_median,
         windows_with_recent_rtt=recent_windows,stale_only_windows=stale_windows,
         fresh_coverage_percent=round(100*recent/count,2),
+        coverage_breakdown=coverage,
+        fresh_rtt_summary=dict(median_of_medians_ms=round(statistics.median(fresh_medians),3) if fresh_medians else None,
+            median_of_p90_ms=round(statistics.median(fresh_p90),3) if fresh_p90 else None,
+            median_p90_spread_ms=round(statistics.median(fresh_spread),3) if fresh_spread else None),
         elapsed_seconds=round(elapsed,3),cpu_seconds=round(used,6),
         median_collect_wall_ms=round(statistics.median(durations),3),
         max_collect_wall_ms=round(max(durations),3),
