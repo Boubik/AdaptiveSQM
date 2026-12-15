@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'contrib/experiment
 import broker_ipc
 import broker_journal
 import broker_policy
+import controller_channel
 
 
 # This code runs as the selected unprivileged account, not as root.
@@ -213,6 +214,26 @@ class FixtureBackend:
         self.completed = True
 
 
+def read_fixture_report(sock, *, clock=time.monotonic, timeout=3.):
+    """Bound complete untrusted report, including EOF, to a single deadline."""
+    deadline=clock()+timeout
+    data=bytearray()
+    while True:
+        remaining=deadline-clock()
+        if remaining<=0:
+            raise TimeoutError("Fixture report deadline")
+        sock.settimeout(remaining)
+        chunk=sock.recv(2049-len(data))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data)>2048:
+            raise ValueError("Oversized fixture response")
+    return json.loads(data.decode('ascii'),object_pairs_hook=controller_channel.unique,
+                      parse_constant=controller_channel.reject_constant,
+                      parse_float=controller_channel.finite_float)
+
+
 def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
     parent, child = socket.socketpair()
     with parent, child:
@@ -232,21 +253,13 @@ def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
                 backend.rates, (40000, 8000), (300000, 60000), active=True)
             backend.policy = policy
             broker_ipc.Session(parent, policy, backend).step(timeout=3)
-            data = bytearray()
-            while True:
-                chunk = parent.recv(2049 - len(data))
-                if not chunk:
-                    break
-                data.extend(chunk)
-                if len(data) > 2048:
-                    raise ValueError("Oversized fixture response")
+            row = read_fixture_report(parent)
             if proc.wait(timeout=3):
                 raise ValueError("Fixture child failed")
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=3)
-    row = json.loads(data)
     expected = EXPECTED | ({"capsicum_entered", "capsicum_global_open_denied", "capsicum_new_unix_connection_denied"} if capsicum else set())
     observation_names = {"config_xml_read_access", "configd_socket_write_access", "installed_code_write_access"}
     if (not isinstance(row, dict) or set(row) != {"checks", "observations"} or
