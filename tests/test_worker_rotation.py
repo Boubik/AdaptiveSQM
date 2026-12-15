@@ -843,6 +843,25 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_local_shutdown_refuses_changed_source_or_native_pair(self):
+        for field in ('source','native'):
+            with self.subTest(field=field):
+                self.setUp()
+                self.enable_local_shutdown_fixture()
+                def wait():
+                    self.v.advance((.5,.5))
+                    self.stop=True
+                    if field=='source':
+                        self.v.source='e'*64
+                    else:
+                        self.v.live=(self.v.live[0],(201.,40.),self.v.live[2])
+                self.wait=wait
+                with self.assertRaises(ValueError):
+                    self.run_cycle(count=None,local_shutdown=True)
+                self.assertEqual(self.v.writes,[])
+                self.assertTrue(self.v.path.exists())
+                self.assertTrue(all(c.closed for c in self.clients))
+
     def test_stop_during_measurement_does_not_dispatch_new_sample(self):
         self.enable_local_shutdown_fixture()
         original=self.v.collector.poll
