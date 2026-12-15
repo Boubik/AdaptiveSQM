@@ -57,18 +57,77 @@ class ManagementTests(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises((ValueError,argparse.ArgumentTypeError)):
                 mg.validate(dict(mg.DEFAULTS,**changes))
 
-    def test_save_stale_or_running_does_not_write(self):
+    def test_running_save_stages_only_and_rejects_stale_revision(self):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
             rc=state/'rc'
             rc.write_bytes(BASE)
-            request=dict(revision=mg.revision(BASE),settings=mg.settings(BASE))
-            with patch.object(mg,'running',return_value=True):
-                with self.assertRaisesRegex(ValueError,'Stop the service'):
+            values=dict(mg.settings(BASE),profile='balanced',enable='NO')
+            request=dict(revision=mg.revision(BASE),settings=values)
+            journal=state/'recovery.json'
+            journal.write_bytes(b'active receipt')
+            with patch.object(mg,'running',return_value=True), \
+                    patch.object(mg,'run_service') as service:
+                self.assertEqual(mg.save(request,state,rc)['status'],'ok')
+                view=mg.settings_view(state,BASE)
+                self.assertTrue(view['settings_pending'])
+                self.assertEqual(view['settings'],values)
+                self.assertEqual(view['active_settings'],mg.settings(BASE))
+                with self.assertRaisesRegex(ValueError,'changed'):
                     mg.save(request,state,rc)
-            with self.assertRaisesRegex(ValueError,'changed'):
-                mg.save(dict(request,revision='bad'),state,rc)
-            self.assertEqual(rc.read_bytes(),BASE)
+                self.assertEqual(rc.read_bytes(),BASE)
+                self.assertEqual(journal.read_bytes(),b'active receipt')
+                service.assert_not_called()
+            with patch.object(mg,'running',return_value=False), \
+                    patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')):
+                self.assertFalse(mg.promote_pending(state,rc))
+                self.assertEqual(rc.read_bytes(),BASE)
+                journal.unlink()
+                self.assertTrue(mg.promote_pending(state,rc))
+                self.assertEqual(mg.settings(rc.read_bytes()),values)
+                self.assertFalse((state/mg.PENDING_SETTINGS).exists())
+
+    def test_pending_settings_commit_is_idempotent_after_interrupted_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            values=dict(mg.settings(BASE),max_down='180')
+            row=mg.stage_settings(state,BASE,values)
+            mg.replace_rc(rc,mg.render(BASE,values))
+            self.assertEqual(mg.pending_settings(state,rc.read_bytes()),row)
+            self.assertFalse(mg.settings_view(state,rc.read_bytes())['settings_pending'])
+            with patch.object(mg,'running',return_value=False), \
+                    patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')), \
+                    patch.object(mg,'replace_rc') as replace:
+                self.assertTrue(mg.promote_pending(state,rc))
+                replace.assert_not_called()
+            self.assertFalse((state/mg.PENDING_SETTINGS).exists())
+
+    def test_pending_settings_external_rc_conflict_retains_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            rc.write_bytes(BASE)
+            mg.stage_settings(state,BASE,dict(mg.settings(BASE),max_down='180'))
+            rc.write_bytes(BASE+b'# externally edited\\n')
+            with self.assertRaisesRegex(ValueError,'conflict'):
+                mg.promote_pending(state,rc)
+            self.assertTrue((state/mg.PENDING_SETTINGS).exists())
+
+    def test_isolated_deferred_save_rejects_invalid_runtime_combination(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            rc=state/'rc'
+            data=BASE.replace(b'interval="3"',b'interval="1"')+b'adaptive_sqm_runtime="isolated"\\n'
+            rc.write_bytes(data)
+            with patch.object(mg,'running',return_value=True):
+                for changes in (dict(active='NO'),dict(snapshot_interval='2')):
+                    with self.assertRaisesRegex(ValueError,'Isolated runtime'):
+                        mg.save(dict(revision=mg.revision(data),
+                                     settings=dict(mg.settings(data),**changes)),state,rc)
+            self.assertFalse((state/mg.PENDING_SETTINGS).exists())
+            self.assertEqual(rc.read_bytes(),data)
 
     def test_save_requires_no_journal_and_locks(self):
         import fcntl
@@ -226,7 +285,7 @@ class ManagementTests(unittest.TestCase):
             rc.write_bytes(BASE)
             request=dict(operation='apply_restart',revision=mg.revision(BASE),
                          settings=dict(mg.settings(BASE),profile='balanced'))
-            with patch.object(mg,'running',side_effect=[True,False,False]), \
+            with patch.object(mg,'running',side_effect=[True]+[False]*8), \
                     patch.object(mg.sqm,'require_setup_finalized'), \
                     patch.object(mg.sqm,'WRITER_LOCK',str(state/'writer.lock')), \
                     patch.object(mg,'stop'),patch.object(mg,'start',side_effect=ValueError('doctor')) as start:
