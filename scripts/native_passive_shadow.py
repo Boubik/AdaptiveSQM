@@ -183,8 +183,11 @@ def collect(count,*,compare_active=False,sandbox_user=None):
                 raise ValueError('Stopped state changed')
         return dict(result,ok=True,**report)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,EOFError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
-        return dict(result,error='passive_shadow_refused_or_incomplete',failed_stage=stage)
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        failure=dict(result,error='passive_shadow_refused_or_incomplete',failed_stage=stage)
+        if stage=='compile':
+            failure['failure_code']=shadow.compile_failure(exc)
+        return failure
 
 
 def main():
