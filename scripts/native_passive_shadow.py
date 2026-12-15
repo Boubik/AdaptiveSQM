@@ -25,6 +25,13 @@ import passive_sandbox
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_passive_bpf.c'
 PERIOD=.25
+PERIODS_MS=(250,500)
+
+
+def period_seconds(period_ms):
+    if type(period_ms) is not int or period_ms not in PERIODS_MS:
+        raise ValueError('Invalid passive collection period')
+    return period_ms/1000
 MAX_SAMPLES=60
 MAX_SECONDS=60.
 
@@ -34,14 +41,21 @@ def budget(count):
         raise ValueError('Invalid passive shadow budget')
 
 
-def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep):
+def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep,
+            period_ms=250):
     """Measure bounded capture coverage; not evidence of path comparability."""
     budget(count)
+    period=period_seconds(period_ms)
+    reference_stride=1000//period_ms
     if reference is not None and not callable(reference):
         raise ValueError('Invalid independent reference')
     started=clock()
     usage=cpu_clock()
     durations=[]
+    gaps=[]
+    previous_start=None
+    empty_reads=0
+    over_period=0
     accepted=with_rtt=recent=0
     last_median=None
     rounds=quorums=paired=uncovered=0
@@ -59,8 +73,14 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
         at=clock()
         if not 0<=at-started<MAX_SECONDS:
             raise ValueError('Passive shadow time budget')
+        if previous_start is not None:
+            gap=at-previous_start
+            if not math.isfinite(gap) or not 0<=gap<=MAX_SECONDS:
+                raise ValueError('Invalid passive collection gap')
+            gaps.append(gap*1000)
+        previous_start=at
         replies=None
-        if reference is not None and i%4==0:
+        if reference is not None and i%reference_stride==0:
             replies=reference()
             valid_replies(replies)
             reference_end=clock()
@@ -147,12 +167,14 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
                 # An unavailable or stale pair breaks the chain, even if
                 # the preceding passive window was fresh.
                 change_agreement.observe(finished,finished)
+        empty_reads+=int(row['accepted_headers']==0)
+        over_period+=int(finished-at>period)
         accepted+=row['accepted_headers']
         with_rtt+=int(median is not None)
         last_median=median
         durations.append(elapsed*1000)
         if i+1<count:
-            sleep(PERIOD)
+            sleep(period)
     elapsed=clock()-started
     used=cpu_clock()-usage
     if not 0<=elapsed<=MAX_SECONDS or not 0<=used<=MAX_SECONDS*4:
@@ -166,6 +188,11 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             median_of_p90_ms=round(statistics.median(fresh_p90),3) if fresh_p90 else None,
             median_p90_spread_ms=round(statistics.median(fresh_spread),3) if fresh_spread else None),
         elapsed_seconds=round(elapsed,3),cpu_seconds=round(used,6),
+        cadence=dict(period_ms=period_ms,reference_stride=reference_stride,
+            empty_header_windows=empty_reads,cycles_over_period=over_period,
+            median_start_gap_ms=round(statistics.median(gaps),3) if gaps else None,
+            max_start_gap_ms=round(max(gaps),3) if gaps else None,
+            cpu_percent_of_one_core=round(100*used/elapsed,3) if elapsed>0 else None),
         median_collect_wall_ms=round(statistics.median(durations),3),
         max_collect_wall_ms=round(max(durations),3),
         note='Overlapping passive windows; counts are coverage, not unique RTT samples. CPU includes route/lease checks and reaped children, excludes setup and kernel capture cost outside this process.')
@@ -181,8 +208,9 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     return result
 
 
-def collect(count,*,compare_active=False,sandbox_user=None):
+def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250):
     budget(count)
+    period_seconds(period_ms)
     if type(compare_active) is not bool:
         raise ValueError('Invalid passive comparison mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
@@ -204,7 +232,10 @@ def collect(count,*,compare_active=False,sandbox_user=None):
             local=local_address(sqm.wan_interface_observation())
             names=tuple(sqm.TARGETS)
             gate=FirewallEpoch()
+            guard_calls=0
             def guard():
+                nonlocal guard_calls
+                guard_calls+=1
                 lease()
                 if (sqm.IFACE!=interface or socket.if_nametoindex(interface)!=index or
                         tuple(sqm.TARGETS)!=names or sqm.route_identity()!=route or
@@ -242,7 +273,15 @@ def collect(count,*,compare_active=False,sandbox_user=None):
                                 replies=tuple(pool.map(sqm.ping,names))
                                 guard()
                                 return replies
-                    report=measure(count,sample,reference=reference)
+                    with sqm.COMMAND_LOCK:
+                        command_start=dict(sqm.COMMAND_COUNTS)
+                    guard_count_start=guard_calls
+                    report=measure(count,sample,reference=reference,period_ms=period_ms)
+                    with sqm.COMMAND_LOCK:
+                        report['collection_commands']={name:sqm.COMMAND_COUNTS.get(name,0)-command_start.get(name,0)
+                            for name in sqm.NATIVE_COMMANDS
+                            if sqm.COMMAND_COUNTS.get(name,0)>command_start.get(name,0)}
+                    report['collection_guard_calls']=guard_calls-guard_count_start
                     if pair.datalink not in ('raw','null'):
                         raise ValueError('Unverified capture datalink')
                     report['datalink']=pair.datalink
@@ -268,13 +307,16 @@ def collect(count,*,compare_active=False,sandbox_user=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
+    parser.add_argument('--period-ms',type=int,choices=PERIODS_MS,default=250,
+                        help='bounded sleep between collections (250 or 500 ms)')
     parser.add_argument('--compare-active',action='store_true',
-                        help='add a bounded independent CLI echo reference every four collections')
+                        help='add a bounded independent CLI echo reference every nominal second')
     parser.add_argument('--sandbox-user',help='existing non-login user for explicit Capsicum capture lab')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=MAX_SAMPLES:
         parser.error('Requires root on FreeBSD, stopped service and 1–60 samples')
-    row=collect(args.samples,compare_active=args.compare_active,sandbox_user=args.sandbox_user)
+    row=collect(args.samples,compare_active=args.compare_active,sandbox_user=args.sandbox_user,
+                period_ms=args.period_ms)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 
