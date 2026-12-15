@@ -1,0 +1,130 @@
+"""Compiled IPFW static reference decoder; no real firewall operations."""
+import ctypes
+from pathlib import Path
+from random import Random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import native_rule_shadow as rules
+
+DOWN='100 queue 1000 ip from any to any in via pppoe0 // selected down'
+UP='200 queue 2000 ip from any to any out via pppoe0 // selected up'
+LIVE=((10,20),(155.,30.),(('fq','1000',DOWN,'q'),('fq','2000',UP,'q')))
+ROWS=((100,0,1,1,1000),(200,0,1,1,2000))
+
+
+def ins(op,length=1,arg=0):
+    return struct.pack('=BBH',op,length,arg)
+
+
+def rule(number,commands,act=0,setnum=0):
+    body=struct.pack('=HHHBBII',act,len(commands)//4,0,setnum,0,number,1)+commands
+    body+=bytes((-len(body))%8)
+    return struct.pack('=HHI',7,0,len(body)+8)+body
+
+
+def container(kind,rows):
+    body=b''.join(rows)
+    return struct.pack('=HHIIHBB',kind,0,len(body)+16,len(rows),0,0,0)+body
+
+
+def dump(rows,mask=0xffffffff,prefix=b''):
+    body=prefix+container(3,rows)
+    return struct.pack('=HHHHIIIIII',97,1,0,0,mask,0,1,len(body)+32,0,0)+body
+
+
+class RuleTests(unittest.TestCase):
+    def test_cli_and_exclusive_selected_reference_parity(self):
+        first=rules.cli_rules(DOWN+'\n'+UP+'\n65535 deny ip from any to any')
+        self.assertEqual(first,((100,1,1000),(200,1,2000)))
+        self.assertEqual(rules.parity(ROWS,first,first,LIVE),ROWS)
+        other=(*ROWS,(300,2,0,1,3000))
+        self.assertEqual(rules.parity(other,first,first,LIVE),other)
+        for bad in (DOWN.replace('1000','tablearg'),DOWN.replace('queue','pipe').replace('1000','0'),
+                    '100 queue 65535 ip from any to any'):
+            with self.assertRaises(ValueError):
+                rules.cli_rules(bad)
+        for bad in ((*ROWS,(300,2,0,1,1000)),(*ROWS,(300,2,0,2,10)),
+                    ((100,0,0,1,1000),ROWS[1]),(ROWS[1],ROWS[0])):
+            with self.assertRaises(ValueError):
+                rules.parity(bad,first,first,LIVE)
+
+    def test_wrapper_validates_capacity_and_numeric_fields(self):
+        lib=Mock()
+        lib.asqm_rule_abi.return_value=1
+        def read(buf,capacity,count):
+            self.assertEqual(capacity,4096)
+            buf[:10]=sum(ROWS,())
+            ctypes.cast(count,ctypes.POINTER(ctypes.c_uint32))[0]=2
+            return 0
+        lib.asqm_read_rules.side_effect=read
+        self.assertEqual(rules.RuleReader(lib).collect(),ROWS)
+        lib.asqm_rule_abi.return_value=2
+        with self.assertRaises(ValueError):
+            rules.RuleReader(lib)
+
+    def test_compiled_rule_parser_refuses_indirect_and_malformed_records(self):
+        cc=shutil.which('cc')
+        if not cc:
+            self.skipTest('C compiler unavailable')
+        with tempfile.TemporaryDirectory() as tmp:
+            library=Path(tmp)/'rules.so'
+            subprocess.run([cc,'-std=c11','-Wall','-Wextra','-Werror','-fPIC','-shared',
+                '-DASQM_RULE_FIXTURE','-I',str(ROOT/'tests/fixtures'),str(rules.SOURCE),
+                '-o',str(library)],capture_output=True,check=True,timeout=30)
+            fn=ctypes.CDLL(str(library)).fixture_rules
+            fn.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.POINTER(ctypes.c_uint32),
+                         ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32)]
+            fn.restype=ctypes.c_int
+            a=rule(100,ins(50,arg=1000))
+            b=rule(200,ins(50,arg=2000))
+            end=rule(65535,ins(60))
+            good=dump([a,b,end])
+            def invoke(data,capacity=4):
+                out=(ctypes.c_uint32*20)(*([99]*20))
+                count=ctypes.c_uint32(99)
+                code=fn(ctypes.create_string_buffer(data),len(data),out,capacity,ctypes.byref(count))
+                return code,list(out),count.value
+            def check(data,expected=None,capacity=4):
+                code,out,n=invoke(data,capacity)
+                self.assertEqual(code,0 if expected is not None else -1)
+                if expected is None:
+                    self.assertEqual((out,n),([99]*20,99))
+                else:
+                    self.assertEqual((out[:n*5],n),(list(sum(expected,())),len(expected)))
+            check(good,ROWS)
+            check(dump([a,rule(200,ins(50,arg=2000),setnum=1),end],mask=1),
+                  (ROWS[0],(200,1,0,1,2000)))
+            name=struct.pack('=HHIIBBH64s',1,0,80,1,0,0,0,b'fixture')
+            check(dump([a,b,end],prefix=container(2,[name])),ROWS)
+            for bad in (rule(100,ins(50,arg=0)),rule(100,ins(50,arg=65535)),
+                        rule(100,ins(50,129,1000)),rule(100,ins(50,0,1000)),
+                        rule(100,ins(50,2,1000)),rule(100,ins(50,arg=1000)+ins(51,arg=10)),
+                        rule(100,ins(50,arg=1000)+ins(60),act=1),
+                        rule(100,ins(60,2)+ins(60),act=1),rule(100,ins(100)),
+                        rule(100,ins(50,arg=1000),setnum=32)):
+                check(dump([bad,b,end]))
+            check(dump([b,a,end]))
+            check(dump([a,b]))
+            check(good,capacity=1)
+            for n in range(len(good)):
+                check(good[:n])
+            rng=Random(117)
+            for _ in range(5000):
+                data=bytearray(good)
+                for _ in range(3):
+                    data[rng.randrange(len(data))]=rng.randrange(256)
+                code,out,n=invoke(bytes(data))
+                self.assertIn(code,(-1,0))
+                if code:
+                    self.assertEqual((out,n),([99]*20,99))
+                else:
+                    self.assertLessEqual(n,4)
+                    self.assertTrue(all(1<=out[i*5+4]<=65534 for i in range(n)))
