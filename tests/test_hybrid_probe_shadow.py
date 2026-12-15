@@ -6,7 +6,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from native_probe_cadence_shadow import workload
-from hybrid_probe_shadow import plan,compare,CadenceTracker
+from hybrid_probe_shadow import plan,compare,CadenceTracker,PairedChanges
 
 
 def context(**changes):
@@ -154,3 +154,35 @@ class HybridProbeTests(unittest.TestCase):
         self.assertEqual(tracker.begin(3.,**dict(fields,pending=True)),'strict')
         tracker.complete(3.,3)
         self.assertEqual(tracker.begin(4.,**dict(fields,mode='loaded')),'loaded')
+
+
+    def test_paired_changes_compare_disjoint_windows_and_expose_missed_rise(self):
+        tracker=PairedChanges()
+        tracker.observe(0.,.1,10.,50.)
+        tracker.observe(1.,1.1,20.,90.)  # overlapping; no new comparison anchor
+        tracker.observe(2.2,2.3,30.,55.)  # ICMP rose, passive did not
+        tracker.observe(4.4,4.5,50.,85.)  # both rose
+        tracker.observe(6.6,6.7,51.,100.) # passive-only rise
+        self.assertEqual(tracker.report(),dict(pairs=5,overlapping_pairs=1,
+            discontinuities=0,disjoint_changes=3,active_rises=2,passive_rises=2,
+            both_rises=1,active_only_rises=1,passive_only_rises=1,
+            median_absolute_change_difference_ms=14.))
+
+    def test_missing_pair_breaks_chain_and_long_gap_reanchors(self):
+        tracker=PairedChanges()
+        tracker.observe(0.,.1,10.,50.)
+        tracker.observe(3.,3.)
+        tracker.observe(6.,6.1,100.,50.)
+        tracker.observe(15.,15.1,150.,50.)
+        self.assertEqual(tracker.report()['disjoint_changes'],0)
+        self.assertEqual(tracker.report()['discontinuities'],2)
+        self.assertIsNone(tracker.report()['median_absolute_change_difference_ms'])
+
+    def test_paired_changes_rejects_invalid_clock_and_partial_data(self):
+        tracker=PairedChanges()
+        tracker.observe(1.,1.1,10.,50.)
+        for args in ((1.,1.2,10.,50.),(2.,3.,10.,50.),(2.,2.1,None,50.),
+                     (2.,2.1,float('nan'),50.),(2.,2.1,10.,True)):
+            with self.assertRaises(ValueError):
+                tracker.observe(*args)
+        self.assertEqual(tracker.report()['pairs'],1)
