@@ -89,3 +89,29 @@ class NativeLibraryTests(unittest.TestCase):
                     load.assert_not_called()
                 self.assertEqual(len(paths),1)
                 self.assertFalse(paths[0].exists())
+
+
+    def test_finite_factory_brackets_every_read_and_retires_before_library_exit(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        cli=Mock(return_value=(100,200))
+        owned=[]
+        @contextmanager
+        def library(*_args):
+            try:
+                yield Mock()
+            finally:
+                self.assertTrue(owned[0].closed)
+        with patch.object(lib,'counter_library',side_effect=library), \
+                patch.object(counters,'CounterReader',return_value=reader):
+            factory=lib.finite_counter_factory(self.source,self.sha)
+            with factory('pppoe0',cli,Mock()) as source:
+                owned.append(source)
+                self.assertEqual(source(),(100,200))
+                self.assertEqual(source(),(100,200))
+                self.assertEqual(source.parity_checks,2)
+            self.assertEqual(cli.call_count,4)
+            with self.assertRaises(ValueError):
+                source()
