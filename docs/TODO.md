@@ -270,6 +270,18 @@ regulation or safety benefit.
   matched traffic, confirm route/vendor bracket, quorum and counter parity.
   Setup and final parity excluded from measured CPU, extra guard costs
   included; no claims of production speedup from sequential unmatched load.
+- [x] Extend offline cadence research with a deterministic 100-case short-fault
+  matrix per cadence: idle and low demand, loss and high RTT, 1–5 sample
+  durations, five phase offsets. Add optional cautious requalification
+  (two clean full three-target active rounds, known low excess RTT);
+  never infer success on skipped cycles. No runtime scheduling change.
+- [x] Add per-target-slot native/CLI echo reply agreement, missed replies
+  and paired RTT differences; reconcile totals, export no destination IDs.
+- [x] Tighten passive pairing to a total 500 ms reference+capture span,
+  report exact exclusions (quorum, freshness, slow reference, late capture).
+  Require these quality accounting fields in sandboxed development runs
+  and preserve them in compact reports. Coverage is not a pass criterion
+  for path equivalence or live regulation.
 - [ ] Evaluate actual passive trend disagreement and coverage before adding
   any adaptive live cadence. Benchmark missed short outages and congestion,
   maintain mandatory active checks for all write evidence.
