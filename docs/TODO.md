@@ -595,3 +595,18 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and invalid timing. Pair spans up to 30 seconds are descriptive only,
   never proof of equivalent network conditions. Require this accounting
   in development acceptance. No additional probes in this comparison.
+
+
+- [x] Permit exact Classic ECN handshake flags (RFC 3168) alongside plain
+  TCP SYN/SYN+ACK in all passive parser/filter/decoder layers. Preserve
+  payload-free, IPv4-only, direction/fragment/length constraints; reject
+  AccECN/AE and all other unsupported flags. Test all 256 TCP flag octets
+  per direction in Python, C RAW and DLT_NULL fixture.
+- [x] Split BPF setup failure boundaries into individual fixed categories
+  for reject filter, buffer mode/set/readback, immediate mode, ifindex,
+  lock, ioctl/capability limits and rights verification. Split read
+  failures into stats-before/after, read, drop and decode. Propagate fixed
+  read failure frames through isolated child, never raw headers/errors.
+  Enforce 512-byte receive budget and retire client at context exit.
+- [ ] Re-run stopped BPF acceptance on OPNsense to identify real
+  capture_open cause; no assertion that target failure is resolved.
