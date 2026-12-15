@@ -230,7 +230,8 @@ function settingsReply(i,running,recovery){
 }
 settingsReply(0,true,true);
 assert.equal(settingsUI.control("apply").props.disabled,false);
-assert.equal(settingsUI.control("save").props.disabled,true);
+assert.equal(settingsUI.control("apply").label,"Apply & Restart");
+assert.doesNotMatch(settings,/id="asqm-save"/);
 assert.equal(settingsUI.control("setting-profile").props.disabled,false);
 assert.ok(settingsUI.control("start").classes.has("btn-success"));
 settingsUI.control("setting-profile").val("balanced");
@@ -247,12 +248,23 @@ assert.equal(settingsUI.posts.length,1);
 settingsUI.posts[0].callback({status:"failed",message:"Journal retained"});
 settingsReply(1,false,true);
 assert.equal(settingsUI.control("apply").props.disabled,true);
-assert.equal(settingsUI.control("save").props.disabled,true);
+assert.doesNotMatch(settings,/id="asqm-save"/);
 assert.ok(settingsUI.control("stop").classes.has("btn-danger"));
 settingsUI.event("load","click");
 settingsReply(2,false,false);
-assert.equal(settingsUI.control("save").props.disabled,false);
-assert.equal(settingsUI.control("apply").props.disabled,true);
+assert.equal(settingsUI.control("apply").props.disabled,false);
+assert.equal(settingsUI.control("apply").label,"Apply");
+for(const k of ["interface","min_down","min_up"]){
+    assert.equal(settingsUI.control("setting-"+k).val(),"");
+}
+settingsUI.control("setting-max_down").val("");
+settingsUI.event("apply","click");
+assert.equal(settingsUI.posts.length,2);
+assert.equal(settingsUI.posts[1].payload.operation,undefined);
+for(const k of ["interface","min_down","min_up"]){
+    assert.equal(settingsUI.posts[1].payload.settings[k],"auto");
+}
+assert.equal(settingsUI.posts[1].payload.settings.max_down,"");
 console.log("Settings apply confirmation, status colors and recovery gates passed");
 
 
