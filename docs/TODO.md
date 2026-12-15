@@ -273,8 +273,24 @@ regulation or safety benefit.
 - [ ] Evaluate actual passive trend disagreement and coverage before adding
   any adaptive live cadence. Benchmark missed short outages and congestion,
   maintain mandatory active checks for all write evidence.
-- [ ] RC2 native lifecycle/soak, warm retrace improvements, GUI and security
-  review remain required before release.
+- [x] Preserve an existing worker warm hint through a mandatory rollback
+  when current demand cleanly disappears and the trusted channel supplies
+  an independent learned ceiling. The next ceiling can revoke but never
+  inject/revive a hint. Keep identical rollback, scale penalty, cooldown,
+  journal and independent gain rules. Add channel and virtual interrupted
+  demand tests for both directions.
+- [x] Keep independent history sinks alive when their advisory error/recovery
+  log also fails. Do not suppress errors in journal, live metrics or
+  privileged transaction paths. Add simultaneous sink/log failure tests.
+- [x] Add --brief trial projection preserving exact commit verdict, health,
+  recovery, counters, learned advice and significant bounded log events.
+  Report total telemetry-only share directly; no additional native reads.
+- [ ] Investigate overly conservative worker rotation holds: currently
+  maximum no-gain backoff after any write, including confirmed gain.
+  Change only with independently tracked prior write cooldowns, not
+  worker-supplied timers; no current relaxation.
+- [ ] RC2 native lifecycle/soak, further warm retrace improvements, GUI and
+  security review remain required before release.
 
 ## Optional / deferred until measurements justify complexity
 
