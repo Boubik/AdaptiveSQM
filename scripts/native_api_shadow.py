@@ -81,63 +81,86 @@ def invoke(helper,*args):
     return decode(p.stdout),round((time.monotonic()-started)*1000,3)
 
 
+def read_source(path):
+    """Compile exactly these verified bytes, never reopen a checkout path."""
+    for parent in path.parents:
+        info=parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022:
+            raise ValueError('Unsafe native shadow source directory')
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        before=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or
+                before.st_mode&0o022 or before.st_nlink!=1 or not 0<before.st_size<=32768):
+            raise ValueError('Unsafe native shadow source')
+        data=stream.read(32769)
+        after=os.fstat(stream.fileno())
+        if (len(data)!=before.st_size or
+                (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns) or
+                not os.path.samestat(after,path.lstat())):
+            raise ValueError('Native shadow source changed')
+        return data
+
+
 def collect(count):
     if type(count) is not int or not 1<=count<=20:
         raise ValueError('Invalid shadow count')
     result=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False)
-    before=acceptance.stopped_state()
-    if not before['ok']:
-        return dict(result,error='stopped_state_not_verified')
     try:
-        info=SOURCE.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or
-                info.st_mode&0o022 or info.st_nlink!=1 or info.st_size>32768):
-            raise ValueError('Unsafe native shadow source')
-        live=sqm.snapshot()
-        ids,rates=live[:2]
-        index=None
-        counter_times=[]
-        rate_times=[]
-        exact=True
-        maximum_rounding=0
-        bits=None
-        with tempfile.TemporaryDirectory(prefix='asqm-native-shadow-') as tmp:
-            helper=Path(tmp)/'probe'
-            subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra',
-                '-Werror',str(SOURCE),'-o',str(helper)],env=ENV,
-                stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
-                check=True,close_fds=True)
-            check,_=invoke(helper,'selftest')
-            if set(check)!={'schema','ok'} or check['ok'] is not True:
-                raise ValueError('Native decoder self-test failed')
-            for _ in range(count):
-                if sqm.snapshot()!=live:
-                    raise ValueError('Live snapshot changed before shadow')
-                first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
-                row,ms=invoke(helper,'counters',sqm.IFACE)
-                last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
-                observed=counters(row,first,last)
-                if index is not None and index!=observed:
-                    raise ValueError('Native interface index changed')
-                index=observed
-                counter_times.append(ms)
-                row,ms=invoke(helper,'bandwidth',*(str(v) for v in ids))
-                check=bandwidth(row,ids,rates)
-                if bits is not None and bits!=check['bandwidth_bits']:
-                    raise ValueError('Native ABI changed')
-                bits=check['bandwidth_bits']
-                exact=exact and check['cli_exact']
-                maximum_rounding=max(maximum_rounding,check['maximum_rounding_bps'])
-                rate_times.append(ms)
-                if sqm.snapshot()!=live:
-                    raise ValueError('Live snapshot changed during shadow')
-        if acceptance.stopped_state()!=before:
-            raise ValueError('Stopped configuration changed')
-        return dict(result,ok=True,samples=count,bandwidth_bits=bits,
-                    cli_exact=exact,maximum_rounding_bps=maximum_rounding,
-                    counter_mean_ms=round(sum(counter_times)/count,3),
-                    bandwidth_mean_ms=round(sum(rate_times)/count,3))
+        with acceptance.stopped_lease() as lease:
+            before=acceptance.stopped_observation(lease)
+            if not before['ok']:
+                return dict(result,error='stopped_state_not_verified')
+            data=read_source(SOURCE)
+            live=sqm.snapshot()
+            ids,rates=live[:2]
+            index=None
+            counter_times=[]
+            rate_times=[]
+            exact=True
+            maximum_rounding=0
+            bits=None
+            with tempfile.TemporaryDirectory(prefix='asqm-native-shadow-') as tmp:
+                helper=Path(tmp)/'probe'
+                source=Path(tmp)/'probe.c'
+                source.write_bytes(data)
+                subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra',
+                    '-Werror',str(source),'-o',str(helper)],env=ENV,
+                    stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
+                    check=True,close_fds=True)
+                check,_=invoke(helper,'selftest')
+                if set(check)!={'schema','ok'} or check['ok'] is not True:
+                    raise ValueError('Native decoder self-test failed')
+                for _ in range(count):
+                    lease()
+                    if sqm.snapshot()!=live:
+                        raise ValueError('Live snapshot changed before shadow')
+                    first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
+                    row,ms=invoke(helper,'counters',sqm.IFACE)
+                    last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
+                    observed=counters(row,first,last)
+                    if index is not None and index!=observed:
+                        raise ValueError('Native interface index changed')
+                    index=observed
+                    counter_times.append(ms)
+                    row,ms=invoke(helper,'bandwidth',*(str(v) for v in ids))
+                    check=bandwidth(row,ids,rates)
+                    if bits is not None and bits!=check['bandwidth_bits']:
+                        raise ValueError('Native ABI changed')
+                    bits=check['bandwidth_bits']
+                    exact=exact and check['cli_exact']
+                    maximum_rounding=max(maximum_rounding,check['maximum_rounding_bps'])
+                    rate_times.append(ms)
+                    if sqm.snapshot()!=live:
+                        raise ValueError('Live snapshot changed during shadow')
+            if acceptance.stopped_observation(lease)!=before:
+                raise ValueError('Stopped configuration changed')
+            return dict(result,ok=True,samples=count,bandwidth_bits=bits,
+                        cli_exact=exact,maximum_rounding_bps=maximum_rounding,
+                        counter_mean_ms=round(sum(counter_times)/count,3),
+                        bandwidth_mean_ms=round(sum(rate_times)/count,3))
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,OverflowError,
             RecursionError,subprocess.SubprocessError):
         return dict(result,error='native_shadow_refused_or_incomplete')
