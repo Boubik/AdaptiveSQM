@@ -104,3 +104,23 @@ def counter_library(source,expected_digest,guard):
         raise ValueError('Native root library build required')
     with _build_counter(source,expected_digest,guard) as library:
         yield library
+
+
+def finite_counter_factory(source,expected_digest):
+    """Trusted, explicit finite-trial factory. Never called by installed entry.
+
+    Every read is independently bracketed by CLI during the initial
+    integration stage. No native-only write evidence or silent fallback.
+    The prepared source is retired before its build context is removed.
+    """
+    @contextmanager
+    def open_epoch(interface,cli,guard):
+        from native_counter_source import CounterReader,PinnedCounter
+        with counter_library(source,expected_digest,guard) as library:
+            source_reader=PinnedCounter(CounterReader(library),interface,cli,
+                                       parity_interval=1)
+            try:
+                yield source_reader
+            finally:
+                source_reader.retire()
+    return open_epoch
