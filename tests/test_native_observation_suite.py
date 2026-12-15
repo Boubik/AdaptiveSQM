@@ -190,18 +190,18 @@ class ObservationSuiteTests(unittest.TestCase):
         replies=[self.child(n) for _,_,n in suite.STAGES]
         for name,_,n in suite.PROFILE_STAGES:
             replies.append(self.child(n,measurement_mode=name,
-                native_counter_reads_including_final=22 if name=='guarded_native' else 0,
-                counter_cli_parity_checks=4 if name=='guarded_native' else 0,
+                native_counter_reads_including_final=22 if name in suite.COUNTER_PROFILES else 0,
+                counter_cli_parity_checks=4 if name in suite.COUNTER_PROFILES else 0,
                 probe_rounds=20,measurement_combined_cpu_ms=1000.,
-                measurement_elapsed_seconds=20.,measurement_commands={'ping':60} if name=='guarded_cli' else {'netstat':8},
+                measurement_elapsed_seconds=20.,measurement_commands={'netstat':8} if name in suite.ECHO_PROFILES else {'ping':60},
                 traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
                 observations=dict(full=15,idle=4,low_demand=1)))
         with patch.object(suite.subprocess,'run',side_effect=replies) as run:
             result=suite.run(include_profiles=True,guard=lambda:True)
         self.assertTrue(result['ok'])
         self.assertEqual(len(result['stages']),len(stages))
-        self.assertEqual(run.call_args_list[-2].args[0][-1],'--guarded-cli-poll')
-        self.assertEqual(run.call_args_list[-1].args[0][-1],'--native-poll')
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list[-4:]],
+                         list(suite.PROFILE_FLAGS.values()))
         self.assertEqual(result['stages'][-1]['collector_profile']['native_counter_reads_including_final'],22)
 
     def test_profile_projection_refuses_incomplete_or_invalid_accounting(self):
@@ -213,7 +213,7 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertIsNotNone(suite.profile_projection(base,'guarded_native',20))
         for change in (dict(probe_rounds=19),dict(native_counter_reads_including_final=0),
                        dict(counter_cli_parity_checks=0),dict(measurement_mode='guarded_cli'),
-                       dict(measurement_commands={'/private/path':1}),
+                       dict(measurement_commands={'/private/path':1}),dict(measurement_commands={'ping':60}),
                        dict(traffic_peak_mbps=[0.,4.]),dict(observations=dict(full=19,idle=0,low_demand=0))):
             self.assertIsNone(suite.profile_projection(dict(base,**change),'guarded_native',20))
 
@@ -296,3 +296,19 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(result['stages'][-1].get('failure_code'),
                              code if not code.startswith('/') else None)
             self.assertNotIn('/private/path',str(result))
+
+
+    def test_profile_projection_distinguishes_native_echo_from_cli(self):
+        base=dict(native_counter_reads_including_final=0,counter_cli_parity_checks=0,
+                  probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                  measurement_elapsed_seconds=20.,measurement_commands={'ping':60},
+                  traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                  observations=dict(full=15,idle=4,low_demand=1))
+        for mode in suite.PROFILE_FLAGS:
+            row=dict(base,measurement_mode=mode,
+                native_counter_reads_including_final=22 if mode in suite.COUNTER_PROFILES else 0,
+                counter_cli_parity_checks=4 if mode in suite.COUNTER_PROFILES else 0,
+                measurement_commands={} if mode in suite.ECHO_PROFILES else {'ping':60})
+            self.assertIsNotNone(suite.profile_projection(row,mode,20))
+            row['measurement_commands']={'ping':60} if mode in suite.ECHO_PROFILES else {}
+            self.assertIsNone(suite.profile_projection(row,mode,20))
