@@ -49,7 +49,7 @@ DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
     'test_security_contract.py','test_broker_policy.py','test_broker_journal.py',
-    'test_native_measurement_profiles.py','test_passive_sandbox.py','test_native_counter_shadow.py')
+    'test_native_measurement_profiles.py','test_native_library.py','test_passive_sandbox.py','test_native_counter_shadow.py')
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
