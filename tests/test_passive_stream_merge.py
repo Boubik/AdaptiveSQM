@@ -73,3 +73,4 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(row['freshness']['recent_samples'],0)
         self.assertGreater(row['freshness']['latest_age_seconds'],2.)
         self.assertEqual(row['rtt']['samples'],1)
+        self.assertEqual(row['recent_rtt'],dict(samples=0,median_ms=None,p90_ms=None))
