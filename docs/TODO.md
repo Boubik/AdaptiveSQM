@@ -496,6 +496,7 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   explicit sources supplied. CLI recovery semantics unchanged.
 - [x] Add optional stopped guarded counter-only and echo-only profiles to
   separate costs from the combined native profile. No production toggle,
-  no extra mandatory target tests; four-way mock lifecycle coverage.
+  development suite now includes all four profiles; core candidate suite
+  unchanged. Four-way mock lifecycle and command-accounting coverage.
   Exact stopped target results and safe installed native library provenance
   are still required before activating a native source in the broker.
