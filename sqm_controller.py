@@ -94,6 +94,26 @@ class CapacityEvidence:
                     sustained_decline=decline)
 
 
+def rtt_window_metrics(telemetry,now,high):
+    """One history traversal; preserve the original p90 and spike counts."""
+    windows=(10,30,120)
+    buckets=[[],[],[]]
+    spikes=[0,0,0]
+    for at,_,raw,_ in telemetry:
+        age=now-at
+        spike=raw>=high
+        for i,seconds in enumerate(windows):
+            if age<=seconds:
+                buckets[i].append(raw)
+                spikes[i]+=spike
+    result={}
+    for seconds,values,count in zip(windows,buckets,spikes):
+        values.sort()
+        result.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
+                       f'spikes_{seconds}s':count,f'samples_{seconds}s':len(values)})
+    return result
+
+
 class Controller:
     """One write at a time; independent retry timers and time-window evidence.
 
@@ -270,10 +290,7 @@ class Controller:
             while w and now-w[0][0]>900: w.popleft()
             if baseline_ready and raw<self.high and traffic[i]>=(.90,.85)[i]*rates[i] and traffic[1-i]<.60*rates[1-i]:
                 w.append((now,traffic[i]))
-        for seconds in (10,30,120):
-            values=sorted(x[2] for x in self.telemetry if now-x[0]<=seconds)
-            self.metrics.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
-                f'spikes_{seconds}s':sum(x>=self.high for x in values), f'samples_{seconds}s':len(values)})
+        self.metrics.update(rtt_window_metrics(self.telemetry,now,self.high))
         self.capacity_evidence.observe(now,rates,traffic,baseline_ready and probe_quality_ok and
                                        raw<=self.low and delay is not None and delay<=self.low and
                                        self.probe is None and self.feedback is None)
