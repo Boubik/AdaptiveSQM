@@ -149,6 +149,17 @@ class WanEpochTests(unittest.TestCase):
         self.assertTrue(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_drift_after_durable_archive_keeps_active_receipt(self):
+        old=self.v.journal()
+        first=runtime.route_rebind_observation(self.v.backend,self.config,INITIAL)
+        reads=Mock(side_effect=[first,ValueError('fixture changed after archive')])
+        with self.assertRaises(ValueError):
+            runtime.archive_reset(self.v.backend,first,reads,wan=True)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(sqm.bounded_private_json(
+            self.v.path.parent/'last-wan-recovery.json',131072)['journal'],old)
+        self.assertEqual(self.v.writes,[])
+
     def test_unrecognized_existing_archive_is_never_overwritten(self):
         archive=self.v.path.parent/'last-wan-recovery.json'
         sqm.atomic_json(archive,{'unknown':True})
