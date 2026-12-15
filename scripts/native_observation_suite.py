@@ -194,6 +194,21 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
+            if name=='passive' and 'reference_exclusions' in row:
+                exclusions=row['reference_exclusions']
+                keys=('no_quorum','insufficient_freshness','reference_too_slow','capture_too_late')
+                counters=('reference_rounds','reference_quorum_rounds','paired_fresh_windows',
+                          'reference_quorum_without_fresh_pair')
+                valid=(type(exclusions) is dict and set(exclusions)==set(keys) and
+                    all(type(exclusions[k]) is int and 0<=exclusions[k]<=count for k in keys) and
+                    all(type(row.get(k)) is int and 0<=row[k]<=count for k in counters) and
+                    row['reference_rounds']==(count+3)//4 and
+                    exclusions['no_quorum']==row['reference_rounds']-row['reference_quorum_rounds'] and
+                    sum(exclusions[k] for k in keys[1:])==row['reference_quorum_without_fresh_pair'] and
+                    row['paired_fresh_windows']+row['reference_quorum_without_fresh_pair']==row['reference_quorum_rounds'])
+                item['ok']=item['ok'] and valid
+                if valid:
+                    item['reference_exclusions']=exclusions
             changes=row.get('paired_changes')
             if name=='passive' and type(changes) is dict:
                 keys=('pairs','overlapping_pairs','discontinuities','disjoint_changes',
