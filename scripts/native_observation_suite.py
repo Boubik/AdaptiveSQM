@@ -107,8 +107,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 if type(value) is dict and set(value)=={'median_ms','max_ms'} and all(
                         type(v) in (int,float) and 0<=v<=10**9 for v in value.values()):
                     item[key]=value
-            if name=='passive' and row.get('datalink') in ('raw','null'):
-                item['datalink']=row['datalink']
+            if name=='passive':
+                if row.get('datalink') in ('raw','null'):
+                    item['datalink']=row['datalink']
+                else:
+                    item['ok']=False
             timing=row.get('timing')
             if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
                     all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
