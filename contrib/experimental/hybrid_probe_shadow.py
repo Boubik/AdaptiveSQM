@@ -122,6 +122,65 @@ class CadenceTracker:
         self.pending=None
 
 
+class PairedChanges:
+    """Descriptive change agreement on disjoint, independently paired windows.
+
+    Absolute TCP RTT may be biased by destination selection. Compare changes
+    instead, without assuming shared paths or learning a production baseline.
+    Missing references break the comparison chain. No raw series is exported.
+    """
+    def __init__(self):
+        self.previous=None
+        self.last_end=None
+        self.pairs=self.overlapping=self.gaps=self.changes=0
+        self.active_rise=self.passive_rise=self.both_rise=0
+        self.active_only_rise=self.passive_only_rise=0
+        self.errors=[]
+
+    def observe(self,start,end,active=None,passive=None):
+        if (not number(start,0,2**53) or not number(end,start,2**53) or
+                end-start>.5 or (self.last_end is not None and start<self.last_end) or
+                (active is None)!=(passive is None) or
+                (active is not None and (not number(active,0,60000) or not number(passive,0,2000)))):
+            raise ValueError('Invalid paired change observation')
+        self.last_end=end
+        if active is None:
+            self.gaps+=1
+            self.previous=None
+            return
+        self.pairs+=1
+        if self.pairs>60:
+            raise ValueError('Paired change budget exceeded')
+        if self.previous is not None:
+            old_end,old_active,old_passive=self.previous
+            if start-old_end<2.:
+                self.overlapping+=1
+                return
+            if start-old_end<=8.:
+                a,p=active-old_active,passive-old_passive
+                self.changes+=1
+                self.errors.append(abs(a-p))
+                ar,pr=a>=10.,p>=10.
+                self.active_rise+=int(ar)
+                self.passive_rise+=int(pr)
+                self.both_rise+=int(ar and pr)
+                self.active_only_rise+=int(ar and not pr)
+                self.passive_only_rise+=int(pr and not ar)
+            else:
+                self.gaps+=1
+        self.previous=(end,active,passive)
+
+    def report(self):
+        from statistics import median
+        return dict(pairs=self.pairs,overlapping_pairs=self.overlapping,
+                    discontinuities=self.gaps,disjoint_changes=self.changes,
+                    active_rises=self.active_rise,passive_rises=self.passive_rise,
+                    both_rises=self.both_rise,active_only_rises=self.active_only_rise,
+                    passive_only_rises=self.passive_only_rise,
+                    median_absolute_change_difference_ms=round(median(self.errors),3)
+                        if self.errors else None)
+
+
 class Episodes:
     """Bounded aggregate detection timing, never interpolate unobserved rows."""
     def __init__(self):
