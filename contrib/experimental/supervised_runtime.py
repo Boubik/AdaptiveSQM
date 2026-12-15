@@ -688,8 +688,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     # Binding is already validated against the trusted supervisor token.
     # Freeze only actual runtime dependencies, not the shared config file.
     with launch_identity.authorized_identity(
-            configuration_scope=lambda data:sqm.runtime_shaper_scope(data,sqm.BINDING)
-            ) as (uid,gid,verify_identity):
+            configuration_scope=lambda root:sqm.runtime_shaper_scope_tree(root,sqm.BINDING),
+            scope_from_tree=True) as (uid,gid,verify_identity):
         def identity_check():
             selection_check()
             return verify_identity()

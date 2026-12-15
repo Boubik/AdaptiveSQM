@@ -40,9 +40,12 @@ regulation or safety benefit.
   Regression tests added; CI and native validation pending.
 - [ ] Measure remaining identity overhead and actual CPU savings on target.
   Full checks at worker launch, privileged transactions and recovery.
-- [ ] Review periodic checks of own configuration and source scope. Avoid
-  reparsing unrelated plugin data; keep selected UUIDs, references, source
-  and ownership checks. Do not turn config.xml into a general monitoring feed.
+- [x] Share one bounded XML parse for runtime reserved-ID and owned-shaper
+  checks on changed config. Avoid normalizing non-UUID external text; retain
+  full external reference coverage and existing source/ownership checks.
+  Regression tests added; CI/native validation pending.
+- [ ] Measure remaining config scope overhead on large native configs;
+  consider further safe projection only if justified.
 - [ ] Separate routine latency/traffic telemetry from transaction authorization
   even further for active demand. Consider no routine full rule scan except
   periodic own-shaper verification, start/reload and fresh pre/post-write checks.

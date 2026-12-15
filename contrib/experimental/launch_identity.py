@@ -33,7 +33,7 @@ def verify_store(store,directory):
 
 
 @contextmanager
-def authorized_identity(*,configuration_scope=None):
+def authorized_identity(*,configuration_scope=None,scope_from_tree=False):
     """Hold and revalidate the dedicated identity and scoped source lease."""
     from copy import deepcopy
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
@@ -41,7 +41,8 @@ def authorized_identity(*,configuration_scope=None):
     install_guard.check()
     with service_identity.IdentityStore(STATE) as store:
         verify_store(store,STATE)
-        system=identity_system.System(configuration_scope=configuration_scope)
+        system=identity_system.System(configuration_scope=configuration_scope,
+                                      scope_from_tree=scope_from_tree)
         row=owned_record(store,system)
         stable_digest=(system.scope if configuration_scope is not None
                        else hashlib.sha256(system.config).hexdigest())

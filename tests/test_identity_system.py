@@ -17,6 +17,48 @@ class SystemIdentityTests(unittest.TestCase):
         self.assertEqual(ids,{0,1999,1998,1997,1996,1995})
         self.assertEqual(s.allocate([],[],ids,lambda n:True),1994)
 
+    def test_shared_tree_scope_parses_once_per_changed_verified_document(self):
+        import adaptive_sqm as sqm
+        from test_setup import config,live,P1,Q1
+        first=config(extra='<system/>')
+        changed=config(extra='<system/><unrelated>changed</unrelated>')
+        binding=sqm.binding_from_plan(sqm.setup_plan(sqm.persistent_shaper(first),live()))
+        system=s.System(configuration_scope=lambda root:sqm.runtime_shaper_scope_tree(root,binding),
+                        scope_from_tree=True)
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config',return_value=first) as cfg, \
+                patch.object(s.identity,'system_records',return_value=([],[],None)), \
+                patch.object(s,'parse_config',wraps=s.parse_config) as parse:
+            system.records()
+            system.records()
+            self.assertEqual(parse.call_count,1)
+            expected=sqm.runtime_shaper_scope(first,binding)
+            self.assertEqual((system.scope,system.projection),expected)
+            cfg.return_value=changed
+            system.records()
+            self.assertEqual(parse.call_count,2)
+            self.assertEqual((system.scope,system.projection),expected)
+            cfg.return_value=config(extra=f'<system/><foreign>{Q1}</foreign>')
+            with self.assertRaisesRegex(s.IdentitySourceError,'runtime_scope_changed'):
+                system.records()
+            self.assertEqual(system.config,changed)
+            self.assertEqual(system.scope,expected[0])
+            cfg.return_value=config(extra='<system><user><name>adaptive_sqm</name><uid>1998</uid></user></system>')
+            with self.assertRaisesRegex(s.IdentitySourceError,'configured_name_conflict'):
+                system.records()
+            self.assertEqual(system.config,changed)
+
+    def test_shared_tree_parser_rejects_unsupported_documents(self):
+        for data in (b'',b'<!DOCTYPE x><opnsense><system/></opnsense>',
+                     b'<! ENTITY x><opnsense><system/></opnsense>',
+                     b'<opnsense>\x00</opnsense>'):
+            with self.subTest(data=data),self.assertRaisesRegex(s.IdentitySourceError,'xml_unsupported'):
+                s.parse_config(data)
+        with self.assertRaises(ValueError):
+            s.System(scope_from_tree=True)
+
     def test_config_refuses_names_and_malformed_data(self):
         for xml in (b'<opnsense/>',b'<opnsense><system>',b'<!DOCTYPE a><opnsense><system/></opnsense>',
                     b'<opnsense><system><user><name>adaptive_sqm</name><uid>2000</uid></user></system></opnsense>',

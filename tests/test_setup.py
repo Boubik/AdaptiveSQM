@@ -97,6 +97,20 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(r['ready'])
         self.assertNotIn('not-for-output',json.dumps(r))
 
+    def test_external_reference_filter_preserves_exact_previous_semantics(self):
+        extra=f'<plugin><blob>{"A"*100000}</blob><value> ignored, {Q1.upper()} , {P1}, extra </value><notref>prefix{Q2}</notref><notref>{P2}suffix</notref></plugin>'
+        data=config(extra=extra)
+        root=sqm._parse_shaper_config(data)
+        model=root.find('./OPNsense/TrafficShaper')
+        internal={id(n) for n in model.iter()}
+        targets={P1,P2,Q1,Q2}
+        expected=set()
+        for node in root.iter():
+            if id(node) not in internal and node.text:
+                expected.update(targets.intersection(x.strip().lower() for x in node.text.split(',')))
+        self.assertEqual(expected,{Q1,P1})
+        self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],sorted(expected))
+
     def test_shared_queue_ref_even_disabled(self):
         extra=f'<rule uuid="77777777-7777-4777-8777-777777777777"><enabled>0</enabled><target>{Q1}</target></rule>'
         p=sqm.persistent_shaper(config(transform=lambda s:s.replace('</rules>',extra+'</rules>')))

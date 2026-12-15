@@ -579,8 +579,16 @@ def _persistent_shaper_tree(root):
     internal={id(n) for n in model.iter()}
     external=set()
     for node in root.iter():
-        if id(node) not in internal and node.text:
-            external.update(targets.intersection(x.strip().lower() for x in node.text.split(',')))
+        # UUIDs have hyphens and exactly 36 characters. Avoid splitting and
+        # lowercasing unrelated large plugin values, certificates and blobs.
+        text=node.text
+        if id(node) not in internal and text and '-' in text:
+            for part in text.split(','):
+                candidate=part.strip()
+                if len(candidate)==36:
+                    value=candidate.lower()
+                    if value in targets:
+                        external.add(value)
     result['external_target_references']=sorted(external)
     return result
 
@@ -594,7 +602,17 @@ def runtime_shaper_scope(data,binding):
     and references to their pipe/queue UUIDs remain protected. The full
     validated projection is returned for fresh live binding checks.
     """
-    root=_parse_shaper_config(data)
+    return runtime_shaper_scope_tree(_parse_shaper_config(data),binding)
+
+
+def runtime_shaper_scope_tree(root,binding):
+    """Trusted parsed config only; callers must perform bounded XML validation.
+
+    The isolated identity adapter shares one local parse with its reserved-ID
+    check. Never accept a worker-supplied tree or use an unverified snapshot.
+    """
+    if root.tag!='opnsense':
+        raise ValueError('Not an OPNsense configuration')
     persistent=_persistent_shaper_tree(root)
     wrappers=root.findall('OPNsense')
     if len(wrappers)!=1:

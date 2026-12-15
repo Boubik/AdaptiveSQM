@@ -10,6 +10,7 @@ import fcntl
 import time
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import xml.etree.ElementTree as ET
@@ -142,14 +143,23 @@ def read_config_snapshot(local,cached=None):
                       shared_lock=True,snapshot=True,cached=cached)
 
 
-def configured_ids(data):
-    # No DTD or entity expansion, and no config contents in diagnostics.
-    if b'\x00' in data or b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper():
+def parse_config(data):
+    # Shared bounded parser for trusted local configuration. No DTD or entity
+    # expansion, and no config contents in diagnostics.
+    if (type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data or
+            re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise IdentitySourceError('xml_unsupported')
     try:
-        root=ET.fromstring(data)
+        return ET.fromstring(data)
     except ET.ParseError as exc:
         raise IdentitySourceError('xml_parse') from exc
+
+
+def configured_ids(data):
+    return configured_ids_tree(parse_config(data))
+
+
+def configured_ids_tree(root):
     system=root.find('system')
     if root.tag!='opnsense' or system is None or len(root.findall('system'))!=1:
         raise IdentitySourceError('xml_system_missing')
@@ -334,12 +344,14 @@ def run_command(args):
 
 class System:
     """Fixed real source adapter, no account mutation unless explicitly called."""
-    def __init__(self,*,configuration_scope=None):
+    def __init__(self,*,configuration_scope=None,scope_from_tree=False):
         # Provisioning/migration keep their original strict byte pin. Runtime
         # supplies a trusted projection of its actual configuration dependencies.
-        if configuration_scope is not None and not callable(configuration_scope):
+        if (configuration_scope is not None and not callable(configuration_scope) or
+                type(scope_from_tree) is not bool or (scope_from_tree and configuration_scope is None)):
             raise ValueError('Invalid runtime configuration scope')
         self.configuration_scope=configuration_scope
+        self.scope_from_tree=scope_from_tree
         self.config=None
         self.configured=set()
         self.scope=None
@@ -418,11 +430,18 @@ class System:
         changed=self.config!=before
         if self.config is not None and changed and self.configuration_scope is None:
             raise IdentitySourceError('config_changed')
-        configured=(source_step('config_parse',configured_ids,before)
-                    if changed else self.configured)
+        # Production runtime can share one validated local tree across both
+        # checks. Nothing from this tree is retained after the read bracket.
+        scope_input=before
+        if changed and self.scope_from_tree:
+            scope_input=source_step('config_parse',parse_config,before)
+            configured=source_step('config_parse',configured_ids_tree,scope_input)
+        else:
+            configured=(source_step('config_parse',configured_ids,before)
+                        if changed else self.configured)
         scope,projection=self.scope,self.projection
         if changed and self.configuration_scope is not None:
-            scope,projection=source_step('runtime_scope',self.configuration_scope,before)
+            scope,projection=source_step('runtime_scope',self.configuration_scope,scope_input)
             if (type(scope) is not str or len(scope)!=64 or
                     any(c not in '0123456789abcdef' for c in scope) or type(projection) is not dict):
                 raise IdentitySourceError('runtime_scope_invalid')
