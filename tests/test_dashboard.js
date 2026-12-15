@@ -423,3 +423,25 @@ logUI.control("log-filter").val("");logUI.control("log-type").val("all");logUI.e
 logUI.control("log-page-size").val("100");logUI.event("log-page-size","change");
 assert.match(logUI.control("log-count").label,/1–62 \/ 62 matching/);
 console.log("Log pagination, important filter and reset tests passed");
+
+
+// Layout contract: do not use selectpicker's text-derived auto width on
+// Settings. The browser harness tests markup and behavior, not rendering.
+for(const key of ["enable","active","profile","snapshot_interval"]){
+    const tag=settings.match(new RegExp('<select id="asqm-setting-'+key+'"[^>]*>'))[0];
+    assert.match(tag,/class="selectpicker asqm-setting-control"/);
+    assert.match(tag,/data-width="300px"/);
+    assert.match(tag,/data-style="btn-default"/);
+}
+assert.doesNotMatch(settings,/data-width="auto"/);
+assert.match(settings,/#asqm-settings \.bootstrap-select\.asqm-setting-control\s*\{[^}]*width: 100% !important;[^}]*max-width: 300px;/);
+assert.match(settings,/#asqm-settings \.bootstrap-select\.asqm-setting-control > \.dropdown-toggle\s*\{[^}]*padding-right: 28px;/);
+assert.match(settings,/#asqm-settings \.help-block\[hidden\] \{ display: none !important; \}/);
+for(const key of ["interface","probe_targets","min_down","min_up","max_down","max_up"]){
+    assert.match(settings,new RegExp('<input id="asqm-setting-'+key+'" class="form-control asqm-setting-control"'));
+}
+assert.match(view,/id="asqm-interval"[^>]*data-width="140px"/);
+assert.match(view,/id="asqm-range"[^>]*data-width="190px"/);
+assert.match(logView,/data-width="210px"[^>]*id="asqm-log-type"/);
+assert.match(logView,/data-width="135px"[^>]*id="asqm-log-page-size"/);
+console.log("Select widths, caret spacing, scoped refresh and hidden help layout contracts passed");
