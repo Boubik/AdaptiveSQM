@@ -233,3 +233,23 @@ class DiagnosticsTests(unittest.TestCase):
             invalid=good.replace(b'}',b',"unknown":NaN}')
             path.write_bytes(good+duplicate+invalid+good)
             self.assertEqual(len(d.read_events(path)['events']),2)
+
+
+    def test_learned_decision_projection_is_direction_specific_and_bounded(self):
+        row=dict(ts=STAMP,event='isolated_learned_decision',direction='up',
+                 outcome='revoked',reason='rollback_uncertain_or_congested',
+                 prior_hint_mbps=31.5,hint_mbps=None,verified_rate_mbps=30.9,writable=True)
+        self.assertEqual(d.project_event(dict(row,identity='private',route='private')),row)
+        for change in (dict(reason='private'),dict(direction='wan'),dict(outcome='confirmed'),
+                       dict(hint_mbps=31.),dict(prior_hint_mbps=29.),dict(writable=1),
+                       dict(verified_rate_mbps=float('nan')),dict(prior_hint_mbps=True)):
+            self.assertIsNone(d.project_event(dict(row,**change)))
+        for field in ('hint_mbps','prior_hint_mbps','verified_rate_mbps'):
+            invalid=dict(row)
+            invalid.pop(field)
+            self.assertIsNone(d.project_event(invalid))
+        retained=dict(row,outcome='retained',reason='rollback_clean_load_ended',hint_mbps=31.5)
+        self.assertEqual(d.project_event(retained),retained)
+        confirmed=dict(row,outcome='confirmed',reason='independent_gain',prior_hint_mbps=None,
+                       hint_mbps=30.9)
+        self.assertEqual(d.project_event(confirmed),confirmed)
