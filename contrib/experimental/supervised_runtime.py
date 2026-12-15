@@ -3,7 +3,6 @@
 No CLI, no automatic activation, no account provisioning. Effective settings
 are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 """
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 import os
 from dataclasses import dataclass,asdict
@@ -1055,10 +1054,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
                         low=config.thresholds[0],scope=reader.source) if config.count is None else None
-                    with ThreadPoolExecutor(max_workers=3) as pool:
-                        collector=trusted_measurements.Collector(reader,
+                    with trusted_measurements.cli_sources(
                             lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
-                            lambda:tuple(pool.map(sqm.ping,config.targets)),policy.identity,policy.route,floors,
+                            config.targets,sqm.ping) as measurements:
+                        collector=measurements.collector(reader,policy.identity,policy.route,floors,
                             compact_poll=config.count is None,lean_idle=config.count is None,
                             lean_demand=config.count is None)
                         identity_check()
