@@ -120,6 +120,26 @@ def regulation_projection(value):
     return result
 
 
+def observation_projection(row):
+    """Expose the last measurement scope, not a new native verification."""
+    obs=row.get('observation')
+    basic={'full_samples','idle_samples','last_full'}
+    extended=basic|{'low_demand_samples','last_low_demand'}
+    if type(obs) is not dict or set(obs) not in (basic,extended):
+        return None
+    full,idle,low=obs['full_samples'],obs['idle_samples'],obs.get('low_demand_samples',0)
+    total=row.get('samples_total')
+    last_full,last_low=obs['last_full'],obs.get('last_low_demand',False)
+    if (type(total) is not int or not 1<=total<=sqm.ISOLATED_COUNTER_MAX or
+            any(type(v) is not int or not 0<=v<=total for v in (full,idle,low)) or
+            full+idle+low!=total or type(last_full) is not bool or type(last_low) is not bool or
+            (last_full and last_low) or (full if last_full else low if last_low else idle)<1):
+        return None
+    return dict(last_kind='full' if last_full else 'low_demand' if last_low else 'idle',
+                full_samples=full,idle_samples=idle,low_demand_samples=low,
+                telemetry_only_percent=round(100*(idle+low)/total,2))
+
+
 def project(row):
     """Do not export internal PIDs, IP addresses, config, journal or raw logs."""
     windows=row.get('latency_windows')
@@ -128,6 +148,7 @@ def project(row):
     stats=stats if isinstance(stats,dict) else {}
     return dict(updated_at=number(row.get('updated_at')),
                 learned_advice=sqm.project_learned_advice(row.get('learned_advice')),
+                observation=observation_projection(row),
                 aggregate=aggregate(row),
                 bucket_start=nonnegative(row.get('bucket_start')),
                 probe_increase_allowed=stats.get('increase_allowed') if type(stats.get('increase_allowed')) is bool else None,

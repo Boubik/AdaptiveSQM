@@ -70,6 +70,7 @@
                 <div>ICMP targets</div>
             </div></div>
         </div>
+        <p id="asqm-limit-basis" class="text-muted" hidden></p>
         <p id="asqm-learned" class="text-muted" role="status" hidden></p>
         <h3>Connection history</h3>
         <div class="form-inline">
@@ -79,7 +80,7 @@
             </select>
         </div>
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived summaries. Older snapshots may show last traffic instead of an average. Gaps are not filled.</p>
-        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). The readout shows all recorded values at the selected timestamp.</p>
+        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. Advanced charts remain independent.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
@@ -109,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
                     <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
+                    <tr id="asqm-detail-observation" hidden><th>Full / idle / light samples</th><td id="asqm-observation-counts">—</td><th>Telemetry-only share</th><td id="asqm-observation-share">—</td></tr>
                     <tr id="asqm-detail-capacity"><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity" colspan="3">—</td></tr>
                     <tr id="asqm-detail-sustained"><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
                     <tr id="asqm-detail-sustained-peak"><th>Best sustained throughput, 15 min (DL / UL Mbps)</th><td id="asqm-sustained-peak">—</td><th>Evidence windows (DL / UL)</th><td id="asqm-capacity-count">—</td></tr>
@@ -192,6 +194,8 @@ $(function () {
         return e;
     }
     var inspections=Object.create(null);
+    var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
+    function linkedGroup(id){return linkedCharts.indexOf(id)>=0?linkedCharts:[id];}
     function clearInspection(id,announce) {
         var state=inspections[id];
         if(state){state.selected=null;if(state.cursor){state.cursor.setAttribute("visibility","hidden");}}
@@ -201,14 +205,20 @@ $(function () {
         var state=inspections[id];
         if(!state || !state.cursor || index<0 || index>=state.points.length){clearInspection(id,announce);return;}
         var row=state.points[index];
+        // Pointer events can outnumber recorded timestamps by orders of
+        // magnitude. Do not reformat identical values or mutate the DOM.
+        if(state.selected===row.updated_at && state.announced===announce){return;}
         state.selected=row.updated_at;
+        state.announced=announce;
         var pos=state.x(row.updated_at);
         state.cursor.setAttribute("x1",pos);
         state.cursor.setAttribute("x2",pos);
         state.cursor.setAttribute("visibility","visible");
         var stamp=new Date(row.updated_at*1000);
-        var fields=["Recorded "+stamp.toLocaleString(undefined,{year:"numeric",month:"2-digit",day:"2-digit",
-            hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"})];
+        var options={year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",
+            second:"2-digit",timeZoneName:"short"};
+        if(stamp.getMilliseconds()){options.fractionalSecondDigits=3;}
+        var fields=["Recorded "+stamp.toLocaleString(undefined,options)];
         if(numeric(row.bucket_start) && row.bucket_start>=0 && row.bucket_start<=row.updated_at){
             fields.push("Window starts "+at(row.bucket_start));
         }
@@ -226,36 +236,52 @@ $(function () {
         if(lo===points.length){return lo-1;}
         return t-points[lo-1].updated_at<=points[lo].updated_at-t?lo-1:lo;
     }
+    function clearLinked(id,announce){
+        linkedGroup(id).forEach(function(other){clearInspection(other,announce&&other===id);});
+    }
+    function inspectLinked(id,index,announce){
+        var state=inspections[id];
+        if(!state||index<0||index>=state.points.length){clearLinked(id,announce);return;}
+        var t=state.points[index].updated_at;
+        linkedGroup(id).forEach(function(other){
+            var target=inspections[other];
+            if(!target||!target.points.length){clearInspection(other,false);return;}
+            var i=nearest(target.points,t);
+            // No interpolation or substitution when a graph lacks this time.
+            if(target.points[i].updated_at!==t){clearInspection(other,false);return;}
+            inspect(other,i,announce&&other===id);
+        });
+    }
     function pointAtPointer(id,event) {
         var state=inspections[id],svg=document.getElementById(id),e=event.originalEvent||event;
         if(!state || !state.points.length || !numeric(e.clientX) || !numeric(e.clientY)){return;}
         // Default SVG preserveAspectRatio is xMidYMid meet. Account for
         // letterboxing on narrow cards and the max-height CSS constraint.
         var rect=svg.getBoundingClientRect(),scale=Math.min(rect.width/720,rect.height/210);
-        if(!numeric(scale)||scale<=0){clearInspection(id,false);return;}
+        if(!numeric(scale)||scale<=0){clearLinked(id,false);return;}
         var px=(e.clientX-rect.left-(rect.width-720*scale)/2)/scale;
         var py=(e.clientY-rect.top-(rect.height-210*scale)/2)/scale;
-        if(px<58||px>698||py<25||py>175){clearInspection(id,false);return;}
+        if(px<58||px>698||py<25||py>175){clearLinked(id,false);return;}
         var t=state.start+(px-58)/640*(state.end-state.start),i=nearest(state.points,t);
         // Do not report a distant point as a measurement in an empty interval.
-        if(Math.abs(state.points[i].updated_at-t)>state.step/2){clearInspection(id,false);return;}
-        inspect(id,i,false);
+        if(Math.abs(state.points[i].updated_at-t)>state.step/2){clearLinked(id,false);return;}
+        inspectLinked(id,i,false);
     }
     function bindInspection(id) {
         $("#"+id).on("pointermove",function(e){if((e.originalEvent||e).pointerType!=="touch"){pointAtPointer(id,e);}})
             .on("pointerdown",function(e){pointAtPointer(id,e);})
-            .on("pointerleave",function(e){if((e.originalEvent||e).pointerType!=="touch"){clearInspection(id,false);}})
-            .on("pointercancel",function(){clearInspection(id,false);})
-            .on("blur",function(){clearInspection(id,false);})
+            .on("pointerleave",function(e){if((e.originalEvent||e).pointerType!=="touch"){clearLinked(id,false);}})
+            .on("pointercancel",function(){clearLinked(id,false);})
+            .on("blur",function(){clearLinked(id,false);})
             .on("keydown",function(e){
                 var state=inspections[id],key=e.key;
-                if(key==="Escape"){e.preventDefault();clearInspection(id,true);return;}
+                if(key==="Escape"){e.preventDefault();clearLinked(id,true);return;}
                 if(!state||!state.points.length||["ArrowLeft","ArrowRight","Home","End"].indexOf(key)<0){return;}
                 e.preventDefault();
                 var i=state.selected===null?state.points.length-1:nearest(state.points,state.selected);
                 if(key==="Home"){i=0;}else if(key==="End"){i=state.points.length-1;}
                 else if(state.selected!==null){i=Math.max(0,Math.min(state.points.length-1,i+(key==="ArrowLeft"?-1:1)));}
-                inspect(id,i,true);
+                inspectLinked(id,i,true);
             });
     }
     function draw(id, rows, series) {
@@ -341,6 +367,17 @@ $(function () {
         $("#asqm-learned").prop("hidden",!memoryOk).text(memoryOk ?
             "Remembered capacity (DL / UL): "+memory.target_mbps.map(fmt).join(" / ")+" Mbit/s · "+
             reasons[memory.reason]+(memory.writable?"":" · Persistence unavailable")+" · Advisory, not current limit" : "");
+        var obs=sample && sample.observation;
+        var basis={full:"Latest sample: full shaper observation",
+            idle:"Latest sample: idle telemetry · Limits are last verified rates",
+            low_demand:"Latest sample: light-demand telemetry · Limits are last verified rates"};
+        var obsOk=obs && Object.prototype.hasOwnProperty.call(basis,obs.last_kind) &&
+            [obs.full_samples,obs.idle_samples,obs.low_demand_samples].every(function(v){return Number.isSafeInteger(v)&&v>=0;}) &&
+            numeric(obs.telemetry_only_percent)&&obs.telemetry_only_percent>=0&&obs.telemetry_only_percent<=100;
+        $("#asqm-limit-basis").prop("hidden",!obsOk).text(obsOk?basis[obs.last_kind]:"");
+        $("#asqm-detail-observation").prop("hidden",!obsOk);
+        $("#asqm-observation-counts").text(obsOk?[obs.full_samples,obs.idle_samples,obs.low_demand_samples].join(" / "):"—");
+        $("#asqm-observation-share").text(obsOk?fmt(obs.telemetry_only_percent)+"%":"—");
         var d=sample && sample.diagnostics || {};
         $("#asqm-no-reply").text(sample && numeric(sample.probe_no_reply_pct) ? fmt(sample.probe_no_reply_pct)+"%" : "—");
         $("#asqm-attempts").text(sample && numeric(sample.probe_attempts) ? sample.probe_attempts+" probe attempts in window" : "No window data");

@@ -20,6 +20,19 @@ class OverviewTests(unittest.TestCase):
         self.assertNotIn('journal',result)
         self.assertNotIn('secret',json.dumps(result))
 
+    def test_observation_projection_distinguishes_verified_and_light_scope(self):
+        row=dict(samples_total=10,observation=dict(full_samples=2,idle_samples=5,
+            low_demand_samples=3,last_full=False,last_low_demand=True))
+        self.assertEqual(overview.project(row)['observation'],dict(last_kind='low_demand',
+            full_samples=2,idle_samples=5,low_demand_samples=3,telemetry_only_percent=80.))
+        for changes in (dict(last_full=True),dict(low_demand_samples=4),
+                        dict(full_samples=True),dict(secret='hidden'),dict(last_low_demand=1)):
+            self.assertIsNone(overview.project(dict(row,observation=dict(row['observation'],
+                **changes)))['observation'])
+        self.assertIsNone(overview.project({})['observation'])
+        self.assertEqual(overview.project(dict(samples_total=1,observation=dict(
+            full_samples=1,idle_samples=0,last_full=True)))['observation']['last_kind'],'full')
+
     def test_invalid_values(self):
         r=overview.project(dict(limit_mbps=[float('nan'),True],traffic_mbps='bad',profile='<script>',mode='invalid',updated_at=float('inf')))
         self.assertEqual(r['limit_mbps'],[None,None])

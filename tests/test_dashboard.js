@@ -331,11 +331,16 @@ assert.match(inspectUI.control("down-chart-inspect").label,/Recorded .*Average t
 const svg=inspectUI.nodes.get("asqm-down-chart");
 const cursor=()=>svg.children.find(c=>c.attrs["stroke-dasharray"]==="4 3");
 assert.equal(cursor().attrs.visibility,"visible");
+assert.match(inspectUI.control("up-chart-inspect").label,/Average traffic: 0 Mbit\/s · Peak: 2 Mbit\/s · Limit: 31 Mbit\/s/);
+assert.match(inspectUI.control("chart-inspect").label,/Filtered: 0\.323 ms · Raw peak: 5\.432 ms/);
+assert.equal(inspectUI.control("up-chart-inspect").attrs["aria-live"],"off");
 key("ArrowLeft");
 assert.match(inspectUI.control("down-chart-inspect").label,/Last traffic: 12\.345 Mbit\/s · Peak: — · Limit: 155 Mbit\/s/);
 key("Escape");
 assert.equal(cursor().attrs.visibility,"hidden");
 assert.equal(inspectUI.control("down-chart-inspect").label,"");
+assert.equal(inspectUI.control("up-chart-inspect").label,"");
+assert.equal(inspectUI.control("chart-inspect").label,"");
 key("End");
 // Wide letterboxed SVG: 720x210 plot centered in a 900x210 element.
 svg.getBoundingClientRect=()=>({left:10,top:20,width:900,height:210});
@@ -353,3 +358,17 @@ inspectReply(2,[]);
 assert.equal(inspectUI.control("down-chart-inspect").label,"");
 assert.equal(inspectUI.requests.length,3,"inspection is local");
 console.log("Shared graph inspection, keyboard, gap, letterbox and refresh tests passed");
+
+const scopeUI=harness();
+scopeUI.requests[0].success({status:"ok",overview:{available:true,sample:{
+    limit_mbps:[189.3,31],observation:{last_kind:"idle",full_samples:20,idle_samples:70,
+        low_demand_samples:10,telemetry_only_percent:80}},history_available:true,history:[]}});
+scopeUI.requests[0].complete();
+assert.match(scopeUI.control("limit-basis").label,/idle telemetry.*last verified rates/);
+assert.equal(scopeUI.control("observation-counts").label,"20 / 70 / 10");
+assert.equal(scopeUI.control("observation-share").label,"80.00%");
+scopeUI.event("refresh","click");
+scopeUI.finish(1);
+assert.equal(scopeUI.control("limit-basis").props.hidden,true);
+assert.equal(scopeUI.control("detail-observation").props.hidden,true);
+console.log("Overview labels verified limits and lightweight observation share");

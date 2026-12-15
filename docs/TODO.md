@@ -115,6 +115,9 @@ regulation or safety benefit.
 - [x] Shared graph inspection: nearest recorded timestamp, vertical cursor,
   all series values, keyboard/touch, no interpolation across gaps or extra
   requests; retain selection across refresh. Offline browser harness.
+- [x] Synchronize download/upload/RTT cursors on the exact recorded time,
+  avoid repeated DOM updates for unchanged pointer selection; display
+  telemetry-only scope and measured share in overview without new reads.
 - [ ] Verify dark/light themes, responsive layout and actual OPNsense footer
   overlap in a real browser; screenshot stitching is not sufficient proof.
 - [x] Add reproducible virtual strict/lean comparison with rate-relative
