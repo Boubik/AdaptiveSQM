@@ -128,6 +128,7 @@ def sample_projection(row,now):
                 (obs['full_samples'] if obs['last_full'] else low if last_low else obs['idle_samples'])>0):
             result['observation']=dict(obs,
                 idle_share_percent=round(100*obs['idle_samples']/result['samples_total'],2),
+                telemetry_only_percent=round(100*(obs['idle_samples']+low)/result['samples_total'],2),
                 scope='last verified rates; telemetry-only sample has no fresh full native snapshot')
             if set(obs)==extended:
                 result['observation']['low_demand_share_percent']=round(100*low/result['samples_total'],2)
@@ -252,6 +253,34 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
+def brief_report(row):
+    """Smaller human support projection; same health, recovery and commit verdict.
+
+    No additional reads. Keep exceptions, lifecycle boundaries and newest
+    learned decisions without exporting private session identifiers.
+    """
+    keys=('schema','installed_version','installed_commit','expected_commit_matches',
+          'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
+          'pause_history','error')
+    out={k:row[k] for k in keys if k in row}
+    sample=row.get('last_sample')
+    out['last_sample']=None
+    if type(sample) is dict:
+        fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
+                'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
+                'excess_rtt_ms','active_learned_advice','observation')
+        out['last_sample']={k:sample[k] for k in fields if k in sample}
+        p=sample.get('performance',{})
+        out['last_sample']['performance']={k:p[k] for k in (
+            'elapsed_seconds','average_cpu_percent_of_one_core','native_commands_per_second',
+            'native_total_calls_per_sample','average_samples_per_minute','native_command_counts')
+            if k in p}
+    events=row.get('events')
+    out['events']=None if events is None else compact_events(events)
+    out['note']='Brief read-only report; last sample may be stale and events can predate this session. Use full report for detailed command timing. No write or recovery authority.'
+    return out
+
+
 def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     """Private in-memory identity plus a fresh, validated metrics snapshot."""
     now=time.time() if now is None else now
@@ -361,6 +390,7 @@ def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compact',action='store_true')
+    parser.add_argument('--brief',action='store_true',help='short status projection; interval reports unchanged')
     parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
     parser.add_argument('--interval-seconds',type=int,help='read-only 10–300 second same-session counter comparison')
     args=parser.parse_args()
@@ -378,13 +408,16 @@ def main():
                              separators=(',',':') if args.compact else None,
                              indent=None if args.compact else 2))
             return 0
-        row=report(compact=args.compact)
+        row=report(compact=args.compact or args.brief)
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2
     if args.expect_commit is not None:
         row['expected_commit_matches']=row['installed_commit']==args.expect_commit
-    if args.compact:
+    if args.brief:
+        row=brief_report(row)
+        print(json.dumps(row,separators=(',',':'),sort_keys=True,allow_nan=False))
+    elif args.compact:
         row['note']+=' Compact events are selected from the bounded log tail and may predate this session.'
         print(json.dumps(row,separators=(',',':'),sort_keys=True,allow_nan=False))
     else:
