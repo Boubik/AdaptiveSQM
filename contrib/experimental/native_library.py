@@ -1,0 +1,106 @@
+"""Dormant native library build boundary; no installation or runtime selector.
+
+The trusted caller must supply previously verified source bytes and digest,
+and hold the lifecycle lease. A library is built only for this invocation.
+Never load an existing binary from a checkout, state file or user path.
+"""
+from contextlib import contextmanager
+import ctypes
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import subprocess
+import tempfile
+
+SOURCE_LIMIT=32768
+LIBRARY_LIMIT=2*1024*1024
+CC='/usr/bin/cc'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def protected_directory(path):
+    info=path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or
+            stat.S_IMODE(info.st_mode)!=0o700):
+        raise ValueError('Unsafe native build directory')
+    return info
+
+
+def read_private(path,limit,*,mode=None):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        before=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or
+                before.st_nlink!=1 or before.st_mode&0o7022 or
+                (mode is not None and stat.S_IMODE(before.st_mode)!=mode) or
+                not 0<before.st_size<=limit):
+            raise ValueError('Unsafe native build file')
+        data=stream.read(limit+1)
+        after=os.fstat(stream.fileno())
+        if (len(data)!=before.st_size or
+                (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns) or
+                not os.path.samestat(after,path.lstat())):
+            raise ValueError('Native build file changed')
+    return data
+
+
+@contextmanager
+def _build_counter(source,expected_digest,guard):
+    if (type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
+            type(expected_digest) is not str or
+            not re.fullmatch(r'[0-9a-f]{64}',expected_digest) or
+            digest(source)!=expected_digest or not callable(guard)):
+        raise ValueError('Invalid pinned native source')
+    guard()
+    with tempfile.TemporaryDirectory(prefix='asqm-counter-',dir='/tmp') as tmp:
+        directory=Path(tmp)
+        initial=protected_directory(directory)
+        def check():
+            if not os.path.samestat(initial,protected_directory(directory)):
+                raise ValueError('Native build directory replaced')
+            guard()
+        cfile=directory/'counter.c'
+        library=directory/'counter.so'
+        fd=os.open(cfile,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(source)
+        if read_private(cfile,SOURCE_LIMIT,mode=0o600)!=source:
+            raise ValueError('Native source staging mismatch')
+        check()
+        subprocess.run([CC,'-std=gnu11','-O2','-Wall','-Wextra','-Werror',
+            '-fPIC','-shared','-fvisibility=hidden',str(cfile),'-o',str(library)],
+            cwd=directory,env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C',
+                               'TMPDIR':str(directory)},
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=30,check=True,close_fds=True)
+        check()
+        if read_private(cfile,SOURCE_LIMIT,mode=0o600)!=source:
+            raise ValueError('Native source changed during build')
+        binary=read_private(library,LIBRARY_LIMIT)
+        if not binary.startswith(b'\x7fELF'):
+            raise ValueError('Native output is not ELF')
+        # The directory is private and pinned. Refuse a substituted or
+        # writable output before calling the dynamic loader.
+        library.chmod(0o500)
+        if read_private(library,LIBRARY_LIMIT,mode=0o500)!=binary:
+            raise ValueError('Native output changed')
+        check()
+        loaded=ctypes.CDLL(str(library),mode=os.RTLD_LOCAL|os.RTLD_NOW)
+        check()
+        if read_private(library,LIBRARY_LIMIT,mode=0o500)!=binary:
+            raise ValueError('Native library changed during load')
+        yield loaded
+
+
+@contextmanager
+def counter_library(source,expected_digest,guard):
+    if platform.system()!='FreeBSD' or os.geteuid()!=0:
+        raise ValueError('Native root library build required')
+    with _build_counter(source,expected_digest,guard) as library:
+        yield library
