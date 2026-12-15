@@ -120,7 +120,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     at a settled boundary. Unknown faults and ambiguous worker exits stay terminal. An opt-in
     kernel-observed SIGKILL before dispatch may use the settled proof.
     """
-    from regulation_cycle import Cycle,config_lock_busy,wan_route_missing,RouteRebindBoundary
+    from regulation_cycle import Cycle,config_lock_busy,wan_route_missing,RouteRebindBoundary,StopBeforeDispatch
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
@@ -155,7 +155,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         client,alive=stack.enter_context(worker(list(policy.rates),holds,worker_budget))
         def checked():
             if stopping():
-                raise ValueError('Session stop requested before dispatch')
+                raise StopBeforeDispatch('Session stop requested before dispatch')
             alive()
         return client,checked
 
@@ -380,7 +380,12 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         row=cycle.step(allow_timing_resync=resync_notice is not None,
                                        allow_quorum_pause=quorum_enabled,
                                        allow_config_pause=config_wait is not None,
-                                       allow_wan_pause=wan_wait is not None)
+                                       allow_wan_pause=wan_wait is not None,
+                                       allow_orderly_stop=local_shutdown)
+                    except StopBeforeDispatch:
+                        if not local_shutdown or not stopping() or policy.closed:
+                            raise
+                        break
                     except RouteUnavailable as exc:
                         if wan_wait is None or not wan_route_missing(exc):
                             raise
