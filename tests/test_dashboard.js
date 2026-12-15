@@ -21,7 +21,7 @@ function harness(initial={},script=source) {
             let c={events:{},props:{},classes:new Set(),attrs:{},value:"",label:"",
                 addClass(v){v.split(" ").forEach(k=>this.classes.add(k));return this;},
                 removeClass(v){v.split(" ").forEach(k=>this.classes.delete(k));return this;},
-                attr(k,v){this.attrs[k]=v;return this;},detach(){return this;},
+                attr(k,v){if(arguments.length===1){return this.attrs[k];}this.attrs[k]=v;return this;},detach(){return this;},
                 on(k,fn){this.events[k]=fn;return this;},
                 prop(k,v){this.props[k]=v;return this;},
                 val(v){if(arguments.length===0){return this.value;}this.value=v;return this;},
@@ -258,6 +258,23 @@ assert.ok(settings.includes('.asqm-rate-policy-text[hidden]'));
 assert.ok(settings.includes('display: none !important'));
 assert.equal((settings.match(/data-width="12em"/g)||[]).length,4);
 assert.ok(!settings.includes('data-width="auto"'));
+const infoUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const info=infoUI.controls.get(".asqm-rate-policy-info");
+for(const direction of ["down","up"]){
+    const id="asqm-max-"+direction+"-info";
+    const button={};
+    // The harness models each button and its controlled element separately.
+    info.events.click.call(button);
+    const control=infoUI.controls.get(button);
+    control.attrs={"aria-expanded":"false","aria-controls":id};
+    info.events.click.call(button);
+    assert.equal(control.attrs["aria-expanded"],"true");
+    assert.equal(infoUI.controls.get("#"+id).props.hidden,false);
+    info.events.click.call(button);
+    assert.equal(control.attrs["aria-expanded"],"false");
+    assert.equal(infoUI.controls.get("#"+id).props.hidden,true);
+}
+assert.equal(infoUI.requests.length,1,"help toggle does not make a network request");
 console.log("Settings apply confirmation, status colors and recovery gates passed");
 
 
