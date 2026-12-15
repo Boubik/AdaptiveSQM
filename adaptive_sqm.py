@@ -924,8 +924,17 @@ def require_no_reload(state):
         raise RuntimeError('Shaper reload handoff pending; verify before starting or modifying setup')
 
 
-def reload_evidence(data,live,binding,route):
-    """Only a dedicated, exclusive pair with unchanged configured rates."""
+def reload_evidence(data,live,binding,route,*,authorized_live_rates=None):
+    """Exclusive pair; default requires live == persistent.
+
+    The isolated WAN handoff may supply a previously verified settled live
+    pair, independently of the persistent recovery target. No write authority.
+    """
+    if authorized_live_rates is not None:
+        if (binding is None or type(authorized_live_rates) is not tuple or
+                len(authorized_live_rates)!=2):
+            raise ValueError('Invalid authorized live pair')
+        authorized_live_rates=tuple(creation_rate(v) for v in authorized_live_rates)
     persistent=persistent_shaper(data)
     if (persistent['model_version']!='1.0.3' or persistent['external_target_references'] or
             any(len(persistent[k])!=2 for k in ('pipes','queues','rules'))):
@@ -939,7 +948,7 @@ def reload_evidence(data,live,binding,route):
             len(live.get('schedulers',[]))!=2):
         raise ValueError('Reload handoff requires exclusive live shaping objects')
     rates=[]
-    for pair,row in zip(verified['pairs'],plan['bindings']):
+    for i,(pair,row) in enumerate(zip(verified['pairs'],plan['bindings'])):
         pipe=next(p for p in persistent['pipes'] if p['uuid']==pair['pipe_uuid'])
         if pipe['bandwidthMetric'] not in ('Kbit','Mbit','Gbit'):
             raise ValueError('Unsupported configured rate unit')
@@ -947,8 +956,13 @@ def reload_evidence(data,live,binding,route):
             expected=float(pipe['bandwidth'])*{'Kbit':.001,'Mbit':1.,'Gbit':1000.}[pipe['bandwidthMetric']]
         except (ValueError,OverflowError) as exc:
             raise ValueError('Invalid configured rate') from exc
-        if not math.isfinite(expected) or not .001<=expected<=TECH_MAX or not same_rates((expected,),(row['limit_mbps'],)):
-            raise ValueError('Live rate differs from persistent rate; stop and restore first')
+        if not math.isfinite(expected) or not .001<=expected<=TECH_MAX:
+            raise ValueError('Invalid configured rate')
+        if authorized_live_rates is None:
+            if not same_rates((expected,),(row['limit_mbps'],)):
+                raise ValueError('Live rate differs from persistent rate; stop and restore first')
+        elif creation_rate(row['limit_mbps'])!=authorized_live_rates[i]:
+            raise ValueError('Live rate differs from authorized settled pair')
         rates.append(expected)
     return dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),
                 binding=verified,binding_token=binding_token(binding),
