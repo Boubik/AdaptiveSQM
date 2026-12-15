@@ -50,6 +50,7 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     change_agreement=PairedChanges()
     stale_windows=0
     recent_windows=0
+    exclusions=dict(no_quorum=0,insufficient_freshness=0,reference_too_slow=0,capture_too_late=0)
     for i in range(count):
         at=clock()
         if not 0<=at-started<MAX_SECONDS:
@@ -98,7 +99,16 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             # The passive median is an overlapping window of distinct
             # destinations, NOT an ICMP-equivalent baseline. Only compare
             # descriptively when reference and fresh coverage are close.
-            if quorum and fresh_enough and median is not None and 0<=finished-reference_end<=.5:
+            exclusion=None
+            if not quorum:
+                exclusion='no_quorum'
+            elif not fresh_enough or median is None:
+                exclusion='insufficient_freshness'
+            elif reference_end-at>.5:
+                exclusion='reference_too_slow'
+            elif not 0<=finished-reference_end<=.5 or not 0<=finished-at<=.5:
+                exclusion='capture_too_late'
+            if exclusion is None:
                 paired+=1
                 active_median=statistics.median(v for v in replies if v is not None)
                 differences.append(abs(median-active_median))
@@ -107,10 +117,11 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
                 # a path change. Trend comparison requires the same three
                 # targets; the general two-of-three coverage remains separate.
                 if all(v is not None for v in replies):
-                    change_agreement.observe(collect_start,finished,active_median,recent_rtt['median_ms'])
+                    change_agreement.observe(at,finished,active_median,recent_rtt['median_ms'])
                 else:
                     change_agreement.observe(finished,finished)
             else:
+                exclusions[exclusion]+=1
                 if quorum:
                     uncovered+=1
                 # An unavailable or stale pair breaks the chain, even if
@@ -141,7 +152,7 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             median_absolute_reference_difference_ms=round(statistics.median(differences),3) if differences else None,
             median_absolute_recent_reference_difference_ms=round(statistics.median(recent_differences),3) if recent_differences else None,
             reference_fresh_pair_percent=round(100*paired/quorums,2) if quorums else None,
-            paired_changes=change_agreement.report())
+            paired_changes=change_agreement.report(),reference_exclusions=exclusions)
         result['note']+=' Reference comparison includes CLI echo CPU; different destinations and overlapping windows are not path comparability evidence.'
     return result
 
