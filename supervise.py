@@ -13,6 +13,10 @@ import adaptive_sqm as sqm
 from adaptive_sqm import private_dir, emit
 
 
+ISOLATED_STOP_GRACE=30
+ISOLATED_FAULT_GRACE=20
+
+
 def child_environment(supervisor_pid=None, heartbeat=None):
     """Never pass arbitrary inherited environment to privileged children."""
     env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C'}
@@ -112,12 +116,12 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     started=last_progress=last_status=clock()
     def selected():
         status('running',worker_pid=child.pid,runtime='isolated',runtime_session=session)
-    def terminate():
+    def terminate(grace=ISOLATED_FAULT_GRACE):
         nonlocal fault
         if child.poll() is None:
             child.terminate()
             try:
-                child.wait(timeout=20)
+                child.wait(timeout=grace)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait(timeout=5)
@@ -135,7 +139,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 last_status=now
             if stopping():
                 requested_stop=True
-                terminate()
+                terminate(ISOLATED_STOP_GRACE)
                 break
             if now-last_progress>30 or (count is not None and now-started>count*3+60):
                 fault=True
