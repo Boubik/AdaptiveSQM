@@ -101,6 +101,9 @@ regulation or safety benefit.
 - [x] Prioritize connection graphs above technical diagnostics, shorten graph
   labels, preserve explicit gaps, consolidate SVG segments into paths and
   avoid main chart redraws when advanced details toggle. Offline JS tests.
+- [x] Shared graph inspection: nearest recorded timestamp, vertical cursor,
+  all series values, keyboard/touch, no interpolation across gaps or extra
+  requests; retain selection across refresh. Offline browser harness.
 - [ ] Verify dark/light themes, responsive layout and actual OPNsense footer
   overlap in a real browser; screenshot stitching is not sufficient proof.
 - [x] Add reproducible virtual strict/lean comparison with rate-relative

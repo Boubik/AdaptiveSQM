@@ -310,3 +310,46 @@ learnedUI.finish(1);
 assert.equal(learnedUI.control("learned").props.hidden,true);
 assert.equal(learnedUI.control("learned").label,"");
 console.log("Live learned capacity and current limit are distinct");
+
+// Shared timestamp readout: no interpolation, missing is not zero, no API I/O.
+const inspectUI=harness();
+const ti=Date.now()/1000-5;
+const inspectRows=[
+    {updated_at:ti-300,limit_mbps:[155,30],traffic_mbps:[12.345,0],probe_quorum:true,excess_rtt_ms:0},
+    {updated_at:ti,limit_mbps:[189.3,31],probe_quorum:true,excess_rtt_ms:.323,
+        aggregate:{traffic_mean_mbps:[123.456,0],traffic_peak_mbps:[188.87,2],raw_excess_rtt_peak_ms:5.432}}
+];
+function inspectReply(i,rows){
+    inspectUI.requests[i].success({status:"ok",overview:{available:false,history_available:true,history:rows}});
+    inspectUI.requests[i].complete();
+}
+inspectReply(0,inspectRows);
+const keyboard=inspectUI.control("down-chart").events.keydown;
+const key=k=>keyboard({key:k,preventDefault(){}});
+key("End");
+assert.match(inspectUI.control("down-chart-inspect").label,/Recorded .*Average traffic: 123\.456 Mbit\/s · Peak: 188\.87 Mbit\/s · Limit: 189\.3 Mbit\/s/);
+const svg=inspectUI.nodes.get("asqm-down-chart");
+const cursor=()=>svg.children.find(c=>c.attrs["stroke-dasharray"]==="4 3");
+assert.equal(cursor().attrs.visibility,"visible");
+key("ArrowLeft");
+assert.match(inspectUI.control("down-chart-inspect").label,/Last traffic: 12\.345 Mbit\/s · Peak: — · Limit: 155 Mbit\/s/);
+key("Escape");
+assert.equal(cursor().attrs.visibility,"hidden");
+assert.equal(inspectUI.control("down-chart-inspect").label,"");
+key("End");
+// Wide letterboxed SVG: 720x210 plot centered in a 900x210 element.
+svg.getBoundingClientRect=()=>({left:10,top:20,width:900,height:210});
+const px=Number(cursor().attrs.x1);
+inspectUI.control("down-chart").events.pointermove({clientX:100+px,clientY:100,pointerType:"mouse"});
+assert.match(inspectUI.control("down-chart-inspect").label,/123\.456/);
+inspectUI.control("down-chart").events.pointermove({clientX:100+(58+px)/2,clientY:100,pointerType:"mouse"});
+assert.equal(inspectUI.control("down-chart-inspect").label,"","do not snap across a missing interval");
+key("End");
+inspectUI.event("refresh","click");
+inspectReply(1,inspectRows);
+assert.match(inspectUI.control("down-chart-inspect").label,/123\.456/,"retain exact selected timestamp on refresh");
+inspectUI.event("refresh","click");
+inspectReply(2,[]);
+assert.equal(inspectUI.control("down-chart-inspect").label,"");
+assert.equal(inspectUI.requests.length,3,"inspection is local");
+console.log("Shared graph inspection, keyboard, gap, letterbox and refresh tests passed");

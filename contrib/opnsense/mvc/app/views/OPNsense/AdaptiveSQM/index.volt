@@ -4,7 +4,10 @@
     #asqm-overview .asqm-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
     #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
     #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
-    #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; }
+    #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; cursor:crosshair; }
+    #asqm-overview .asqm-graph:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+    #asqm-overview .asqm-chart-inspect { min-height:2.8em; font-size:12px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+    #asqm-overview .asqm-chart-inspect:not(:empty) { border-left:2px solid currentColor; padding-left:8px; }
     #asqm-overview .asqm-toolbar .text-muted { overflow-wrap:anywhere; }
     #asqm-overview #asqm-wan-status:empty, #asqm-overview #asqm-summary:empty { display:none; }
     #asqm-overview .asqm-card h4 { margin-top:0; }
@@ -76,18 +79,19 @@
             </select>
         </div>
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived summaries. Older snapshots may show last traffic instead of an average. Gaps are not filled.</p>
+        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). The readout shows all recorded values at the selected timestamp.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
-                <svg class="asqm-graph" id="asqm-down-chart" viewBox="0 0 720 210" role="img" aria-label="Download traffic and limit"></svg>
+                <svg class="asqm-graph" id="asqm-down-chart" viewBox="0 0 720 210" role="img" aria-label="Download traffic and limit" tabindex="0" aria-describedby="asqm-chart-help asqm-down-chart-inspect"></svg><div id="asqm-down-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
-                <svg class="asqm-graph" id="asqm-up-chart" viewBox="0 0 720 210" role="img" aria-label="Upload traffic and limit"></svg>
+                <svg class="asqm-graph" id="asqm-up-chart" viewBox="0 0 720 210" role="img" aria-label="Upload traffic and limit" tabindex="0" aria-describedby="asqm-chart-help asqm-up-chart-inspect"></svg><div id="asqm-up-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
             <div class="col-xs-12"><div class="asqm-card">
                 <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span> · <span style="color:#d16b80">■ Raw peak</span></p>
-                <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Filtered excess RTT and raw peak"></svg>
+                <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Filtered excess RTT and raw peak" tabindex="0" aria-describedby="asqm-chart-help asqm-chart-inspect"></svg><div id="asqm-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
         </div>
         <p id="asqm-history-status" class="text-muted"></p>
@@ -127,10 +131,10 @@
         <div class="row">
             <div class="col-md-6" id="asqm-cpu-panel" hidden><div class="asqm-card">
                 <h4>Measurement CPU (% of one core)</h4><p>Average since measurement process startup, including reaped child processes</p>
-                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Measurement CPU average"></svg>
+                <svg class="asqm-graph" id="asqm-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Measurement CPU average" tabindex="0" aria-describedby="asqm-chart-help asqm-cpu-chart-inspect"></svg><div id="asqm-cpu-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
-            <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history"></svg></div></div>
-            <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history"></svg></div></div>
+            <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history" tabindex="0" aria-describedby="asqm-chart-help asqm-loss-chart-inspect"></svg><div id="asqm-loss-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
+            <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history" tabindex="0" aria-describedby="asqm-chart-help asqm-variation-chart-inspect"></svg><div id="asqm-variation-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
         </div>
         <p id="asqm-advanced-empty" class="text-muted" hidden>No advanced measurements in this range. Earlier samples may not include these metrics.</p>
         <div class="table-responsive asqm-scroll">
@@ -187,11 +191,79 @@ $(function () {
         if (text !== undefined) { e.textContent = text; }
         return e;
     }
+    var inspections=Object.create(null);
+    function clearInspection(id,announce) {
+        var state=inspections[id];
+        if(state){state.selected=null;if(state.cursor){state.cursor.setAttribute("visibility","hidden");}}
+        $("#"+id+"-inspect").attr("aria-live",announce?"polite":"off").text("");
+    }
+    function inspect(id,index,announce) {
+        var state=inspections[id];
+        if(!state || !state.cursor || index<0 || index>=state.points.length){clearInspection(id,announce);return;}
+        var row=state.points[index];
+        state.selected=row.updated_at;
+        var pos=state.x(row.updated_at);
+        state.cursor.setAttribute("x1",pos);
+        state.cursor.setAttribute("x2",pos);
+        state.cursor.setAttribute("visibility","visible");
+        var stamp=new Date(row.updated_at*1000);
+        var fields=["Recorded "+stamp.toLocaleString(undefined,{year:"numeric",month:"2-digit",day:"2-digit",
+            hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"})];
+        if(numeric(row.bucket_start) && row.bucket_start>=0 && row.bucket_start<=row.updated_at){
+            fields.push("Window starts "+at(row.bucket_start));
+        }
+        state.series.forEach(function(line){
+            var value=line.get(row);
+            var name=typeof line.label==="function"?line.label(row):line.label;
+            fields.push(name+": "+(numeric(value)&&value>=0?String(value)+" "+line.unit:"—"));
+        });
+        $("#"+id+"-inspect").attr("aria-live",announce?"polite":"off").text(fields.join(" · "));
+    }
+    function nearest(points,t) {
+        var lo=0,hi=points.length;
+        while(lo<hi){var m=(lo+hi)>>1;if(points[m].updated_at<t){lo=m+1;}else{hi=m;}}
+        if(lo===0){return 0;}
+        if(lo===points.length){return lo-1;}
+        return t-points[lo-1].updated_at<=points[lo].updated_at-t?lo-1:lo;
+    }
+    function pointAtPointer(id,event) {
+        var state=inspections[id],svg=document.getElementById(id),e=event.originalEvent||event;
+        if(!state || !state.points.length || !numeric(e.clientX) || !numeric(e.clientY)){return;}
+        // Default SVG preserveAspectRatio is xMidYMid meet. Account for
+        // letterboxing on narrow cards and the max-height CSS constraint.
+        var rect=svg.getBoundingClientRect(),scale=Math.min(rect.width/720,rect.height/210);
+        if(!numeric(scale)||scale<=0){clearInspection(id,false);return;}
+        var px=(e.clientX-rect.left-(rect.width-720*scale)/2)/scale;
+        var py=(e.clientY-rect.top-(rect.height-210*scale)/2)/scale;
+        if(px<58||px>698||py<25||py>175){clearInspection(id,false);return;}
+        var t=state.start+(px-58)/640*(state.end-state.start),i=nearest(state.points,t);
+        // Do not report a distant point as a measurement in an empty interval.
+        if(Math.abs(state.points[i].updated_at-t)>state.step/2){clearInspection(id,false);return;}
+        inspect(id,i,false);
+    }
+    function bindInspection(id) {
+        $("#"+id).on("pointermove",function(e){if((e.originalEvent||e).pointerType!=="touch"){pointAtPointer(id,e);}})
+            .on("pointerdown",function(e){pointAtPointer(id,e);})
+            .on("pointerleave",function(e){if((e.originalEvent||e).pointerType!=="touch"){clearInspection(id,false);}})
+            .on("pointercancel",function(){clearInspection(id,false);})
+            .on("blur",function(){clearInspection(id,false);})
+            .on("keydown",function(e){
+                var state=inspections[id],key=e.key;
+                if(key==="Escape"){e.preventDefault();clearInspection(id,true);return;}
+                if(!state||!state.points.length||["ArrowLeft","ArrowRight","Home","End"].indexOf(key)<0){return;}
+                e.preventDefault();
+                var i=state.selected===null?state.points.length-1:nearest(state.points,state.selected);
+                if(key==="Home"){i=0;}else if(key==="End"){i=state.points.length-1;}
+                else if(state.selected!==null){i=Math.max(0,Math.min(state.points.length-1,i+(key==="ArrowLeft"?-1:1)));}
+                inspect(id,i,true);
+            });
+    }
     function draw(id, rows, series) {
-        var svg = document.getElementById(id);
+        var svg = document.getElementById(id),old=inspections[id];
+        var selected=old&&old.range===range?old.selected:null;
         while (svg.firstChild) { svg.removeChild(svg.firstChild); }
-        var points = rows.filter(function (r) { return numeric(r.updated_at); }).sort(function(a,b){return a.updated_at-b.updated_at;});
         var end = Date.now()/1000, start = end-range*60;
+        var points = rows.filter(function (r) { return numeric(r.updated_at)&&r.updated_at>=start&&r.updated_at<=end; }).sort(function(a,b){return a.updated_at-b.updated_at;});
         // Fit available data inside the chosen range, rather than leaving a large blank area.
         if(points.length){start=Math.max(start,Math.min(points[0].updated_at,end-60));}
         function x(t) { return 58+(t-start)/(end-start)*640; }
@@ -203,6 +275,8 @@ $(function () {
             });
         });
         if (!seen) {
+            delete inspections[id];
+            clearInspection(id,false);
             svg.appendChild(svgElement("text",{x:360,y:105,"text-anchor":"middle",fill:"currentColor","font-size":13},"No measurements in selected range"));
             return;
         }
@@ -223,7 +297,6 @@ $(function () {
                 // Start a new subpath across missing/unknown intervals.
                 segments.push((connected?"L":"M")+x(r.updated_at).toFixed(2)+" "+y(v).toFixed(2));
                 var dot=svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color});
-                dot.appendChild(svgElement("title",{},at(r.updated_at)+": "+fmt(v)));
                 dots.push(dot);
                 prev={t:r.updated_at,v:v,bucket:r.bucket_start};
             });
@@ -232,13 +305,20 @@ $(function () {
         });
         svg.appendChild(svgElement("text",{x:58,y:200,fill:"currentColor","font-size":11},at(start)));
         svg.appendChild(svgElement("text",{x:698,y:200,fill:"currentColor","font-size":11,"text-anchor":"end"},at(end)));
+        var cursor=svgElement("line",{x1:58,x2:58,y1:25,y2:175,stroke:"currentColor","stroke-width":1.5,
+            "stroke-dasharray":"4 3",visibility:"hidden","pointer-events":"none"});
+        svg.appendChild(cursor);
+        inspections[id]={points:points,series:series,x:x,start:start,end:end,step:rangeStep(),range:range,cursor:cursor,selected:null};
+        if(selected!==null && points.length && points[nearest(points,selected)].updated_at===selected){
+            inspect(id,nearest(points,selected),false);
+        }else{clearInspection(id,false);}
     }
     function item(row,key,i) { return Array.isArray(row[key]) ? row[key][i] : null; }
     function advancedOpen(){return document.getElementById("asqm-advanced").open===true;}
     function rateChart(id,rows,i) {
-        var series=[{color:"#428bca",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
-                      {color:"#38a89d",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
-                      {color:"#dc963c",get:function(r){return item(r,"limit_mbps",i);}}];
+        var series=[{color:"#428bca",label:function(r){return r.aggregate?"Average traffic":"Last traffic";},unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
+                      {color:"#38a89d",label:"Peak",unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
+                      {color:"#dc963c",label:"Limit",unit:"Mbit/s",get:function(r){return item(r,"limit_mbps",i);}}];
         draw(id,rows,series);
     }
     function live(sample) {
@@ -315,10 +395,11 @@ $(function () {
         optional("p90",sample && hasNumbers(sample.latency_p90_ms));
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
     }
-    function optionalChart(panel,id,rows,get) {
+    function optionalChart(panel,id,rows,get,label,unit) {
         var present=rows.some(function(r){var v=get(r);return numeric(v) && v>=0;});
         $("#asqm-"+panel).prop("hidden",!present);
-        if(present){draw(id,rows,[{color:"#428bca",get:get}]);}
+        if(present){draw(id,rows,[{color:"#428bca",get:get,label:label,unit:unit}]);}
+        else{delete inspections[id];clearInspection(id,false);}
         return present;
     }
     function history(rows, available, advancedOnly) {
@@ -328,15 +409,15 @@ $(function () {
             $("#asqm-history-status").text(available ? rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution" : "History unavailable");
             rateChart("asqm-down-chart",rows,0);
             rateChart("asqm-up-chart",rows,1);
-            var latency=[{color:"#428bca",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
-                         {color:"#d16b80",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}];
+            var latency=[{color:"#428bca",label:"Filtered",unit:"ms",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
+                         {color:"#d16b80",label:"Raw peak",unit:"ms",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}];
             draw("asqm-chart",rows,latency);
         }
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
-        var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;});
-        var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;});
-        var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;});
+        var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;},"CPU average","%");
+        var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;},"ICMP non-response","%");
+        var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;},"RTT variation","ms");
         $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
@@ -390,7 +471,12 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
-    $("#asqm-advanced").on("toggle",function(){if(advancedOpen()){history(lastRows,historyAvailable,true);}});
+    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
+    chartIds.forEach(bindInspection);
+    $("#asqm-advanced").on("toggle",function(){
+        if(advancedOpen()){history(lastRows,historyAvailable,true);}
+        else{chartIds.slice(3).forEach(function(id){clearInspection(id,false);});}
+    });
     $("#asqm-refresh").on("click",refresh);
     $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     $(window).on("pageshow",function(e){if(e.originalEvent && e.originalEvent.persisted){disposed=false;refresh();}});
