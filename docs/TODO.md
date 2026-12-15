@@ -30,7 +30,11 @@ regulation or safety benefit.
   anchor and independent gain checks. Offline CI and native acceptance pending.
 - [x] Add virtual restart comparison with actual disposable journal,
   verified gain seed, changed WAN route, idle and reduced capacity.
-  Legacy advice migration does not renew old timestamps.
+  Legacy advice migration does not renew old timestamps. Offline CI 49462438778 passed.
+- [x] Retain prior valid advice through an independently verified rollback
+  only when the entire observed trial stayed clean and demand in both
+  directions disappeared; do not renew its timestamp. Congestion,
+  unknown evidence or loaded failure still invalidate higher advice.
 - [ ] Evaluate bounded warm startup versus current demand-driven retracing;
   measure recovery speed and stale line conditions without granting stored
   advice write authority.

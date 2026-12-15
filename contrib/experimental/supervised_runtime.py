@@ -605,6 +605,7 @@ class LearnedRates:
         self.path,self.policy,self.clock=Path(path),policy,clock
         self.entries=[None,None]
         self.pending=None
+        self.pending_clean=False
         self.low=low
         self.loaded=[None,None]
         self.writable=True
@@ -713,7 +714,26 @@ class LearnedRates:
             # Advisory persistence must never interrupt regulation.
             self.writable=False
 
+    def clean_probe_sample(self,row):
+        # Missing or light observations cannot establish that a failed
+        # experiment was benign. All latency evidence is trusted local data.
+        return (row.get('full_observation') is True and
+                row.get('baseline_ready') is True and row.get('probe_quality') is True and
+                all(type(row.get(k)) in (int,float) and 0<=row[k]<=self.low
+                    for k in ('raw_excess_ms','excess_ms')))
+
+    def benign_load_end(self,row,i,before,after):
+        traffic=row.get('traffic_mbps')
+        return (row.get('verified_rollback') is True and
+                self.pending==(i,before[i]) and self.pending_clean and
+                self.clean_probe_sample(row) and
+                type(traffic) is list and len(traffic)==2 and
+                all(type(v) in (int,float) and 0<=v<=100000 for v in traffic) and
+                all(v<.50*rate/1000 for v,rate in zip(traffic,after)))
+
     def observe(self,row):
+        if self.pending is not None:
+            self.pending_clean=self.pending_clean and self.clean_probe_sample(row)
         if not (row.get('committed') or row.get('gain_confirmed')):
             self.refresh(row)
             return
@@ -726,9 +746,17 @@ class LearnedRates:
             i=next(i for i in range(2) if before[i]!=after[i])
             if after[i]>before[i]:
                 self.pending=(i,after[i])
+                self.pending_clean=self.clean_probe_sample(row)
             else:
+                preserve=self.benign_load_end(row,i,before,after)
                 self.pending=None
+                self.pending_clean=False
                 entry=self.entries[i]
+                # Clean disappearance of demand is not negative capacity
+                # evidence. Retain only already confirmed, unexpired advice,
+                # never the rolled-back trial value or a refreshed timestamp.
+                if preserve and self.valid(i,entry):
+                    return
                 if entry is not None and entry['rate_kbit']>after[i]:
                     self.entries[i]=None
                     self.provenance[i]=None
@@ -737,6 +765,7 @@ class LearnedRates:
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
+            self.pending_clean=False
             if after[i]==rate:
                 prior=self.entries[i]
                 # Preserve a higher valid target during successful retracing.

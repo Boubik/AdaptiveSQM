@@ -383,6 +383,40 @@ class LearnedRatesTests(unittest.TestCase):
         self.event((159650,30000),(155000,30000),committed=True)
         self.assertEqual(self.learned.hints(),(None,None))
 
+    def test_clean_early_load_end_retains_old_target_but_congestion_invalidates(self):
+        for outcome in ('load_ended','prior_congestion','bad_quality','loaded','actual_reduction','unknown'):
+            with self.subTest(outcome=outcome):
+                self.setUp()
+                self.event((155000,30000),(189300,30000),committed=True)
+                self.event((189300,30000),(189300,30000),confirmed=True)
+                old=self.path.read_bytes()
+                self.policy.rates=(159650,30000)
+                clean=dict(full_observation=True,baseline_ready=True,probe_quality=True,
+                    raw_excess_ms=2.,excess_ms=1.,traffic_mbps=[154.,1.])
+                self.learned.observe(dict(clean,observed_rates_kbit=[155000,30000],
+                    verified_rates_kbit=[159650,30000],committed=True,gain_confirmed=False))
+                observation=dict(clean,observed_rates_kbit=[159650,30000],
+                    verified_rates_kbit=[159650,30000],committed=False,gain_confirmed=False)
+                if outcome=='prior_congestion':
+                    observation['raw_excess_ms']=80.
+                if outcome=='bad_quality':
+                    observation['probe_quality']=False
+                if outcome=='unknown':
+                    observation.pop('full_observation')
+                self.learned.observe(observation)
+                self.policy.rates=(155000,30000)
+                rollback=dict(clean,observed_rates_kbit=[159650,30000],
+                    verified_rates_kbit=[155000,30000],committed=True,gain_confirmed=False,
+                    verified_rollback=outcome!='actual_reduction',
+                    traffic_mbps=[150.,1.] if outcome=='loaded' else [.1,.1])
+                self.learned.observe(rollback)
+                if outcome=='load_ended':
+                    self.assertEqual(self.learned.hints(),(189300,None))
+                    self.assertEqual(self.path.read_bytes(),old)
+                else:
+                    self.assertEqual(self.learned.hints(),(None,None))
+                    self.assertNotEqual(self.path.read_bytes(),old)
+
     def test_unsafe_or_malformed_advisory_cache_is_ignored(self):
         self.path.write_text('not-json')
         self.path.chmod(0o600)
