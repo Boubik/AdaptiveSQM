@@ -297,3 +297,28 @@ class PassiveShadowTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     shadow.collect(1,**options)
             lease.assert_not_called()
+
+
+    def test_scope_fingerprint_matches_broker_route_identity_without_duplicate_commands(self):
+        from passive_scope_shadow import cli_scope_fingerprint
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        output='pppoe0: flags=8051\n\tinet 192.0.2.1 --> 192.0.2.2 netmask 0xffffffff\n'
+        values=(('pppoe0','192.0.2.2'),)*3
+        with patch.object(shadow.sqm,'IFACE','pppoe0'), \
+                patch.object(shadow.sqm,'TARGETS',names), \
+                patch.object(shadow.sqm,'wan_interface_observation',return_value=output), \
+                patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2\n') as run:
+            expected=shadow.sqm.route_identity()
+            run.assert_called()
+        self.assertEqual(cli_scope_fingerprint('pppoe0',names,output,values),expected)
+        self.assertNotEqual(cli_scope_fingerprint('pppoe0',names,output.replace('192.0.2.1','192.0.2.3'),values),expected)
+        with self.assertRaises(ValueError):
+            cli_scope_fingerprint('pppoe0',names,output,(('other','192.0.2.2'),)*3)
+
+    def test_scope_guard_rejects_slow_initial_bracket(self):
+        from passive_scope_shadow import ScopeGuard
+        scope=ScopeGuard(lambda:(7,(),()),lambda:(7,(),()),clock=Mock(side_effect=[0.,2.]))
+        with self.assertRaises(ValueError):
+            scope()
+        self.assertTrue(scope.closed)
+        self.assertEqual(scope.parity_checks,0)
