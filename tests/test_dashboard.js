@@ -225,7 +225,7 @@ function settingsReply(i,running,recovery){
 }
 settingsReply(0,true,true);
 assert.equal(settingsUI.control("apply").props.disabled,false);
-assert.equal(settingsUI.control("save").props.disabled,true);
+assert.equal(settingsUI.control("save").props.disabled,false);
 assert.equal(settingsUI.control("setting-profile").props.disabled,false);
 assert.ok(settingsUI.control("start").classes.has("btn-success"));
 settingsUI.control("setting-profile").val("balanced");
@@ -248,6 +248,23 @@ settingsUI.event("load","click");
 settingsReply(2,false,false);
 assert.equal(settingsUI.control("save").props.disabled,false);
 assert.equal(settingsUI.control("apply").props.disabled,true);
+const deferredUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+deferredUI.requests[0].success({status:"ok",revision:"active",running:true,
+    recovery_pending:true,reload_pending:false,setup_state:"no_pending_receipt",settings:settingsValues,settings_pending:false});
+deferredUI.requests[0].complete();
+assert.equal(deferredUI.control("settings-pending").props.hidden,true);
+deferredUI.control("setting-profile").val("balanced");
+deferredUI.event("save","click");
+assert.equal(deferredUI.posts.length,1);
+assert.equal(deferredUI.posts[0].payload.settings.profile,"balanced");
+assert.equal(deferredUI.posts[0].payload.revision,"active");
+assert.equal(deferredUI.posts[0].payload.operation,undefined);
+deferredUI.posts[0].callback({status:"ok",message:"Saved for next start"});
+deferredUI.requests[1].success({status:"ok",revision:"pending",running:true,
+    recovery_pending:true,reload_pending:false,setup_state:"no_pending_receipt",settings:{...settingsValues,profile:"balanced"},settings_pending:true});
+deferredUI.requests[1].complete();
+assert.equal(deferredUI.control("settings-pending").props.hidden,false);
+assert.equal(deferredUI.control("save").props.disabled,false);
 console.log("Settings apply confirmation, status colors and recovery gates passed");
 
 
