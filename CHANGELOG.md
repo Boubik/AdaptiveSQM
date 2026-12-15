@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0-rc3 — controlled target candidate (not released)
+- Record isolated supervisor stop requests (SIGTERM/SIGINT), watchdog, unexpected broker exit and unresolved recovery separately. Preserve the last completed monitor outcome in one private durable record and expose a bounded historical projection in trial reports. No automatic restart or signal-sender attribution.
+- Retain independently confirmed lower learned steps under exact scope and clean rollback evidence; preserve existing controller and recovery authorization.
+- Native laboratory: owned measurement epochs, guarded counter/echo and mixed profiles, native Dummynet reader fixes, passive BPF diagnostics and bounded event-driven capture. Native counter source assets are dormant in the installed bundle; active measurement remains CLI. No new active native selector or passive write authority.
+- On the pre-freeze exact source a12e955, operator reported 76/76 core and 17/17 experimental stopped checks, 8/8 separate stop tests, unchanged appliance integrity and 155/30 Mbit/s before/after. Exact RC3 CI, package verification, stopped acceptance and loaded/soak validation still required. No stable publication or unattended activation.
+
 ## 1.17.0-rc2 — controlled target candidate (not released)
 - Preserve an existing scoped learned hint through clean interrupted demand, and retain the most recent independently confirmed lower step on an eligible clean rollback that invalidates a higher target. Do not restore learned rates directly; retain original age, independent confirmation and recovery authority.
 - Shorten the scheduled worker rotation hold only after the latest durably confirmed gain; retain prior adverse holds and conservative fault/reload recovery. Enter Capsicum before evaluating pinned controller source, validate connected IPC descriptor, and reap workers even if advisory logging fails.
