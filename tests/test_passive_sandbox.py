@@ -110,3 +110,15 @@ class SandboxTests(unittest.TestCase):
                     self.fail('unexpected')
         popen.assert_not_called()
         close.assert_called_once_with(20)
+
+
+    def test_recent_aggregate_fits_fixed_ipc_budget(self):
+        data=row()
+        data['sequence']=60
+        data['accepted_headers']=128
+        data['watermark_age_seconds']=.12345678901234567
+        data['rtt'].update(samples=256,median_ms=1999.999,p90_ms=2000.)
+        data['recent_rtt'].update(samples=256,median_ms=1999.999,p90_ms=2000.)
+        data['freshness'].update(recent_samples=256,latest_age_seconds=.12345678901234567)
+        sandbox.aggregate(data,60)
+        self.assertLessEqual(len(json.dumps(data,separators=(',',':'),allow_nan=False).encode('ascii')),512)
