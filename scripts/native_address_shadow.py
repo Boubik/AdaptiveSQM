@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 import time
 
-import adaptive_sqm as sqm
 import native_api_shadow as shadow
+import adaptive_sqm as sqm
 import native_counter_shadow as counter
 import native_rc5_acceptance as acceptance
 
