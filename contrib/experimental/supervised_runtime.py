@@ -239,6 +239,8 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
     path.unlink()
     sync_dir(state)
     sqm.emit(event='isolated_boot_recovery',automatic=True,outcome='completed')
+    signature,rates=broker_evidence.snapshot_fields(first[2])
+    return broker_evidence.fingerprint([reader.source,signature]),first[1]['route'],rates
 
 
 def route_rebind_observation(backend,config,initial,*,allow_original_route=False):
@@ -697,9 +699,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if os.path.lexists(STATE/'recovery.json'):
                                 if expected_restart is not None:
                                     raise ValueError('Existing recovery journal')
-                                retire_boot_recovery(STATE,reader,config,boot,
+                                recovered=retire_boot_recovery(STATE,reader,config,boot,
                                     lambda:(verify(),native_backend.lifecycle_guard()),stopping)
                                 evidence=reader.collect()
+                                if (evidence.identity,evidence.route,evidence.rates)!=recovered:
+                                    raise ValueError('Boot recovery observation changed')
                         floors,caps=config.bounds(evidence.rates)
                         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
                             evidence.rates,floors,caps,active=True)
