@@ -132,6 +132,25 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(result,expected)
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
             check(good_s,good_q,0)
+            fused=handle.fixture_shaper
+            fused.argtypes=fn.argtypes+[ctypes.POINTER(ctypes.c_int64)]
+            fused.restype=ctypes.c_int
+            def combined(s,q,expected):
+                out=(ctypes.c_uint64*2)(99,98)
+                params=(ctypes.c_int64*14)(*([97]*14))
+                result=fused(ctypes.create_string_buffer(s),len(s),
+                    ctypes.create_string_buffer(q),len(q),ids,queues,out,params)
+                self.assertEqual(result,expected)
+                self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
+                self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
+            combined(good_s,good_q,0)
+            for bad in (fs(200,20,flags=1),fs(200,20,size=0),fs(200,20,loss=1)):
+                # Invalid second queue must not publish even the valid first
+                # scheduler rate or first queue's parameters.
+                combined(good_s,dump(2,[fs(100,10),bad]),-1)
+            combined(good_s,good_q[:-1],-1)
+            combined(good_s[:-1],good_q,-1)
+
             check(dump(3,b+group(30,300)+a),dump(2,[fs(300,30),fs(200,20),fs(100,10)]),0)
             for bad in (a+a+b,a, [link(10),sch(10),children(100,101)]+b,
                         [link(10),sch(10),children(200)]+b,
