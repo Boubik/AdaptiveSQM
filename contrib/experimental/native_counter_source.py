@@ -5,6 +5,7 @@ Only a caller-pinned, preloaded library is accepted. No fallback or write author
 import ctypes
 import re
 import subprocess
+from broker_policy import CounterEpochFault
 
 
 def integer(v,lo,hi):
@@ -38,13 +39,6 @@ class CounterReader:
                      ctypes.byref(rx),ctypes.byref(tx))!=0 or index.value==0:
             raise ValueError('Native counter observation failed')
         return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
-
-
-class CounterEpochFault(ValueError):
-    """Fixed diagnostic category; no source values or interface names."""
-    def __init__(self,reason):
-        self.reason=reason
-        super().__init__(reason)
 
 
 class PinnedCounter:
