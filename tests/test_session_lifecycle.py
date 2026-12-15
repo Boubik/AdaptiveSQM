@@ -242,6 +242,37 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('unconfirmed_increase',self.v.journal())
 
 
+    def test_closed_online_recovery_syncs_receipt_removal_before_replacement(self):
+        from unittest.mock import Mock
+        for fault in ('none','sync','reappears'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as directory:
+                v=Virtual(directory)
+                v.policy.close()
+                original=v.journal()
+                def sync(fd):
+                    self.assertTrue(os.path.isdir(directory))
+                    self.assertFalse(v.path.exists())
+                    if fault=='sync':
+                        raise OSError('fixture directory sync')
+                    if fault=='reappears':
+                        sqm.atomic_json(v.path,original)
+                with patch.object(session_lifecycle.os,'fsync',side_effect=sync) as durable:
+                    if fault=='none':
+                        session_lifecycle.restore_clean(v.backend,(200000,40000),closed_epoch=True)
+                    else:
+                        # Reappearance fixture writes without recursively
+                        # invoking the patched fsync.
+                        if fault=='reappears':
+                            def reappear(fd):
+                                v.path.write_text(__import__('json').dumps(original))
+                            durable.side_effect=reappear
+                        with self.assertRaises((ValueError,OSError)):
+                            session_lifecycle.restore_clean(v.backend,(200000,40000),closed_epoch=True)
+                    durable.assert_called_once()
+                self.assertEqual(v.writes,[])
+                self.assertEqual(v.path.exists(),fault=='reappears')
+
+
 class InheritedLeaseTests(unittest.TestCase):
     def test_held_descriptor_and_parent_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
