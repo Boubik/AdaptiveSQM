@@ -42,6 +42,10 @@ def evaluate(program,data):
             a>>=k
         elif code==0x64:
             a=(a<<k)&0xffffffff
+        elif code==0x14:
+            a=(a-k)&0xffffffff
+        elif code==0x04:
+            a=(a+k)&0xffffffff
         elif code==0x0c:
             a=(a+x)&0xffffffff
         elif code in (0x15,0x1d,0x35,0x25,0x45):
