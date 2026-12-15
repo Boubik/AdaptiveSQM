@@ -108,4 +108,5 @@ class StreamMerge:
         # watermark; do not advance tracker clock beyond committed records.
         age=(now_ns-watermark_ns)/1e9
         row['freshness']=self._batch.project_freshness(now_ns/1e9)
+        row['recent_rtt']=self._batch.project_recent(now_ns/1e9)
         return dict(row,closed=False,watermark_age_seconds=age)
