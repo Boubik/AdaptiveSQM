@@ -253,3 +253,13 @@ class DiagnosticsTests(unittest.TestCase):
         confirmed=dict(row,outcome='confirmed',reason='independent_gain',prior_hint_mbps=None,
                        hint_mbps=30.9)
         self.assertEqual(d.project_event(confirmed),confirmed)
+
+
+    def test_lowered_advice_is_exact_verified_rate_and_does_not_export_provenance(self):
+        row=dict(ts=STAMP,event='isolated_learned_decision',direction='down',
+            outcome='lowered',reason='rollback_confirmed_step',prior_hint_mbps=186.9,
+            hint_mbps=179.3,verified_rate_mbps=179.3,writable=True)
+        self.assertEqual(d.project_event(dict(row,identity='private')),row)
+        for change in (dict(hint_mbps=181.1),dict(prior_hint_mbps=179.3),
+                       dict(prior_hint_mbps=None),dict(reason='independent_gain')):
+            self.assertIsNone(d.project_event(dict(row,**change)))
