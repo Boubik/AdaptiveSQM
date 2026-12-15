@@ -311,3 +311,28 @@ class TrialReportTests(unittest.TestCase):
         self.assertIn(rows[1],result)
         self.assertIn(rows[2],result)
         self.assertEqual(len(result),8)
+
+
+    def test_brief_report_preserves_verdicts_and_latest_sample_without_verbose_timing(self):
+        row=dict(schema=1,installed_commit='a'*40,expected_commit_matches=False,
+                 health=dict(ready=False,state='reported_fault'),recovery=dict(present=True),
+                 last_sample=dict(samples_total=120,limit_mbps=[155.,30.],age_seconds=10.,
+                     performance=dict(average_cpu_percent_of_one_core=8.,
+                                      native_command_counts={'ping':360},
+                                      native_mean_command_ms={'ping':25.},
+                                      secret='private')),
+                 events=[dict(event='fatal',ts='old')],secret='private')
+        out=trial.brief_report(row)
+        self.assertFalse(out['expected_commit_matches'])
+        self.assertEqual(out['health'],row['health'])
+        self.assertEqual(out['recovery'],row['recovery'])
+        self.assertEqual(out['events'],row['events'])
+        self.assertEqual(out['last_sample']['performance'],dict(
+            average_cpu_percent_of_one_core=8.,native_command_counts={'ping':360}))
+        self.assertNotIn('private',str(out))
+        self.assertIsNone(trial.brief_report(dict(row,last_sample=None,events=None))['events'])
+
+    def test_combined_telemetry_only_share_includes_both_light_modes(self):
+        row=dict(samples_total=100,observation=dict(full_samples=25,idle_samples=50,
+            low_demand_samples=25,last_full=False,last_low_demand=True))
+        self.assertEqual(trial.sample_projection(row,1000.)['observation']['telemetry_only_percent'],75.)
