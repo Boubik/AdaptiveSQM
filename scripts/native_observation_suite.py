@@ -63,6 +63,7 @@ def run():
             item['ok']=proc.returncode==0 and row['ok'] is True and row.get('samples')==count
             for key in ('samples','address_count','bandwidth_bits','maximum_rounding_bps',
                         'lookups_per_sample','subprocesses_per_native_lookup','subprocesses_per_native_read',
+                        'dummynet_inventory_dumps_per_batch',
                         'counter_mean_ms','cli_counter_mean_ms','bandwidth_mean_ms'):
                 value=row.get(key)
                 if type(value) in (int,float) and 0<=value<=10**12:
