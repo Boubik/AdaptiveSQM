@@ -122,14 +122,14 @@ def profile_projection(row,name,count):
         if (type(coverage) is not dict or set(coverage)!=set(observations)):
             return None
         for kind,counts in coverage.items():
-            if (type(counts) is not dict or set(counts)!={'both','one','neither'} or
+            if (type(counts) is not dict or set(counts)!={'both','previous_only','current_only','neither'} or
                     any(type(v) is not int or not 0<=v<=count for v in counts.values()) or
                     sum(counts.values())!=observations[kind]):
                 return None
         # A verified endpoint contributes to at most two adjacent intervals.
-        if sum(2*c['both']+c['one'] for c in coverage.values())>2*(checks-1):
+        if sum(2*c['both']+c['previous_only']+c['current_only'] for c in coverage.values())>2*(checks-1):
             return None
-        if name=='guarded_counter_full' and coverage['full']['neither']:
+        if name=='guarded_counter_full' and (coverage['full']['neither'] or coverage['full']['previous_only']):
             return None
         out['counter_endpoint_coverage']=coverage
     elif 'counter_endpoint_coverage' in row:
