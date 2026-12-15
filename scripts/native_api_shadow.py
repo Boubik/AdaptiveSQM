@@ -18,6 +18,36 @@ SOURCE=ROOT/'contrib/experimental/native_read_probe.c'
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
+# Export only fixed categories, never compiler stderr, source snippets or paths.
+COMPILE_CODES=('compiler_timeout','compiler_unavailable','missing_header',
+               'missing_member','undeclared_identifier','type_mismatch',
+               'signedness','unused_declaration','link_failure','compiler_rejected')
+
+
+def compile_failure(exc):
+    if isinstance(exc,subprocess.TimeoutExpired):
+        return 'compiler_timeout'
+    if isinstance(exc,OSError):
+        return 'compiler_unavailable'
+    if not isinstance(exc,subprocess.CalledProcessError):
+        return 'compiler_rejected'
+    raw=exc.stderr
+    if not isinstance(raw,bytes):
+        return 'compiler_rejected'
+    message=raw[:16384].lower()
+    for code,patterns in (
+        ('missing_header',(b'file not found',b'no such file or directory')),
+        ('missing_member',(b'no member named',b'has no member')),
+        ('undeclared_identifier',(b'undeclared identifier',b'undeclared (first use')),
+        ('signedness',(b'-wsign-compare',b'different signedness')),
+        ('unused_declaration',(b'-Wunused'.lower(),b'unused function',b'unused variable')),
+        ('type_mismatch',(b'incompatible',b'incomplete type',b'invalid operands')),
+        ('link_failure',(b'undefined reference',b'undefined symbol',b'linker command failed'))):
+        if any(pattern in message for pattern in patterns):
+            return code
+    return 'compiler_rejected'
+
+
 def integer(v,lo,hi):
     return type(v) is int and lo<=v<=hi
 
