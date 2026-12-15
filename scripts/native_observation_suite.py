@@ -96,7 +96,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         'windows_with_fresh_coverage','last_window_median_ms','cpu_seconds',
                         'median_collect_wall_ms','max_collect_wall_ms','reference_rounds',
                         'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
-                        'reference_echo_requests','median_absolute_reference_difference_ms'):
+                        'reference_echo_requests','median_absolute_reference_difference_ms',
+                        'windows_with_recent_rtt','stale_only_windows','fresh_coverage_percent',
+                        'median_absolute_recent_reference_difference_ms','reference_fresh_pair_percent'):
                 value=row.get(key)
                 if type(value) in (int,float) and 0<=value<=10**12:
                     item[key]=value
