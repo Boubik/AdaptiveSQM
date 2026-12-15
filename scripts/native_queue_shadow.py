@@ -119,8 +119,11 @@ def collect(count):
             return dict(result,ok=True,samples=count,native=counter.timing(native_times),
                         full_cli_snapshot=counter.timing(cli_times),subprocesses_per_native_read=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
-        return dict(result,error='queue_shadow_refused_or_incomplete',failed_stage=stage)
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        failure=dict(result,error='queue_shadow_refused_or_incomplete',failed_stage=stage)
+        if stage=='compile':
+            failure['failure_code']=shadow.compile_failure(exc)
+        return failure
 
 
 def main():
