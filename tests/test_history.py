@@ -109,3 +109,43 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['traffic_mean_mbps'],[180,2])
         self.assertEqual(result['limit_max_mbps'],[205,41])
         self.assertEqual(result['limit_min_mbps'],[200,38.9])
+
+    def test_recent_read_parses_only_requested_valid_tail(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(100):
+                sqm.append_history(d,sample(i))
+            path=Path(d)/'history.jsonl'
+            with path.open('ab') as stream:
+                stream.write(b'{"updated_at":true}\n'+b'['*1100+b'0'+b']'*1100+b'\n')
+                stream.write(b'{"updated_at":1000')
+            with patch.object(sqm.json,'loads',wraps=json.loads) as decode:
+                rows=sqm.read_history(d,3)
+                self.assertEqual([r['updated_at'] for r in rows],[97,98,99])
+                self.assertEqual(decode.call_count,5)
+
+    def test_archive_serializes_once_and_retains_durability(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            row=dict(sample(100),aggregate=a.summary())
+            with patch.object(sqm.json,'dumps',wraps=json.dumps) as encode, \
+                    patch.object(sqm.os,'fsync') as sync:
+                sqm.append_archive(d,row)
+                self.assertEqual(encode.call_count,1)
+                self.assertEqual(sync.call_count,2)
+            self.assertEqual(sqm.read_archive(d,'day',now=101)[0]['aggregate'],a.summary())
+
+    def test_archive_invalid_schema_and_deep_json_do_not_crash_overview(self):
+        import overview
+        with tempfile.TemporaryDirectory() as d:
+            path=sqm.archive_path(d,0)
+            for raw in (b'{"schema":true,"day":0,"tiers":{"900":[],"3600":[]}}',
+                        b'{"schema":1,"schema":1,"day":0,"tiers":{"900":[],"3600":[]}}',
+                        b'{"schema":1,"day":0,"tiers":{"900":[],"3600":[]},"x":NaN}',
+                        b'['*1100+b'0'+b']'*1100):
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                with patch.object(sqm.time,'time',return_value=100.):
+                    result=overview.overview(d,'day')
+                self.assertFalse(result['history_available'])
+                self.assertEqual(result['history'],[])

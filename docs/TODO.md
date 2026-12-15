@@ -129,9 +129,11 @@ regulation or safety benefit.
   difference multiset and missing count, no full-window resort each
   sample; capture command count/wall-time maps under one lock.
   Legacy quality and trusted gain evidence unchanged; offline reference parity.
-- [ ] Review remaining runtime log duplication, retention, inexpensive
-  publication and useful distinction between current telemetry and last
-  verified shaper limits.
+- [x] Serialize daily archive once, keep durable atomic file/directory sync;
+  read only requested valid recent records in reverse LF order, reject
+  duplicate archive keys and isolate malformed deeply nested history.
+- [ ] Review remaining runtime log duplication, retention and inexpensive
+  publication; consider safe directory scan reduction after measurements.
 - [x] Prioritize connection graphs above technical diagnostics, shorten graph
   labels, preserve explicit gaps, consolidate SVG segments into paths and
   avoid main chart redraws when advanced details toggle. Offline JS tests.

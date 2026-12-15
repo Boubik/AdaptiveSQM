@@ -194,7 +194,7 @@ def overview(state=STATE,range_name='recent'):
     try:
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
         result['history']=[project(row) for row in rows]
-    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
     return result
 

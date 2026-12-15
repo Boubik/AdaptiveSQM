@@ -1523,11 +1523,17 @@ def private_dir(path):
 
 
 def _atomic_json(path, value, *, durable):
+    _atomic_json_bytes(path,json.dumps(value,allow_nan=False,separators=(',', ':')).encode('utf-8'),
+                       durable=durable)
+
+
+def _atomic_json_bytes(path, data, *, durable):
     path = Path(path)
     fd, tmp = tempfile.mkstemp(prefix='.sqm-', dir=path.parent)
     try:
-        with os.fdopen(fd,'w') as f:
-            json.dump(value, f, allow_nan=False, separators=(',', ':'))
+        with os.fdopen(fd,'wb') as f:
+            if f.write(data)!=len(data):
+                raise OSError('Short atomic JSON write')
             f.flush()
             if durable:
                 os.fsync(f.fileno())
@@ -1993,8 +1999,10 @@ def append_history(state, sample):
 def read_history(state, limit):
     if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
         raise ValueError('History limit must be 1–1440')
-    records=deque(maxlen=limit)
-    for name in ('history.previous.jsonl','history.jsonl'):
+    records=[]
+    # Read newest segment first, parse newest complete records first. Do
+    # not decode the entire archive when the GUI requests a short window.
+    for name in ('history.jsonl','history.previous.jsonl'):
         try:
             fd=history_file(Path(state)/name,os.O_RDONLY)
         except FileNotFoundError:
@@ -2005,17 +2013,22 @@ def read_history(state, limit):
             data=f.read(HISTORY_BYTES+1)
         if len(data)>HISTORY_BYTES:
             raise ValueError('History segment exceeds configured size')
-        for line in data.splitlines(keepends=True):
-            if not line.endswith(b'\n') or len(line)>4096:
-                continue
-            try:
-                row=json.loads(line)
-                if not isinstance(row,dict) or not isinstance(row.get('updated_at'),(int,float)) or not math.isfinite(row['updated_at']):
-                    continue
-                records.append(row)
-            except (ValueError,UnicodeError,TypeError):
-                continue
-    return list(records)
+        # Only LF terminates a writer record. Ignore an interrupted tail.
+        end=data.rfind(b'\n')+1
+        while end and len(records)<limit:
+            start=data.rfind(b'\n',0,end-1)+1
+            if end-start<=4096:
+                try:
+                    row=json.loads(data[start:end])
+                    ts=row.get('updated_at') if type(row) is dict else None
+                    if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
+                        records.append(row)
+                except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
+                    pass
+            end=start
+        if len(records)==limit:
+            break
+    return list(reversed(records))
 
 
 class HistoryAggregate:
@@ -2083,8 +2096,18 @@ def archive_document(path,day):
         data=f.read(ARCHIVE_BYTES+1)
     if len(data)>ARCHIVE_BYTES:
         raise ValueError('Archive day exceeds size bound')
-    doc=json.loads(data)
-    if not isinstance(doc,dict) or doc.get('schema')!=1 or doc.get('day')!=day:
+    def unique(pairs):
+        row={}
+        for key,value in pairs:
+            if key in row:
+                raise ValueError('Duplicate archive field')
+            row[key]=value
+        return row
+    def invalid_constant(value):
+        raise ValueError('Nonfinite archive constant')
+    doc=json.loads(data,object_pairs_hook=unique,parse_constant=invalid_constant)
+    if (type(doc) is not dict or type(doc.get('schema')) is not int or doc['schema']!=1 or
+            type(doc.get('day')) is not int or doc['day']!=day):
         raise ValueError('Invalid archive day')
     tiers=doc.get('tiers')
     if not isinstance(tiers,dict) or set(tiers)!={str(step) for step in ARCHIVE_STEPS}:
@@ -2165,9 +2188,10 @@ def append_archive(state,row):
             rows[-1]=item
         else:
             rows.append(item)
-    if len(json.dumps(doc,separators=(',',':'),allow_nan=False).encode())>ARCHIVE_BYTES:
+    data=json.dumps(doc,separators=(',',':'),allow_nan=False).encode('utf-8')
+    if len(data)>ARCHIVE_BYTES:
         raise ValueError('Archive day exceeds size bound')
-    atomic_json(path,doc)
+    _atomic_json_bytes(path,data,durable=True)
 
 
 def read_archive(state,range_name,now=None):
