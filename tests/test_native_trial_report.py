@@ -12,6 +12,30 @@ import adaptive_sqm as sqm
 
 
 class TrialReportTests(unittest.TestCase):
+    def test_last_stop_survives_new_session_and_redacts_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            self.assertEqual(trial.last_stop_projection(state,1000),dict(present=False,readable=False))
+            path=state/'last-isolated-stop.json'
+            row=dict(schema=1,version=sqm.VERSION,event='supervisor_finished',
+                     reason='sigterm',outcome='stopped',runtime_session='a'*64,
+                     supervisor_pid=1234,worker_status=0,stop_signal='sigterm',
+                     requested_stop=True,fault=False,ts='1970-01-01T00:15:00+00:00')
+            sqm.atomic_json(path,row)
+            sqm.atomic_json(state/'status.json',dict(phase='running',runtime_session='b'*64))
+            result=trial.last_stop_projection(state,1000)
+            self.assertTrue(result['readable'])
+            self.assertEqual(result['age_seconds'],100)
+            self.assertEqual(result['outcome']['reason'],'sigterm')
+            self.assertNotIn('a'*64,str(result))
+            self.assertNotIn('supervisor_pid',str(result))
+            self.assertEqual(trial.brief_report(dict(last_stop=result))['last_stop'],result)
+            sqm.atomic_json(path,dict(row,worker_status=1))
+            self.assertFalse(trial.last_stop_projection(state,1000)['readable'])
+            path.unlink()
+            path.symlink_to(state/'status.json')
+            self.assertFalse(trial.last_stop_projection(state,1000)['readable'])
+
     def test_fault_preserves_stale_sample_without_exporting_private_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
