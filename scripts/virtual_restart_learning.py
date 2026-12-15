@@ -122,6 +122,7 @@ def interrupted_warm_retrace(directory,direction=0,*,uncertain=False):
                 rollback_at=i
                 idle_writes=len(v.writes)
                 hint_after=memory.hints()[direction]
+                rollback_hold=cycle.rotation_holds(planned=True)[0]
             if rolled and i==rollback_at+1:
                 worker_after=client.engine.ctl.learned_hint[direction]
             if rolled and not resumed and len(v.writes)!=idle_writes:
@@ -134,13 +135,17 @@ def interrupted_warm_retrace(directory,direction=0,*,uncertain=False):
             raise ValueError('Interrupted retrace did not complete')
         if v.policy.rates[1-direction]!=INITIAL[1-direction]:
             raise ValueError('Interrupted retrace changed other direction')
+        planned_hold=cycle.rotation_holds(planned=True)[0]
+        if planned_hold<rollback_hold:
+            raise ValueError('Confirmed gain shortened an earlier rollback hold')
         client.close()
         restore_clean(v.backend,INITIAL)
         if v.path.exists() or v.live[1]!=tuple(x/1000 for x in INITIAL):
             raise ValueError('Interrupted retrace failed recovery')
         return dict(launch_hint_kbit=old_hint[direction],broker_after_kbit=hint_after,
                     worker_after_mbps=worker_after,rollback_at=rollback_at,
-                    resumed_gain_at=i,gains=gains,restored=True)
+                    resumed_gain_at=i,gains=gains,restored=True,
+                    rollback_hold=rollback_hold,planned_hold=planned_hold)
     finally:
         cycle.close()
 
