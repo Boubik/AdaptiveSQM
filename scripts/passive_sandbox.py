@@ -57,9 +57,21 @@ for kind,maximum in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
     value=min([maximum]+[v for v in (soft,hard) if v!=resource.RLIM_INFINITY])
     resource.setrlimit(kind,(value,value))
 phase=42
-sys.path.insert(0,stage)
+# FileFinder needs directory listing permission, which the staged 0711
+# directory deliberately denies. Load only the exact trusted staged files,
+# in dependency order, without adding a search directory to sys.path.
+import importlib.util
+for name in ("passive_rtt","passive_ipv4","passive_capture_batch",
+             "passive_stream_merge","native_passive_reader"):
+    if name in sys.modules:
+        raise RuntimeError("Unexpected capture module already loaded")
+    spec=importlib.util.spec_from_file_location(name,stage+"/"+name+".py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Missing capture module loader")
+    module=importlib.util.module_from_spec(spec)
+    sys.modules[name]=module
+    spec.loader.exec_module(module)
 from native_passive_reader import NativeReader,Pair,CaptureReadError
-sys.path.pop(0)
 local=bytes.fromhex(local)
 phase=43
 library=ctypes.CDLL(stage+"/passive.so",mode=os.RTLD_LOCAL|os.RTLD_NOW)
