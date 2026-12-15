@@ -256,3 +256,56 @@ class MeasurementProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     old.poll(v.policy.rates)
                 self.assertEqual(v.writes,[])
+
+
+    def test_native_counter_failure_and_cli_replacement_use_separate_intervals(self):
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from virtual_regulation_fixture import Virtual
+        from native_counter_shadow import PinnedCounter,CounterEpochFault
+        from trusted_measurements import Collector
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            reader=Mock()
+            index=[7]
+            reader.collect.side_effect=lambda _:dict(schema=1,ifindex=index[0],counters=list(v.counts))
+            pinned=PinnedCounter(reader,'pppoe0',lambda:v.counts)
+            old=Collector(v.reader,pinned,lambda:v.rtts,v.policy.identity,v.policy.route,v.policy.floors)
+            old.prime(v.policy.rates)
+            for _ in range(18):
+                v.advance((.1,.1))
+                old.poll(v.policy.rates)
+            self.assertEqual([len(b) for b in old.baseline],[18,18,18])
+            index[0]=8
+            v.advance((.1,.1))
+            with self.assertRaises(CounterEpochFault):
+                old.poll(v.policy.rates)
+            self.assertTrue(pinned.closed)
+            high_water=v.counts
+            fresh=measurement.lab_cli_replacement(old,v.policy.rates,
+                counters=lambda:v.counts,probes=lambda:v.rtts,boundary=nullcontext,
+                guard=lambda:None,minimum_counters=high_water)
+            self.assertTrue(old.retired)
+            v.advance((2.,1.))
+            sample=fresh.poll(v.policy.rates)
+            self.assertEqual(sample.traffic,(2.,1.))
+            self.assertFalse(sample.ready)
+            self.assertIsNone(sample.raw)
+            self.assertEqual(v.writes,[])
+
+    def test_replacement_cannot_lower_last_observed_counter_floor(self):
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            old=v.collector
+            old.prime(v.policy.rates)
+            v.advance((.1,.1))
+            old.poll(v.policy.rates)
+            with self.assertRaises(ValueError):
+                measurement.lab_cli_replacement(old,v.policy.rates,
+                    counters=lambda:(0,0),probes=lambda:v.rtts,boundary=nullcontext,
+                    guard=lambda:None,minimum_counters=(0,0))
+            self.assertTrue(old.retired)
