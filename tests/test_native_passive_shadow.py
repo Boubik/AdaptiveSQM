@@ -144,3 +144,30 @@ class PassiveShadowTests(unittest.TestCase):
         self.assertEqual(result['paired_fresh_windows'],1)
         self.assertEqual(result['paired_changes']['pairs'],0)
         self.assertEqual(result['paired_changes']['discontinuities'],1)
+
+
+    def test_slow_reference_or_combined_span_does_not_count_as_comparable_pair(self):
+        for ref_duration,cap_duration,reason in ((.7,.01,'reference_too_slow'),
+                                                (.4,.2,'capture_too_late'),
+                                                (.01,.6,'capture_too_late')):
+            now=[0.]
+            def reference():
+                now[0]+=ref_duration
+                return (10.,12.,14.)
+            def collect():
+                now[0]+=cap_duration
+                return row(3)
+            result=shadow.measure(1,collect,reference=reference,
+                clock=lambda:now[0],cpu_clock=lambda:now[0]/10)
+            self.assertEqual(result['paired_fresh_windows'],0)
+            self.assertEqual(result['reference_quorum_without_fresh_pair'],1)
+            self.assertEqual(result['reference_exclusions'][reason],1)
+            self.assertEqual(sum(result['reference_exclusions'].values()),1)
+
+    def test_exclusion_counts_distinguish_missing_quorum_and_freshness(self):
+        now=[0.]
+        result=shadow.measure(5,lambda:row(),reference=Mock(side_effect=[
+            (None,None,14.),(10.,12.,14.)]),clock=lambda:now[0],
+            cpu_clock=lambda:0.,sleep=lambda v:now.__setitem__(0,now[0]+v))
+        self.assertEqual(result['reference_exclusions'],dict(no_quorum=1,
+            insufficient_freshness=1,reference_too_slow=0,capture_too_late=0))
