@@ -107,6 +107,10 @@ regulation or safety benefit.
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes
   until validated. Long-lived flows and QUIC need separate evaluation.
+- [x] Offline counterfactual probe cadence: idle max 5 s, comparable fresh
+  passive low-demand max 3 s, always probe during loaded/strict/pending
+  work and uncertainty. Report skipped reference failures/high RTT,
+  never treat skipped data as fresh quorum. Synthetic-only, CI pending.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.
