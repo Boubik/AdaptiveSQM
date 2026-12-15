@@ -156,6 +156,40 @@ class EchoRounds:
             raise
 
 
+class EchoSource:
+    """Explicitly owned synchronous probe source for a single measurement epoch.
+
+    The caller owns the transport lifetime and independent WAN guard.
+    No socket is opened here, and no failed round falls back to CLI.
+    Missing replies are normal observations; malformed results or transport
+    faults permanently retire the source.
+    """
+    def __init__(self,rounds,transport):
+        if not callable(getattr(rounds,'collect',None)):
+            raise ValueError('Invalid native echo source')
+        self.rounds,self.transport=rounds,transport
+        self.closed=False
+        self.completed=0
+
+    def retire(self):
+        self.closed=True
+
+    def __call__(self):
+        if self.closed:
+            raise ValueError('Native echo source retired')
+        try:
+            result=self.rounds.collect(self.transport)
+            if (type(result) is not tuple or len(result)!=3 or
+                    any(v is not None and (type(v) not in (int,float) or
+                        not 0<=v<=DEADLINE*1000) for v in result)):
+                raise ValueError('Invalid native echo result')
+            self.completed+=1
+            return result
+        except BaseException:
+            self.retire()
+            raise
+
+
 class ConnectedEchoTransport:
     """Adapter for three private nonblocking, connected IPv4 ICMP sockets."""
     def __init__(self,sockets):
