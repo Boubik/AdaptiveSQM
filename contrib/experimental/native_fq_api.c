@@ -4,6 +4,8 @@
 #else
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <net/if.h> /* ip_fw.h requires IFNAMSIZ / IF_NAMESIZE */
 #include <netinet/in.h>
 #include <netinet/ip_fw.h>
 #include <netinet/ip_dummynet.h>
