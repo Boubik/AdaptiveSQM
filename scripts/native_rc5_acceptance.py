@@ -332,7 +332,14 @@ def compact_report(row):
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
               'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
               'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
-              'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile')}
+              'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile',
+              'samples','native_replies','cli_replies','native_quorum_samples','cli_quorum_samples',
+              'matching_quorum_samples','paired_replies','median_absolute_rtt_difference_ms',
+              'max_absolute_rtt_difference_ms','target_comparison','idle_cadence','accepted_headers',
+              'windows_with_rtt','windows_with_fresh_coverage','reference_rounds',
+              'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
+              'median_absolute_reference_difference_ms','cpu_seconds','median_collect_wall_ms',
+              'max_collect_wall_ms')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
