@@ -401,3 +401,25 @@ assert.match(duplicateUI.control("down-chart-inspect").label,/Last traffic: 3 Mb
 duplicateKey("ArrowLeft");
 assert.match(duplicateUI.control("down-chart-inspect").label,/Last traffic: 2 Mbit\/s/);
 console.log("Exact duplicate history timestamps are deterministic without collapsing fractional samples");
+
+
+const logView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/logs.volt"),"utf8");
+const logUI=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const events=Array.from({length:60},(_,i)=>({ts:"2026-12-15T09:00:00Z",event:"applied",limit_mbps:[155+i,30],reason:i===59?"needle":"verified_increase"}));
+events.push({ts:"2026-12-15T09:00:01Z",event:"isolated_baseline"},{ts:"2026-12-15T09:00:02Z",event:"isolated_learned_decision"});
+logUI.requests[0].success({available:true,events});logUI.requests[0].complete();
+assert.equal(logUI.control("log-type").value,"important");
+assert.match(logUI.control("log-count").label,/1–25 \/ 61 matching \(62 total\)/);
+assert.equal(logUI.control("log-prev").props.disabled,true);
+logUI.event("log-next","click");
+assert.match(logUI.control("log-count").label,/26–50/);
+logUI.event("log-next","click");
+assert.match(logUI.control("log-count").label,/51–61/);
+assert.equal(logUI.control("log-next").props.disabled,true);
+logUI.control("log-filter").val("needle");logUI.event("log-filter","input");
+assert.match(logUI.control("log-count").label,/1–1 \/ 1 matching/);
+assert.equal(logUI.control("log-prev").props.disabled,true);
+logUI.control("log-filter").val("");logUI.control("log-type").val("all");logUI.event("log-type","change");
+logUI.control("log-page-size").val("100");logUI.event("log-page-size","change");
+assert.match(logUI.control("log-count").label,/1–62 \/ 62 matching/);
+console.log("Log pagination, important filter and reset tests passed");
