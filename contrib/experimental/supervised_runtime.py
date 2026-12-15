@@ -671,10 +671,13 @@ class LearnedRates:
             return
         basic={'schema','identity','route','entries'}
         modern={'schema','scope','entries'}
+        extended=modern|{'last_confirmed'}
         if (type(row) is not dict or type(row.get('schema')) is not int or
                 not ((row['schema']==1 and set(row)==basic and
                       broker_policy.token(row['identity']) and broker_policy.token(row['route'])) or
-                     (row['schema']==2 and set(row)==modern and broker_policy.token(row['scope']))) or
+                     (row['schema']==2 and set(row)==modern and broker_policy.token(row['scope'])) or
+                     (row['schema']==3 and set(row)==extended and broker_policy.token(row['scope']) and
+                      type(row['last_confirmed']) is list and len(row['last_confirmed'])==2)) or
                 type(row['entries']) is not list or len(row['entries'])!=2):
             self.writable=False
             self.load_reason='invalid_schema'
@@ -706,6 +709,23 @@ class LearnedRates:
                 self.entries[i]=entry
             else:
                 self.provenance[i]=None
+        if row['schema']==3:
+            for i,stored in enumerate(row['last_confirmed']):
+                if (type(stored) is not dict or set(stored)!={'rate_kbit','confirmed_at','identity','route'} or
+                        (stored['identity'],stored['route'])!=(policy.identity,policy.route)):
+                    continue
+                entry={k:stored[k] for k in ('rate_kbit','confirmed_at')}
+                # A secondary record is never active advice on startup.
+                # Accept it only with a valid primary target in the same
+                # direction, and only as an exact current-epoch step.
+                primary=self.entries[i]
+                if (primary is not None and
+                        broker_policy.integer(entry['rate_kbit'],policy.floors[i],policy.caps[i]) and
+                        broker_policy.observable_rate_kbit(entry['rate_kbit']) and
+                        entry['rate_kbit']<primary['rate_kbit'] and
+                        type(entry['confirmed_at']) in (int,float) and
+                        self.clock()-self.MAX_AGE<=entry['confirmed_at']<=self.clock()):
+                    self.last_confirmed[i]=(entry,(policy.identity,policy.route))
         if any(e is not None for e in self.entries):
             self.load_reason='revalidated_advice' if any(
                 e is not None and self.changed_epoch(i) for i,e in enumerate(self.entries)) else 'exact_epoch_advice'
@@ -756,6 +776,12 @@ class LearnedRates:
                          if e is not None and self.provenance[i] is not None else None
                          for i,e in enumerate(self.entries)]
                 row=dict(schema=2,scope=self.scope,entries=entries)
+                secondary=[dict(v[0],identity=v[1][0],route=v[1][1])
+                    if v is not None and self.entries[i] is not None and
+                    v[0]['rate_kbit']<self.entries[i]['rate_kbit'] else None
+                    for i,v in enumerate(self.last_confirmed)]
+                if any(v is not None for v in secondary):
+                    row.update(schema=3,last_confirmed=secondary)
             sqm.atomic_json(self.path,row)
         except (OSError,ValueError,TypeError,OverflowError):
             # Advisory persistence must never interrupt regulation.
@@ -816,6 +842,11 @@ class LearnedRates:
                 # evidence. Retain only already confirmed, unexpired advice,
                 # never the rolled-back trial value or a refreshed timestamp.
                 if preserve and self.valid(i,entry):
+                    if recent is not None and recent[0]['rate_kbit']==after[i] and recent[1]==(
+                            self.policy.identity,self.policy.route):
+                        self.last_confirmed[i]=recent
+                    elif recent is not None:
+                        self.save()
                     return self.decision(i,'retained','rollback_clean_load_ended',entry,after[i])
                 if entry is not None and entry['rate_kbit']>after[i]:
                     # Invalidate the higher target, but preserve a separate
@@ -852,6 +883,7 @@ class LearnedRates:
                 # Preserve a higher valid target during successful retracing.
                 # Never renew its age with a lower confirmed step.
                 if self.valid(i,prior) and prior['rate_kbit']>rate:
+                    self.save()
                     return
                 self.entries[i]=confirmed
                 self.provenance[i]=(self.policy.identity,self.policy.route)
