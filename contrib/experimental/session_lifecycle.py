@@ -112,7 +112,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  extended_quorum_wait=None, recover_worker_exit=False,
                  observation=nullcontext,config_wait=None,wan_wait=None,
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
-                 learned_ceiling=None,rotation_boundary=None,stop_boundary=None):
+                 learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
+                 pause_boundary=None,accept_pause_generation=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -156,7 +157,33 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Invalid rotation boundary')
     if stop_boundary is not None and (not local_shutdown or not callable(stop_boundary)):
         raise ValueError('Invalid local stop boundary')
+    if ((pause_boundary is None)!=(accept_pause_generation is None) or
+            (pause_boundary is not None and (not continuous_wan_wait or
+                not callable(pause_boundary) or not callable(accept_pause_generation)))):
+        raise ValueError('Invalid paused generation policy')
     reload_times=[]
+
+    def pause_guard():
+        return pause_boundary() if pause_boundary is not None else boundary()
+
+    def observe_generation(previous,stamp):
+        # This is only a hint; never accept a stamp as ownership evidence.
+        if previous is not None and stamp!=previous:
+            record_generation()
+            return True
+        return False
+
+    def record_generation():
+        nonlocal reload_times
+        now=policy.clock()
+        reload_times=[t for t in reload_times if now-t<300.]
+        if len(reload_times)>=6:
+            raise ValueError('Excessive unchanged vendor generations')
+        reload_times.append(now)
+
+    def finish_pause_generation(stamp):
+        if accept_pause_generation is not None:
+            accept_pause_generation(stamp)
 
     def notice(event,**fields):
         if lifecycle_notice is not None:
@@ -173,6 +200,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     def recover_quorum(stack,receipt,counters,holds,started):
         """No worker or writes while waiting; release vendor lock between polls."""
         consecutive=0
+        generation=None
         deadline=started+60.
         attempts=0
         while extended_quorum_wait is not None or attempts<30:
@@ -189,7 +217,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
             if extended_quorum_wait is None and policy.clock()>=deadline:
                 break
-            with boundary():
+            with pause_guard() as stamp:
+                if observe_generation(generation,stamp):
+                    consecutive=0
+                generation=stamp
                 try:
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('Quorum pause recovery journal changed')
@@ -221,6 +252,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                          reset_measurements=True,minimum_counters=counters)
                     if extended_quorum_wait is None and policy.clock()>=deadline:
                         raise ValueError('Quorum pause deadline exceeded')
+                    finish_pause_generation(stamp)
                     resync_notice('completed','probe_quorum_lost')
                     progress()
                     return
@@ -230,6 +262,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     def recover_config(stack,receipt,counters,holds,started):
         # A finite no-write pause. Never hold the vendor boundary while
         # sleeping, and never authorize from the pre-pause receipt alone.
+        consecutive=0
+        generation=None
         for _ in range(30):
             if stopping():
                 raise StopDuringPause() if local_shutdown else ValueError('Config pause interrupted by stop')
@@ -238,7 +272,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 raise StopDuringPause() if local_shutdown else ValueError('Config pause interrupted by stop')
             if policy.clock()-started>=60.:
                 break
-            with boundary():
+            with pause_guard() as stamp:
+                if observe_generation(generation,stamp):
+                    consecutive=0
+                generation=stamp
                 try:
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('Config pause journal changed')
@@ -248,16 +285,25 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 except IdentitySourceError as exc:
                     if not config_lock_busy(exc):
                         raise
+                    consecutive=0
                     progress()
                     continue
                 if not available:
                     raise ValueError('Config pause quorum unavailable')
+                consecutive+=1
+                # In continuous generation-aware recovery require two
+                # fresh observations in one generation even for config wait.
+                counters=fresh
+                if pause_boundary is not None and consecutive<2:
+                    progress()
+                    continue
                 if stopping() or policy.clock()-started>=60.:
                     break
                 # Launch/replacement is outside the contention catch.
                 client,alive=enter(stack,holds)
                 cycle.replace_worker(client,alive,receipt,holds,
                     reset_measurements=True,minimum_counters=fresh)
+                finish_pause_generation(stamp)
                 resync_notice('completed','config_lock_busy')
                 progress()
                 return
@@ -267,6 +313,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         # Resume the same route after two fresh quorums. A changed route
         # is handled by the outer verified WAN epoch renewal; not an attack.
         consecutive=0
+        generation=None
         deadline=started+120.
         attempts=0
         while continuous_wan_wait or attempts<60:
@@ -278,7 +325,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
             if not continuous_wan_wait and policy.clock()>=deadline:
                 break
-            with boundary():
+            with pause_guard() as stamp:
+                if observe_generation(generation,stamp):
+                    consecutive=0
+                generation=stamp
                 try:
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('WAN pause journal changed')
@@ -306,6 +356,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     client,alive=enter(stack,holds)
                     cycle.replace_worker(client,alive,receipt,holds,
                         reset_measurements=True,minimum_counters=counters)
+                    finish_pause_generation(stamp)
                     resync_notice('completed','wan_route_unavailable')
                     progress()
                     return
@@ -313,15 +364,12 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('WAN pause deadline exceeded')
 
     def reconcile_generation(stack):
-        nonlocal reload_times,rotations
+        nonlocal rotations
         # The trusted boundary classified a new vendor generation
         # with unchanged native identity/route/rates. Independently
         # prove the exact settled receipt before retaining the
         # epoch. No old measurement or worker state is reused.
-        now=policy.clock()
-        reload_times=[t for t in reload_times if now-t<300.]
-        if len(reload_times)>=6:
-            raise ValueError('Excessive unchanged vendor generations')
+        record_generation()
         receipt=cycle.rotation_receipt()
         if receipt is None or cycle.pause_receipt(initial)!=receipt:
             raise ValueError('Vendor reconciliation requires settled state')
@@ -341,7 +389,6 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         client,alive=enter(stack,holds)
         cycle.replace_worker(client,alive,receipt,holds,
             reset_measurements=True,minimum_counters=counters)
-        reload_times.append(now)
         rotations+=1
         notice('isolated_worker_rotation',outcome='completed',
                reason='vendor_generation_unchanged',

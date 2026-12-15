@@ -401,6 +401,67 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[])
         self.assertFalse(self.v.path.exists())
 
+    def test_pause_generation_change_requires_two_new_quorums(self):
+        for kind in ('quorum','wan'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                self.setUp()
+                self.enable_local_shutdown_fixture()
+                lost=self.wan_loss_fixture() if kind=='wan' else None
+                polls=[]
+                accepted=[]
+                held=[False]
+                def wait():
+                    self.v.advance((.1,.1),(None,None,14.) if kind=='quorum' and
+                        not polls else (10.,12.,14.))
+                    if len(self.clients)>1 and self.clients[-1].sequence>=2:
+                        self.stop=True
+                def paused(seconds):
+                    self.assertFalse(held[0])
+                    self.assertTrue(self.clients[0].closed)
+                    self.assertEqual(self.v.writes,[])
+                    polls.append(seconds)
+                    self.v.advance((.1,.1))
+                    if lost is not None:
+                        lost[0]=False
+                @contextmanager
+                def boundary():
+                    held[0]=True
+                    try:
+                        yield 'first' if len(polls)==1 else 'second'
+                    finally:
+                        held[0]=False
+                def accept(stamp):
+                    self.assertTrue(held[0])
+                    self.assertEqual(len(polls),3)
+                    accepted.append(stamp)
+                self.wait=wait
+                result=self.run_cycle(count=None,local_shutdown=True,continuous_wan_wait=True,
+                    wan_wait=paused,quorum_wait=lambda:paused(2.),extended_quorum_wait=paused,
+                    resync_notice=lambda *_:None,pause_boundary=boundary,accept_pause_generation=accept)
+                self.assertEqual(accepted,['second'])
+                self.assertEqual(result['rotations'],1)
+                self.assertEqual(self.v.writes,[])
+                self.assertFalse(self.v.path.exists())
+
+    def test_pause_generation_churn_never_accepts_or_starts_new_worker(self):
+        self.enable_local_shutdown_fixture()
+        self.wait=lambda:self.v.advance((.1,.1),(None,None,14.))
+        polls=[]
+        def paused(seconds):
+            polls.append(seconds)
+            self.v.advance((.1,.1))
+        @contextmanager
+        def boundary():
+            yield len(polls)
+        with self.assertRaisesRegex(ValueError,'Excessive unchanged vendor generations'):
+            self.run_cycle(count=None,local_shutdown=True,continuous_wan_wait=True,
+                wan_wait=paused,quorum_wait=lambda:paused(2.),extended_quorum_wait=paused,
+                resync_notice=lambda *_:None,pause_boundary=boundary,
+                accept_pause_generation=lambda _:self.fail('unverified generation'))
+        self.assertEqual(len(self.clients),1)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
     def test_quorum_pause_does_not_hold_vendor_lock_while_waiting(self):
         notices=[]
         held=[False]

@@ -984,6 +984,16 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 yield changed
                                 if changed:
                                     epoch=stamp
+                        @contextmanager
+                        def pause_boundary():
+                            # Do not require online evidence just to acquire
+                            # the lease. The pause itself verifies the original
+                            # settled receipt and two fresh same-stamp quorums.
+                            with gate.hold() as stamp:
+                                yield stamp
+                        def accept_pause_generation(stamp):
+                            nonlocal epoch
+                            epoch=stamp
                         try:
                             return session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
@@ -1002,7 +1012,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 sample_boundary=sample_boundary if config.count is None else None,
                                 learned_ceiling=learned.hints if learned is not None else None,
                                 rotation_boundary=sample_boundary if config.count is None else None,
-                                stop_boundary=gate.hold if config.count is None else None)
+                                stop_boundary=gate.hold if config.count is None else None,
+                                pause_boundary=pause_boundary if config.count is None else None,
+                                accept_pause_generation=accept_pause_generation if config.count is None else None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise

@@ -87,9 +87,11 @@ regulation or safety benefit.
   explicitly requested local stop acquires current vendor generation and
   retains independent exact source, pair and receipt proof. Regression tests
   cover clean rotation, pending gain and external-rate drift. Native pending.
-- [ ] Extend remaining generation reconciliation to pause boundaries and
-  combined configured-rate reset plus WAN renewal. Verify native ambiguous
-  edits. Do not adopt unexplained rates.
+- [x] Reconcile unchanged owned shaper during continuous no-write pauses.
+  Two fresh quorums within one generation, original receipt and bounded
+  generation churn; do not advance the accepted epoch until replacement.
+- [ ] Reconcile combined configured-rate reset plus WAN renewal. Verify
+  native ambiguous edits. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [x] Light idle samples request earlier strict baseline refresh after two
