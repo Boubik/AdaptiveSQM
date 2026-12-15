@@ -203,37 +203,54 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
     filter.bf_insns=insns;
     int fd=open("/dev/bpf",O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
     if (fd<0)
-        return -1;
+        return -10;
     memset(&ifr,0,sizeof(ifr));
     memcpy(ifr.ifr_name,name,strlen(name)+1);
     /* Reject everything before attaching: no unfiltered capture window.
      * Never request promiscuous mode, injection, feedback or zero copy.
      */
+    /* Fixed negative codes identify setup boundaries, never raw errno or
+     * interface details. Every failure closes the descriptor. */
+    int failure=-2;
     if (fstat(fd,&st)!=0 || !S_ISCHR(st.st_mode) ||
         ioctl(fd,BIOCVERSION,&version)!=0 || version.bv_major!=BPF_MAJOR_VERSION ||
-        version.bv_minor<BPF_MINOR_VERSION ||
-        ioctl(fd,BIOCSETF,&reject)!=0 ||
+        version.bv_minor<BPF_MINOR_VERSION)
+        goto refused;
+    failure=-3;
+    if (ioctl(fd,BIOCSETF,&reject)!=0 ||
         ioctl(fd,BIOCGETBUFMODE,&mode)!=0 || mode!=BPF_BUFMODE_BUFFER ||
-        ioctl(fd,BIOCSBLEN,&size)!=0 || size==0 || size>MAX_BUFFER ||
-        ioctl(fd,BIOCSETIF,&ifr)!=0 ||
-        ioctl(fd,BIOCGDLT,&dlt)!=0 || dlt!=DLT_RAW ||
-        ioctl(fd,BIOCSDIRECTION,&direction)!=0 ||
-        ioctl(fd,BIOCGDIRECTION,&verify)!=0 || verify!=direction ||
-        ioctl(fd,BIOCSTSTAMP,&stamp)!=0 ||
-        ioctl(fd,BIOCGTSTAMP,&verify)!=0 || verify!=stamp ||
-        ioctl(fd,BIOCIMMEDIATE,&one)!=0 ||
+        ioctl(fd,BIOCSBLEN,&size)!=0 || size==0 || size>MAX_BUFFER)
+        goto refused;
+    failure=-4;
+    if (ioctl(fd,BIOCSETIF,&ifr)!=0)
+        goto refused;
+    failure=-5;
+    if (ioctl(fd,BIOCGDLT,&dlt)!=0 || dlt!=DLT_RAW)
+        goto refused;
+    failure=-6;
+    if (ioctl(fd,BIOCSDIRECTION,&direction)!=0 ||
+        ioctl(fd,BIOCGDIRECTION,&verify)!=0 || verify!=direction)
+        goto refused;
+    failure=-7;
+    if (ioctl(fd,BIOCSTSTAMP,&stamp)!=0 ||
+        ioctl(fd,BIOCGTSTAMP,&verify)!=0 || verify!=stamp)
+        goto refused;
+    failure=-8;
+    if (ioctl(fd,BIOCIMMEDIATE,&one)!=0 ||
         ioctl(fd,BIOCGBLEN,&size)!=0 || size==0 || size>MAX_BUFFER ||
-        ioctl(fd,BIOCSETF,&filter)!=0 ||
-        if_nametoindex(name)!=index ||
-        ioctl(fd,BIOCLOCK)!=0 ||
+        ioctl(fd,BIOCSETF,&filter)!=0 || if_nametoindex(name)!=index)
+        goto refused;
+    failure=-9;
+    if (ioctl(fd,BIOCLOCK)!=0 ||
         cap_ioctls_limit(fd,allowed,1)!=0 ||
         cap_rights_limit(fd,cap_rights_init(&rights,CAP_READ,CAP_EVENT,CAP_IOCTL))!=0 ||
-        asqm_bpf_verify(fd)!=0) {
-        close(fd);
-        return -1;
-    }
+        asqm_bpf_verify(fd)!=0)
+        goto refused;
     *buffer_size=size;
     return fd;
+refused:
+    close(fd);
+    return failure;
 }
 
 /* One bounded, nonblocking read, with drop-counter bracket.
