@@ -318,6 +318,10 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
             type(minimum_counters) is not tuple or len(minimum_counters)!=2 or
             any(type(v) is not int or not 0<=v<=2**64-1 for v in minimum_counters)):
         raise ValueError('Invalid laboratory replacement request')
+    # The caller cannot lower the last successfully observed counter
+    # floor. An externally verified higher bound may tighten it.
+    if old.previous is not None:
+        minimum_counters=tuple(max(a,b) for a,b in zip(minimum_counters,old.previous[1]))
     old.retire()
     fresh=trusted_measurements.Collector(old.reader,counters,probes,old.identity,
         old.route,old.floors,compact_poll=old.compact_poll,lean_idle=old.lean_idle,
