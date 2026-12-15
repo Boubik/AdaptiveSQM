@@ -41,9 +41,10 @@ class IPv4Handshake:
         tcp_len=(packet[ihl+12]>>4)*4
         if not 20<=tcp_len<=60 or ihl+tcp_len!=total:
             return None
-        # Refuse NS/reserved bits and any flags other than exact SYN or
-        # SYN+ACK. ECN negotiation and data-bearing SYN are deferred.
-        if packet[ihl+12]&15 or packet[ihl+13]!=(2 if direction=='out' else 18):
+        # RFC 3168 classic ECN setup: SYN with ECE+CWR or SYN+ACK
+        # with ECE. Still reject reserved/AE bits, data and other flags.
+        flags=(2,194) if direction=='out' else (18,82)
+        if packet[ihl+12]&15 or packet[ihl+13] not in flags:
             return None
         src,dst=packet[12:16],packet[16:20]
         sport,dport,seq,ack=struct.unpack_from('!HHII',packet,ihl)
