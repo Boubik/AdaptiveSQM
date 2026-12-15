@@ -3,6 +3,8 @@
 Only a caller-pinned, preloaded library is accepted. No fallback or write authority.
 """
 import ctypes
+import math
+import time
 import re
 import subprocess
 from broker_policy import CounterEpochFault
@@ -48,10 +50,13 @@ class PinnedCounter:
     brackets prove parity at selected boundaries; intermediate reads
     still reject index changes, resets and malformed native results.
     """
-    def __init__(self,reader,interface,cli,*,parity_interval=None):
+    def __init__(self,reader,interface,cli,*,parity_interval=None,max_parity_seconds=None,
+                 clock=time.monotonic):
         if (type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface)
                 or not callable(cli) or
-                (parity_interval is not None and not integer(parity_interval,1,60))):
+                (parity_interval is not None and not integer(parity_interval,1,60)) or
+                (max_parity_seconds is not None and (type(max_parity_seconds) not in (int,float) or
+                    not 1<=max_parity_seconds<=60)) or not callable(clock)):
             raise ValueError('Invalid counter scope')
         self.reader,self.interface,self.cli=reader,interface,cli
         self.index=self.previous=self.minimum=None
@@ -59,12 +64,25 @@ class PinnedCounter:
         self.native_reads=self.parity_checks=0
         self.failure=None
         self.parity_interval=parity_interval
+        self.max_parity_seconds=max_parity_seconds
+        self.clock=clock
+        self.last_parity_at=self.last_read_at=None
+        self.last_bracketed=False
 
     def read(self,*,verify=False):
         if self.closed or type(verify) is not bool:
             raise ValueError('Counter epoch closed or invalid policy')
+        self.last_bracketed=False
         try:
+            stage='native_epoch'
+            started=self.clock() if self.max_parity_seconds is not None else None
+            if started is not None and (type(started) not in (int,float) or
+                    not math.isfinite(started) or started<0 or
+                    (self.last_read_at is not None and started<self.last_read_at)):
+                raise ValueError('Native counter clock changed')
             verify=(verify or self.index is None or
+                    (started is not None and (self.last_parity_at is None or
+                        started-self.last_parity_at>=self.max_parity_seconds)) or
                     (self.parity_interval is not None and self.native_reads%self.parity_interval==0))
             stage='cli_before' if verify else 'native_read'
             first=self.cli() if verify else None
@@ -94,7 +112,18 @@ class PinnedCounter:
                         not pair(first) or not pair(last) or
                         not all(lo<=v<=hi for lo,v,hi in zip(first,current,last))):
                     raise ValueError('Native counters disagree with CLI bracket')
+            if started is not None:
+                stage='native_epoch'
+                ended=self.clock()
+                if (type(ended) not in (int,float) or not math.isfinite(ended) or ended<started or
+                        (not verify and ended-self.last_parity_at>=self.max_parity_seconds)):
+                    raise ValueError('Native counter parity deadline exceeded')
+                self.last_read_at=ended
+                if verify:
+                    self.last_parity_at=started
+            if verify:
                 self.parity_checks+=1
+            self.last_bracketed=verify
             self.index=row['ifindex']
             self.previous=current
             # A trailing independent CLI read is newer than the native read.
@@ -113,6 +142,7 @@ class PinnedCounter:
 
     def retire(self):
         self.closed=True
+        self.last_bracketed=False
 
     def __call__(self):
         return self.read()
