@@ -81,7 +81,7 @@ $(function(){
 <div class="content-box __mb">
     <div class="content-box-main" style="padding:12px">
         <div class="form-inline">
-            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="important">Important events</option><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
+            <select class="selectpicker" data-width="210px" data-style="btn-default" id="asqm-log-type" aria-label="Event category"><option value="important">Important events</option><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
             <input id="asqm-log-filter" class="form-control" type="search" placeholder="Filter events" aria-label="Filter events">
             <button id="asqm-log-refresh" class="btn btn-default"><i class="fa fa-refresh"></i> Refresh</button>
             <span id="asqm-log-status" role="status"></span>
@@ -92,7 +92,7 @@ $(function(){
             <button id="asqm-log-prev" class="btn btn-default" type="button">Previous</button>
             <span id="asqm-log-page" role="status"></span>
             <button id="asqm-log-next" class="btn btn-default" type="button">Next</button>
-            <select class="selectpicker" data-width="100px" id="asqm-log-page-size" aria-label="Events per page">
+            <select class="selectpicker" data-width="135px" data-style="btn-default" id="asqm-log-page-size" aria-label="Events per page">
                 <option value="25">25 rows</option><option value="50">50 rows</option><option value="100">100 rows</option>
             </select>
             <span id="asqm-log-count" role="status"></span>
