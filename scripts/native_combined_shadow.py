@@ -173,8 +173,11 @@ def collect(count):
                         subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
                         note='Native batch excludes full IPFW rule semantics and unsupported queue configurations.')
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
-        return dict(result,error='combined_shadow_refused_or_incomplete',failed_stage=stage)
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        failure=dict(result,error='combined_shadow_refused_or_incomplete',failed_stage=stage)
+        if stage=='compile':
+            failure['failure_code']=shadow.compile_failure(exc)
+        return failure
 
 
 def main():
