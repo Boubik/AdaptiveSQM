@@ -195,7 +195,8 @@ class ObservationSuiteTests(unittest.TestCase):
                 probe_rounds=20,measurement_combined_cpu_ms=1000.,
                 measurement_elapsed_seconds=20.,measurement_commands={'netstat':8} if name in suite.ECHO_PROFILES else {'ping':60},
                 traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
-                observations=dict(full=15,idle=4,low_demand=1)))
+                observations=dict(full=15,idle=4,low_demand=1),
+                **(dict(counter_endpoint_coverage=self.coverage()) if name in suite.COUNTER_PROFILES else {})))
         with patch.object(suite.subprocess,'run',side_effect=replies) as run:
             result=suite.run(include_profiles=True,guard=lambda:True)
         self.assertTrue(result['ok'])
@@ -204,12 +205,19 @@ class ObservationSuiteTests(unittest.TestCase):
                          list(suite.PROFILE_FLAGS.values()))
         self.assertEqual(result['stages'][-1]['collector_profile']['native_counter_reads_including_final'],22)
 
+    @staticmethod
+    def coverage():
+        return dict(full=dict(both=0,one=4,neither=11),
+                    idle=dict(both=0,one=1,neither=3),
+                    low_demand=dict(both=0,one=0,neither=1))
+
     def test_profile_projection_refuses_incomplete_or_invalid_accounting(self):
         base=dict(measurement_mode='guarded_native',native_counter_reads_including_final=22,
                   counter_cli_parity_checks=4,probe_rounds=20,measurement_combined_cpu_ms=1000.,
                   measurement_elapsed_seconds=20.,measurement_commands={'netstat':8},
                   traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
-                  observations=dict(full=15,idle=4,low_demand=1))
+                  observations=dict(full=15,idle=4,low_demand=1),
+                  counter_endpoint_coverage=self.coverage())
         self.assertIsNotNone(suite.profile_projection(base,'guarded_native',20))
         for change in (dict(probe_rounds=19),dict(native_counter_reads_including_final=0),
                        dict(counter_cli_parity_checks=0),dict(measurement_mode='guarded_cli'),
@@ -309,6 +317,26 @@ class ObservationSuiteTests(unittest.TestCase):
                 native_counter_reads_including_final=22 if mode in suite.COUNTER_PROFILES else 0,
                 counter_cli_parity_checks=4 if mode in suite.COUNTER_PROFILES else 0,
                 measurement_commands={} if mode in suite.ECHO_PROFILES else {'ping':60})
+            if mode in suite.COUNTER_PROFILES:
+                row['counter_endpoint_coverage']=self.coverage()
             self.assertIsNotNone(suite.profile_projection(row,mode,20))
             row['measurement_commands']={'ping':60} if mode in suite.ECHO_PROFILES else {}
             self.assertIsNone(suite.profile_projection(row,mode,20))
+
+
+    def test_counter_endpoint_projection_refuses_missing_or_impossible_counts(self):
+        base=dict(measurement_mode='guarded_native',native_counter_reads_including_final=22,
+                  counter_cli_parity_checks=4,probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                  measurement_elapsed_seconds=20.,measurement_commands={},
+                  traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                  observations=dict(full=15,idle=4,low_demand=1))
+        self.assertIsNone(suite.profile_projection(base,'guarded_native',20))
+        for change in (dict(full=dict(both=15,one=0,neither=0)),
+                       dict(idle=dict(both=0,one=True,neither=3)),
+                       dict(low_demand=dict(both=0,one=0,neither=0)),
+                       dict(private=dict(both=0,one=0,neither=0))):
+            row=dict(base,counter_endpoint_coverage=dict(self.coverage(),**change))
+            self.assertIsNone(suite.profile_projection(row,'guarded_native',20))
+        row=dict(base,counter_endpoint_coverage=self.coverage())
+        self.assertEqual(suite.profile_projection(row,'guarded_native',20)['counter_endpoint_coverage'],
+                         self.coverage())
