@@ -242,3 +242,42 @@ assert CaptureReadError.__module__=='native_passive_reader'
                 self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
             finally:
                 stage.chmod(0o700)
+
+
+    def test_event_client_counts_only_valid_ready_and_timeout_frames(self):
+        sock,proc,guard=Mock(),Mock(),Mock()
+        proc.poll.return_value=None
+        proc.wait.return_value=0
+        client=sandbox.Client(sock,proc,guard,2,event_wait_ms=500)
+        with patch.object(sandbox.broker_ipc,'read_frame',side_effect=[
+                json.dumps(dict(row(),readable=True)).encode(),
+                json.dumps(dict(row(),sequence=2,readable=False)).encode()]):
+            self.assertEqual(client.collect()['accepted_headers'],6)
+            self.assertEqual(client.collect()['accepted_headers'],6)
+        self.assertEqual((client.ready_wakes,client.timeout_wakes),(1,1))
+        self.assertTrue(client.closed)
+        self.assertEqual([c.args for c in sock.sendall.call_args_list],[(b'W',),(b'W',)])
+        self.assertEqual(guard.call_count,4)
+
+    def test_event_frame_rejects_missing_or_nonboolean_hint_and_default_rejects_extra(self):
+        for wait,frame in ((500,row()),(500,dict(row(),readable=1)),
+                           (0,dict(row(),readable=True))):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            client=sandbox.Client(sock,proc,guard,1,event_wait_ms=wait)
+            with patch.object(sandbox.broker_ipc,'read_frame',return_value=json.dumps(frame).encode()):
+                with self.assertRaises(ValueError):
+                    client.collect()
+            self.assertTrue(client.closed)
+            self.assertEqual((client.ready_wakes,client.timeout_wakes),(0,0))
+
+    def test_event_frame_fits_existing_budget_and_wait_follows_capability_checks(self):
+        data=row()
+        data.update(sequence=60,accepted_headers=128,watermark_age_seconds=.12345678901234567,
+                    readable=False)
+        data['rtt'].update(samples=256,median_ms=1999.999,p90_ms=2000.)
+        data['recent_rtt'].update(samples=256,median_ms=1999.999,p90_ms=2000.)
+        data['freshness'].update(recent_samples=256,latest_age_seconds=.12345678901234567)
+        self.assertLessEqual(len(json.dumps(data,separators=(',',':')).encode('ascii')),512)
+        self.assertLess(sandbox.BOOT.index('verify(fd0)'),sandbox.BOOT.index('pair.wait_readable'))
+        self.assertLess(sandbox.BOOT.index('pair.wait_readable'),sandbox.BOOT.index('row=pair.collect()'))
