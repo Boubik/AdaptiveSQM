@@ -165,6 +165,7 @@ def route_rebind_observation(backend,config,initial):
     inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
     configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route)
     if (configured['binding_token']!=config.binding or
+            configured['route']!=evidence.route or
             configured['interface']!=config.interface or
             configured['probe_targets']!=list(config.targets) or
             tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=initial or
