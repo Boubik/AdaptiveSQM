@@ -194,3 +194,65 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertEqual(echo.freebsd_echo_transport.call_count,int(use_native))
                 self.assertEqual(measurement.subprocess.run.call_count,int(use_native))
             self.assertFalse(held)
+
+
+    def test_explicit_lab_replacement_discards_all_calibration_and_old_source(self):
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            old=v.collector
+            old.prime(v.policy.rates)
+            for _ in range(18):
+                v.advance((.1,.1))
+                last=old.poll(v.policy.rates)
+            self.assertTrue(last.ready)
+            old_counts=v.counts
+            guard=Mock()
+            fresh=measurement.lab_cli_replacement(old,v.policy.rates,
+                counters=lambda:v.counts,probes=lambda:v.rtts,boundary=nullcontext,
+                guard=guard,minimum_counters=old_counts)
+            self.assertEqual(guard.call_count,2)
+            self.assertTrue(old.retired)
+            self.assertIsNone(old.previous)
+            for action in (old.read_counters,old.probe_replies,
+                           lambda:old.prime(v.policy.rates),lambda:old.poll(v.policy.rates),
+                           lambda:old.quorum_check(v.policy.rates,None)):
+                with self.assertRaises(ValueError):
+                    action()
+            self.assertEqual([len(b) for b in fresh.baseline],[0,0,0])
+            self.assertEqual(len(fresh.quality),0)
+            v.advance((1.,.5),(30.,32.,34.))
+            sample=fresh.poll(v.policy.rates)
+            self.assertEqual(sample.traffic,(1.,.5))
+            self.assertFalse(sample.ready)
+            self.assertFalse(sample.quality)
+            self.assertIsNone(sample.raw)
+            self.assertEqual(v.writes,[])
+
+    def test_failed_lab_replacement_never_reopens_old_collector(self):
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from virtual_regulation_fixture import Virtual
+        for fault in ('counter','guard','route'):
+            with TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                old=v.collector
+                old.prime(v.policy.rates)
+                v.advance((.1,.1))
+                old.poll(v.policy.rates)
+                guard=Mock(side_effect=[None,ValueError('fixture')] if fault=='guard' else None)
+                if fault=='route':
+                    v.route='d'*64
+                with self.assertRaises(ValueError):
+                    measurement.lab_cli_replacement(old,v.policy.rates,
+                        counters=lambda:(0,0) if fault=='counter' else v.counts,
+                        probes=lambda:v.rtts,boundary=nullcontext,guard=guard,
+                        minimum_counters=v.counts)
+                self.assertTrue(old.retired)
+                with self.assertRaises(ValueError):
+                    old.poll(v.policy.rates)
+                self.assertEqual(v.writes,[])
