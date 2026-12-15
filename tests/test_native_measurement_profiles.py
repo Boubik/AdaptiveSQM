@@ -133,6 +133,7 @@ class MeasurementProfileTests(unittest.TestCase):
         import native_rc5_acceptance as acceptance
         import native_counter_shadow as counters
         import native_echo_shadow as echo
+        import native_echo
         import native_api_shadow as shadow
         sqm=measurement.sqm
         state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
@@ -181,8 +182,8 @@ class MeasurementProfileTests(unittest.TestCase):
                     (sqm,'parse_counters',dict(return_value=(100,200))),
                     (sqm,'ping',dict(side_effect=lambda host:{'1.1.1.1':10.,'8.8.8.8':12.,'9.9.9.9':14.}[host])),
                     (echo,'FirewallEpoch',dict(return_value=gate)),
-                    (echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
-                    (echo,'EchoRounds',dict(return_value=rounds)),
+                    (native_echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
+                    (native_echo,'EchoRounds',dict(return_value=rounds)),
                     (shadow,'read_source',dict(return_value=b'fixture')),
                     (native_library,'counter_library',dict(return_value=nullcontext(Mock()))),
                     (counters,'CounterReader',dict(return_value=native_reader)),
@@ -200,7 +201,7 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertEqual(result['native_counter_reads_including_final'],22 if counter_native else 0)
                 self.assertEqual(result['counter_cli_parity_checks'],22 if verify_full else 4 if counter_native else 0)
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
-                self.assertEqual(echo.freebsd_echo_transport.call_count,int(echo_native))
+                self.assertEqual(native_echo.freebsd_echo_transport.call_count,int(echo_native))
                 self.assertEqual(native_library.counter_library.call_count,int(counter_native))
                 measurement.subprocess.run.assert_not_called()
             self.assertFalse(held)
