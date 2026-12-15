@@ -35,6 +35,17 @@ def native(rx,tx):
 
 
 class CombinedTests(unittest.TestCase):
+    def test_cli_reuses_verified_rule_listing_without_extra_ipfw_call(self):
+        with patch.object(combined.sqm,'snapshot_with_rules',return_value=(LIVE,DOWN+'\n'+UP)) as snapshot, \
+                patch.object(combined.route,'cli_route',side_effect=ROUTES), \
+                patch.object(combined.sqm,'wan_interface_observation',
+                    return_value='inet 192.0.2.2 --> 192.0.2.1 netmask 0xffffffff'), \
+                patch.object(combined.sqm,'parse_counters',return_value=(100,200)), \
+                patch.object(combined.sqm,'run',return_value='counter fixture') as run:
+            self.assertEqual(combined.cli(IFACE,TARGETS),cli(100,200))
+            snapshot.assert_called_once_with()
+            run.assert_called_once_with('/usr/bin/netstat','-ibn','-I',IFACE)
+
     def test_fused_shaper_one_read_per_batch_and_no_fallback(self):
         lib=Mock()
         lib.asqm_shaper_abi.return_value=1
