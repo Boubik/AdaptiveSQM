@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.0-rc2 — controlled target candidate (not released)
+- Preserve an existing scoped learned hint through clean interrupted demand, and retain the most recent independently confirmed lower step on an eligible clean rollback that invalidates a higher target. Do not restore learned rates directly; retain original age, independent confirmation and recovery authority.
+- Shorten the scheduled worker rotation hold only after the latest durably confirmed gain; retain prior adverse holds and conservative fault/reload recovery. Enter Capsicum before evaluating pinned controller source, validate connected IPC descriptor, and reap workers even if advisory logging fails.
+- Isolate history-sink failures, validate archive updates before pruning, reduce redundant archive projection, reject ambiguous/nonfinite JSON, and preserve raw history while deduplicating displayed timestamps. Use consistent 24-hour graph timestamps.
+- Unify settings Apply/Apply & Restart behavior, render automatic settings as blank fields, and add compact/brief reporting with learned-rate decisions and isolation observations.
+- Laboratory only: native Dummynet header fixes, fixed compile/BPF refusal categories, explicit DLT_NULL support for Netgraph PPPoE, fresh passive RTT and active comparison, guarded native counter/ICMP collector profiles, per-target echo comparison, cadence fault matrix, and bounded measurement-epoch retirement. These backends and adaptive probe skipping remain outside the installed runtime.
+- Exact candidate CI, stopped target core acceptance, independent console/backup, native research results and lifecycle/loaded soak are required. No stable release, automatic activation or new native runtime authorization.
+
 ## 1.17.0-rc1 — controlled test candidate (not released)
 - Reduce repeated native route, shaper and identity checks during settled idle and sub-threshold traffic. Light observations never authorize writes; full evidence remains required for changes, pending gains, recovery and periodic rechecks.
 - Preserve scoped, time-limited independently confirmed capacity advice across eligible restarts. Revalidate demand and every gain; do not restore a stored target directly.
