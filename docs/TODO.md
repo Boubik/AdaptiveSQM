@@ -504,7 +504,8 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 
 - [x] Fix missing four-profile registry detected by CI; completed CI at
   33d63d6 passed. Extend installation bundle with dormant native counter,
-  echo and library modules plus digest-pinned C data asset. The loader
+  and library modules plus digest-pinned C data asset. Keep ICMP, BPF and
+  cadence research outside installation (existing security contract). The loader
   refuses to execute a non-Python asset; installer does not run compiler.
 - [x] Build native counter library only from verified bytes and digest,
   using fixed compiler arguments and private pinned temporary directory.
