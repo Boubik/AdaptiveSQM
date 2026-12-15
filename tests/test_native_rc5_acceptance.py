@@ -139,6 +139,8 @@ class AcceptanceTests(unittest.TestCase):
                 result=gate.collect('nobody',True,True,True,development=True)
                 self.assertTrue(shadow.call_args.kwargs['guard']())
             self.assertEqual(result['ok'],passed)
+            self.assertEqual(result['summary']['core']['not_run'],0)
+            self.assertEqual(result['summary']['experimental']['not_run'],12)
             self.assertFalse(result['production_authorization'])
             self.assertTrue(shadow.call_args.kwargs['include_latency'])
             self.assertTrue(shadow.call_args.kwargs['continue_on_failure'])
@@ -154,3 +156,32 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertTrue(result['native_shadows']['not_run'])
         shadow.assert_not_called()
+
+    def test_child_json_duplicate_nonfinite_and_wrong_schema_never_pass(self):
+        import subprocess
+        for output in (b'{"schema":1,"ok":true,"ok":true}',
+                       b'{"schema":1,"ok":true,"x":1e999}',
+                       b'{"schema":true,"ok":true}',b'{"schema":2,"ok":true}'):
+            with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                    [],0,output,b'')):
+                self.assertFalse(gate.run_one(('fixture',),True,1)['ok'])
+        output=b'{"schema":1,"ok":true,"cases":{"lean_worker_hint_revocation":{"match":true,"private":"discard"}}}'
+        with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess([],0,output,b'')):
+            row=gate.run_one(('fixture',),True,1)
+        self.assertTrue(row['ok'])
+        self.assertEqual(row['cases'],{'lean_worker_hint_revocation':True})
+        self.assertNotIn('discard',str(row))
+
+    def test_shadow_guard_refuses_integrity_drift_even_if_shaper_same(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        def shadows(**kw):
+            self.assertFalse(kw['guard']())
+            return {'ok':False,'stages':[]}
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={'changed':['pf_rules']}), \
+                patch.object(gate,'stopped_state',return_value=initial), \
+                patch.object(gate,'run_one',return_value={'ok':True}), \
+                patch.object(gate.shadows,'run',side_effect=shadows):
+            row=gate.collect('nobody',True,True,True,development=True)
+        self.assertFalse(row['ok'])
+        self.assertFalse(row['integrity']['unchanged'])

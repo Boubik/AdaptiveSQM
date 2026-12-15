@@ -144,7 +144,9 @@ regulation or safety benefit.
 - [x] Consolidated opt-in stopped development acceptance: original checks,
   additional regression modules and all 12 native shadow stages, including
   ICMP and BPF. Core fail-fast; independent experimental failures collected
-  only while stopped state remains unchanged. No installation or activation.
+  only while stopped state AND integrity evidence remain unchanged. Bounded
+  report includes core/experimental planned, passed, failed and unrun counts.
+  No installation or activation.
 - [ ] Freeze and test 1.17 candidate separately from 1.16; native target
   acceptance and release packaging before stable release.
 

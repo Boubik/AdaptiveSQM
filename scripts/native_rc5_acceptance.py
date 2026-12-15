@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -81,12 +82,26 @@ def run_one(argv,report_json,timeout):
         if report_json:
             if len(p.stdout)>65536:
                 raise ValueError('Fixture report oversized')
-            row=json.loads(p.stdout)
-            if type(row) is not dict or row.get('ok') is not True:
+            row=json.loads(p.stdout,object_pairs_hook=shadows.unique,
+                           parse_constant=shadows.invalid_constant)
+            # Also reject overflowing JSON floats, which parse_constant
+            # does not see. Keep malformed reports from breaking the final
+            # aggregate or being interpreted as successful checks.
+            json.dumps(row,allow_nan=False)
+            if (type(row) is not dict or type(row.get('schema')) is not int or
+                    row['schema']!=1 or row.get('ok') is not True):
                 result['ok']=False
             if type(row) is dict:
                 # All fixture outputs are already sanitized by the source
                 # scripts. Expose only migration summary and performance data.
+                # Preserve Boolean case results from fixed fixture reports,
+                # never their free-form diagnostic messages or state hashes.
+                cases=row.get('cases')
+                if (type(cases) is dict and len(cases)<=64 and
+                        all(type(k) is str and re.fullmatch(r'[a-z0-9_]{1,80}',k) and
+                            type(v) is dict and type(v.get('match')) is bool
+                            for k,v in cases.items())):
+                    result['cases']={k:v['match'] for k,v in cases.items()}
                 for key in ('binding','identity','blockers','candidate_uid','candidate_gid',
                             'ownership_audit','projection_benchmark','identity_benchmark',
                             'identity_observation_benchmark','observations','traffic_mean_mbps','traffic_peak_mbps',
@@ -183,11 +198,18 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     result['checks'][prefix+'_before']=public(initial)
     if not initial['ok']:
         return result
+    plan=list(commands(user,live,require_boot_recovery,development))
     if development:
         result['development_suite']=True
         result['native_shadows']=dict(ok=False,stages=[],not_run=True)
+    def shadow_guard():
+        try:
+            return check()==initial and not any(native_integrity.compare(
+                before,native_integrity.collect()).values())
+        except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
+            return False
     try:
-        for name,argv,report_json,timeout in commands(user,live,require_boot_recovery,development):
+        for name,argv,report_json,timeout in plan:
             if stopped and check()!=initial:
                 result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed')
                 break
@@ -197,7 +219,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         else:
             if development:
                 result['native_shadows']=shadows.run(include_latency=True,
-                    guard=lambda:check()==initial,continue_on_failure=True)
+                    guard=shadow_guard,continue_on_failure=True)
     finally:
         final=check()
         result['checks'][prefix+'_after']=public(final)
@@ -212,6 +234,16 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     result['ok']=bool(all(row['ok'] for row in result['checks'].values()) and
                       result['integrity']['unchanged'] and
                       (not development or result['native_shadows']['ok']))
+    if development:
+        planned=[name for name,_,_,_ in plan]
+        native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES]
+        native_results={r['stage']:r for r in result['native_shadows']['stages']}
+        def counts(names,rows):
+            return dict(planned=len(names),passed=sum(rows[n]['ok'] is True for n in names if n in rows),
+                        failed=sum(rows[n]['ok'] is not True for n in names if n in rows),
+                        not_run=sum(n not in rows for n in names))
+        result['summary']=dict(core=counts(planned,result['checks']),
+                               experimental=counts(native_planned,native_results))
     result['note']='Non-deployment checks only; migration blockers remain advisory. External configuration changes may invalidate comparison. No real isolated IPFW write, installation, account creation or soak test.'
     return result
 
@@ -234,7 +266,7 @@ def main():
     row=collect(args.fixture_user,args.live_measurements or args.development_suite,
                 args.stopped_service,args.require_boot_recovery or args.development_suite,
                 development=args.development_suite)
-    print(json.dumps(row,sort_keys=True,indent=2))
+    print(json.dumps(row,sort_keys=True,indent=2,allow_nan=False))
     return 0 if row['ok'] else 2
 
 

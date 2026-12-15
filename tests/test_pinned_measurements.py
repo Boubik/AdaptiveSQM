@@ -152,6 +152,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_projection_only_does_not_enter_live_collector(self):
         with patch.object(diagnostic,'projection_benchmark',return_value={'samples_per_mode':8}), \
                 patch.object(diagnostic,'identity_benchmark',return_value={'samples_per_mode':4}), \
+                patch.object(diagnostic,'identity_observation_benchmark',return_value={'samples_per_mode':4}), \
                 patch.object(diagnostic,'collect') as live:
             self.assertTrue(diagnostic.benchmark_only()['ok'])
             live.assert_not_called()
