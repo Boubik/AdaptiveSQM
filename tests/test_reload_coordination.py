@@ -279,7 +279,7 @@ class RuntimeRestartTests(unittest.TestCase):
                 patch.object(runtime.sqm,'configure_binding'), \
                 patch.object(runtime.sqm,'configured_binding_rates',return_value=(200000,41000)), \
                 patch.object(runtime.sqm,'IFACE','fixture'), \
-                patch.object(runtime,'settle_reset',return_value=('second',(200000,41000))), \
+                patch.object(runtime,'settle_reset',return_value=('second',first.route,(200000,41000))), \
                 patch.object(runtime.session_lifecycle,'run_rotating',side_effect=rotating), \
                 patch.object(runtime.sqm,'emit'):
             if initial_mismatch:

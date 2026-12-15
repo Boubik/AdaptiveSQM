@@ -573,20 +573,43 @@ def verify_unchanged_generation(backend,*,allow_wan_boundary=False):
 
 
 def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
-                 clock=time.monotonic,sleep=time.sleep):
+                 clock=time.monotonic,sleep=time.sleep,follow_route=False):
     """Wait for a quiet generation; never hold the vendor lock while sleeping.
 
     Only the explicit isolated runtime accepts this narrowly scoped reset
     policy. A generation change is corroboration, not reload attribution.
     """
+    if type(follow_route) is not bool:
+        raise ValueError('Invalid reset route policy')
     end=clock()+120.
     def read():
-        return reset_observation(backend,config,initial)
+        if not follow_route:
+            return reset_observation(backend,config,initial)
+        # This path is entered only after a changed vendor generation was
+        # verified, the old worker reaped and its policy closed. Reuse the
+        # complete WAN proof, but require the original configured live pair:
+        # a still-adapted pair cannot be treated as a configured reset.
+        observation=route_rebind_observation(backend,config,initial,
+            allow_original_route=True,allow_configured_reset=True)
+        if broker_evidence.snapshot_fields(observation[2])[1]!=initial:
+            raise ValueError('Reload configured pair not restored')
+        return observation
+    def retryable(exc):
+        return follow_route and (isinstance(exc,broker_evidence.RouteObservationChanged)
+            or getattr(exc,'reason',None) in ('wan_interface_missing','wan_no_ipv4',
+                'probe_route_mismatch','probe_quorum_lost','route_changed'))
     while not stopping() and clock()<end:
-        with gate.hold(stopping=stopping) as stamp:
-            if stamp==old:
-                raise ValueError('Missing vendor generation change')
-            first=read()
+        try:
+            with gate.hold(stopping=stopping) as stamp:
+                if stamp==old:
+                    raise ValueError('Missing vendor generation change')
+                first=read()
+        except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+            if not retryable(exc):
+                raise
+            progress()
+            sleep(min(2.,max(0.,end-clock())))
+            continue
         quiet=clock()+15.
         while not stopping() and clock()<quiet and clock()<end:
             progress()
@@ -596,10 +619,19 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
         with gate.hold(stopping=stopping) as confirmed:
             if confirmed!=stamp:
                 continue
-            if read()!=first:
+            try:
+                second=read()
+            except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+                if not retryable(exc):
+                    raise
+                continue
+            if second!=first:
+                if follow_route and same_rebind_scope(first,second):
+                    continue
                 raise ValueError('Reload evidence changed during quiet interval')
             archive_reset(backend,first,read)
-            return confirmed,tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
+            rates=tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
+            return (confirmed,first[1]['route'],rates) if follow_route else (confirmed,rates)
     raise ValueError('Reload did not settle or service stopping')
 
 
@@ -1063,9 +1095,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             # Clear old published measurements before waiting;
                             # the worker has been reaped by run_rotating.
                             rebase()
-                            epoch,rates=settle_reset(gate,epoch,backend,config,initial,
-                                               stopping=stopping,progress=progress)
-                            expected_restart=(policy.identity,policy.route,rates)
+                            epoch,new_route,rates=settle_reset(gate,epoch,backend,config,initial,
+                                               stopping=stopping,progress=progress,follow_route=True)
+                            expected_restart=(policy.identity,new_route,rates)
                             reset_times.append(time.monotonic())
                             sqm.emit(event='isolated_configured_reset',automatic=True)
                 # Old policy closed and journal archived, leases still held.

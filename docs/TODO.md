@@ -94,8 +94,10 @@ regulation or safety benefit.
   may prove the exact original configured pair is already live. Archive
   settled old receipt only, no restoration write; partial pair and
   unchanged generation refused. Native pending.
-- [ ] Reconcile reset-first boundary with simultaneous WAN renewal and
-  verify native ambiguous edits. Do not adopt unexplained rates.
+- [x] Reset-first reconciliation can wait within its existing finite
+  budget for a fresh route, require complete original configured pair,
+  restart the quiet proof on route churn and pin the new route at restart.
+  Native simultaneous WAN/vendor edits still require validation.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [x] Light idle samples request earlier strict baseline refresh after two

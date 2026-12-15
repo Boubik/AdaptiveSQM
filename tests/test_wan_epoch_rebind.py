@@ -116,6 +116,38 @@ class WanEpochTests(unittest.TestCase):
         self.assertEqual(archive['evidence']['rates_mbps'],[200.,40.])
         self.assertEqual(archive['evidence']['route'],NEW_ROUTE)
 
+    def test_reset_first_accepts_fresh_route_after_temporary_outage(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        sqm.reload_evidence.side_effect=lambda data,live,binding,route,**kw:dict(
+            self.configured,route=route)
+        online=self.v.reader.verify_online
+        def temporary(route):
+            if self.v.now<4.:
+                raise sqm.WANInterrupted('fixture','probe_quorum_lost')
+            online(route)
+        self.v.reader.verify_online=temporary
+        self.assertEqual(runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+            stopping=lambda:False,progress=lambda:None,clock=lambda:self.v.now,
+            sleep=self.sleep,follow_route=True),('new',NEW_ROUTE,INITIAL))
+        self.assertGreaterEqual(self.v.now,19.)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+        archive=sqm.bounded_private_json(self.v.path.parent/'last-reload-recovery.json',131072)
+        self.assertEqual(archive['journal'],old)
+        self.assertEqual(archive['evidence']['route'],NEW_ROUTE)
+
+    def test_reset_first_never_calls_adapted_pair_a_reset(self):
+        old=self.adapted()
+        self.generation_gate(lambda:'new')
+        with self.assertRaisesRegex(ValueError,'configured pair not restored'):
+            runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+                stopping=lambda:False,progress=lambda:None,clock=lambda:self.v.now,
+                sleep=self.sleep,follow_route=True)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
     def test_configured_reset_requires_changed_generation_and_full_pair(self):
         for generation,pair in (('epoch',(200.,40.)),('new',(200.,39.))):
             with self.subTest(generation=generation,pair=pair):
