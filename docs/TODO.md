@@ -246,6 +246,36 @@ regulation or safety benefit.
 - [ ] Compare installed RC1 CPU, calls, RSS and latency over matched load
   and long soak; preserve exact tested commit until operator transition.
 
+## RC2 follow-up: native collector and hybrid research
+
+- [x] Add pinned native counter adapter with initial/periodic/final CLI
+  brackets, interface index, unsigned monotonic counters and trailing CLI
+  high-water mark. Native failure terminates the measurement epoch; never
+  silently mix CLI and native counter sources in an interval.
+- [x] Add stopped guarded CLI and native counter+ICMP profiles using the
+  existing lean Collector, the same lifecycle/vendor boundary and route
+  checks, bounded 20 samples, exact independent counter brackets and
+  CPU/command/load accounting. Include both as optional research stages
+  of development acceptance (14 native stages total). No installed
+  native measurement backend or reduced probe cadence.
+- [x] Compare passive/active RTT changes on disjoint recent windows, require
+  all three active targets for trends, reset chain on missing reference or
+  stale passive coverage; count active-only/passive-only rises and
+  overlap. Keep descriptive coverage, no shared-path equivalence.
+- [x] Add learned-rate decision events for confirmed gain, retained advice
+  after clean load end and revoked advice after verified reduction or
+  unsuccessful rollback. Redact provenance; keep latest per direction in
+  compact trial reports. No change to hint authority or recovery.
+- [ ] Native-run both guarded profiles, compare CPU and command counts under
+  matched traffic, confirm route/vendor bracket, quorum and counter parity.
+  Setup and final parity excluded from measured CPU, extra guard costs
+  included; no claims of production speedup from sequential unmatched load.
+- [ ] Evaluate actual passive trend disagreement and coverage before adding
+  any adaptive live cadence. Benchmark missed short outages and congestion,
+  maintain mandatory active checks for all write evidence.
+- [ ] RC2 native lifecycle/soak, warm retrace improvements, GUI and security
+  review remain required before release.
+
 ## Optional / deferred until measurements justify complexity
 
 - Native counters: experimental implementation exists; verify real FreeBSD
