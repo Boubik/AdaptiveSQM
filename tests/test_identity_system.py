@@ -387,8 +387,54 @@ class SystemIdentityTests(unittest.TestCase):
             with system.observation():
                 system.records()
             self.assertEqual([c.args[1] for c in observed.call_args_list[-2:]],[None,None])
-            self.assertEqual(nss.call_count,5)
+            self.assertEqual(nss.call_count,4)
+            self.assertIsNone(system._account_observation)
             self.assertFalse(system._observing)
+
+    def test_observation_nss_reuse_never_survives_account_or_config_change(self):
+        data=b'<opnsense><system/></opnsense>'
+        changed=b'<opnsense><system/><revision/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        records=([],[],None)
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture') as read, \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',return_value=((1,),data)) as config, \
+                patch.object(s,'read_config',return_value=changed), \
+                patch.object(s.identity,'system_records',return_value=records) as nss:
+            with system.observation():
+                system.records()[0].append(('fixture',1))
+                self.assertEqual(system.records(),records)
+                self.assertEqual(nss.call_count,1)
+                read.return_value=b'changed accounts'
+                system.records()
+                self.assertEqual(nss.call_count,2)
+                config.return_value=((2,),changed)
+                system.records()
+                self.assertEqual(nss.call_count,3)
+                system.records()
+                self.assertEqual(nss.call_count,3)
+                self.assertEqual(read.call_count,20)
+            self.assertIsNone(system._account_observation)
+            system.records()
+            self.assertEqual(nss.call_count,4)
+
+    def test_observation_nss_reuse_discarded_on_transient_failure(self):
+        data=b'<opnsense><system/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',side_effect=[
+                    ((1,),data),((1,),data),s.IdentitySourceError('config_lock_busy'),
+                    ((1,),data),((1,),data)]), \
+                patch.object(s.identity,'system_records',return_value=([],[],None)) as nss, \
+                patch.object(s.time,'sleep'):
+            with system.observation():
+                system.records()
+                system.records()
+                self.assertEqual(nss.call_count,2)
+            self.assertIsNone(system._account_observation)
 
     def test_observation_detects_changed_scope_and_discards_cache_on_failure(self):
         data=b'<opnsense><system/></opnsense>'
