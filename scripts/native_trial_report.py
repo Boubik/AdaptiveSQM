@@ -66,10 +66,23 @@ def performance_projection(row):
         wall={k:round(durations[k],3) for k in COMMANDS}
     samples=row.get('samples_total')
     valid_samples=type(samples) is int and 0<samples<=2**53-1
+    # Current IPv4 ping command requests one default-size echo. Counts
+    # are process invocations, not packets proven to have crossed WAN.
+    # Assume 20-byte IPv4 + 8-byte ICMP + 56-byte data, one reply each.
+    nominal=None
+    if counts is not None:
+        octets=counts['ping']*84
+        nominal=dict(request_ipv4_bytes=octets,reply_ipv4_bytes_if_all_reply=octets,
+            average_request_kbit_per_second=round(octets*8/elapsed/1000,4)
+                if elapsed and elapsed>=1 else None,
+            average_reply_kbit_per_second_if_all_reply=round(octets*8/elapsed/1000,4)
+                if elapsed and elapsed>=1 else None,
+            note='Estimate only: one default-size IPv4 echo per invocation; excludes link framing, failed sends and other ICMP.')
     return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
                 average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
                 native_command_counts=counts,
+                nominal_icmp_traffic=nominal,
                 native_commands_per_second=round(sum(counts.values())/elapsed,2)
                     if counts is not None and elapsed and elapsed>=1 else None,
                 native_calls_per_sample={k:round(counts[k]/samples,3) for k in COMMANDS}

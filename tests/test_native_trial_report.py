@@ -92,10 +92,16 @@ class TrialReportTests(unittest.TestCase):
         projected=trial.sample_projection(row,1000.)
         self.assertEqual(projected['performance']['average_cpu_percent_of_one_core'],22.5)
         self.assertEqual(projected['performance']['native_commands_per_second'],6.5)
+        traffic=projected['performance']['nominal_icmp_traffic']
+        self.assertEqual(traffic['request_ipv4_bytes'],25200)
+        self.assertEqual(traffic['reply_ipv4_bytes_if_all_reply'],25200)
+        self.assertEqual(traffic['average_request_kbit_per_second'],2.016)
+        self.assertEqual(traffic['average_reply_kbit_per_second_if_all_reply'],2.016)
         self.assertEqual(projected['probe_replies'],3)
         row['subprocess_calls_total']['private-command']=1
         projected=trial.sample_projection(row,1000.)
         self.assertIsNone(projected['performance']['native_command_counts'])
+        self.assertIsNone(projected['performance']['nominal_icmp_traffic'])
         self.assertNotIn('private-command',str(projected))
         self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':0})['average_cpu_percent_of_one_core'])
         self.assertIsNone(trial.performance_projection({'worker_elapsed_seconds':10,'worker_cpu_seconds':True})['average_cpu_percent_of_one_core'])

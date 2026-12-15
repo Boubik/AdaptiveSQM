@@ -37,26 +37,26 @@ regulation or safety benefit.
   bracket if the freshly reopened, validated descriptor/path stamp is unchanged.
   Still read fresh bytes at the start of every identity check; retain no raw
   account snapshots on System. Strict launch/write/recovery paths unchanged.
-  Regression tests added; CI and native validation pending.
+  Regression tests added; Offline CI 49454636701 passed; native validation pending.
 - [ ] Measure remaining identity overhead and actual CPU savings on target.
   Full checks at worker launch, privileged transactions and recovery.
 - [x] Share one bounded XML parse for runtime reserved-ID and owned-shaper
   checks on changed config. Avoid normalizing non-UUID external text; retain
   full external reference coverage and existing source/ownership checks.
-  Regression tests added; CI/native validation pending.
+  Regression tests added; offline CI 49455089226 passed; native validation pending.
 - [ ] Measure remaining config scope overhead on large native configs;
   consider further safe projection only if justified.
 - [x] Separate calibrated sub-threshold demand telemetry from write evidence.
   Both directions below 90% of minimum reduction demand, no unresolved gain,
   strict transition and periodic scan; no proposal accepted on light rows.
-  Distinct telemetry counts; virtual regression tests added, CI/native pending.
+  Distinct telemetry counts; offline CI 49455637568 passed; native pending.
 - [ ] Benchmark loaded traffic and assess additional scan reduction only if
   fresh reduction/gain/rollback authority and response latency are preserved.
 - [x] Narrow no-write reconciliation for a changed vendor generation during
   routine pre-dispatch samples with unchanged native pair/route/source and
   exact settled receipt. Rotate worker, recalibrate, retain original recovery
   anchor and verified rates; virtual repeated-generation tests added.
-  CI/native validation pending.
+  Offline CI 49455228360 passed; native validation pending.
 - [ ] Extend generation reconciliation to rotation/pause/stop boundaries and
   simultaneous WAN renewal; verify configured-rate reset and ambiguous edits
   on native target. Do not adopt unexplained rates.
@@ -65,14 +65,14 @@ regulation or safety benefit.
 - [x] Light idle samples request earlier strict baseline refresh after two
   same-target hints for recovered calibration or lower RTT (10 s minimum).
   Never learn baseline from unverified telemetry. Test fast severe upload
-  response after sub-threshold traffic; CI/native acceptance pending.
+  response after sub-threshold traffic; offline CI 49455731577 passed; native pending.
 - [ ] Benchmark baseline convergence and mixed traffic/rotation/cooldown on
   native target; keep strict write evidence.
 - [x] Add read-only trial report idle share, total native calls per sample and
   average sample cadence for matched-load comparisons; regression tests added.
 - [x] Reuse existing pause projection in trial report; bound retained parsed
   events, preserve complete records at tail boundary, isolate malformed deeply
-  nested records. Offline regressions added; CI pending.
+  nested records. Offline CI 49454780429 passed.
 - [ ] Review remaining runtime log duplication, retention, inexpensive
   publication and useful distinction between current telemetry and last
   verified shaper limits.
@@ -82,7 +82,7 @@ regulation or safety benefit.
   not assume screenshot stitching is a UI defect.
 - [x] Add reproducible virtual strict/lean comparison with rate-relative
   mixed phases, verified writes/gains, clean restore and operation counts.
-  Offline fixture only; CI pending.
+  Offline CI 49455833992 passed.
 - [ ] Run matched-load target benchmark: idle, moderate traffic, saturation,
   upload, bidirectional, outage/recovery and long soak. Compare CPU, command
   counts, RSS, sample gaps, RTT, achieved throughput and writes/gains.
@@ -97,7 +97,16 @@ regulation or safety benefit.
 
 - Native counters: experimental implementation exists; verify real FreeBSD
   ABI, parity, trusted deployment and security before optional integration.
-- Native ICMP: benchmark process cost; only implement if material.
+- [x] Offline passive TCP handshake RTT prototype using bounded normalized
+  metadata and aggregate-only output; no packet capture, runtime wiring
+  or authority over rates. Add nominal IPv4 echo traffic to trial report.
+- [ ] Passive RTT research: verify native WAN capture position, BPF filter,
+  packet loss/coverage, destination bias, CPU and privacy on a lab VM.
+  Compare against active RTT under load; do not install or reduce probes
+  until validated. Long-lived flows and QUIC need separate evaluation.
+- [ ] Native ICMP and adaptive probe cadence: measure process cost and
+  preserve fresh multi-target quorum, baseline, write and recovery checks.
+  No cached reply may masquerade as a new measurement.
 - Full binary IPFW semantics and wholesale native conversion: not release
   requirements; retain experimental readers for research/diagnostics.
 - Higher bandwidth: native Dummynet width and CLI precision limits must be
