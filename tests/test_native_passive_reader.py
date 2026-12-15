@@ -184,3 +184,33 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pair.collect()
         self.assertEqual(reader.collect.call_count,4)
+
+
+    def test_reusable_storage_never_exposes_previous_headers_or_aliases(self):
+        lib=self.library()
+        reader=native.NativeReader(lib,'pppoe0',LOCAL)
+        addresses=[]
+        original=packet()
+        changed=packet(seq=200)
+        def read(fd,size,local,out,layout,rows,capacity,drops):
+            addresses.append(ctypes.addressof(rows))
+            if len(addresses)==2:
+                return 0
+            data=original if len(addresses)==1 else changed
+            rows[0].sec=1
+            rows[0].nsec=20
+            rows[0].len=len(data)
+            rows[0].data[:len(data)]=data
+            return 1
+        lib.asqm_bpf_read.side_effect=read
+        first=reader.collect((20,16384,4),1)
+        self.assertFalse(any(bytes(reader._rows)))
+        self.assertEqual(reader.collect((20,16384,4),1),((),0))
+        self.assertEqual(reader.collect((20,16384,4),1)[0][0][1],changed)
+        self.assertEqual(first[0][0][1],original)
+        self.assertEqual(len(set(addresses)),1)
+        self.assertFalse(any(bytes(reader._rows)))
+        reader._reading=True
+        with self.assertRaises(native.CaptureReadError):
+            reader.collect((20,16384,4),1)
+        self.assertEqual(len(addresses),3)
