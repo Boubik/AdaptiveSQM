@@ -50,11 +50,13 @@ def summary(native,cli):
         raise ValueError('Invalid echo comparison')
     budget(len(native))
     differences=[]
-    match=0
+    quorum=dict(both=0,native_only=0,cli_only=0,neither=0)
     for a,b in zip(native,cli):
         valid_replies(a)
         valid_replies(b)
-        match+=int((sum(v is not None for v in a)>=2)==(sum(v is not None for v in b)>=2))
+        qa=sum(v is not None for v in a)>=2
+        qb=sum(v is not None for v in b)>=2
+        quorum['both' if qa and qb else 'native_only' if qa else 'cli_only' if qb else 'neither']+=1
         differences.extend(abs(x-y) for x,y in zip(a,b) if x is not None and y is not None)
     targets=[]
     for i in range(3):
@@ -69,7 +71,8 @@ def summary(native,cli):
         cli_replies=sum(v is not None for row in cli for v in row),
         native_quorum_samples=sum(sum(v is not None for v in row)>=2 for row in native),
         cli_quorum_samples=sum(sum(v is not None for v in row)>=2 for row in cli),
-        matching_quorum_samples=match,paired_replies=len(differences),
+        matching_quorum_samples=quorum['both']+quorum['neither'],quorum_comparison=quorum,
+        paired_replies=len(differences),
         median_absolute_rtt_difference_ms=round(statistics.median(differences),3) if differences else None,
         max_absolute_rtt_difference_ms=round(max(differences),3) if differences else None)
 
@@ -81,7 +84,10 @@ def measure(count,native,cli,guard,*,boundary=nullcontext,clock=time.monotonic,
     elapsed={'native':[],'cli':[]}
     costs={'native':0.,'cli':0.}
     methods={'native':native,'cli':cli}
+    pair_gaps=[]
+    pair_spans=[]
     for i in range(count):
+        first_start=first_end=None
         # Alternate order to reduce systematic bias; no probes overlap.
         for name in ('native','cli') if i%2==0 else ('cli','native'):
             with boundary():
@@ -93,6 +99,13 @@ def measure(count,native,cli,guard,*,boundary=nullcontext,clock=time.monotonic,
                     raise ValueError('Invalid shadow timing')
                 guard()
                 valid_replies(row)
+            if first_start is None:
+                first_start,first_end=start,end
+            else:
+                if not 0<=start-first_end<=end-first_start<=30:
+                    raise ValueError('Invalid paired echo interval')
+                pair_gaps.append((start-first_end)*1000)
+                pair_spans.append((end-first_start)*1000)
             observations[name].append(row)
             elapsed[name].append((end-start)*1000)
             costs[name]+=used-usage
@@ -102,6 +115,9 @@ def measure(count,native,cli,guard,*,boundary=nullcontext,clock=time.monotonic,
     result.update(timing={name:dict(median_wall_ms=round(statistics.median(elapsed[name]),3),
         max_wall_ms=round(max(elapsed[name]),3),cpu_seconds=round(costs[name],6))
         for name in ('native','cli')},
+        pair_timing=dict(pairs=count,median_gap_ms=round(statistics.median(pair_gaps),3),
+            max_gap_ms=round(max(pair_gaps),3),median_span_ms=round(statistics.median(pair_spans),3),
+            max_span_ms=round(max(pair_spans),3)),
         nominal_echo_requests=dict(native=3*count,cli=3*count),
         note='Sequential paired rounds; path may vary between rounds. CPU excludes route/lease checks and setup.')
     return result
