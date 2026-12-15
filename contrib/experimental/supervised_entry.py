@@ -132,6 +132,14 @@ def migration_request(args):
 # Only fixed diagnostic codes, never raw exception text, arguments, paths,
 # account records, worker frames or traceback contents.
 FAULT_CODES={
+    'native_read':'counter_native_read',
+    'native_schema':'counter_native_schema',
+    'native_epoch':'counter_native_epoch',
+    'cli_before':'counter_cli_before',
+    'cli_after':'counter_cli_after',
+    'cli_parity':'counter_cli_parity',
+    'Native counter preparation epoch changed':'counter_prepare_epoch_changed',
+    'Native counter preparation interrupted':'counter_prepare_interrupted',
     'Broker step exceeds approved envelope':'proposal_step_envelope',
     'Insufficient trusted pre-increase evidence':'increase_evidence',
     'Insufficient trusted increase demand':'increase_demand',
