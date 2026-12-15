@@ -193,3 +193,40 @@ class PassiveShadowTests(unittest.TestCase):
         empty=shadow.measure(1,row)
         self.assertEqual(empty['fresh_rtt_summary'],
             dict(median_of_medians_ms=None,median_of_p90_ms=None,median_p90_spread_ms=None))
+
+
+    def test_period_comparison_keeps_nominal_reference_cadence_and_measures_cost(self):
+        for period,stride in ((250,4),(500,2)):
+            now=[0.]
+            reference=Mock(return_value=(10.,12.,14.))
+            def collect():
+                now[0]+=.02
+                return row()
+            result=shadow.measure(9,collect,reference=reference,period_ms=period,
+                clock=lambda:now[0],cpu_clock=lambda:now[0]/10,
+                sleep=lambda v:now.__setitem__(0,now[0]+v))
+            self.assertEqual(reference.call_count,(9+stride-1)//stride)
+            self.assertEqual(result['cadence'],dict(period_ms=period,reference_stride=stride,
+                empty_header_windows=9,cycles_over_period=0,
+                median_start_gap_ms=period+20.,max_start_gap_ms=period+20.,
+                cpu_percent_of_one_core=10.))
+        for invalid in (True,0,1000,250.,'500'):
+            collect=Mock()
+            with self.assertRaises(ValueError):
+                shadow.measure(1,collect,period_ms=invalid)
+            collect.assert_not_called()
+
+    def test_slow_cycles_are_counted_without_catchup_burst(self):
+        now=[0.]
+        sleeps=[]
+        def collect():
+            now[0]+=.3
+            return row(3)
+        def sleep(v):
+            sleeps.append(v)
+            now[0]+=v
+        result=shadow.measure(3,collect,clock=lambda:now[0],cpu_clock=lambda:0.,sleep=sleep)
+        self.assertEqual(sleeps,[.25,.25])
+        self.assertEqual(result['cadence']['cycles_over_period'],3)
+        self.assertEqual(result['cadence']['max_start_gap_ms'],550.)
+        self.assertEqual(result['cadence']['empty_header_windows'],0)
