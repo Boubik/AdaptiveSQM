@@ -61,4 +61,6 @@ class VirtualRestartTests(unittest.TestCase):
                     self.assertEqual(row['worker_after_mbps'],None if uncertain else expected/1000)
                     self.assertGreaterEqual(row['resumed_gain_at'],row['rollback_at']+35)
                     self.assertEqual(row['gains'],1)
+                    self.assertGreaterEqual(row['rollback_hold'],row['rollback_at']+1800.)
+                    self.assertGreaterEqual(row['planned_hold'],row['rollback_hold'])
                     self.assertTrue(row['restored'])
