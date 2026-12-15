@@ -84,3 +84,39 @@ class MeasurementProfileTests(unittest.TestCase):
         self.assertGreater(slow['saved_ping_invocations'],0)
         self.assertNotIn('skip_low',slow['reasons'])
         self.assertEqual(slow['reference_ping_invocations'],60)
+
+
+    def test_experimental_source_injection_requires_both_and_lean_profile(self):
+        for options in (dict(counter_source=lambda:None),
+                        dict(probe_source=lambda:None),
+                        dict(counter_source=lambda:None,probe_source=lambda:None),
+                        dict(cycle_boundary=False)):
+            with self.assertRaises(ValueError):
+                measurement.collect(**options)
+
+    def test_guarded_native_profile_refuses_non_freebsd_before_native_actions(self):
+        with patch.object(measurement.platform,'system',return_value='Linux'), \
+                patch.object(measurement,'collect') as collect:
+            for use_native in (True,False):
+                row=measurement.native_profile(use_native=use_native)
+                self.assertFalse(row['ok'])
+                self.assertEqual(row['failed_stage'],'platform')
+                self.assertFalse(row['production_authorization'])
+                self.assertFalse(row['native_backend_active'])
+            collect.assert_not_called()
+
+    def test_guarded_native_profile_requires_clean_stopped_state(self):
+        import native_rc5_acceptance as acceptance
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        with patch.object(measurement.platform,'system',return_value='FreeBSD'), \
+                patch.object(measurement.os,'geteuid',return_value=0), \
+                patch.object(acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                patch.object(acceptance,'stopped_observation',return_value={'ok':False}), \
+                patch.object(measurement.subprocess,'run') as run, \
+                patch.object(measurement,'collect') as collect:
+            result=measurement.native_profile(use_native=True)
+            self.assertEqual(result['failed_stage'],'initial_state')
+            self.assertFalse(result['ok'])
+            run.assert_not_called()
+            collect.assert_not_called()
