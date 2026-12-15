@@ -1,0 +1,205 @@
+"""Lab-only IPv4 ICMP echo backend; not installed or used by the broker.
+
+No subprocesses, worker interfaces or packet injection beyond one fixed
+echo request per configured target per explicitly requested round.
+FreeBSD raw sockets remain privileged: never hand these to a worker.
+"""
+from contextlib import contextmanager, ExitStack
+import hmac
+import math
+import os
+import platform
+import secrets
+import select
+import socket
+import struct
+import time
+
+PAYLOAD_BYTES=56
+ECHO_BYTES=8+PAYLOAD_BYTES
+DEADLINE=.85
+MAX_READS=96
+
+
+def address(value):
+    if type(value) is not bytes or len(value)!=4 or value[0] in (0,127) or value[0]>=224:
+        raise ValueError('Invalid IPv4 echo address')
+    return value
+
+
+def scope(local,targets):
+    address(local)
+    if (type(targets) is not tuple or len(targets)!=3 or
+            any(address(v)==local for v in targets) or len(set(targets))!=3):
+        raise ValueError('Invalid echo target scope')
+
+
+def u16(value):
+    return type(value) is int and 0<=value<=65535
+
+
+def checksum(data):
+    if len(data)%2:
+        data+=b'\0'
+    total=sum(struct.unpack('!%dH'%(len(data)//2),data))
+    while total>>16:
+        total=(total&65535)+(total>>16)
+    return (~total)&65535
+
+
+def echo_request(identifier,sequence,payload):
+    if not u16(identifier) or not u16(sequence) or type(payload) is not bytes or len(payload)!=PAYLOAD_BYTES:
+        raise ValueError('Invalid echo request')
+    body=struct.pack('!BBHHH',8,0,0,identifier,sequence)+payload
+    return body[:2]+struct.pack('!H',checksum(body))+body[4:]
+
+
+def echo_reply(packet,local,target,identifier,sequence,payload):
+    """Validate FreeBSD raw IPv4 datagram framing and exact echo identity."""
+    if (type(packet) is not bytes or not 20+ECHO_BYTES<=len(packet)<=60+ECHO_BYTES or
+            packet[0]>>4!=4 or packet[9]!=1):
+        return False
+    ihl=(packet[0]&15)*4
+    if (not 20<=ihl<=60 or ihl+ECHO_BYTES!=len(packet) or
+            struct.unpack_from('!H',packet,2)[0]!=len(packet) or
+            struct.unpack_from('!H',packet,6)[0]&0xbfff or
+            packet[12:16]!=target or packet[16:20]!=local):
+        return False
+    body=packet[ihl:]
+    if body[:2]!=b'\0\0' or checksum(body)!=0:
+        return False
+    if struct.unpack_from('!HH',body,4)!=(identifier,sequence):
+        return False
+    return hmac.compare_digest(body[8:],payload)
+
+
+def tick(clock):
+    value=clock()
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=2**53:
+        raise ValueError('Invalid echo clock')
+    return value
+
+
+class EchoRounds:
+    """Trusted synchronous round state; no result or nonce reused across calls."""
+    def __init__(self,local,targets,*,clock=time.monotonic,random_bytes=secrets.token_bytes):
+        scope(local,targets)
+        self.local,self.targets=local,targets
+        self.clock,self.random_bytes=clock,random_bytes
+        self.sequence=0
+        self.closed=False
+        self.last_end=None
+
+    def collect(self,transport):
+        if self.closed:
+            raise ValueError('Echo rounds invalidated')
+        try:
+            start=tick(self.clock)
+            if self.last_end is not None and (start<self.last_end or start-self.last_start<.5):
+                raise ValueError('Echo round timing violation')
+            self.last_start=start
+            self.sequence=(self.sequence+1)&65535
+            identifier_bytes=self.random_bytes(2)
+            if type(identifier_bytes) is not bytes or len(identifier_bytes)!=2:
+                raise ValueError('Invalid echo randomness')
+            identifier=int.from_bytes(identifier_bytes,'big')
+            requests=[]
+            for _ in self.targets:
+                payload=self.random_bytes(PAYLOAD_BYTES)
+                request=echo_request(identifier,self.sequence,payload)
+                requests.append((request,payload))
+            if len({payload for _,payload in requests})!=3:
+                raise ValueError('Duplicate echo challenges')
+            sent=[]
+            previous=start
+            for i,(request,_) in enumerate(requests):
+                at=tick(self.clock)
+                if not previous<=at<start+DEADLINE:
+                    raise ValueError('Echo send deadline or clock violation')
+                transport.send(i,request)
+                sent.append(at)
+                previous=at
+            replies=[None,None,None]
+            for _ in range(MAX_READS):
+                now=tick(self.clock)
+                if now<previous:
+                    raise ValueError('Echo clock regressed')
+                previous=now
+                remaining=start+DEADLINE-now
+                if remaining<=0 or all(v is not None for v in replies):
+                    break
+                received=transport.receive(remaining)
+                at=tick(self.clock)
+                if at<now:
+                    raise ValueError('Echo clock regressed')
+                previous=at
+                if received is None or at>start+DEADLINE:
+                    break
+                if (type(received) is not tuple or len(received)!=2 or
+                        type(received[0]) is not int or not 0<=received[0]<3):
+                    raise ValueError('Invalid echo transport record')
+                i,packet=received
+                if replies[i] is None and echo_reply(packet,self.local,self.targets[i],
+                        identifier,self.sequence,requests[i][1]):
+                    replies[i]=(at-sent[i])*1000
+            else:
+                # A flooded socket must not provide partially credible quorum.
+                if not all(v is not None for v in replies):
+                    replies=[None,None,None]
+            end=tick(self.clock)
+            if end<previous:
+                raise ValueError('Echo clock regressed')
+            self.last_end=end
+            return tuple(replies)
+        except BaseException:
+            self.closed=True
+            raise
+
+
+class ConnectedEchoTransport:
+    """Adapter for three private nonblocking, connected IPv4 ICMP sockets."""
+    def __init__(self,sockets):
+        if type(sockets) is not tuple or len(sockets)!=3 or len(set(sockets))!=3:
+            raise ValueError('Invalid echo sockets')
+        self.sockets=sockets
+
+    def send(self,index,data):
+        if self.sockets[index].send(data)!=len(data):
+            raise ValueError('Incomplete echo request')
+
+    def receive(self,timeout):
+        if type(timeout) not in (float,int) or not 0<timeout<=DEADLINE:
+            raise ValueError('Invalid echo receive deadline')
+        ready,_,_=select.select(self.sockets,(),(),timeout)
+        if not ready:
+            return None
+        sock=ready[0]
+        # Receive cap exceeds any supported reply. Truncated or unrelated
+        # datagrams fail exact length, address and challenge validation.
+        try:
+            return self.sockets.index(sock),sock.recv(256)
+        except BlockingIOError:
+            return None
+
+
+@contextmanager
+def freebsd_echo_transport(local,targets):
+    """Explicit lab-only descriptor creation; no CLI or runtime invocation.
+
+    The caller must independently prove the WAN route before/after every
+    round and control lifecycle/privileges. Connected raw sockets are not
+    a security sandbox and must not be passed to the isolated controller.
+    """
+    scope(local,targets)
+    if platform.system()!='FreeBSD' or os.geteuid()!=0:
+        raise ValueError('Requires authorized FreeBSD lab root')
+    with ExitStack() as stack:
+        sockets=[]
+        for target in targets:
+            sock=stack.enter_context(socket.socket(socket.AF_INET,socket.SOCK_RAW,socket.IPPROTO_ICMP))
+            sock.set_inheritable(False)
+            sock.bind((socket.inet_ntoa(local),0))
+            sock.connect((socket.inet_ntoa(target),0))
+            sock.setblocking(False)
+            sockets.append(sock)
+        yield ConnectedEchoTransport(tuple(sockets))

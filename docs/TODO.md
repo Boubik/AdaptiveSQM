@@ -125,6 +125,10 @@ regulation or safety benefit.
 - [x] Compare bounded cadence variants against the same synthetic trace:
   distinguish missed complete episodes, observed detection delay, censored
   end and discontinuity. Offline CI 49459538964 passed.
+- [x] Experimental native echo round backend: exact IPv4/ICMP reply
+  validation, fresh per-target challenges, fixed three connected sockets,
+  one request per target per round, bounded deadlines/read budget.
+  Not installed or broker-wired; native route/privilege acceptance pending.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.

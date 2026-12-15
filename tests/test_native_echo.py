@@ -1,0 +1,144 @@
+"""Offline echo codec, round and descriptor ownership tests."""
+from contextlib import ExitStack
+from pathlib import Path
+import struct
+import sys
+import unittest
+from unittest.mock import MagicMock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib/experimental'))
+import native_echo as echo
+
+LOCAL=bytes((192,0,2,10))
+TARGETS=tuple(bytes((198,51,100,i)) for i in (1,2,3))
+
+
+def response(request,target,*,local=LOCAL,fragment=0,options=b''):
+    ihl=20+len(options)
+    body=b'\0\0\0\0'+request[4:]
+    body=body[:2]+struct.pack('!H',echo.checksum(body))+body[4:]
+    return struct.pack('!BBHHHBBH4s4s',0x40|ihl//4,0,ihl+len(body),
+                       0,fragment,64,1,0,target,local)+options+body
+
+
+class Fake:
+    def __init__(self):
+        self.now=0.
+        self.sent=[]
+        self.queue=[]
+    def send(self,index,data):
+        self.sent.append((index,data))
+        self.queue.append((index,response(data,TARGETS[index])))
+    def receive(self,timeout):
+        if not self.queue:
+            self.now+=timeout
+            return None
+        self.now+=.01
+        return self.queue.pop(0)
+
+
+class EchoTests(unittest.TestCase):
+    def fixture(self):
+        io=Fake()
+        random=iter(range(1,100))
+        rounds=echo.EchoRounds(LOCAL,TARGETS,clock=lambda:io.now,
+            random_bytes=lambda n:bytes([next(random)])*n)
+        return io,rounds
+
+    def test_checksum_and_exact_reply(self):
+        self.assertEqual(echo.checksum(bytes.fromhex('0001f203f4f5f6f7')),0x220d)
+        payload=b'x'*56
+        request=echo.echo_request(65535,0,payload)
+        self.assertEqual(len(request),64)
+        self.assertEqual(echo.checksum(request),0)
+        reply=response(request,TARGETS[0],options=b'\x01'*4)
+        self.assertTrue(echo.echo_reply(reply,LOCAL,TARGETS[0],65535,0,payload))
+        for row in (reply[:-1],reply+b'x',response(request,TARGETS[1]),
+                    response(request,TARGETS[0],local=TARGETS[1]),
+                    response(request,TARGETS[0],fragment=0x2000),
+                    reply[:-1]+b'z'):
+            self.assertFalse(echo.echo_reply(row,LOCAL,TARGETS[0],65535,0,payload))
+        self.assertFalse(echo.echo_reply(reply,LOCAL,TARGETS[0],65535,1,payload))
+        self.assertFalse(echo.echo_reply(reply,LOCAL,TARGETS[0],65535,0,b'y'*56))
+
+    def test_three_requests_and_no_stale_replies(self):
+        io,rounds=self.fixture()
+        first=rounds.collect(io)
+        self.assertEqual(len(io.sent),3)
+        self.assertEqual(tuple(round(v,3) for v in first),(10.,20.,30.))
+        old=tuple(io.sent)
+        io.now=1.
+        io.queue=[(i,response(p,TARGETS[i])) for i,p in old]
+        second=rounds.collect(io)
+        self.assertEqual(len(io.sent),6)
+        self.assertEqual(tuple(round(v,3) for v in second),(40.,50.,60.))
+        self.assertNotEqual(io.sent[0][1],io.sent[3][1])
+
+    def test_missing_or_flooded_replies_never_invent_quorum(self):
+        io,rounds=self.fixture()
+        send=io.send
+        def only_first(i,data):
+            send(i,data)
+            if i!=0:
+                io.queue.pop()
+        io.send=only_first
+        result=rounds.collect(io)
+        self.assertIsNotNone(result[0])
+        self.assertEqual(result[1:],(None,None))
+        io,rounds=self.fixture()
+        io.receive=lambda timeout:(0,b'invalid')
+        self.assertEqual(rounds.collect(io),(None,None,None))
+        self.assertEqual(len(io.sent),3)
+
+    def test_clock_or_transport_fault_invalidates_rounds(self):
+        io,rounds=self.fixture()
+        rounds.collect(io)
+        with self.assertRaises(ValueError):
+            rounds.collect(io)
+        self.assertTrue(rounds.closed)
+        io,rounds=self.fixture()
+        io.receive=lambda timeout:(True,b'invalid')
+        with self.assertRaises(ValueError):
+            rounds.collect(io)
+        self.assertTrue(rounds.closed)
+
+    def test_refuse_invalid_scope_before_opening_socket(self):
+        for local,targets in ((LOCAL,(TARGETS[0],)*3),(b'',TARGETS),(LOCAL,(*TARGETS[:2],LOCAL))):
+            with self.assertRaises(ValueError):
+                echo.EchoRounds(local,targets)
+        with patch.object(echo.platform,'system',return_value='Linux'),patch.object(echo.socket,'socket') as sock:
+            with self.assertRaises(ValueError):
+                with echo.freebsd_echo_transport(LOCAL,TARGETS):
+                    self.fail('Unexpected raw socket')
+            sock.assert_not_called()
+
+    def test_descriptor_setup_cleanup_and_exact_targets(self):
+        sockets=[MagicMock() for _ in range(3)]
+        for sock in sockets:
+            sock.__enter__.return_value=sock
+        with patch.object(echo.platform,'system',return_value='FreeBSD'), \
+                patch.object(echo.os,'geteuid',return_value=0), \
+                patch.object(echo.socket,'socket',side_effect=sockets):
+            with echo.freebsd_echo_transport(LOCAL,TARGETS) as transport:
+                self.assertEqual(transport.sockets,tuple(sockets))
+                for sock,target in zip(sockets,TARGETS):
+                    sock.bind.assert_called_once_with(('192.0.2.10',0))
+                    sock.connect.assert_called_once_with((echo.socket.inet_ntoa(target),0))
+                    sock.setblocking.assert_called_once_with(False)
+                    sock.set_inheritable.assert_called_once_with(False)
+            for sock in sockets:
+                sock.__exit__.assert_called_once()
+
+    def test_partial_setup_failure_closes_descriptors(self):
+        first,second=MagicMock(),MagicMock()
+        first.__enter__.return_value=first
+        second.__enter__.return_value=second
+        second.bind.side_effect=OSError('fixture')
+        with patch.object(echo.platform,'system',return_value='FreeBSD'), \
+                patch.object(echo.os,'geteuid',return_value=0), \
+                patch.object(echo.socket,'socket',side_effect=(first,second)):
+            with self.assertRaises(OSError):
+                with echo.freebsd_echo_transport(LOCAL,TARGETS):
+                    self.fail('Unexpected open')
+        first.__exit__.assert_called_once()
+        second.__exit__.assert_called_once()
