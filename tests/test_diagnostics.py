@@ -152,6 +152,13 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn('learned_mbps',d.project_event(dict(row,learned_mbps=invalid)))
 
 
+    def test_boot_recovery_event_does_not_export_boot_identity_or_journal(self):
+        row=dict(ts=STAMP,event='isolated_boot_recovery',outcome='completed',
+                 automatic=True,boot_epoch={'boot':'a'*64,'source':'b'*64},
+                 route='c'*64,journal={'initial':[200.,40.]})
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,
+                         event='isolated_boot_recovery',outcome='completed'))
+
     def test_wan_rebind_event_redacts_old_and_new_route_identity(self):
         row=dict(ts=STAMP,event='isolated_wan_rebind',outcome='completed',
                  automatic=True,old_route='a'*64,new_route='b'*64,
