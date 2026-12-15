@@ -39,3 +39,24 @@ class IsolationTests(unittest.TestCase):
         result=isolation.probe(user.pw_uid,user.pw_gid)
         self.assertTrue(result['ok'],result)
         self.assertTrue(all(result['checks'].values()))
+
+
+    def test_fixture_report_is_bounded_by_absolute_deadline(self):
+        from unittest.mock import Mock
+        sock=Mock()
+        sock.recv.side_effect=(b'{',b'"x"',b':true}')
+        with self.assertRaises(TimeoutError):
+            isolation.read_fixture_report(sock,clock=Mock(side_effect=(0.,.1,2.,3.)))
+        self.assertEqual(sock.recv.call_count,2)
+        self.assertEqual([c.args[0] for c in sock.settimeout.call_args_list],[2.9,1.])
+
+    def test_fixture_report_rejects_ambiguous_json_and_oversize(self):
+        from unittest.mock import Mock
+        for payload in (b'{"x":true,"x":false}',b'{"x":NaN}',b'{"x":1e999}',b'x'*2049):
+            sock=Mock()
+            sock.recv.side_effect=(payload,b'')
+            with self.assertRaises(ValueError):
+                isolation.read_fixture_report(sock,clock=lambda:0.)
+        sock=Mock()
+        sock.recv.side_effect=(b'{"x":',b'true}',b'')
+        self.assertEqual(isolation.read_fixture_report(sock,clock=lambda:0.),{'x':True})
