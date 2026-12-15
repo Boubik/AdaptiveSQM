@@ -44,7 +44,7 @@ class MeasurementSources:
 
     def verified_counters(self):
         self.require_open()
-        return (self._verified_counters or self._counters)()
+        return (self._counters if self._verified_counters is None else self._verified_counters)()
 
     def probes(self):
         self.require_open()
