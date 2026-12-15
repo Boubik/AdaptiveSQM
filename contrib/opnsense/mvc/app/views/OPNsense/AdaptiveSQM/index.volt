@@ -37,7 +37,7 @@
         <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
             <label for="asqm-interval" >Interval</label>
-            <select id="asqm-interval" class="selectpicker" data-width="115px" data-style="btn-default">
+            <select id="asqm-interval" class="selectpicker" data-width="140px" data-style="btn-default">
                 <option value="5">5 s</option><option value="10">10 s</option><option value="15" selected>15 s</option>
                 <option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option>
             </select>
@@ -75,7 +75,7 @@
         <h3>Connection history</h3>
         <div class="form-inline">
             <label for="asqm-range">Time range</label>
-            <select id="asqm-range" class="selectpicker" data-width="160px" data-style="btn-default">
+            <select id="asqm-range" class="selectpicker" data-width="190px" data-style="btn-default">
                 <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option><option value="1440">Last 24 hours</option><option value="10080">Last 7 days</option><option value="43200">Last 30 days</option>
             </select>
         </div>
