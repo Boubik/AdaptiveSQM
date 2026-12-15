@@ -24,9 +24,10 @@ STAGES=(
 )
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
 PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
-               'guarded_echo':'--native-echo-poll','guarded_native':'--native-poll'}
+               'guarded_echo':'--native-echo-poll','guarded_counter_full':'--native-counter-full-poll',
+               'guarded_native':'--native-poll'}
 PROFILE_STAGES=tuple((mode,'native_trusted_measurements.py',20) for mode in PROFILE_FLAGS)
-COUNTER_PROFILES=('guarded_counter','guarded_native')
+COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native')
 ECHO_PROFILES=('guarded_echo','guarded_native')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
@@ -127,6 +128,8 @@ def profile_projection(row,name,count):
                 return None
         # A verified endpoint contributes to at most two adjacent intervals.
         if sum(2*c['both']+c['one'] for c in coverage.values())>2*(checks-1):
+            return None
+        if name=='guarded_counter_full' and coverage['full']['neither']:
             return None
         out['counter_endpoint_coverage']=coverage
     elif 'counter_endpoint_coverage' in row:
