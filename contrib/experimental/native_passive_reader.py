@@ -21,7 +21,21 @@ MAX_BUFFER=16384
 
 OPEN_FAILURES={-11:'bpf_layout_changed',-12:'bpf_descriptor_metadata',-1:'bpf_scope',-2:'bpf_version',-3:'bpf_buffer',
                -4:'bpf_attach',-5:'bpf_datalink',-6:'bpf_direction',
-               -7:'bpf_timestamp',-8:'bpf_filter',-9:'bpf_rights',-10:'bpf_device'}
+               -7:'bpf_timestamp',-8:'bpf_filter',-9:'bpf_rights',-10:'bpf_device',
+               -13:'bpf_reject_filter',-14:'bpf_buffer_mode',-15:'bpf_buffer_set',
+               -16:'bpf_immediate',-17:'bpf_buffer_readback',-18:'bpf_interface_changed',
+               -19:'bpf_lock',-20:'bpf_ioctl_limit',-21:'bpf_cap_limit',-22:'bpf_cap_verify'}
+READ_FAILURES={-1:'bpf_read_scope',-2:'bpf_stats_before',-3:'bpf_read_io',
+               -4:'bpf_stats_after',-5:'bpf_drop',-6:'bpf_decode'}
+CAPTURE_FAILURES=tuple(READ_FAILURES.values())+('bpf_read_unknown','capture_record',
+    'capture_drop','capture_batch','capture_timestamp','capture_budget','capture_drain',
+    'capture_merge','capture_internal')
+
+
+class CaptureReadError(ValueError):
+    def __init__(self,code):
+        self.code=code if code in CAPTURE_FAILURES else 'capture_internal'
+        super().__init__(self.code)
 
 
 class CaptureOpenError(ValueError):
@@ -81,12 +95,12 @@ class NativeReader:
         drops=ctypes.c_uint32()
         n=self.read(fd,size,self.local,out,layout,rows,MAX_PENDING,ctypes.byref(drops))
         if not 0<=n<=MAX_PENDING:
-            raise ValueError('Native BPF read refused')
+            raise CaptureReadError(READ_FAILURES.get(n,'bpf_read_unknown'))
         result=[]
         for row in rows[:n]:
             at=row.sec*1000000000+row.nsec
             if not ns(at) or row.nsec>=1000000000 or not 40<=row.len<=120:
-                raise ValueError('Invalid native BPF record')
+                raise CaptureReadError('capture_record')
             result.append((at,bytes(row.data[:row.len])))
         return tuple(result),drops.value
 
@@ -127,14 +141,14 @@ class Pair:
         for _ in range(MAX_READS_PER_DIRECTION):
             rows,drops=self.reader.collect(self.handles[out],out)
             if not drop(drops) or drops:
-                raise ValueError('Capture drops during native drain')
+                raise CaptureReadError('capture_drop')
             if type(rows) is not tuple or len(rows)>MAX_PENDING:
-                raise ValueError('Invalid native drain batch')
+                raise CaptureReadError('capture_batch')
             if not rows:
                 return tuple(records),drops
             for at,packet in rows:
                 if not ns(at) or (previous is not None and at<previous):
-                    raise ValueError('Native capture timestamp regression')
+                    raise CaptureReadError('capture_timestamp')
                 previous=at
                 # Initial descriptor attachment times differ. Never pair
                 # packets captured before the common epoch began.
@@ -142,8 +156,8 @@ class Pair:
                     continue
                 records.append((at,packet))
                 if len(records)>remaining:
-                    raise ValueError('Native capture merge budget exceeded')
-        raise ValueError('Native capture drain budget exhausted')
+                    raise CaptureReadError('capture_budget')
+        raise CaptureReadError('capture_drain')
 
     def collect(self):
         if self.closed:
@@ -158,7 +172,7 @@ class Pair:
             row=self.merge.consume(now_ns=now,watermark_ns=watermark,epoch=self.epoch,
                 inbound=inbound,outbound=outbound,drops=(a,b),drained=(True,True))
             if not row['ok']:
-                self.close()
+                raise CaptureReadError('capture_merge')
             return row
         except BaseException:
             self.close()
