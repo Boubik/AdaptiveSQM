@@ -56,6 +56,11 @@ class NativeReader:
         # Validate the exact IPv4 scope before any descriptor allocation.
         IPv4Handshake(local,bytes(32))
         self.interface,self.local=interface,local
+        # Single-owner sequential reader. Reuse bounded ctypes storage;
+        # each returned packet is an independent immutable bytes object.
+        self._rows=(Record*MAX_PENDING)()
+        self._drops=ctypes.c_uint32()
+        self._reading=False
         self.library=library
         library.asqm_bpf_abi.argtypes=[]
         library.asqm_bpf_abi.restype=ctypes.c_uint32
@@ -91,18 +96,32 @@ class NativeReader:
                 type(out) is not int or out not in (0,1)):
             raise ValueError('Invalid BPF read scope')
         fd,size,layout=handle
-        rows=(Record*MAX_PENDING)()
-        drops=ctypes.c_uint32()
-        n=self.read(fd,size,self.local,out,layout,rows,MAX_PENDING,ctypes.byref(drops))
-        if not 0<=n<=MAX_PENDING:
-            raise CaptureReadError(READ_FAILURES.get(n,'bpf_read_unknown'))
-        result=[]
-        for row in rows[:n]:
-            at=row.sec*1000000000+row.nsec
-            if not ns(at) or row.nsec>=1000000000 or not 40<=row.len<=120:
-                raise CaptureReadError('capture_record')
-            result.append((at,bytes(row.data[:row.len])))
-        return tuple(result),drops.value
+        if self._reading:
+            raise CaptureReadError('capture_internal')
+        self._reading=True
+        try:
+            self._drops.value=0
+            n=self.read(fd,size,self.local,out,layout,self._rows,MAX_PENDING,ctypes.byref(self._drops))
+            if not 0<=n<=MAX_PENDING:
+                raise CaptureReadError(READ_FAILURES.get(n,'bpf_read_unknown'))
+            if n==0:
+                return (),self._drops.value
+            result=[]
+            for i in range(n):
+                row=self._rows[i]
+                at=row.sec*1000000000+row.nsec
+                if not ns(at) or row.nsec>=1000000000 or not 40<=row.len<=120:
+                    raise CaptureReadError('capture_record')
+                result.append((at,bytes(row.data[:row.len])))
+            return tuple(result),self._drops.value
+        finally:
+            # Do not retain previously observed headers in the reusable buffer.
+            # The empty fast path does not touch the record storage.
+            if 'n' not in locals() or not 0<=n<=MAX_PENDING:
+                ctypes.memset(self._rows,0,ctypes.sizeof(self._rows))
+            elif n:
+                ctypes.memset(self._rows,0,n*ctypes.sizeof(Record))
+            self._reading=False
 
 
 class Pair:
