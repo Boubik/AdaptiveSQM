@@ -1,0 +1,119 @@
+"""Combined shadow cross-reader and lifecycle tests."""
+from contextlib import contextmanager
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import native_combined_shadow as combined
+from test_native_fq import LIVE,ROW
+
+IFACE='pppoe0'
+TARGETS=('1.1.1.1','8.8.8.8','9.9.9.9')
+ADDRESSES=combined.address.cli_addresses('inet 192.0.2.2 --> 192.0.2.1 netmask 0xffffffff')
+ROUTES=((IFACE,'192.0.2.1'),)*3
+
+
+def cli(rx,tx):
+    return dict(snapshot=LIVE,routes=ROUTES,addresses=ADDRESSES,counters=(rx,tx))
+
+
+def native(rx,tx):
+    return dict(routes=tuple((*r,7) for r in ROUTES),
+                addresses=(7,ADDRESSES),
+                counters=dict(schema=1,ifindex=7,counters=[rx,tx]),
+                rates=dict(schema=1,ids=[10,20],bps=[155000000,30000000],bandwidth_bits=32),
+                fq=(ROW,ROW))
+
+
+class CombinedTests(unittest.TestCase):
+    def test_all_readers_agree_on_one_interface(self):
+        first,last=cli(100,200),cli(120,220)
+        observed=native(110,210)
+        key,check=combined.compare(first,observed,last,LIVE,IFACE)
+        self.assertEqual(key[0],7)
+        self.assertEqual(key[3],(155000000,30000000))
+        self.assertTrue(check['cli_exact'])
+        for field,value in (
+            ('routes',((*ROUTES[0],8),(*ROUTES[1],7),(*ROUTES[2],7))),
+            ('addresses',(8,ADDRESSES)),
+            ('counters',dict(schema=1,ifindex=7,counters=[121,210])),
+            ('fq',((5001,*ROW[1:]),ROW)),
+            ('rates',dict(schema=1,ids=[10,20],bps=[156000000,30000000],bandwidth_bits=32))):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                combined.compare(first,dict(observed,**{field:value}),last,LIVE,IFACE)
+
+    def test_combined_lease_and_exact_epoch(self):
+        for kind in ('ok','rate','index','regression','route','state','lease'):
+            with self.subTest(kind=kind):
+                held=[]
+                @contextmanager
+                def lease():
+                    if kind=='lease':
+                        raise BlockingIOError('fixture')
+                    held.append(True)
+                    try:
+                        yield lambda:self.assertTrue(held)
+                    finally:
+                        held.pop()
+                state=dict(ok=True,fingerprint='a'*64)
+                cli_rows=[cli(100,200),cli(120,220),cli(130,230),cli(150,250)]
+                observations=[native(110,210),native(140,240)]
+                if kind=='rate':
+                    observations[-1]['rates']['bps'][0]+=1
+                if kind=='index':
+                    observations[-1]['addresses']=(8,ADDRESSES)
+                    observations[-1]['counters']['ifindex']=8
+                    observations[-1]['routes']=tuple((*r,8) for r in ROUTES)
+                if kind=='regression':
+                    cli_rows[-2]=cli(119,219)
+                routes=['b'*64]*5
+                if kind=='route':
+                    routes[-1]='c'*64
+                def read_cli(*args):
+                    self.assertTrue(held)
+                    return cli_rows.pop(0)
+                def read_native(*args):
+                    self.assertTrue(held)
+                    return observations.pop(0)
+                with patch.object(combined.acceptance,'stopped_lease',side_effect=lease), \
+                        patch.object(combined.acceptance,'stopped_observation',side_effect=[state,dict(state,ok=False) if kind=='state' else state]), \
+                        patch.object(combined,'build',return_value={}) as build, \
+                        patch.object(combined,'cli',side_effect=read_cli), \
+                        patch.object(combined,'native',side_effect=read_native), \
+                        patch.object(combined.sqm,'snapshot',return_value=LIVE), \
+                        patch.object(combined.sqm,'IFACE',IFACE), \
+                        patch.object(combined.sqm,'TARGETS',TARGETS), \
+                        patch.object(combined.sqm,'route_identity',side_effect=routes):
+                    result=combined.collect(2)
+                self.assertEqual(result['ok'],kind=='ok',result)
+                self.assertFalse(result['production_authorization'])
+                self.assertFalse(held)
+                if kind=='lease':
+                    build.assert_not_called()
+                else:
+                    build.assert_called_once()
+                if kind=='ok':
+                    self.assertEqual(result['subprocesses_per_native_read'],0)
+                    self.assertEqual(result['samples'],2)
+                    self.assertNotIn('192.0.2.',str(result))
+
+    def test_compile_exact_verified_source_bytes_and_fixed_flags(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            wrapper=Mock(return_value='reader')
+            specs=(('counter',Path('/fixture/counter.c'),wrapper),)
+            def compile(argv,**kwargs):
+                self.assertEqual(Path(argv[-3]).read_bytes(),b'checked source')
+                self.assertEqual(argv[0],'/usr/bin/cc')
+                self.assertTrue(kwargs['close_fds'])
+                self.assertIn('-Werror',argv)
+            with patch.object(combined,'READERS',specs), \
+                    patch.object(combined.shadow,'read_source',return_value=b'checked source'), \
+                    patch.object(combined.subprocess,'run',side_effect=compile), \
+                    patch.object(combined.ctypes,'CDLL',return_value='library'):
+                self.assertEqual(combined.build(root),{'counter':'reader'})
+                wrapper.assert_called_once_with('library')
