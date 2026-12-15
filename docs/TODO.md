@@ -671,3 +671,21 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   regression; no fallback. CLI default unchanged. Native scope covers
   supported IPv4 address representation only; no live write authority.
   Target retest required; capture event-driven delivery remains next.
+
+
+- [x] Add opt-in stopped sandbox --event-driven readiness experiment:
+  poll the existing two CAP_EVENT descriptors for at most 250/500 ms;
+  wake on readable or timeout, then always drain both streams and check
+  drops/watermark. No packet read or aggregate on unexpected poll flags.
+  Preserve 512-byte IPC and exact sequence; count ready/timeout wakes,
+  impose 100 ms pause between cycles. No active reference in this mode
+  (count-based ICMP pacing would oversample busy traffic). Vendor lease
+  covers each bounded wait+drain in this first lab path; future continuous
+  design must decouple readiness from vendor lock without stale evidence.
+  Linux real-pipe and mocked readiness tests; actual FreeBSD BPF poll
+  semantics and overhead still need target test. No new installed code.
+- [x] Native passive guard CLI parity uses one ifconfig + three route
+  calls per side (previously two + six); recreate the exact existing
+  route fingerprint from those observations, verify against pinned
+  identity. Preserve before/after parity, reject slow initial brackets
+  and report fixed scope fault stage. No change to production guard.
