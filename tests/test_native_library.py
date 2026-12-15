@@ -1,0 +1,91 @@
+"""Mocked compiler/loader only; no privileged commands or actual native execution."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib/experimental'))
+import native_library as lib
+
+
+class NativeLibraryTests(unittest.TestCase):
+    source=b'fixed fixture source'
+    sha=hashlib.sha256(source).hexdigest()
+
+    def test_platform_and_digest_refused_before_compiler(self):
+        guard=Mock()
+        with patch.object(lib.platform,'system',return_value='Linux'), \
+                patch.object(lib.subprocess,'run') as compiler:
+            with self.assertRaises(ValueError):
+                with lib.counter_library(self.source,self.sha,guard):
+                    self.fail('unexpected')
+            for source,sha in ((self.source,'0'*64),(b'',self.sha),('text',self.sha)):
+                with self.assertRaises(ValueError):
+                    with lib._build_counter(source,sha,guard):
+                        self.fail('unexpected')
+            compiler.assert_not_called()
+            guard.assert_not_called()
+
+    def test_private_build_guard_and_cleanup(self):
+        guard=Mock()
+        loaded=Mock()
+        paths=[]
+        def compile_fixture(argv,**kwargs):
+            directory=kwargs['cwd']
+            paths.append(directory)
+            self.assertEqual(directory.stat().st_mode&0o777,0o700)
+            self.assertEqual(argv[0],lib.CC)
+            self.assertEqual((directory/'counter.c').read_bytes(),self.source)
+            self.assertEqual((directory/'counter.c').stat().st_mode&0o777,0o600)
+            self.assertEqual(kwargs['env']['TMPDIR'],str(directory))
+            self.assertTrue(kwargs['close_fds'])
+            self.assertEqual(kwargs['timeout'],30)
+            (directory/'counter.so').write_bytes(b'\x7fELFfixture')
+        def load_fixture(path,**kwargs):
+            self.assertGreaterEqual(guard.call_count,4)
+            self.assertEqual(Path(path).stat().st_mode&0o777,0o500)
+            self.assertEqual(kwargs['mode'],os.RTLD_LOCAL|os.RTLD_NOW)
+            return loaded
+        with patch.object(lib.subprocess,'run',side_effect=compile_fixture), \
+                patch.object(lib.ctypes,'CDLL',side_effect=load_fixture):
+            with lib._build_counter(self.source,self.sha,guard) as result:
+                self.assertIs(result,loaded)
+                self.assertTrue(paths[0].exists())
+            self.assertFalse(paths[0].exists())
+        self.assertGreaterEqual(guard.call_count,5)
+
+    def test_bad_output_source_mutation_or_guard_failure_never_loads(self):
+        for fault in ('not_elf','symlink','hardlink','source','mode','guard','compile'):
+            with self.subTest(fault=fault):
+                paths=[]
+                guard=Mock(side_effect=[None,None,ValueError('fixture')] if fault=='guard' else None)
+                def compile_fixture(argv,**kwargs):
+                    directory=kwargs['cwd']
+                    paths.append(directory)
+                    target=directory/'counter.so'
+                    if fault=='compile':
+                        raise subprocess.CalledProcessError(1,argv)
+                    if fault in ('symlink','hardlink'):
+                        other=directory/'other'
+                        other.write_bytes(b'\x7fELFfixture')
+                        if fault=='symlink':
+                            target.symlink_to(other)
+                        else:
+                            os.link(other,target)
+                    else:
+                        target.write_bytes(b'wrong' if fault=='not_elf' else b'\x7fELFfixture')
+                    if fault=='mode':
+                        target.chmod(0o666)
+                    if fault=='source':
+                        (directory/'counter.c').write_bytes(b'changed')
+                with patch.object(lib.subprocess,'run',side_effect=compile_fixture), \
+                        patch.object(lib.ctypes,'CDLL') as load:
+                    with self.assertRaises((OSError,ValueError,subprocess.SubprocessError)):
+                        with lib._build_counter(self.source,self.sha,guard):
+                            self.fail('unexpected')
+                    load.assert_not_called()
+                self.assertEqual(len(paths),1)
+                self.assertFalse(paths[0].exists())
