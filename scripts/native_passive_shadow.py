@@ -312,6 +312,8 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                                 **({'event_wait_ms':period_ms} if event_driven else {})))
                     stage='capture_read'
                     def sample():
+                        if event_driven:
+                            return pair.collect(boundary=lambda:gate.hold(generation))
                         with gate.hold(generation):
                             return pair.collect()
                     reference=None
@@ -334,7 +336,7 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                             raise ValueError('Incomplete passive readiness accounting')
                         report['event_wait']=dict(timeout_ms=period_ms,min_pause_ms=100,
                             ready_wakes=pair.ready_wakes,timeout_wakes=pair.timeout_wakes)
-                        report['note']+=' Event mode waits for readiness or bounded timeout before full drain; 100 ms pause between cycles; timing includes waiting.'
+                        report['note']+=' Event mode waits outside the vendor lease for readiness or bounded timeout, then drains under the original generation; 100 ms pause between cycles; timing includes waiting.'
                     with sqm.COMMAND_LOCK:
                         report['collection_commands']={name:sqm.COMMAND_COUNTS.get(name,0)-command_start.get(name,0)
                             for name in sqm.NATIVE_COMMANDS
