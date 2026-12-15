@@ -658,3 +658,16 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Prioritize event-driven bounded passive capture and cheaper independently
   verified route/address guards; do not infer production savings from
   microbenchmarks alone.
+
+
+- Target 75efa72: passive BPF DLT_NULL + Capsicum now passes at both
+  250 and 500 ms. Sparse traffic: 6 / 4 headers, no fresh windows.
+  530 / 330 CLI commands, 21.329 / 15.243 percent of one core,
+  sequential unmatched load. Guard overhead dominates. Add optional
+  stopped sandbox-only --native-scope-guard using the already target
+  tested native route/address readers, exact pinned native scope on
+  every guard, CLI brackets on first/every tenth/2-second expiry and
+  final check. Refuse changed index/address/routes, mismatch or clock
+  regression; no fallback. CLI default unchanged. Native scope covers
+  supported IPv4 address representation only; no live write authority.
+  Target retest required; capture event-driven delivery remains next.
