@@ -173,25 +173,33 @@ def learned_projection(state,now):
     if (type(row) is not dict or type(row.get('schema')) is not int or
             not ((row['schema']==1 and set(row)=={'schema','identity','route','entries'} and
                   all(token(row[k]) for k in ('identity','route'))) or
-                 (row['schema']==2 and set(row)=={'schema','scope','entries'} and token(row['scope']))) or
+                 (row['schema']==2 and set(row)=={'schema','scope','entries'} and token(row['scope'])) or
+                 (row['schema']==3 and set(row)=={'schema','scope','entries','last_confirmed'} and token(row['scope']) and
+                  type(row['last_confirmed']) is list and len(row['last_confirmed'])==2)) or
             type(row['entries']) is not list or len(row['entries'])!=2):
         return result
     result['readable']=True
-    for i,entry in enumerate(row['entries']):
-        fields={'rate_kbit','confirmed_at'}
-        if row['schema']==2:
-            fields|={'identity','route'}
-        if (type(entry) is not dict or set(entry)!=fields or
-                (row['schema']==2 and not all(token(entry[k]) for k in ('identity','route'))) or
-                type(entry['rate_kbit']) is not int or not 1<=entry['rate_kbit']<=sqm.TECH_MAX*1000 or
-                type(entry['confirmed_at']) not in (int,float) or
-                not now-10**10<=entry['confirmed_at']<=now):
-            continue
-        seconds=now-entry['confirmed_at']
-        result['directions'][i]=dict(rate_mbps=entry['rate_kbit']/1000,
-            age_seconds=round(seconds,1),within_age_limit=seconds<=6*3600)
-        if row['schema']==2:
-            result['directions'][i]['within_changed_epoch_age_limit']=seconds<=2*3600
+    def project(entries):
+        directions=[None,None]
+        for i,entry in enumerate(entries):
+            fields={'rate_kbit','confirmed_at'}
+            if row['schema'] in (2,3):
+                fields|={'identity','route'}
+            if (type(entry) is not dict or set(entry)!=fields or
+                    (row['schema'] in (2,3) and not all(token(entry[k]) for k in ('identity','route'))) or
+                    type(entry['rate_kbit']) is not int or not 1<=entry['rate_kbit']<=sqm.TECH_MAX*1000 or
+                    type(entry['confirmed_at']) not in (int,float) or
+                    not now-10**10<=entry['confirmed_at']<=now):
+                continue
+            seconds=now-entry['confirmed_at']
+            directions[i]=dict(rate_mbps=entry['rate_kbit']/1000,
+                age_seconds=round(seconds,1),within_age_limit=seconds<=6*3600)
+            if row['schema'] in (2,3):
+                directions[i]['within_changed_epoch_age_limit']=seconds<=2*3600
+        return directions
+    result['directions']=project(row['entries'])
+    if row['schema']==3:
+        result['last_confirmed_steps']=project(row['last_confirmed'])
     return result
 
 
