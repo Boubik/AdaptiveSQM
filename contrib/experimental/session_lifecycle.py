@@ -16,7 +16,7 @@ def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
     No untrusted worker reason, rate or acknowledgement authorizes recovery.
     """
     p=backend.policy
-    if (type(closed_epoch) is not bool or (closed_epoch and not(local_stop and p.closed)) or
+    if (type(closed_epoch) is not bool or (closed_epoch and not p.closed) or
             (p.closed and not closed_epoch) or backend.prepared is not None or p.pending is not None):
         raise ValueError('Unresolved transaction at clean stop')
     backend.guard()
@@ -31,6 +31,9 @@ def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
     if (row['allowed']!=[list(live[1])] or
             row['initial']!=[v/1000 for v in initial]):
         raise ValueError('Clean stop recovery state changed')
+    if closed_epoch and not local_stop and (backend.gain.probe is not None or
+            'unconfirmed_increase' in row):
+        raise ValueError('Counter fallback requires settled gain state')
     # An unconfirmed increase can be restored to the pinned session initial
     # rates, but is never accepted as a successful gain on shutdown.
     if not local_stop:
@@ -61,7 +64,7 @@ class StopDuringPause(Exception):
     """Requested termination at a no-write pause boundary."""
 
 
-def run(cycle,*,count,stopping,wait,publish,progress):
+def run(cycle,*,count,stopping,wait,publish,progress,boundary=nullcontext):
     """Drive a bounded session with injected trusted scheduler and callbacks.
 
     wait() waits until the next sample, returning to this function before
@@ -81,7 +84,8 @@ def run(cycle,*,count,stopping,wait,publish,progress):
             raise ValueError('Session stop requested before dispatch')
         original_alive()
     try:
-        cycle.start()
+        with boundary():
+            cycle.start()
         cycle.alive=alive
         for _ in range(count):
             if stopping():
@@ -89,7 +93,8 @@ def run(cycle,*,count,stopping,wait,publish,progress):
             wait()
             if stopping():
                 break
-            result=cycle.step()
+            with boundary():
+                result=cycle.step()
             steps+=1
             commits+=int(result['committed'])
             gain_confirmations+=int(result['gain_confirmed'])
@@ -98,7 +103,8 @@ def run(cycle,*,count,stopping,wait,publish,progress):
         # No worker receives any more requests. Close its IPC before
         # recovery; the independent writer lease remains held.
         cycle.client.close()
-        restore_clean(cycle.backend,initial)
+        with boundary():
+            restore_clean(cycle.backend,initial)
         return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
                     samples=steps,commits=commits,gain_confirmations=gain_confirmations,
                     restored=True)
