@@ -473,7 +473,8 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   weaken the fresh-history gate for an artificial benchmark improvement.
 - [x] Extract native counter ABI and pinned adapter into a dependency-free
   trusted module; move periodic parity budget into source, allow irreversible
-  retirement. Guarded stopped profile uses it, no installation/activation.
+  retirement. Guarded stopped profile uses it; now installed as dormant
+  manifest-verified source, not activated.
 - [x] Add owned native echo source with irreversible retirement and bounded
   result validation. Keep normal missing replies distinct from terminal
   source faults; guarded stopped profile retires both adapters on exit.
@@ -500,3 +501,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   unchanged. Four-way mock lifecycle and command-accounting coverage.
   Exact stopped target results and safe installed native library provenance
   are still required before activating a native source in the broker.
+
+- [x] Fix missing four-profile registry detected by CI; completed CI at
+  33d63d6 passed. Extend installation bundle with dormant native counter,
+  echo and library modules plus digest-pinned C data asset. The loader
+  refuses to execute a non-Python asset; installer does not run compiler.
+- [x] Build native counter library only from verified bytes and digest,
+  using fixed compiler arguments and private pinned temporary directory.
+  Reject symlinks/hardlinks, unsafe permissions, altered source and non-ELF
+  outputs; recheck lifecycle guard and output around dynamic loading. Use
+  in stopped guarded profiles with mocked compiler/loader regression tests.
+- [ ] Verify new native build path and bundle installation on FreeBSD;
+  separate active-source selection and fallback from dormant installation.
