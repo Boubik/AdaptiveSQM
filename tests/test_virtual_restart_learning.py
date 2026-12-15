@@ -44,3 +44,21 @@ class VirtualRestartTests(unittest.TestCase):
         self.assertTrue(expired['restored'])
         self.assertIsNone(reduced['target_confirmed_at_sample'])
         self.assertLess(reduced['last_rates_kbit'][1],fixture.INITIAL[1])
+
+
+    def test_interrupted_demand_retraces_with_retained_hint_in_same_worker(self):
+        import tempfile
+        from unittest.mock import patch
+        for direction in (0,1):
+            for uncertain in (False,True):
+                with self.subTest(direction=direction,uncertain=uncertain), \
+                        tempfile.TemporaryDirectory() as tmp, \
+                        patch.object(fixture.sqm,'run',side_effect=ValueError('Native I/O prohibited')):
+                    row=fixture.interrupted_warm_retrace(tmp,direction,uncertain=uncertain)
+                    expected=(fixture.TARGET,fixture.UPLOAD_CAPS[1])[direction]
+                    self.assertEqual(row['launch_hint_kbit'],expected)
+                    self.assertEqual(row['broker_after_kbit'],None if uncertain else expected)
+                    self.assertEqual(row['worker_after_mbps'],None if uncertain else expected/1000)
+                    self.assertGreaterEqual(row['resumed_gain_at'],row['rollback_at']+35)
+                    self.assertEqual(row['gains'],1)
+                    self.assertTrue(row['restored'])
