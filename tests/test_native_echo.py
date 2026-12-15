@@ -191,3 +191,41 @@ class EchoTests(unittest.TestCase):
                 patch.object(echo.select,'select',return_value=(list(sockets),[],[])) as wait:
             self.assertIsNone(transport.receive(.1))
             wait.assert_called_once()
+
+
+    def test_owned_echo_source_retires_on_bad_result_not_missing_replies(self):
+        from unittest.mock import Mock
+        transport=Mock()
+        rounds=Mock()
+        rounds.collect.side_effect=[(None,None,None),(10.,12.,14.),(True,12.,14.)]
+        source=echo.EchoSource(rounds,transport)
+        self.assertEqual(source(),(None,None,None))
+        self.assertEqual(source(),(10.,12.,14.))
+        self.assertEqual(source.completed,2)
+        with self.assertRaises(ValueError):
+            source()
+        self.assertTrue(source.closed)
+        with self.assertRaises(ValueError):
+            source()
+        self.assertEqual(rounds.collect.call_count,3)
+        for call in rounds.collect.call_args_list:
+            self.assertEqual(call.args,(transport,))
+
+    def test_owned_echo_source_never_reopens_after_retire_or_transport_fault(self):
+        from unittest.mock import Mock
+        for invalid in (OSError('fixture'),(float('nan'),None,None),(851.,None,None)):
+            rounds=Mock()
+            rounds.collect.side_effect=[invalid]
+            source=echo.EchoSource(rounds,Mock())
+            with self.assertRaises((OSError,ValueError)):
+                source()
+            source.retire()
+            with self.assertRaises(ValueError):
+                source()
+            rounds.collect.assert_called_once()
+        rounds=Mock()
+        source=echo.EchoSource(rounds,Mock())
+        source.retire()
+        with self.assertRaises(ValueError):
+            source()
+        rounds.collect.assert_not_called()
