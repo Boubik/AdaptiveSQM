@@ -195,6 +195,9 @@ def collect(count,*,compare_active=False,sandbox_user=None):
                                 guard()
                                 return replies
                     report=measure(count,sample,reference=reference)
+                    if pair.datalink not in ('raw','null'):
+                        raise ValueError('Unverified capture datalink')
+                    report['datalink']=pair.datalink
                     report['sandboxed']=identity is not None
                     if identity is not None:
                         report['note']+=' Child CPU includes setup and reaping; fixed aggregate IPC only.'
