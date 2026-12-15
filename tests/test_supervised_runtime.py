@@ -857,6 +857,7 @@ class PreparedCounterTests(unittest.TestCase):
                     self.assertEqual(result,dict(ok=True,samples=32,commits=1,gain_confirmations=1,
                         restored=True,counter_fallback=True))
                     self.assertEqual(publish.call_count,32)
+                    self.assertEqual([c.args[0]['sequence'] for c in publish.call_args_list],list(range(1,33)))
                 else:
                     with self.assertRaises(ValueError):
                         run()
