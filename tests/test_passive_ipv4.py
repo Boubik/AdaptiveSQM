@@ -45,7 +45,7 @@ class PassiveIPv4Tests(unittest.TestCase):
     def test_fragments_data_and_unsupported_flags_rejected(self):
         for kwargs in (dict(fragment=0x2000),dict(fragment=1),dict(fragment=0x8000),
                        dict(payload=b'secret'),dict(flags=16),dict(flags=3),
-                       dict(flags=194),dict(ack=10),dict(protocol=17),dict(ports=(0,443))):
+                       dict(flags=66),dict(flags=130),dict(ack=10),dict(protocol=17),dict(ports=(0,443))):
             with self.subTest(kwargs=kwargs):
                 self.assertIsNone(self.parser.normalize(packet(**kwargs),'out'))
         self.assertIsNotNone(self.parser.normalize(packet(fragment=0x4000),'out'))
@@ -76,3 +76,18 @@ class PassiveIPv4Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 IPv4Handshake(local,key)
         self.assertIsNone(self.parser.normalize(bytearray(packet()),'out'))
+
+
+    def test_classic_ecn_flags_exhaustive_and_pairing(self):
+        for incoming in (False,True):
+            for flags in range(256):
+                parsed=self.parser.normalize(packet(incoming=incoming,flags=flags),
+                                             'in' if incoming else 'out')
+                self.assertEqual(parsed is not None,flags in ((18,82) if incoming else (2,194)))
+        tracker=HandshakeRTT()
+        tracker.observe(1.,*self.parser.normalize(packet(flags=194),'out'))
+        tracker.observe(1.025,*self.parser.normalize(packet(incoming=True,flags=82),'in'))
+        self.assertEqual(tracker.summary(1.1)['median_ms'],25.)
+        for incoming,flags in ((False,194),(True,82)):
+            data=packet(incoming=incoming,flags=flags,payload=b'x')
+            self.assertIsNone(self.parser.normalize(data,'in' if incoming else 'out'))
