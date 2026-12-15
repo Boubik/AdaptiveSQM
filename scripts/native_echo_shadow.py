@@ -56,7 +56,16 @@ def summary(native,cli):
         valid_replies(b)
         match+=int((sum(v is not None for v in a)>=2)==(sum(v is not None for v in b)>=2))
         differences.extend(abs(x-y) for x,y in zip(a,b) if x is not None and y is not None)
-    return dict(samples=len(native),native_replies=sum(v is not None for row in native for v in row),
+    targets=[]
+    for i in range(3):
+        paired=[abs(a[i]-b[i]) for a,b in zip(native,cli) if a[i] is not None and b[i] is not None]
+        native_only=sum(a[i] is not None and b[i] is None for a,b in zip(native,cli))
+        cli_only=sum(a[i] is None and b[i] is not None for a,b in zip(native,cli))
+        targets.append(dict(slot=i+1,paired=len(paired),native_only=native_only,
+            cli_only=cli_only,neither=len(native)-len(paired)-native_only-cli_only,
+            median_difference_ms=round(statistics.median(paired),3) if paired else None,
+            max_difference_ms=round(max(paired),3) if paired else None))
+    return dict(samples=len(native),target_comparison=targets,native_replies=sum(v is not None for row in native for v in row),
         cli_replies=sum(v is not None for row in cli for v in row),
         native_quorum_samples=sum(sum(v is not None for v in row)>=2 for row in native),
         cli_quorum_samples=sum(sum(v is not None for v in row)>=2 for row in cli),
