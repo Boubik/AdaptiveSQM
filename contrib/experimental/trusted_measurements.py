@@ -269,10 +269,19 @@ class Collector:
                 self.state(rates)
                 self.previous=None
                 raise ValueError('Counter epoch changed or measurement gap: counter_regressed')
+        # In the lean runtime a settled, already calibrated active sample
+        # needs one current native snapshot, not two. The writer lease and
+        # vendor shared lock span this read-only cycle. Full transaction,
+        # pending gain, periodic idle validation and calibration stay strict.
+        single=(self.lean_idle and not force_full and not light and not self.was_idle and
+                self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         if not light:
-            # Full observation is unchanged for load, probe, startup, and
-            # periodic revalidation. Re-read counters inside the bracket.
-            if self.compact_poll:
+            # Re-read counters inside the route/source bracket on load.
+            if single:
+                if self.reader.sources()!=self.reader.source:
+                    raise ValueError('Measurement source changed before observation')
+                self.check_route()
+            elif self.compact_poll:
                 self._state(rates,route_before=True,route_after=False)
             else:
                 self.state(rates)
@@ -311,7 +320,7 @@ class Collector:
                 self.state(rates)
             elif self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed during idle observation')
-        elif self.compact_poll:
+        elif single or self.compact_poll:
             self._state(rates,route_before=False,route_after=True)
         else:
             self.state(rates)
@@ -344,7 +353,7 @@ class Collector:
             self.recent.append(raw)
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
         self.was_idle=idle and ready
-        if not light:
+        if not light and not single:
             self.last_full=end
         kind=IdleObservation if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
