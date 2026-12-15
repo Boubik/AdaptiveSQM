@@ -73,8 +73,9 @@ def build(directory):
 
 
 def cli(iface,targets):
-    return dict(snapshot=sqm.snapshot(),
-                rules=rules.cli_rules(sqm.run('/sbin/ipfw','list')),
+    live,rule_text=sqm.snapshot_with_rules()
+    return dict(snapshot=live,
+                rules=rules.cli_rules(rule_text),
                 routes=tuple(route.cli_route(t) for t in targets),
                 addresses=address.cli_addresses(sqm.wan_interface_observation()),
                 counters=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface)))
