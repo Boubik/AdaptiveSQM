@@ -293,8 +293,8 @@ regulation or safety benefit.
   and dispatch; no worker-provided timer. Virtual lifecycle and interrupted
   retrace coverage; native rotation still to verify.
 - [x] Strict recent-history JSON decoding (duplicate fields, nonfinite
-  constants and overflowed floats); latest record wins on exact repeated
-  timestamp, distinct fractional seconds retained. Align graph selection and
+  constants and overflowed floats); preserve raw records, latest record wins
+  in chart projection on exact repeated timestamp; fractional seconds retained. Align graph selection and
   24-hour labels; offline history and dashboard regressions added.
 - [ ] RC2 native lifecycle/soak, further warm retrace improvements, GUI and
   security review remain required before release.
