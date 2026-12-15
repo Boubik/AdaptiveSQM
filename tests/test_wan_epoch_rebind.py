@@ -234,6 +234,16 @@ class WanEpochTests(unittest.TestCase):
         self.assertTrue(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_read_recovery_refuses_replaced_inode_and_oversized_file(self):
+        original=self.v.path.read_bytes()
+        with patch.object(sqm.os.path,'samestat',return_value=False):
+            with self.assertRaisesRegex(ValueError,'changed during read'):
+                self.v.journal()
+        self.assertEqual(self.v.path.read_bytes(),original)
+        self.v.path.write_bytes(b'x'*65537)
+        with self.assertRaisesRegex(ValueError,'Oversized recovery journal'):
+            self.v.journal()
+
     def test_archive_failure_retains_active_receipt(self):
         with patch.object(sqm,'atomic_json',side_effect=OSError('disk failure')):
             with self.assertRaises(OSError):
