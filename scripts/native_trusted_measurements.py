@@ -417,7 +417,10 @@ def native_profile(*,use_native):
             measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
                              probe_source=probe,cycle_boundary=boundary)
             if measured.get('ok') is not True:
-                return dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
+                refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
+                if use_native and pinned.failure is not None:
+                    refused['counter_failure']=pinned.failure
+                return refused
             stage='final_state'
             with boundary():
                 if use_native:
@@ -436,6 +439,8 @@ def native_profile(*,use_native):
         result['failed_stage']=stage
         if stage=='compile':
             result['failure_code']=shadow.compile_failure(exc)
+        if isinstance(exc,counters.CounterEpochFault):
+            result['counter_failure']=exc.reason
     return result
 
 
