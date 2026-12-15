@@ -153,3 +153,23 @@ class NativeBPFFixtureTests(unittest.TestCase):
                 bad[i]^=1
                 self.assertEqual(evaluate(program,bytes(bad)+raw),0)
                 self.assertEqual(self.decode(self.encoded(bytes(bad)+raw),out=out,layout=4)[0],-1)
+
+
+    def test_classic_ecn_exact_flags_in_both_native_layouts(self):
+        for layout in (0,4):
+            prefix=struct.pack('=I',2) if layout else b''
+            for out in (0,1):
+                rows=(Insn*64)()
+                count=self.lib.asqm_bpf_filter_layout(LOCAL,out,layout,rows,64)
+                self.assertTrue(0<count<=64)
+                program=tuple((v.code,v.jt,v.jf,v.k) for v in rows[:count])
+                for flags in range(256):
+                    data=packet(incoming=not out,flags=flags,tcp_options=b'\x01'*8)
+                    frame=prefix+data
+                    allowed=flags in ((2,194) if out else (18,82))
+                    self.assertEqual(evaluate(program,frame),len(frame) if allowed else 0)
+                    self.assertEqual(self.decode(self.encoded(frame),out=out,layout=layout)[0],
+                                     1 if allowed else -1)
+                data=packet(incoming=not out,flags=194 if out else 82,payload=b'x')
+                self.assertEqual(evaluate(program,prefix+data),0)
+                self.assertEqual(self.decode(self.encoded(prefix+data),out=out,layout=layout)[0],-1)
