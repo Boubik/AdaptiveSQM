@@ -1,0 +1,194 @@
+"""Power-loss restart regressions using real disposable receipts, no kernel writes."""
+from pathlib import Path
+import hashlib
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+from virtual_regulation_fixture import Virtual,LocalClient,sqm
+import supervised_runtime as runtime
+
+OLD_BOOT='e'*64
+NEW_BOOT='f'*64
+BINDING='a'*64
+INITIAL=(200000,40000)
+
+
+class BootRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state=Path(tmp.name)
+        self.v=Virtual(tmp.name)
+        self.config=runtime.Config('pppoe0',BINDING,sqm.DEFAULT_TARGETS,
+                                  (None,None),(300.,60.),(20.,30.,50.),None)
+        row=self.v.journal()
+        row['binding_token']=BINDING
+        row['boot_epoch']=dict(boot=OLD_BOOT,source=self.v.source)
+        self.v.backend.ops.BINDING_TOKEN=BINDING
+        sqm.atomic_json(self.v.path,row)
+        self.v.route='d'*64
+        self.configured=dict(binding_token=BINDING,interface='pppoe0',
+            probe_targets=list(sqm.DEFAULT_TARGETS),rates_mbps=[200.,40.],
+            route=self.v.route,config_sha256=hashlib.sha256(b'fixture').hexdigest())
+        for key,value in (('config_bytes',b'fixture'),('binding_rules',('a','b')),
+                          ('collect_inventory',{}),('reload_evidence',self.configured)):
+            p=patch.object(sqm,key,return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.guard=Mock()
+        self.boot=NEW_BOOT
+        self.stopping=False
+
+    def retire(self):
+        with patch.object(sqm,'write_rate') as write:
+            try:
+                return runtime.retire_boot_recovery(self.state,self.v.reader,
+                    self.config,self.boot,self.guard,lambda:self.stopping,
+                    boot_check=lambda:self.boot)
+            finally:
+                write.assert_not_called()
+
+    def test_actual_reboot_accepts_settled_and_interrupted_transactions_without_writes(self):
+        original=self.v.journal()
+        for allowed,marker in (
+            ([[205.,40.]],None),
+            ([[200.,40.],[195.,40.]],None),
+            ([[200.,40.],[205.,40.]],dict(direction=0,before=[200.,40.],after=[205.,40.])),
+            ([[205.,40.]],dict(direction=0,before=[200.,40.],after=[205.,40.])),
+            ([[200.,39.],[200.,40.]],None)):
+            with self.subTest(allowed=allowed,marker=marker):
+                row=dict(original,allowed=allowed)
+                if marker is not None:
+                    row['unconfirmed_increase']=marker
+                sqm.atomic_json(self.v.path,row)
+                result=self.retire()
+                self.assertEqual(result[1:],(self.v.route,INITIAL))
+                self.assertFalse(self.v.path.exists())
+                archive=sqm.bounded_private_json(self.state/'last-boot-recovery.json',262144)
+                self.assertEqual(archive['journal'],row)
+                self.assertEqual(archive['reason'],'verified_new_boot_configured_pair')
+                self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(list(self.state.glob('last-boot-recovery*'))),1)
+
+    def test_same_boot_missing_provenance_or_invalid_source_refused(self):
+        old=self.v.journal()
+        for change in ('same','missing','source','unsupported'):
+            with self.subTest(change=change):
+                row=dict(old)
+                self.boot=NEW_BOOT
+                if change=='same':
+                    self.boot=OLD_BOOT
+                elif change=='missing':
+                    row.pop('boot_epoch')
+                elif change=='source':
+                    row['boot_epoch']=dict(boot=OLD_BOOT,source='c'*64)
+                else:
+                    self.boot=None
+                sqm.atomic_json(self.v.path,row)
+                with self.assertRaises(ValueError):
+                    self.retire()
+                self.assertEqual(self.v.journal(),row)
+        self.assertFalse((self.state/'last-boot-recovery.json').exists())
+
+    def test_foreign_pair_changed_binding_or_invalid_marker_refused(self):
+        original=self.v.journal()
+        native=self.v.live
+        for kind in ('native_rate','native_signature','binding','targets','initial','marker','allowed'):
+            with self.subTest(kind=kind):
+                row=dict(original)
+                self.v.live=native
+                if kind=='native_rate':
+                    self.v.live=(native[0],(205.,40.),native[2])
+                elif kind=='native_signature':
+                    self.v.live=(native[0],native[1],(('different',),native[2][1]))
+                elif kind=='binding':
+                    row['binding_token']='d'*64
+                elif kind=='targets':
+                    row['probe_targets']=['192.0.2.1',*row['probe_targets'][1:]]
+                elif kind=='initial':
+                    row['initial']=[199.,40.]
+                elif kind=='marker':
+                    row['unconfirmed_increase']=dict(direction=True,before=[200.,40.],after=[205.,40.])
+                else:
+                    row['allowed']=[[199.,39.],[200.,40.]]
+                sqm.atomic_json(self.v.path,row)
+                with self.assertRaises(ValueError):
+                    self.retire()
+                self.assertEqual(self.v.journal(),row)
+        self.assertEqual(self.v.writes,[])
+
+    def test_archive_failure_leaves_active_receipt(self):
+        old=self.v.journal()
+        with patch.object(sqm,'atomic_json',side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.retire()
+        self.assertEqual(self.v.journal(),old)
+
+    def test_source_change_after_durable_archive_leaves_active_receipt(self):
+        old=self.v.journal()
+        atomic=sqm.atomic_json
+        def drift(path,row):
+            atomic(path,row)
+            self.v.source='c'*64
+        with patch.object(sqm,'atomic_json',side_effect=drift):
+            with self.assertRaises(ValueError):
+                self.retire()
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(sqm.bounded_private_json(
+            self.state/'last-boot-recovery.json',262144)['journal'],old)
+
+    def test_stop_or_unrecognized_archive_retains_active_journal(self):
+        old=self.v.journal()
+        self.stopping=True
+        with self.assertRaises(ValueError):
+            self.retire()
+        self.stopping=False
+        archive=self.state/'last-boot-recovery.json'
+        sqm.atomic_json(archive,{'unknown':True})
+        with self.assertRaises(ValueError):
+            self.retire()
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(sqm.bounded_private_json(archive,262144),{'unknown':True})
+
+    def test_kernel_boot_token_accepts_only_fixed_binary_payload(self):
+        good=bytes(range(1,17))
+        with patch.object(runtime.subprocess,'run',return_value=SimpleNamespace(stdout=good,stderr=b'')) as run:
+            self.assertEqual(runtime.kernel_boot_token(),hashlib.sha256(good).hexdigest())
+            self.assertEqual(run.call_args.args[0],['/sbin/sysctl','-b','kern.boot_id'])
+            self.assertEqual(run.call_args.kwargs['timeout'],3)
+        for data in (b'',b'0'*15,b'0'*17,bytes(16)):
+            with patch.object(runtime.subprocess,'run',return_value=SimpleNamespace(stdout=data,stderr=b'')):
+                self.assertIsNone(runtime.kernel_boot_token())
+        with patch.object(runtime.subprocess,'run',side_effect=subprocess.TimeoutExpired('fixture',3)):
+            self.assertIsNone(runtime.kernel_boot_token())
+
+    def test_boot_provenance_is_atomically_created_and_survives_native_writes(self):
+        self.v.path.unlink()
+        self.v.route=self.v.policy.route
+        boot=dict(boot=NEW_BOOT,source=self.v.source)
+        with patch.object(sqm,'BINDING_TOKEN',BINDING):
+            sqm.begin_journal(self.v.path,self.v.route,self.v.live,boot_epoch=boot)
+        self.assertEqual(self.v.journal()['boot_epoch'],boot)
+        client=LocalClient()
+        cycle=self.v.cycle(client,lambda:None)
+        cycle.start()
+        for i in range(1,33):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.) if not self.v.writes else (202.,1.))
+            cycle.step()
+            self.assertEqual(self.v.journal()['boot_epoch'],boot)
+        self.assertTrue(self.v.writes)
+        self.assertEqual(cycle.pause_receipt(INITIAL)['boot_epoch'],boot)
+        cycle.close()
+
+    def test_malformed_boot_provenance_rejected_by_journal_reader(self):
+        row=self.v.journal()
+        for bad in (None,True,{},dict(boot=OLD_BOOT,source=True),
+                    dict(boot=OLD_BOOT,source='z'*64),dict(boot=OLD_BOOT,source=self.v.source,extra=True)):
+            sqm.atomic_json(self.v.path,dict(row,boot_epoch=bad))
+            with self.assertRaises(ValueError):
+                self.v.journal()
