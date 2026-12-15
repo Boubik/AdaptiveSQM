@@ -274,6 +274,8 @@ class PassiveShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope()
             self.assertTrue(scope.closed)
+            self.assertEqual(scope.failure,{'native':'scope_changed','cli':'scope_parity',
+                'clock':'scope_clock','deadline':'scope_deadline','first':'scope_parity'}[failure])
             calls=(native.call_count,cli.call_count)
             with self.assertRaises(ValueError):
                 scope(force=True)
@@ -309,7 +311,7 @@ class PassiveShadowTests(unittest.TestCase):
                 patch.object(shadow.sqm,'wan_interface_observation',return_value=output), \
                 patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2\n') as run:
             expected=shadow.sqm.route_identity()
-            run.assert_called()
+            self.assertEqual(run.call_count,3)
         self.assertEqual(cli_scope_fingerprint('pppoe0',names,output,values),expected)
         self.assertNotEqual(cli_scope_fingerprint('pppoe0',names,output.replace('192.0.2.1','192.0.2.3'),values),expected)
         with self.assertRaises(ValueError):
