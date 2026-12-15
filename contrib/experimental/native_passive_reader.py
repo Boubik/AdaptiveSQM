@@ -65,12 +65,17 @@ class NativeReader:
         fd=self.open(self.interface.encode('ascii'),self.local,out,ctypes.byref(size),ctypes.byref(layout))
         if fd<0:
             raise CaptureOpenError(fd)
-        if not 0<size.value<=MAX_BUFFER or layout.value not in (0,4):
+        if fd<3 or not 0<size.value<=MAX_BUFFER or layout.value not in (0,4):
             os.close(fd)
-            raise ValueError('Invalid BPF buffer size')
+            raise ValueError('Invalid BPF descriptor metadata')
         return fd,size.value,layout.value
 
     def collect(self,handle,out):
+        if (type(handle) is not tuple or len(handle)!=3 or
+                any(type(v) is not int for v in handle) or
+                handle[0]<3 or not 0<handle[1]<=MAX_BUFFER or handle[2] not in (0,4) or
+                type(out) is not int or out not in (0,1)):
+            raise ValueError('Invalid BPF read scope')
         fd,size,layout=handle
         rows=(Record*MAX_PENDING)()
         drops=ctypes.c_uint32()
