@@ -55,6 +55,71 @@ class LeanMeasurementTests(unittest.TestCase):
             self.assertEqual(v.journal(),initial)
             self.assertEqual(v.writes,[])
 
+    def test_settled_active_samples_use_one_snapshot_with_periodic_double_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            # Transition out of idle is strict, then sustained moderate load
+            # cannot authorize any write without the original transaction path.
+            v.advance((20.,2.))
+            self.assertTrue(cycle.step()['full_observation'])
+            v.reader.snapshot.reset_mock()
+            v.reader.route.reset_mock()
+            receipt=v.journal()
+            for i in range(1,121):
+                v.advance((20.,2.))
+                before=v.reader.snapshot.call_count
+                row=cycle.step()
+                self.assertTrue(row['full_observation'])
+                self.assertEqual(v.reader.snapshot.call_count-before,2 if i%30==0 else 1)
+                self.assertFalse(row['committed'])
+            self.assertEqual(v.reader.snapshot.call_count,124)
+            self.assertEqual(v.reader.route.call_count,240)
+            self.assertEqual(v.journal(),receipt)
+            self.assertEqual(v.writes,[])
+
+    def test_calibration_and_pending_probe_keep_double_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v=self.fixture(tmp)
+            cycle=v.cycle(LocalClient(),lambda:None)
+            cycle.start()
+            for _ in range(15):
+                v.advance((.5,.5))
+                before=v.reader.snapshot.call_count
+                cycle.step()
+                self.assertEqual(v.reader.snapshot.call_count-before,2)
+            v.advance((20.,2.))
+            cycle.step()
+            v.advance((20.,2.))
+            before=v.reader.snapshot.call_count
+            v.collector.poll(v.policy.rates,force_full=True)
+            self.assertEqual(v.reader.snapshot.call_count-before,2)
+
+    def test_single_active_read_refuses_source_route_or_shaper_change(self):
+        for kind in ('source','route','rates','signature'):
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
+                v,client,cycle=self.calibrated(tmp)
+                v.advance((20.,2.))
+                cycle.step()
+                receipt=v.journal()
+                def counters():
+                    if kind=='source':
+                        v.source='e'*64
+                    elif kind=='route':
+                        v.route='e'*64
+                    elif kind=='rates':
+                        v.live=(v.live[0],(180.,40.),v.live[2])
+                    else:
+                        v.live=(v.live[0],v.live[1],(('changed',),v.live[2][1]))
+                    return v.counts
+                v.collector.counters=counters
+                v.advance((20.,2.))
+                with patch.object(client,'step') as dispatch:
+                    with self.assertRaises(ValueError):
+                        cycle.step()
+                    dispatch.assert_not_called()
+                self.assertEqual(v.journal(),receipt)
+                self.assertEqual(v.writes,[])
+
     def test_load_transition_rechecks_before_controller_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             v,client,cycle=self.calibrated(tmp)
