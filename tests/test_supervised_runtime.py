@@ -282,7 +282,7 @@ class LearnedRatesTests(unittest.TestCase):
 
     def event(self,before,after,*,committed=False,confirmed=False):
         self.policy.rates=after
-        self.learned.observe(dict(observed_rates_kbit=list(before),verified_rates_kbit=list(after),
+        return self.learned.observe(dict(observed_rates_kbit=list(before),verified_rates_kbit=list(after),
                                  committed=committed,gain_confirmed=confirmed))
 
     def test_only_independently_confirmed_gain_persists_and_latest_wins(self):
@@ -409,11 +409,21 @@ class LearnedRatesTests(unittest.TestCase):
                     verified_rates_kbit=[155000,30000],committed=True,gain_confirmed=False,
                     verified_rollback=outcome!='actual_reduction',
                     traffic_mbps=[150.,1.] if outcome=='loaded' else [.1,.1])
-                self.learned.observe(rollback)
+                decision=self.learned.observe(rollback)
+                self.assertEqual(decision['direction'],'down')
+                self.assertEqual(decision['prior_hint_mbps'],189.3)
+                self.assertEqual(decision['verified_rate_mbps'],155.)
                 if outcome=='load_ended':
+                    self.assertEqual((decision['outcome'],decision['reason'],decision['hint_mbps']),
+                                     ('retained','rollback_clean_load_ended',189.3))
                     self.assertEqual(self.learned.hints(),(189300,None))
                     self.assertEqual(self.path.read_bytes(),old)
                 else:
+                    expected=('verified_reduction' if outcome=='actual_reduction' else
+                              'rollback_demand_or_traffic_uncertain' if outcome=='loaded' else
+                              'rollback_uncertain_or_congested')
+                    self.assertEqual((decision['outcome'],decision['reason'],decision['hint_mbps']),
+                                     ('revoked',expected,None))
                     self.assertEqual(self.learned.hints(),(None,None))
                     self.assertNotEqual(self.path.read_bytes(),old)
 
@@ -497,3 +507,12 @@ class LearnedRatesTests(unittest.TestCase):
         restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now)
         self.assertEqual(restored.hints(),(None,None))
         self.assertFalse(restored.writable)
+
+
+    def test_decision_reports_only_independently_confirmed_direction(self):
+        self.assertIsNone(self.event((155000,30000),(155000,31000),committed=True))
+        decision=self.event((155000,31000),(155000,31000),confirmed=True)
+        self.assertEqual(decision,dict(event='isolated_learned_decision',direction='up',
+            outcome='confirmed',reason='independent_gain',prior_hint_mbps=None,hint_mbps=31.,
+            verified_rate_mbps=31.,writable=True))
+        self.assertIsNone(self.event((155000,31000),(155000,31000)))
