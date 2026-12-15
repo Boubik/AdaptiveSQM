@@ -257,6 +257,7 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
         raise ValueError('Invalid passive comparison mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
+    scope=None
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
             raise ValueError('Requires authorized stopped FreeBSD lab')
@@ -275,7 +276,6 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
             names=tuple(sqm.TARGETS)
             gate=FirewallEpoch()
             guard_calls=0
-            scope=None
             def guard():
                 nonlocal guard_calls
                 guard_calls+=1
@@ -367,6 +367,8 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
             failure['failure_code']=exc.code
         elif stage=='capture_read' and isinstance(exc,CaptureReadError):
             failure['failure_code']=exc.code
+        if scope is not None and scope.failure is not None:
+            failure['scope_failure']=scope.failure
         return failure
 
 
