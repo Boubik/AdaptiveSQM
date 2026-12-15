@@ -1,0 +1,103 @@
+"""In-process counter ABI wrapper and stopped-service guard regressions."""
+import ctypes
+from contextlib import contextmanager
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import native_counter_shadow as shadow
+
+
+class CounterShadowTests(unittest.TestCase):
+    def library(self,abi=1,code=0,index=7,rx=2**63,tx=123):
+        library=Mock()
+        library.asqm_counter_abi.return_value=abi
+        def read(name,i,r,t):
+            ctypes.cast(i,ctypes.POINTER(ctypes.c_uint32))[0]=index
+            ctypes.cast(r,ctypes.POINTER(ctypes.c_uint64))[0]=rx
+            ctypes.cast(t,ctypes.POINTER(ctypes.c_uint64))[0]=tx
+            return code
+        library.asqm_read_counters.side_effect=read
+        return library
+
+    def test_fixed_width_abi_and_unsigned_values(self):
+        lib=self.library(rx=2**64-1)
+        reader=shadow.CounterReader(lib)
+        self.assertEqual(reader.collect('pppoe0'),
+                         dict(schema=1,ifindex=7,counters=[2**64-1,123]))
+        self.assertEqual(lib.asqm_read_counters.call_args.args[0],b'pppoe0')
+        self.assertEqual(lib.asqm_read_counters.restype,ctypes.c_int)
+        for bad in ('','x'*16,'pppoe0;','a/b','\x00','é',None):
+            with self.assertRaises(ValueError):
+                reader.collect(bad)
+        lib.asqm_read_counters.assert_called_once()
+
+    def test_abi_mismatch_and_failed_reads_publish_nothing(self):
+        with self.assertRaises(ValueError):
+            shadow.CounterReader(self.library(abi=2))
+        for lib in (self.library(code=-1),self.library(index=0)):
+            with self.assertRaises(ValueError):
+                shadow.CounterReader(lib).collect('pppoe0')
+
+    def test_unverified_state_never_loads_or_compiles(self):
+        with patch.object(shadow.acceptance,'stopped_lease',side_effect=BlockingIOError), \
+                patch.object(shadow.subprocess,'run') as run, \
+                patch.object(shadow.ctypes,'CDLL') as load:
+            result=shadow.collect(5)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['failed_stage'],'lease')
+        run.assert_not_called()
+        load.assert_not_called()
+
+    def test_native_counter_brackets_and_epoch_refusals(self):
+        for kind in ('ok','index','counter','regressed','route','source'):
+            with self.subTest(kind=kind):
+                held=[]
+                @contextmanager
+                def lease():
+                    held.append(True)
+                    try:
+                        yield lambda:self.assertTrue(held)
+                    finally:
+                        held.pop()
+                state=dict(ok=True,fingerprint='a'*64)
+                after=dict(state,fingerprint='b'*64) if kind=='source' else state
+                rows=[dict(schema=1,ifindex=7,counters=[110,210]),
+                      dict(schema=1,ifindex=8 if kind=='index' else 7,counters=[130,230])]
+                if kind=='counter':
+                    rows[1]['counters']=[999,230]
+                if kind=='regressed':
+                    rows[1]['counters']=[110,210]
+                counters=[(100,200),(120,220),(120,220),(140,240)]
+                if kind=='regressed':
+                    counters[2:]=[(100,200),(115,215)]
+                routes=['c'*64]*5
+                if kind=='route':
+                    routes[2]='d'*64
+                reader=Mock()
+                reader.collect.side_effect=rows
+                def compile(argv,**kwargs):
+                    self.assertTrue(held)
+                    self.assertEqual(Path(argv[-3]).read_bytes(),b'fixture')
+                with patch.object(shadow.acceptance,'stopped_lease',side_effect=lease), \
+                        patch.object(shadow.acceptance,'stopped_observation',side_effect=[state,after]), \
+                        patch.object(shadow.shadow,'read_source',return_value=b'fixture'), \
+                        patch.object(shadow.subprocess,'run',side_effect=compile), \
+                        patch.object(shadow.ctypes,'CDLL'), \
+                        patch.object(shadow,'CounterReader',return_value=reader), \
+                        patch.object(shadow.sqm,'snapshot',return_value=((10,20),(155.,30.),('d','u'))), \
+                        patch.object(shadow.sqm,'route_identity',side_effect=routes), \
+                        patch.object(shadow.sqm,'run'), \
+                        patch.object(shadow.sqm,'parse_counters',side_effect=counters):
+                    result=shadow.collect(2)
+                self.assertEqual(result['ok'],kind=='ok',result)
+                self.assertFalse(result['production_authorization'])
+                self.assertFalse(result['native_backend_active'])
+                self.assertFalse(held)
+                if kind=='ok':
+                    self.assertEqual(result['subprocesses_per_native_read'],0)
+                    self.assertEqual(result['samples'],2)
+                else:
+                    self.assertIn(result['failed_stage'],('observation','final_state'))
