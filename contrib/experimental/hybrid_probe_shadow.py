@@ -78,8 +78,13 @@ class CadenceTracker:
     has no pending completion, so cannot be supplied a fabricated result.
     Caller must reset at every source/route/vendor measurement boundary.
     """
-    def __init__(self,*,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE):
+    def __init__(self,*,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE,
+                 cautious=False,high_ms=30.):
         cadence(idle_seconds,low_seconds)
+        if type(cautious) is not bool or not number(high_ms,1,1000):
+            raise ValueError('Invalid cautious cadence policy')
+        self.cautious,self.high_ms=cautious,high_ms
+        self.clean_rounds=0
         self.idle_seconds,self.low_seconds=idle_seconds,low_seconds
         self.previous=None
         self.last_active=None
@@ -92,6 +97,7 @@ class CadenceTracker:
         self.last_active=None
         self.quorum=False
         self.pending=None
+        self.clean_rounds=0
 
     def begin(self,at,*,mode,passive,**fields):
         if (self.pending is not None or not number(at,0,2**53) or
@@ -109,16 +115,22 @@ class CadenceTracker:
         if gap:
             self.last_active=None
             self.quorum=False
+            self.clean_rounds=0
+        if self.cautious and reason.startswith('skip_') and self.clean_rounds<2:
+            reason='active_requalification'
         if not reason.startswith('skip_'):
             self.pending=at
         return reason
 
-    def complete(self,at,replies):
+    def complete(self,at,replies,*,excess_ms=None):
         if (self.pending is None or not number(at,0,2**53) or at!=self.pending or
-                type(replies) is not int or not 0<=replies<=3):
+                type(replies) is not int or not 0<=replies<=3 or
+                (excess_ms is not None and (replies<2 or not number(excess_ms,0,60000)))):
             raise ValueError('No matching active cadence cycle')
         self.last_active=at
         self.quorum=replies>=2
+        self.clean_rounds=(min(2,self.clean_rounds+1) if replies==3 and
+                           excess_ms is not None and excess_ms<self.high_ms else 0)
         self.pending=None
 
 
@@ -221,7 +233,8 @@ class Episodes:
                     gap_interrupted_undetected=self.gaps,max_detection_delay_seconds=self.max_delay)
 
 
-def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE):
+def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE,
+            cautious=False):
     """Compare proposed cadence with an always-probe reference trace.
 
     Every row contains actual/reference active replies for evaluation.
@@ -234,7 +247,8 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         raise ValueError('Invalid excess RTT threshold')
     cadence(idle_seconds,low_seconds)
     previous=last_active=None
-    tracker=CadenceTracker(idle_seconds=idle_seconds,low_seconds=low_seconds)
+    tracker=CadenceTracker(idle_seconds=idle_seconds,low_seconds=low_seconds,
+                           cautious=cautious,high_ms=high_ms)
     outages=Episodes()
     congestion=Episodes()
     max_active_gap=0.
@@ -281,7 +295,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         else:
             totals['active_cycles']+=1
             last_active=at
-            tracker.complete(at,row['reference_replies'])
+            tracker.complete(at,row['reference_replies'],excess_ms=row['reference_excess_ms'])
     if not totals['samples']:
         raise ValueError('Empty shadow trace')
     outages.finish(incomplete=True)
@@ -293,6 +307,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         saved_ping_invocations=3*totals['skipped'],
         reasons=dict(sorted(reasons.items())),
         cadence_seconds=dict(idle=idle_seconds,low_demand=low_seconds),
+        cautious_requalification=cautious,
         max_observed_active_gap_seconds=max_active_gap,
         reference_episodes=dict(quorum_loss=outages.report(),high_rtt=congestion.report()),
         note='Offline counterfactual only; reference RTT and quorum at skipped rows are not available to a live scheduler.')
