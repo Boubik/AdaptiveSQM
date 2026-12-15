@@ -179,11 +179,26 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             if extended_quorum_wait is None and policy.clock()>=deadline:
                 break
             with boundary():
-                if cycle.pause_receipt(initial)!=receipt:
-                    raise ValueError('Quorum pause recovery journal changed')
-                available,counters=collector.quorum_check(policy.rates,counters)
-                if cycle.pause_receipt(initial)!=receipt:
-                    raise ValueError('Quorum pause recovery journal changed')
+                try:
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('Quorum pause recovery journal changed')
+                    available,fresh=collector.quorum_check(policy.rates,
+                        None if continuous_wan_wait else counters)
+                    if cycle.pause_receipt(initial)!=receipt:
+                        raise ValueError('Quorum pause recovery journal changed')
+                    if any(a<b for a,b in zip(fresh,counters)):
+                        consecutive=0
+                    counters=fresh
+                except RouteEpochChanged as exc:
+                    if not continuous_wan_wait:
+                        raise
+                    raise RouteRebindBoundary('Verified WAN epoch changed') from exc
+                except RouteUnavailable as exc:
+                    if not continuous_wan_wait or not wan_route_missing(exc):
+                        raise
+                    consecutive=0
+                    progress()
+                    continue
                 if extended_quorum_wait is None and policy.clock()>=deadline:
                     break
                 consecutive=consecutive+1 if available else 0
@@ -238,8 +253,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Config pause deadline exceeded')
 
     def recover_wan(stack,receipt,counters,holds,started):
-        # Only resume the exact original route, with nonregressed counters.
-        # A different route token or other security failure is terminal.
+        # Resume the same route after two fresh quorums. A changed route
+        # is handled by the outer verified WAN epoch renewal; not an attack.
         consecutive=0
         deadline=started+120.
         attempts=0
@@ -247,7 +262,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             attempts+=1
             if stopping():
                 raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
-            wan_wait(2.)
+            wan_wait(5. if continuous_wan_wait and policy.clock()-started>=60. else 2.)
             if stopping():
                 raise StopDuringPause() if local_shutdown else ValueError('WAN pause interrupted by stop')
             if not continuous_wan_wait and policy.clock()>=deadline:
@@ -256,9 +271,13 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 try:
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('WAN pause journal changed')
-                    available,counters=collector.quorum_check(policy.rates,counters)
+                    available,fresh=collector.quorum_check(policy.rates,
+                        None if continuous_wan_wait else counters)
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('WAN pause journal changed')
+                    if any(a<b for a,b in zip(fresh,counters)):
+                        consecutive=0
+                    counters=fresh
                 except RouteEpochChanged as exc:
                     raise RouteRebindBoundary('Verified WAN epoch changed') from exc
                 except RouteUnavailable as exc:
@@ -405,7 +424,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             raise
                         now=policy.clock()
                         resync_times=[t for t in resync_times if now-t<300.]
-                        if awaiting_sample or len(resync_times)>=3:
+                        if not continuous_wan_wait and (awaiting_sample or len(resync_times)>=3):
                             raise ValueError('Quorum pause budget exhausted') from exc
                         cycle.check()
                         receipt=cycle.pause_receipt(initial)
