@@ -6,6 +6,7 @@ files, locks and alternate account databases, but never alter live accounts,
 shaper settings or service configuration. This is not production acceptance.
 """
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -89,51 +90,60 @@ def health():
     return run_one(('/usr/sbin/service','adaptive_sqm','onehealth'),False,30)
 
 
-def stopped_state():
-    """Verify a stopped, clean service and exact configured live pair.
+@contextmanager
+def stopped_lease():
+    native_backend.native_preflight()
+    state=native_backend.STATE
+    paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',
+           Path(sqm.WRITER_LOCK))
+    with native_backend.lease(paths) as verify:
+        yield verify
 
-    Locks are held for this observation only: child fixtures may themselves
-    require locks. Never treat a failed health check as proof of stopped state.
-    """
+
+def stopped_observation(lease):
+    """Caller holds the stopped-service lifecycle lease."""
+    state=native_backend.STATE
+    lease()
+    mg.stopped_clean(state)
+    sqm.require_setup_finalized(state)
+    if os.path.lexists(state/'broker-pending.json'):
+        raise ValueError('Pending broker transaction')
+    rc=mg.read_rc()
+    if mg.diagnostic_rc_options(rc):
+        raise ValueError('Custom rc settings')
+    values=mg.service_settings(rc)
+    sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
+    token=sqm.configure_binding(state)
+    selected=sqm.binding_rules(sqm.BINDING) if sqm.BINDING else None
+    data=sqm.config_bytes()
+    live=sqm.collect_inventory(values['interface'],selected)
+    if not live.get('ready'):
+        raise ValueError('Unverified shaper')
+    sqm.IFACE=live['interface']
+    route=sqm.route_identity()
+    evidence=sqm.reload_evidence(data,live,sqm.BINDING,route)
+    snapshot=sqm.snapshot()
+    if ([sqm.creation_rate(v) for v in snapshot[1]]!=
+            [sqm.creation_rate(v) for v in evidence['rates_mbps']] or
+            sqm.config_bytes()!=data or mg.read_rc()!=rc or
+            sqm.route_identity()!=route or
+            sqm.binding_token(sqm.load_binding(state/'binding.json'))!=token):
+        raise ValueError('Stopped evidence changed')
+    lease()
+    mg.stopped_clean(state)
+    # Only a fingerprint leaves this helper; no rules or addresses.
+    fingerprint=native_integrity.digest(json.dumps(
+        [evidence,snapshot,mg.revision(rc)],sort_keys=True,
+        separators=(',',':'),allow_nan=False).encode())
+    return dict(ok=True,fingerprint=fingerprint,
+                limit_mbps=evidence['rates_mbps'])
+
+
+def stopped_state():
+    """Short stopped observation for fixtures that acquire their own locks."""
     try:
-        native_backend.native_preflight()
-        state=native_backend.STATE
-        paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',
-               Path(sqm.WRITER_LOCK))
-        with native_backend.lease(paths) as lease:
-            mg.stopped_clean(state)
-            sqm.require_setup_finalized(state)
-            if os.path.lexists(state/'broker-pending.json'):
-                raise ValueError('Pending broker transaction')
-            rc=mg.read_rc()
-            if mg.diagnostic_rc_options(rc):
-                raise ValueError('Custom rc settings')
-            values=mg.service_settings(rc)
-            sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
-            token=sqm.configure_binding(state)
-            selected=sqm.binding_rules(sqm.BINDING) if sqm.BINDING else None
-            data=sqm.config_bytes()
-            live=sqm.collect_inventory(values['interface'],selected)
-            if not live.get('ready'):
-                raise ValueError('Unverified shaper')
-            sqm.IFACE=live['interface']
-            route=sqm.route_identity()
-            evidence=sqm.reload_evidence(data,live,sqm.BINDING,route)
-            snapshot=sqm.snapshot()
-            if ([sqm.creation_rate(v) for v in snapshot[1]]!=
-                    [sqm.creation_rate(v) for v in evidence['rates_mbps']] or
-                    sqm.config_bytes()!=data or mg.read_rc()!=rc or
-                    sqm.route_identity()!=route or
-                    sqm.binding_token(sqm.load_binding(state/'binding.json'))!=token):
-                raise ValueError('Stopped evidence changed')
-            lease()
-            mg.stopped_clean(state)
-            # Only a fingerprint leaves this helper; no rules or addresses.
-            fingerprint=native_integrity.digest(json.dumps(
-                [evidence,snapshot,mg.revision(rc)],sort_keys=True,
-                separators=(',',':'),allow_nan=False).encode())
-            return dict(ok=True,fingerprint=fingerprint,
-                        limit_mbps=evidence['rates_mbps'])
+        with stopped_lease() as lease:
+            return stopped_observation(lease)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError):
         return dict(ok=False,error='stopped_state_not_verified')
