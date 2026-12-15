@@ -843,6 +843,22 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_stop_during_measurement_does_not_dispatch_new_sample(self):
+        self.enable_local_shutdown_fixture()
+        original=self.v.collector.poll
+        def poll(rates):
+            row=original(rates)
+            self.stop=True
+            return row
+        self.v.collector.poll=poll
+        result=self.run_cycle(count=None,local_shutdown=True)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertEqual(result['samples'],0)
+        self.assertEqual(self.clients[0].sequence,0)
+        self.assertTrue(self.clients[0].closed)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
     def test_continuous_wan_counter_reset_requires_new_quorums(self):
         self.enable_local_shutdown_fixture()
         lost=self.wan_loss_fixture()
