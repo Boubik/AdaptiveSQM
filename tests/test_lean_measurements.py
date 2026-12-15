@@ -114,6 +114,50 @@ class LeanMeasurementTests(unittest.TestCase):
                 self.assertEqual(v.writes,[])
                 self.assertEqual(v.journal(),receipt)
 
+    def test_counter_failure_classifies_wan_change_without_masking_other_errors(self):
+        import subprocess
+        from adaptive_sqm import RouteUnavailable
+        for kind in ('missing','route','io','regression_route'):
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
+                v,client,cycle=self.calibrated(tmp)
+                receipt=v.journal()
+                v.advance((.5,.5))
+                if kind=='regression_route':
+                    v.counts=(0,0)
+                    v.route='e'*64
+                else:
+                    v.collector.counters=Mock(side_effect=subprocess.CalledProcessError(1,'netstat'))
+                    if kind=='missing':
+                        v.reader.route.side_effect=RouteUnavailable('missing','wan_interface_missing')
+                    elif kind=='route':
+                        v.route='e'*64
+                expected=(RouteUnavailable if kind=='missing' else
+                    RouteEpochChanged if kind in ('route','regression_route') else subprocess.CalledProcessError)
+                # The collector classifies route changes before the cycle
+                # translates them into the normal rebind boundary.
+                with self.assertRaises(expected):
+                    v.collector.poll(v.policy.rates)
+                self.assertEqual(v.writes,[])
+                self.assertEqual(v.journal(),receipt)
+
+    def test_hour_of_calibrated_idle_has_bounded_full_recheck_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.reader.snapshot.reset_mock()
+            v.reader.route.reset_mock()
+            full=idle=0
+            for _ in range(3600):
+                v.advance((.5,.5))
+                sample=v.collector.poll(v.policy.rates)
+                if type(sample.evidence) is Evidence:
+                    full+=1
+                else:
+                    idle+=1
+                    v.collector.verify_idle(sample,v.policy.rates,v.now)
+            self.assertEqual((full,idle),(120,3480))
+            self.assertEqual(v.reader.snapshot.call_count,240)
+            self.assertEqual(v.reader.route.call_count,240)
+
     def test_active_probe_uses_full_observations_even_when_load_ends(self):
         with tempfile.TemporaryDirectory() as tmp:
             v,client,cycle=self.calibrated(tmp)
