@@ -166,12 +166,10 @@ class Collector:
         signature,observed=snapshot_fields(r.snapshot())
         if observed!=rates or fingerprint([r.source,signature])!=self.identity:
             raise ValueError('Measurement shaper epoch changed')
-        if r.sources()!=r.source:
-            raise ValueError('Measurement source or route changed during snapshot')
         if route_after:
             self.check_route()
-            if r.sources()!=r.source:
-                raise ValueError('Measurement source or route changed during snapshot')
+        if r.sources()!=r.source:
+            raise ValueError('Measurement source or route changed during snapshot')
 
     def check_route(self):
         observed=self.reader.route()
