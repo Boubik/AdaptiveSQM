@@ -146,3 +146,25 @@ class RouteShadowTests(unittest.TestCase):
                     bad[offset]=value
                     if bad!=good:
                         check(bytes(bad),-1)
+            # Additional bounded mutation corpus: accepted replies have
+            # complete outputs; refusals leave every output unchanged.
+            from random import Random
+            rng=Random(117)
+            for _ in range(5000):
+                bad=bytearray(good)
+                for _ in range(3):
+                    bad[rng.randrange(len(bad))]=rng.randrange(256)
+                data=bytes(bad[:rng.randrange(len(bad)+1)] if rng.randrange(2) else bad)
+                index=ctypes.c_uint32(99)
+                has=ctypes.c_uint8(99)
+                gw=(ctypes.c_uint8*4)(9,9,9,9)
+                result=decode(ctypes.create_string_buffer(data),len(data),123,9,
+                              ctypes.byref(index),ctypes.byref(has),gw)
+                self.assertIn(result,(-1,0,1))
+                if result==0:
+                    self.assertGreater(index.value,0)
+                    self.assertIn(has.value,(0,1))
+                    if not has.value:
+                        self.assertEqual(bytes(gw),bytes(4))
+                else:
+                    self.assertEqual((index.value,has.value,bytes(gw)),(99,99,bytes([9]*4)))
