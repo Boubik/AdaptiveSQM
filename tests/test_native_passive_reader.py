@@ -108,3 +108,16 @@ class ReaderTests(unittest.TestCase):
                 with native.open_pair(lib,'pppoe0',LOCAL,lambda:None):
                     self.fail('unexpected capture')
         lib.asqm_bpf_abi.assert_not_called()
+
+
+    def test_open_failure_codes_and_unknown_values(self):
+        for code,label in list(native.OPEN_FAILURES.items())+[(-999,'bpf_unknown')]:
+            lib=self.library()
+            lib.asqm_bpf_open.side_effect=None
+            lib.asqm_bpf_open.return_value=code
+            reader=native.NativeReader(lib,'pppoe0',LOCAL)
+            with patch.object(native.os,'close') as close:
+                with self.assertRaises(native.CaptureOpenError) as caught:
+                    reader.acquire(0)
+                self.assertEqual(caught.exception.code,label)
+                close.assert_not_called()
