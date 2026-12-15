@@ -30,7 +30,7 @@ class Projection:
         self.gains=0
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback'}!=KEYS or
+        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation'}!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -46,6 +46,9 @@ class Projection:
                 any(v is not None and not number(v,60000) for v in replies) or
                 sum(v is not None for v in replies)<2):
             raise ValueError('Invalid trusted probe telemetry')
+        full=row.get('full_observation',True)
+        if type(full) is not bool or (not full and (row['committed'] or row['gain_confirmed'])):
+            raise ValueError('Invalid idle-only telemetry')
         rollback=row.get('verified_rollback',False)
         before,after=row['observed_rates_kbit'],row['verified_rates_kbit']
         if (type(rollback) is not bool or (rollback and (not row['committed'] or
