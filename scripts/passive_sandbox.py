@@ -123,7 +123,7 @@ def stage_sources(stage):
 
 def aggregate(row,sequence):
     if (type(row) is not dict or set(row)!={'schema','ok','reason','accepted_headers',
-                'rtt','freshness','closed','watermark_age_seconds','sequence'} or
+                'rtt','recent_rtt','freshness','closed','watermark_age_seconds','sequence'} or
             type(row['schema']) is not int or row['schema']!=1 or
             type(row['sequence']) is not int or row['sequence']!=sequence or
             row['ok'] is not True or row['closed'] is not False or row['reason']!='observed' or
@@ -141,6 +141,14 @@ def aggregate(row,sequence):
     freshness(row['freshness'])
     if row['freshness']['saturated'] or row['freshness']['recent_samples']>rtt['samples']:
         raise ValueError('Inconsistent sandbox freshness')
+    recent=row['recent_rtt']
+    if (type(recent) is not dict or set(recent)!={'samples','median_ms','p90_ms'} or
+            type(recent['samples']) is not int or recent['samples']!=row['freshness']['recent_samples'] or
+            any((v is not None if recent['samples']==0 else not number(v,0,2000))
+                for v in (recent['median_ms'],recent['p90_ms'])) or
+            (recent['samples'] and recent['median_ms']>recent['p90_ms']) or
+            (rtt['samples'] and rtt['median_ms']>rtt['p90_ms'])):
+        raise ValueError('Inconsistent recent passive RTT aggregate')
     return {k:v for k,v in row.items() if k!='sequence'}
 
 
