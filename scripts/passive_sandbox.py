@@ -43,7 +43,8 @@ def startup_error(*_args):
 sys.excepthook=startup_error
 uid,gid,ipc,count,fd0,size0,layout0,fd1,size1,layout1=map(int,sys.argv[1:11])
 stage,interface,local=sys.argv[11:14]
-if (uid<=0 or gid<=0 or not 1<=count<=60 or
+event_wait_ms=int(sys.argv[14])
+if (uid<=0 or gid<=0 or not 1<=count<=60 or event_wait_ms not in (0,250,500) or
         os.getresuid()!=(uid,uid,uid) or os.getresgid()!=(gid,gid,gid) or
         set(os.getgroups())-{gid} or len({ipc,fd0,fd1})!=3 or
         min(ipc,fd0,fd1)<3 or layout0 not in (0,4) or layout0!=layout1 or
@@ -111,10 +112,13 @@ try:
     send(dict(schema=1,ready=True,capsicum=True))
     for sequence in range(1,count+1):
         s.settimeout(10.)
-        if s.recv(1)!=b"R":
+        if s.recv(1)!=(b"W" if event_wait_ms else b"R"):
             raise ValueError("Invalid fixed capture request")
         try:
+            readable=pair.wait_readable(event_wait_ms) if event_wait_ms else None
             row=pair.collect()
+            if event_wait_ms:
+                row["readable"]=readable
             if row.get("ok") is not True or pair.closed:
                 raise CaptureReadError("capture_merge")
         except CaptureReadError as exc:
@@ -193,7 +197,11 @@ def aggregate(row,sequence):
 
 
 class Client:
-    def __init__(self,sock,proc,guard,count,*,datalink=None):
+    def __init__(self,sock,proc,guard,count,*,datalink=None,event_wait_ms=0):
+        if type(event_wait_ms) is not int or event_wait_ms not in (0,250,500):
+            raise ValueError('Invalid capture wait budget')
+        self.event_wait_ms=event_wait_ms
+        self.ready_wakes=self.timeout_wakes=0
         self.sock,self.proc,self.guard,self.count=sock,proc,guard,count
         self.sequence=0
         self.datalink=datalink
@@ -210,13 +218,19 @@ class Client:
             if self.proc.poll() is not None:
                 raise ValueError('Capture sandbox exited')
             self.sock.settimeout(1.)
-            self.sock.sendall(b'R')
+            self.sock.sendall(b'W' if self.event_wait_ms else b'R')
             raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
             if (type(raw) is dict and set(raw)=={'schema','ok','sequence','failure_code'} and
                     type(raw['schema']) is int and raw['schema']==1 and raw['ok'] is False and
                     type(raw['sequence']) is int and raw['sequence']==self.sequence+1):
                 self.guard()
                 raise CaptureReadError(raw['failure_code'])
+            readable=None
+            if self.event_wait_ms:
+                if type(raw) is not dict or type(raw.get('readable')) is not bool:
+                    raise ValueError('Invalid capture readiness frame')
+                raw=dict(raw)
+                readable=raw.pop('readable')
             row=aggregate(raw,self.sequence+1)
             self.guard()
             self.sequence+=1
@@ -226,6 +240,9 @@ class Client:
                 if self.proc.wait(timeout=3)!=0:
                     raise ValueError('Capture sandbox did not exit cleanly')
                 self.closed=True
+            if readable is not None:
+                self.ready_wakes+=int(readable)
+                self.timeout_wakes+=int(not readable)
             return row
         except BaseException:
             self.closed=True
@@ -233,11 +250,12 @@ class Client:
 
 
 @contextmanager
-def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
+def open_sandbox(library,stage,interface,local,guard,uid,gid,count,*,event_wait_ms=0):
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or not callable(guard) or
             type(uid) is not int or not 0<uid<2**32-1 or
             type(gid) is not int or not 0<gid<2**32-1 or
-            type(count) is not int or not 1<=count<=MAX_SAMPLES):
+            type(count) is not int or not 1<=count<=MAX_SAMPLES or
+            type(event_wait_ms) is not int or event_wait_ms not in (0,250,500)):
         raise ValueError('Invalid stopped capture sandbox launch')
     phase='sandbox_stage'
     handles=[]
@@ -268,7 +286,7 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             proc=subprocess.Popen([sys.executable,'-I','-S','-B','-c',BOOT,
                 str(uid),str(gid),str(child.fileno()),str(count),
                 *(str(v) for item in handles for v in item),
-                str(stage),interface,local.hex()],
+                str(stage),interface,local.hex(),str(event_wait_ms)],
                 user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
                 env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
                 pass_fds=(child.fileno(),*(fd for fd,_,_ in handles)),
@@ -286,7 +304,7 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             phase='sandbox_guard'
             guard()
             entered=True
-            client=Client(parent,proc,guard,count,datalink=datalink)
+            client=Client(parent,proc,guard,count,datalink=datalink,event_wait_ms=event_wait_ms)
             try:
                 yield client
             finally:
