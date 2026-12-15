@@ -96,18 +96,23 @@ class CapacityEvidence:
 
 def rtt_window_metrics(telemetry,now,high):
     """One history traversal; preserve the original p90 and spike counts."""
-    windows=(10,30,120)
-    buckets=[[],[],[]]
-    spikes=[0,0,0]
-    for at,_,raw,_ in telemetry:
+    short,medium,long=[],[],[]
+    short_spikes=medium_spikes=long_spikes=0
+    for at,_,raw,_ in reversed(telemetry):
         age=now-at
         spike=raw>=high
-        for i,seconds in enumerate(windows):
-            if age<=seconds:
-                buckets[i].append(raw)
-                spikes[i]+=spike
+        if age<=120:
+            long.append(raw)
+            long_spikes+=spike
+        if age<=30:
+            medium.append(raw)
+            medium_spikes+=spike
+        if age<=10:
+            short.append(raw)
+            short_spikes+=spike
     result={}
-    for seconds,values,count in zip(windows,buckets,spikes):
+    for seconds,values,count in zip((10,30,120),(short,medium,long),
+                                    (short_spikes,medium_spikes,long_spikes)):
         values.sort()
         result.update({f'rtt_p90_{seconds}s':round(values[math.ceil(.9*len(values))-1],2),
                        f'spikes_{seconds}s':count,f'samples_{seconds}s':len(values)})
