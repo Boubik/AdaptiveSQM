@@ -157,3 +157,19 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(row['stages'][-1].get('datalink'),layout if layout in ('null','raw') else None)
             self.assertNotIn('datalink',row['stages'][0])
             self.assertNotIn('/private/path',str(row))
+
+
+    def test_change_agreement_projection_rejects_inconsistent_or_private_fields(self):
+        good=dict(pairs=5,overlapping_pairs=1,discontinuities=0,disjoint_changes=3,
+                  active_rises=2,passive_rises=2,both_rises=1,active_only_rises=1,
+                  passive_only_rises=1,median_absolute_change_difference_ms=14.)
+        for changes,valid in ((good,True),(dict(good,private='hidden'),False),
+                              (dict(good,active_rises=3),False),
+                              (dict(good,both_rises=3),False),
+                              (dict(good,disjoint_changes=0),False)):
+            replies=[self.child(n,paired_changes=changes) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_latency=True)
+            self.assertEqual(row['stages'][-1].get('paired_changes'),good if valid else None)
+            self.assertNotIn('paired_changes',row['stages'][0])
+            self.assertNotIn('hidden',str(row))
