@@ -111,6 +111,37 @@ class WanEpochTests(unittest.TestCase):
         self.assertTrue(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_typed_missing_quorum_retries_only_before_first_proof(self):
+        original=self.v.reader.verify_online
+        calls=[]
+        def online(route):
+            calls.append(route)
+            if len(calls)<=3:
+                raise sqm.WANInterrupted('fixture','probe_quorum_lost')
+            original(route)
+        self.v.reader.verify_online=online
+        self.assertEqual(self.settle(),NEW_ROUTE)
+        self.assertGreaterEqual(self.v.now,21.)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_unknown_native_error_never_retries(self):
+        self.v.reader.verify_online=Mock(side_effect=sqm.WANInterrupted('fixture','route_check_failed'))
+        with self.assertRaises(sqm.WANInterrupted):
+            self.settle()
+        self.v.reader.verify_online.assert_called_once()
+        self.assertEqual(self.v.now,0.)
+        self.assertTrue(self.v.path.exists())
+
+    def test_quorum_unavailable_is_bounded(self):
+        self.v.reader.verify_online=Mock(side_effect=sqm.WANInterrupted('fixture','probe_quorum_lost'))
+        with self.assertRaisesRegex(ValueError,'WAN rebind interrupted or expired'):
+            self.settle()
+        self.assertLessEqual(self.v.reader.verify_online.call_count,60)
+        self.assertLessEqual(self.v.now,120.)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
     def test_archive_failure_retains_active_receipt(self):
         with patch.object(sqm,'atomic_json',side_effect=OSError('disk failure')):
             with self.assertRaises(OSError):
@@ -151,6 +182,41 @@ class RouteBoundaryTests(unittest.TestCase):
             self.assertTrue(v.policy.closed)
             self.assertTrue(all(c.closed for c in clients))
             self.assertEqual(clients[0].sequence,0)
+            self.assertEqual(v.writes,[])
+            self.assertTrue(v.path.exists())
+
+    def test_new_route_after_wan_pause_leaves_old_epoch_without_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            clients=[]
+            @contextmanager
+            def worker(rates,holds,budget):
+                client=LocalClient(rates,holds)
+                clients.append(client)
+                try:
+                    yield client,lambda:None
+                finally:
+                    client.close()
+            lost=[False]
+            def route():
+                if lost[0]:
+                    raise sqm.RouteUnavailable('fixture','wan_no_ipv4')
+                return v.route
+            v.reader.route=route
+            def wait():
+                v.advance((.5,.5))
+                lost[0]=True
+            def wan_wait(seconds):
+                self.assertTrue(clients[0].closed)
+                v.now+=seconds
+                lost[0]=False
+                v.route=NEW_ROUTE
+            with self.assertRaises(regulation_cycle.RouteRebindBoundary):
+                session_lifecycle.run_rotating(v.policy,v.backend,v.collector,worker,
+                    count=4,stopping=lambda:False,wait=wait,publish=lambda _:None,
+                    progress=lambda:None,wan_wait=wan_wait,resync_notice=lambda *_:None)
+            self.assertEqual(len(clients),1)
+            self.assertTrue(v.policy.closed)
             self.assertEqual(v.writes,[])
             self.assertTrue(v.path.exists())
 
