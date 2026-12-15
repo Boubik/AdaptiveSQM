@@ -188,7 +188,7 @@ class CounterCoverage:
             raise ValueError('Invalid counter coverage source')
         self.bracketed=bracketed
         self.previous=None
-        self.counts={kind:dict(both=0,one=0,neither=0)
+        self.counts={kind:dict(both=0,previous_only=0,current_only=0,neither=0)
                      for kind in ('full','idle','low_demand')}
 
     def endpoint(self):
@@ -204,7 +204,8 @@ class CounterCoverage:
         if kind not in self.counts or self.previous is None:
             raise ValueError('Invalid counter coverage interval')
         current=self.endpoint()
-        category=('neither','one','both')[int(self.previous)+int(current)]
+        category=('both' if current else 'previous_only') if self.previous else (
+            'current_only' if current else 'neither')
         self.counts[kind][category]+=1
         self.previous=current
 
