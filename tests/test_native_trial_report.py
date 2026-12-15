@@ -336,3 +336,20 @@ class TrialReportTests(unittest.TestCase):
         row=dict(samples_total=100,observation=dict(full_samples=25,idle_samples=50,
             low_demand_samples=25,last_full=False,last_low_demand=True))
         self.assertEqual(trial.sample_projection(row,1000.)['observation']['telemetry_only_percent'],75.)
+
+
+    def test_secondary_step_report_is_separate_from_primary_and_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            common=dict(identity='a'*64,route='b'*64)
+            primary=dict(common,rate_kbit=186900,confirmed_at=29000.)
+            lower=dict(common,rate_kbit=179300,confirmed_at=29900.)
+            sqm.atomic_json(state/'learned-rates.json',dict(schema=3,scope='c'*64,
+                entries=[primary,None],last_confirmed=[lower,None]))
+            result=trial.learned_projection(state,30000.)
+            self.assertTrue(result['readable'])
+            self.assertEqual(result['directions'][0]['rate_mbps'],186.9)
+            self.assertEqual(result['last_confirmed_steps'][0]['rate_mbps'],179.3)
+            self.assertEqual(result['last_confirmed_steps'][0]['age_seconds'],100.)
+            for key in ('a','b','c'):
+                self.assertNotIn(key*64,str(result))
