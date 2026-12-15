@@ -34,7 +34,7 @@ CAPTURE_FAILURES=tuple(READ_FAILURES.values())+('bpf_read_unknown','capture_reco
 
 class CaptureReadError(ValueError):
     def __init__(self,code):
-        self.code=code if code in CAPTURE_FAILURES else 'capture_internal'
+        self.code=code if type(code) is str and code in CAPTURE_FAILURES else 'capture_internal'
         super().__init__(self.code)
 
 
