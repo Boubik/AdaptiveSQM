@@ -843,6 +843,36 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_continuous_wan_counter_reset_requires_new_quorums(self):
+        self.enable_local_shutdown_fixture()
+        lost=self.wan_loss_fixture()
+        original=self.wait
+        waits=[]
+        def wait():
+            original()
+            if len(self.clients)>1 and self.clients[-1].sequence>=3:
+                self.stop=True
+        self.wait=wait
+        def wan_wait(seconds):
+            self.assertEqual(len(self.clients),1)
+            self.assertEqual(self.v.writes,[])
+            waits.append(seconds)
+            self.v.now+=seconds
+            lost[0]=False
+            if len(waits)==1:
+                self.v.counts=(1,1)
+            elif len(waits)==2:
+                self.v.counts=(0,0)
+            else:
+                self.v.counts=(2,2)
+        result=self.run_cycle(count=None,wan_wait=wan_wait,resync_notice=lambda *_:None,
+                              local_shutdown=True,continuous_wan_wait=True)
+        self.assertEqual(len(waits),3)
+        self.assertEqual(result['rotations'],1)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(all(not row['baseline_ready'] for row in self.rows))
+
     def test_shutdown_during_long_offline_pause_restores_adapted_pair(self):
         self.enable_local_shutdown_fixture()
         from adaptive_sqm import RouteUnavailable
