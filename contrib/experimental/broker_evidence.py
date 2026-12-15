@@ -36,6 +36,10 @@ def snapshot_fields(live):
     return fingerprint([ids, signatures]), tuple(result)
 
 
+class RouteObservationChanged(ValueError):
+    """Two valid route fingerprints differed in a read-only observation."""
+
+
 class Reader:
     """Collect route-bracketed, source-pinned, independently verified evidence.
 
@@ -68,8 +72,13 @@ class Reader:
         after = snapshot_fields(self.snapshot())
         if before != after:
             raise ValueError('Shaper changed during evidence collection')
-        if self.route() != route or self.sources() != self.source:
+        observed_route=self.route()
+        if self.sources()!=self.source:
             raise ValueError('Route or source changed during evidence collection')
+        if observed_route!=route:
+            if token(observed_route):
+                raise RouteObservationChanged('Route or source changed during evidence collection')
+            raise ValueError('Invalid route evidence')
         elapsed = self.clock()-started
         if not math.isfinite(elapsed) or not 0 <= elapsed <= 2:
             raise ValueError('Evidence collection exceeded freshness window')
