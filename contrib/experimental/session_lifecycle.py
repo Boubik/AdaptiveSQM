@@ -5,6 +5,7 @@ automatic restart, replay or fallback. Faults retain the existing recovery
 journal for the established guarded recovery path, outside this session.
 """
 from contextlib import ExitStack, nullcontext
+import os
 
 from broker_evidence import snapshot_fields
 
@@ -58,6 +59,19 @@ def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
         raise ValueError('Clean stop restoration not verified')
     if not local_stop:
         backend.ops.checked_route(p.route)
+    if closed_epoch and not local_stop:
+        # Before a replacement epoch can create a new receipt, make the
+        # old receipt's removal durable. A failure here is terminal, not
+        # permission to recreate or replay the previous transaction.
+        recovery_guard()
+        fd=os.open(backend.path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        recovery_guard()
+        if os.path.lexists(backend.path):
+            raise ValueError('Counter fallback recovery receipt reappeared')
 
 
 class StopDuringPause(Exception):
