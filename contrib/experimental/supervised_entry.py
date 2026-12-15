@@ -132,6 +132,7 @@ def migration_request(args):
 # Only fixed diagnostic codes, never raw exception text, arguments, paths,
 # account records, worker frames or traceback contents.
 FAULT_CODES={
+    'echo_setup':'probe_echo_setup',
     'echo_transport':'probe_echo_transport',
     'echo_result':'probe_echo_result',
     'echo_scope':'probe_echo_scope',
