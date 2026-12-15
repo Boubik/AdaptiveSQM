@@ -49,7 +49,7 @@ DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
     'test_security_contract.py','test_broker_policy.py','test_broker_journal.py',
-    'test_native_measurement_profiles.py','test_passive_sandbox.py')
+    'test_native_measurement_profiles.py','test_passive_sandbox.py','test_native_counter_shadow.py')
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
@@ -263,7 +263,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         else:
             if development and not candidate_only:
                 result['native_shadows']=shadows.run(include_latency=True,
-                    guard=shadow_guard,continue_on_failure=True,sandbox_user=user)
+                    guard=shadow_guard,continue_on_failure=True,sandbox_user=user,include_profiles=True)
     finally:
         final=check()
         result['checks'][prefix+'_after']=public(final)
@@ -288,7 +288,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     result['ok']=bool(core_ok and
                       (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
-        native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES]
+        native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES]
         native_results={r['stage']:r for r in result['native_shadows']['stages']}
         def counts(names,rows):
             return dict(planned=len(names),passed=sum(rows[n]['ok'] is True for n in names if n in rows),
@@ -332,7 +332,7 @@ def compact_report(row):
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
               'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
               'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
-              'median_absolute_recent_reference_difference_ms','paired_changes')}
+              'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
