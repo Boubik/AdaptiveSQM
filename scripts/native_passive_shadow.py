@@ -46,6 +46,9 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     last_median=None
     rounds=quorums=paired=uncovered=0
     differences=[]
+    recent_differences=[]
+    stale_windows=0
+    recent_windows=0
     for i in range(count):
         at=clock()
         if not 0<=at-started<MAX_SECONDS:
@@ -77,6 +80,17 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
                 (rtt['samples']>0 and (type(median) not in (float,int) or
                  not math.isfinite(median) or not 0<=median<=2000))):
             raise ValueError('Invalid passive RTT aggregate')
+        recent_rtt=row['recent_rtt']
+        if (type(recent_rtt) is not dict or set(recent_rtt)!={'samples','median_ms','p90_ms'} or
+                type(recent_rtt['samples']) is not int or recent_rtt['samples']!=fresh['recent_samples'] or
+                recent_rtt['samples']>rtt['samples'] or
+                any((v is not None if not recent_rtt['samples'] else
+                     type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=2000)
+                    for v in (recent_rtt['median_ms'],recent_rtt['p90_ms'])) or
+                (recent_rtt['samples'] and recent_rtt['median_ms']>recent_rtt['p90_ms'])):
+            raise ValueError('Invalid recent passive aggregate')
+        recent_windows+=int(recent_rtt['samples']>0)
+        stale_windows+=int(rtt['samples']>0 and recent_rtt['samples']==0)
         if replies is not None:
             quorum=sum(v is not None for v in replies)>=2
             quorums+=int(quorum)
@@ -85,7 +99,9 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             # descriptively when reference and fresh coverage are close.
             if quorum and fresh_enough and median is not None and 0<=finished-reference_end<=.5:
                 paired+=1
-                differences.append(abs(median-statistics.median(v for v in replies if v is not None)))
+                active_median=statistics.median(v for v in replies if v is not None)
+                differences.append(abs(median-active_median))
+                recent_differences.append(abs(recent_rtt['median_ms']-active_median))
             elif quorum:
                 uncovered+=1
         accepted+=row['accepted_headers']
@@ -100,6 +116,8 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
         raise ValueError('Invalid passive shadow elapsed/CPU')
     result=dict(samples=count,accepted_headers=accepted,windows_with_rtt=with_rtt,
         windows_with_fresh_coverage=recent,last_window_median_ms=last_median,
+        windows_with_recent_rtt=recent_windows,stale_only_windows=stale_windows,
+        fresh_coverage_percent=round(100*recent/count,2),
         elapsed_seconds=round(elapsed,3),cpu_seconds=round(used,6),
         median_collect_wall_ms=round(statistics.median(durations),3),
         max_collect_wall_ms=round(max(durations),3),
@@ -108,7 +126,9 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
         result.update(reference_rounds=rounds,reference_quorum_rounds=quorums,
             paired_fresh_windows=paired,reference_quorum_without_fresh_pair=uncovered,
             reference_echo_requests=3*rounds,
-            median_absolute_reference_difference_ms=round(statistics.median(differences),3) if differences else None)
+            median_absolute_reference_difference_ms=round(statistics.median(differences),3) if differences else None,
+            median_absolute_recent_reference_difference_ms=round(statistics.median(recent_differences),3) if recent_differences else None,
+            reference_fresh_pair_percent=round(100*paired/quorums,2) if quorums else None)
         result['note']+=' Reference comparison includes CLI echo CPU; different destinations and overlapping windows are not path comparability evidence.'
     return result
 
