@@ -12,6 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
 from passive_bpf_filter import handshake_filter
 from test_passive_ipv4 import LOCAL,packet
+from test_passive_bpf_filter import evaluate
 
 
 class Insn(c.Structure):
@@ -41,6 +42,9 @@ class NativeBPFFixtureTests(unittest.TestCase):
         cls.lib.asqm_bpf_filter.argtypes=[c.c_char_p,c.c_uint,c.POINTER(Insn),c.c_size_t]
         cls.lib.asqm_bpf_decode.argtypes=[c.c_char_p,c.c_size_t,c.c_char_p,c.c_uint,
                                         c.POINTER(Record),c.c_size_t]
+        cls.lib.asqm_bpf_filter_layout.argtypes=[c.c_char_p,c.c_uint,c.c_uint,c.POINTER(Insn),c.c_size_t]
+        cls.lib.asqm_bpf_decode_layout.argtypes=[c.c_char_p,c.c_size_t,c.c_char_p,c.c_uint,c.c_uint,
+                                               c.POINTER(Record),c.c_size_t]
         cls.lib.asqm_bpf_fixture_header.restype=c.c_size_t
         cls.lib.asqm_bpf_fixture_align.argtypes=[c.c_size_t]
         cls.lib.asqm_bpf_fixture_align.restype=c.c_size_t
@@ -53,17 +57,17 @@ class NativeBPFFixtureTests(unittest.TestCase):
         result=head+b'\0'*max(0,length-len(head))+data
         return result+b'\0'*(self.lib.asqm_bpf_fixture_align(len(result))-len(result)) if pad else result
 
-    def decode(self,data,out=1,capacity=128):
+    def decode(self,data,out=1,capacity=128,layout=0):
         rows=(Record*128)()
         c.memset(c.byref(rows),0xa5,c.sizeof(rows))
         before=bytes(rows)
-        count=self.lib.asqm_bpf_decode(data,len(data),LOCAL,out,rows,capacity)
+        count=self.lib.asqm_bpf_decode_layout(data,len(data),LOCAL,out,layout,rows,capacity)
         if count<0:
             self.assertEqual(bytes(rows),before)
         return count,rows
 
     def test_exact_instruction_parity(self):
-        self.assertEqual(self.lib.asqm_bpf_abi(),1)
+        self.assertEqual(self.lib.asqm_bpf_abi(),2)
         for local in (LOCAL,bytes((10,0,0,1)),bytes((223,255,255,255))):
             for out in (0,1):
                 rows=(Insn*64)()
@@ -98,3 +102,24 @@ class NativeBPFFixtureTests(unittest.TestCase):
                 self.assertEqual(self.decode(good+bad)[0],-1)
         self.assertEqual(self.decode(good*2,capacity=1)[0],-1)
         self.assertEqual(self.decode(b'x'*16385)[0],-1)
+
+
+    def test_dlt_null_filter_and_decoder_exact_scope(self):
+        prefix=struct.pack('=I',2)
+        for out in (0,1):
+            insns=(Insn*64)()
+            count=self.lib.asqm_bpf_filter_layout(LOCAL,out,4,insns,64)
+            self.assertTrue(0<count<=64)
+            program=tuple((v.code,v.jt,v.jf,v.k) for v in insns[:count])
+            for ip in range(0,41,4):
+                for tcp in range(0,41,4):
+                    raw=packet(incoming=not out,ip_options=b'\x01'*ip,tcp_options=b'\x01'*tcp)
+                    frame=prefix+raw
+                    self.assertEqual(evaluate(program,frame),len(frame))
+                    n,rows=self.decode(self.encoded(frame),out=out,layout=4)
+                    self.assertEqual(n,1)
+                    self.assertEqual(bytes(rows[0].data[:rows[0].len]),raw)
+                    for bad in (struct.pack('=I',28)+raw,raw,frame+b'x',frame[:-1]):
+                        self.assertEqual(evaluate(program,bad),0)
+                        self.assertEqual(self.decode(self.encoded(bad),out=out,layout=4)[0],-1)
+        self.assertEqual(self.decode(self.encoded(prefix+packet()),layout=5)[0],-1)
