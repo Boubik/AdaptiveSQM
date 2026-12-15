@@ -112,7 +112,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  extended_quorum_wait=None, recover_worker_exit=False,
                  observation=nullcontext,config_wait=None,wan_wait=None,
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
-                 learned_ceiling=None):
+                 learned_ceiling=None,rotation_boundary=None,stop_boundary=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -152,6 +152,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Invalid sample boundary')
     if learned_ceiling is not None and not callable(learned_ceiling):
         raise ValueError('Invalid learned ceiling provider')
+    if rotation_boundary is not None and not callable(rotation_boundary):
+        raise ValueError('Invalid rotation boundary')
+    if stop_boundary is not None and (not local_shutdown or not callable(stop_boundary)):
+        raise ValueError('Invalid local stop boundary')
     reload_times=[]
 
     def notice(event,**fields):
@@ -308,6 +312,43 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 progress()
         raise ValueError('WAN pause deadline exceeded')
 
+    def reconcile_generation(stack):
+        nonlocal reload_times,rotations
+        # The trusted boundary classified a new vendor generation
+        # with unchanged native identity/route/rates. Independently
+        # prove the exact settled receipt before retaining the
+        # epoch. No old measurement or worker state is reused.
+        now=policy.clock()
+        reload_times=[t for t in reload_times if now-t<300.]
+        if len(reload_times)>=6:
+            raise ValueError('Excessive unchanged vendor generations')
+        receipt=cycle.rotation_receipt()
+        if receipt is None or cycle.pause_receipt(initial)!=receipt:
+            raise ValueError('Vendor reconciliation requires settled state')
+        previous=collector.previous
+        if previous is None or previous[2]!=policy.rates:
+            raise ValueError('Vendor reconciliation counter epoch unavailable')
+        available,counters=collector.quorum_check(policy.rates,previous[1])
+        if not available or cycle.pause_receipt(initial)!=receipt:
+            raise ValueError('Vendor reconciliation evidence unavailable')
+        holds=cycle.rotation_holds()
+        notice('isolated_worker_rotation',outcome='started',
+               reason='vendor_generation_unchanged')
+        cycle.client.close()
+        stack.close()
+        if stopping():
+            return False
+        client,alive=enter(stack,holds)
+        cycle.replace_worker(client,alive,receipt,holds,
+            reset_measurements=True,minimum_counters=counters)
+        reload_times.append(now)
+        rotations+=1
+        notice('isolated_worker_rotation',outcome='completed',
+               reason='vendor_generation_unchanged',
+               limit_mbps=[v/1000 for v in policy.rates])
+        progress()
+        return True
+
     try:
         with ExitStack() as stack:
             client,alive=enter(stack,(0.,0.))
@@ -320,7 +361,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 if stopping():
                     break
                 if cycle.client.sequence>=rotate_at:
-                    with boundary():
+                    with (rotation_boundary() if rotation_boundary is not None else boundary()) as changed:
+                        if rotation_boundary is not None and changed is True:
+                            if not reconcile_generation(stack):
+                                break
+                            continue
                         receipt=cycle.rotation_receipt()
                         if receipt is not None:
                             holds=cycle.rotation_holds()
@@ -346,39 +391,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 wan_pause=None
                 with (sample_boundary() if sample_boundary is not None else boundary()) as changed_generation:
                     if sample_boundary is not None and changed_generation is True:
-                        # The trusted boundary classified a new vendor generation
-                        # with unchanged native identity/route/rates. Independently
-                        # prove the exact settled receipt before retaining the
-                        # epoch. No old measurement or worker state is reused.
-                        now=policy.clock()
-                        reload_times=[t for t in reload_times if now-t<300.]
-                        if len(reload_times)>=6:
-                            raise ValueError('Excessive unchanged vendor generations')
-                        receipt=cycle.rotation_receipt()
-                        if receipt is None or cycle.pause_receipt(initial)!=receipt:
-                            raise ValueError('Vendor reconciliation requires settled state')
-                        previous=collector.previous
-                        if previous is None or previous[2]!=policy.rates:
-                            raise ValueError('Vendor reconciliation counter epoch unavailable')
-                        available,counters=collector.quorum_check(policy.rates,previous[1])
-                        if not available or cycle.pause_receipt(initial)!=receipt:
-                            raise ValueError('Vendor reconciliation evidence unavailable')
-                        holds=cycle.rotation_holds()
-                        notice('isolated_worker_rotation',outcome='started',
-                               reason='vendor_generation_unchanged')
-                        cycle.client.close()
-                        stack.close()
-                        if stopping():
+                        if not reconcile_generation(stack):
                             break
-                        client,alive=enter(stack,holds)
-                        cycle.replace_worker(client,alive,receipt,holds,
-                            reset_measurements=True,minimum_counters=counters)
-                        reload_times.append(now)
-                        rotations+=1
-                        notice('isolated_worker_rotation',outcome='completed',
-                               reason='vendor_generation_unchanged',
-                               limit_mbps=[v/1000 for v in policy.rates])
-                        progress()
                         continue
                     # Only a kernel-observed exit before any sample collection
                     # or IPC dispatch is eligible. Never catch exit from step(),
@@ -541,8 +555,12 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     break
             cycle.client.close()
             stack.close()
-            with boundary():
-                restore_clean(backend,initial,local_stop=local_shutdown and stopping())
+            local_stop=local_shutdown and stopping()
+            # Only an explicitly requested local stop can use the current
+            # vendor generation. restore_clean independently verifies the
+            # pinned source, native pair, exact receipt and original anchor.
+            with (stop_boundary() if local_stop and stop_boundary is not None else boundary()):
+                restore_clean(backend,initial,local_stop=local_stop)
                 notice('restored',reason='isolated_clean_stop',limit_mbps=[v/1000 for v in initial])
             return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
                         samples=steps,commits=commits,gain_confirmations=gains,

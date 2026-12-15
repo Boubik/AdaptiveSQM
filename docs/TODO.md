@@ -83,9 +83,13 @@ regulation or safety benefit.
   exact settled pair survives. Recheck after each generation, restart the
   quiet interval, bound churn and retain strict journal/source checks.
   Offline CI 49460141399 passed; native validation pending.
-- [ ] Extend remaining generation reconciliation to rotation/pause/stop
-  boundaries, and combined configured-rate reset plus WAN renewal.
-  Verify native ambiguous edits. Do not adopt unexplained rates.
+- [x] Reuse settled generation reconciliation at planned worker rotation;
+  explicitly requested local stop acquires current vendor generation and
+  retains independent exact source, pair and receipt proof. Regression tests
+  cover clean rotation, pending gain and external-rate drift. Native pending.
+- [ ] Extend remaining generation reconciliation to pause boundaries and
+  combined configured-rate reset plus WAN renewal. Verify native ambiguous
+  edits. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [x] Light idle samples request earlier strict baseline refresh after two

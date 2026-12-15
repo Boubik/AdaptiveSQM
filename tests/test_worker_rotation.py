@@ -152,6 +152,74 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(self.clients),1)
         self.assertTrue(self.v.path.exists())
 
+    def test_generation_at_rotation_reuses_settled_pair_and_recalibrates(self):
+        self.wait=lambda:self.v.advance((.1,.1))
+        changes=[]
+        notices=[]
+        @contextmanager
+        def rotation_boundary():
+            changed=not changes
+            changes.append(changed)
+            yield changed
+        result=self.run_cycle(count=45,rotation_boundary=rotation_boundary,
+            lifecycle_notice=lambda **row:notices.append(row))
+        self.assertEqual(result['samples'],45)
+        self.assertEqual(result['rotations'],2)
+        self.assertEqual(changes,[True,False])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.rows[19]['baseline_ready'])
+        self.assertFalse(self.rows[20]['baseline_ready'])
+        self.assertEqual([r['outcome'] for r in notices if
+            r.get('reason')=='vendor_generation_unchanged'],['started','completed'])
+        self.assertFalse(self.v.path.exists())
+
+    def test_generation_at_rotation_refuses_pending_gain(self):
+        @contextmanager
+        def rotation_boundary():
+            yield True
+        with self.assertRaisesRegex(ValueError,'Vendor reconciliation requires settled state'):
+            self.run_cycle(count=40,rotation_boundary=rotation_boundary)
+        self.assertEqual(len(self.clients),1)
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_local_stop_can_take_current_generation_but_not_adopt_external_rates(self):
+        from native_backend import ReloadBoundary
+        for drift in (False,True):
+            with self.subTest(drift=drift):
+                self.setUp()
+                self.enable_local_shutdown_fixture()
+                original=self.wait
+                def wait():
+                    original()
+                    if self.v.writes and self.v.backend.gain.probe is None:
+                        self.stop=True
+                        if drift:
+                            self.v.live=(self.v.live[0],(207.,40.),self.v.live[2])
+                self.wait=wait
+                @contextmanager
+                def boundary():
+                    if self.stop:
+                        raise ReloadBoundary('new generation')
+                    yield
+                calls=[]
+                @contextmanager
+                def stop_boundary():
+                    calls.append(True)
+                    yield
+                options=dict(count=None,local_shutdown=True,boundary=boundary,
+                             stop_boundary=stop_boundary)
+                if drift:
+                    with self.assertRaises(ValueError):
+                        self.run_cycle(**options)
+                    self.assertTrue(self.v.path.exists())
+                    self.assertEqual(self.v.writes,[(0,205.)])
+                else:
+                    self.assertTrue(self.run_cycle(**options)['restored'])
+                    self.assertFalse(self.v.path.exists())
+                    self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+                self.assertEqual(calls,[True])
+
     def test_pending_probe_defers_rotation(self):
         self.run_cycle(count=40)
         self.assertGreater(self.exits[0],20)

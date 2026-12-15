@@ -974,9 +974,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         @contextmanager
                         def sample_boundary():
                             nonlocal epoch
-                            # Only ordinary pre-dispatch samples can use this
-                            # fast reconciliation. All other boundaries retain
-                            # the existing exact-generation behavior.
+                            # Ordinary pre-dispatch samples and planned worker
+                            # rotations share the same settled reconciliation.
+                            # Other non-stop boundaries retain exact generation.
                             with gate.hold() as stamp:
                                 changed=stamp!=epoch
                                 if changed:
@@ -1000,7 +1000,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 local_shutdown=config.count is None,
                                 continuous_wan_wait=config.count is None,
                                 sample_boundary=sample_boundary if config.count is None else None,
-                                learned_ceiling=learned.hints if learned is not None else None)
+                                learned_ceiling=learned.hints if learned is not None else None,
+                                rotation_boundary=sample_boundary if config.count is None else None,
+                                stop_boundary=gate.hold if config.count is None else None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
