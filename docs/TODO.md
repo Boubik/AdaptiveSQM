@@ -641,3 +641,20 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   for kernel BPF cost independently; do not select a production cadence
   on process CPU alone. Explore event-driven capture only with proven
   drain/watermark and drop semantics.
+
+
+- Target 16a09fd (OPNsense): core 76/76, experimental 16/17, integrity
+  unchanged, isolation passed; Dummynet queues now pass. Passive BPF
+  reached sandbox_child_import after descriptor acquisition. The stage
+  directory is deliberately 0711: Python FileFinder needs listing access
+  and can therefore miss known staged modules. Fixed by explicit ordered
+  file-location loading of the five staged dependencies, without granting
+  directory read access or adding a search path. Added a real isolated
+  interpreter regression using a non-listable directory. Target retest
+  required; no weakening of Capsicum, capture filter or descriptor rights.
+- Guarded native versus CLI target profile: 7132.812 vs 7515.625 ms
+  combined CPU for 20 samples, sequential unmatched load. Native echo
+  removed 60 ping commands but added 40 ifconfig calls for scope guards.
+  Prioritize event-driven bounded passive capture and cheaper independently
+  verified route/address guards; do not infer production savings from
+  microbenchmarks alone.
