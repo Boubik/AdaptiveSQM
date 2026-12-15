@@ -98,14 +98,22 @@ def sample_projection(row,now):
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
     obs=row.get('observation')
-    if (type(obs) is dict and set(obs)=={'full_samples','idle_samples','last_full'} and
-            type(obs['last_full']) is bool and all(type(obs[k]) is int and
-                0<=obs[k]<=2**53-1 for k in ('full_samples','idle_samples')) and
-            obs['full_samples']+obs['idle_samples']==result['samples_total'] and
-            obs['full_samples' if obs['last_full'] else 'idle_samples']>0):
-        result['observation']=dict(obs,
-            idle_share_percent=round(100*obs['idle_samples']/result['samples_total'],2),
-            scope='last verified rates; idle sample has no fresh full native snapshot')
+    basic={'full_samples','idle_samples','last_full'}
+    extended=basic|{'low_demand_samples','last_low_demand'}
+    if type(obs) is dict and set(obs) in (basic,extended):
+        low=obs.get('low_demand_samples',0)
+        last_low=obs.get('last_low_demand',False)
+        if (type(obs['last_full']) is bool and type(last_low) is bool and
+                not (obs['last_full'] and last_low) and
+                all(type(v) is int and 0<=v<=2**53-1
+                    for v in (obs['full_samples'],obs['idle_samples'],low)) and
+                obs['full_samples']+obs['idle_samples']+low==result['samples_total'] and
+                (obs['full_samples'] if obs['last_full'] else low if last_low else obs['idle_samples'])>0):
+            result['observation']=dict(obs,
+                idle_share_percent=round(100*obs['idle_samples']/result['samples_total'],2),
+                scope='last verified rates; telemetry-only sample has no fresh full native snapshot')
+            if set(obs)==extended:
+                result['observation']['low_demand_share_percent']=round(100*low/result['samples_total'],2)
     replies=row.get('probe_replies')
     result['probe_replies']=replies if type(replies) is int and 2<=replies<=3 else None
     return result

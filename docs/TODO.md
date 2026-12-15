@@ -46,10 +46,12 @@ regulation or safety benefit.
   Regression tests added; CI/native validation pending.
 - [ ] Measure remaining config scope overhead on large native configs;
   consider further safe projection only if justified.
-- [ ] Separate routine latency/traffic telemetry from transaction authorization
-  even further for active demand. Consider no routine full rule scan except
-  periodic own-shaper verification, start/reload and fresh pre/post-write checks.
-  Validate gain/decrease/rollback behavior and response latency first.
+- [x] Separate calibrated sub-threshold demand telemetry from write evidence.
+  Both directions below 90% of minimum reduction demand, no unresolved gain,
+  strict transition and periodic scan; no proposal accepted on light rows.
+  Distinct telemetry counts; virtual regression tests added, CI/native pending.
+- [ ] Benchmark loaded traffic and assess additional scan reduction only if
+  fresh reduction/gain/rollback authority and response latency are preserved.
 - [x] Narrow no-write reconciliation for a changed vendor generation during
   routine pre-dispatch samples with unchanged native pair/route/source and
   exact settled receipt. Rotate worker, recalibrate, retain original recovery

@@ -2341,13 +2341,19 @@ def isolated_metrics(state,status,now):
         return None
     if 'observation' in row:
         obs=row['observation']
-        if (type(obs) is not dict or set(obs)!={'full_samples','idle_samples','last_full'} or
-                type(obs['last_full']) is not bool or
-                any(type(obs[k]) is not int or not 0<=obs[k]<=ISOLATED_COUNTER_MAX
-                    for k in ('full_samples','idle_samples')) or
-                obs['full_samples']+obs['idle_samples']!=row['samples_total'] or
+        basic={'full_samples','idle_samples','last_full'}
+        extended=basic|{'low_demand_samples','last_low_demand'}
+        if type(obs) is not dict or set(obs) not in (basic,extended):
+            return None
+        low=obs.get('low_demand_samples',0)
+        last_low=obs.get('last_low_demand',False)
+        if (type(obs['last_full']) is not bool or type(last_low) is not bool or
+                (obs['last_full'] and last_low) or
+                any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX
+                    for v in (obs['full_samples'],obs['idle_samples'],low)) or
+                obs['full_samples']+obs['idle_samples']+low!=row['samples_total'] or
                 obs['full_samples']<row['writes_total'] or
-                obs['full_samples' if obs['last_full'] else 'idle_samples']<1):
+                (obs['full_samples'] if obs['last_full'] else low if last_low else obs['idle_samples'])<1):
             return None
     if 'subprocess_calls_total' in row:
         calls=row['subprocess_calls_total']

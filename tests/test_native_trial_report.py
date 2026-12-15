@@ -137,6 +137,18 @@ class TrialReportTests(unittest.TestCase):
             row['observation']=obs
             self.assertNotIn('observation',trial.sample_projection(row,1000.))
 
+    def test_extended_observation_projection_is_backward_compatible_and_strict(self):
+        row=dict(samples_total=120,observation=dict(full_samples=4,idle_samples=16,
+            low_demand_samples=100,last_full=False,last_low_demand=True))
+        result=trial.sample_projection(row,1000.)
+        self.assertEqual(result['observation']['idle_share_percent'],13.33)
+        self.assertEqual(result['observation']['low_demand_share_percent'],83.33)
+        original=row['observation']
+        for change in (dict(last_full=True),dict(low_demand_samples=99),
+                       dict(last_low_demand=1),dict(low_demand_samples=True)):
+            row['observation']=dict(original,**change)
+            self.assertNotIn('observation',trial.sample_projection(row,1000.))
+
     def test_compact_keeps_fault_and_rotation_amid_routine_events(self):
         rows=[dict(event='isolated_runtime_fault',ts='old',reason='fixture'),
               dict(event='isolated_worker_ready',ts='start'),

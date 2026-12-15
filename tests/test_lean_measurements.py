@@ -8,7 +8,7 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from virtual_regulation_fixture import Virtual,LocalClient,trace
-from trusted_measurements import IdleObservation,RouteEpochChanged,ProbeQuorumFault
+from trusted_measurements import IdleObservation,LowDemandObservation,RouteEpochChanged,ProbeQuorumFault
 from broker_policy import Evidence
 from isolated_telemetry import Projection
 
@@ -76,6 +76,82 @@ class LeanMeasurementTests(unittest.TestCase):
             self.assertEqual(v.reader.route.call_count,240)
             self.assertEqual(v.journal(),receipt)
             self.assertEqual(v.writes,[])
+
+    def test_subthreshold_demand_skips_scans_and_restores_strict_path_on_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            v.reader.snapshot.reset_mock()
+            v.reader.route.reset_mock()
+            receipt=v.journal()
+            for i in range(1,121):
+                v.advance((12.,2.))
+                row=cycle.step()
+                self.assertEqual(row['full_observation'],i%30==0)
+                self.assertEqual(row.get('low_demand_observation',False),i%30!=0)
+                self.assertFalse(row['committed'])
+            self.assertEqual(v.reader.snapshot.call_count,8)
+            self.assertEqual(v.reader.route.call_count,8)
+            before=v.reader.snapshot.call_count
+            v.advance((195.,1.))
+            self.assertTrue(cycle.step()['full_observation'])
+            self.assertEqual(v.reader.snapshot.call_count-before,2)
+            self.assertEqual(v.journal(),receipt)
+            self.assertEqual(v.writes,[])
+
+    def test_low_demand_cannot_authorize_even_malicious_proposal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            v.advance((12.,2.))
+            sample=v.collector.poll(v.policy.rates)
+            self.assertIs(type(sample.evidence),LowDemandObservation)
+            with self.assertRaisesRegex(ValueError,'Unverified broker evidence'):
+                v.policy.verify(sample.evidence,v.policy.rates,v.now)
+            v.advance((12.,2.))
+            receipt=v.journal()
+            def propose(row):
+                client.pending=(0,195000,'decrease_down_severe')
+            with patch.object(client,'step',side_effect=propose), \
+                    patch.object(v.backend,'prepare') as prepare:
+                with self.assertRaisesRegex(ValueError,'low-demand-only'):
+                    cycle.step()
+                prepare.assert_not_called()
+            self.assertEqual(v.writes,[])
+            self.assertEqual(v.journal(),receipt)
+
+    def test_low_demand_never_masks_loaded_upload_or_pending_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            v.advance((12.,2.))
+            self.assertFalse(cycle.step()['full_observation'])
+            v.advance((12.,4.))
+            self.assertTrue(cycle.step()['full_observation'])
+            for _ in range(20):
+                v.advance((195.,1.))
+                cycle.step()
+                if v.backend.gain.probe is not None:
+                    break
+            self.assertIsNotNone(v.backend.gain.probe)
+            v.advance((12.,2.))
+            self.assertTrue(cycle.step()['full_observation'])
+
+    def test_low_demand_telemetry_distinguishes_idle_and_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            projection=Projection()
+            for i,traffic in enumerate(((12.,2.),(.5,.5),(195.,1.)),1):
+                v.advance(traffic)
+                row=cycle.step()
+                metrics=projection.project(dict(row,sequence=i),now=float(i))
+            self.assertEqual(metrics['observation'],dict(full_samples=1,idle_samples=1,
+                low_demand_samples=1,last_full=True,last_low_demand=False))
+            for change in (dict(full_observation=True),dict(committed=True),dict(gain_confirmed=True)):
+                row=dict(row,sequence=1,full_observation=False,low_demand_observation=True)
+                with self.assertRaises(ValueError):
+                    Projection().project(dict(row,**change),now=1.)
 
     def test_calibration_and_pending_probe_keep_double_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:

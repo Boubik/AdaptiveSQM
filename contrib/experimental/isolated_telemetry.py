@@ -29,9 +29,10 @@ class Projection:
         self.writes=0
         self.gains=0
         self.full_observations=0
+        self.low_demand_observations=0
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation'}!=KEYS or
+        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation'}!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -48,8 +49,10 @@ class Projection:
                 sum(v is not None for v in replies)<2):
             raise ValueError('Invalid trusted probe telemetry')
         full=row.get('full_observation',True)
-        if type(full) is not bool or (not full and (row['committed'] or row['gain_confirmed'])):
-            raise ValueError('Invalid idle-only telemetry')
+        low=row.get('low_demand_observation',False)
+        if (type(full) is not bool or type(low) is not bool or (full and low) or
+                (not full and (row['committed'] or row['gain_confirmed']))):
+            raise ValueError('Invalid telemetry-only observation')
         rollback=row.get('verified_rollback',False)
         before,after=row['observed_rates_kbit'],row['verified_rates_kbit']
         if (type(rollback) is not bool or (rollback and (not row['committed'] or
@@ -67,6 +70,7 @@ class Projection:
         self.writes+=int(row['committed'])
         self.gains+=int(row['gain_confirmed'])
         self.full_observations+=int(full)
+        self.low_demand_observations+=int(low)
         result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
                     limit_mbps=[v/1000 for v in after],traffic_mbps=list(row['traffic_mbps']),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
@@ -75,7 +79,10 @@ class Projection:
                     independently_confirmed_gains=self.gains)
         if 'full_observation' in row:
             result['observation']=dict(full_samples=self.full_observations,
-                idle_samples=self.sequence-self.full_observations,last_full=full)
+                idle_samples=self.sequence-self.full_observations-self.low_demand_observations,last_full=full)
+            if self.low_demand_observations:
+                result['observation'].update(low_demand_samples=self.low_demand_observations,
+                                             last_low_demand=low)
         return result
 
 

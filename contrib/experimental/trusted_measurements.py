@@ -61,12 +61,22 @@ class IdleObservation:
     quorum: bool
 
 
+@dataclass(frozen=True)
+class LowDemandObservation:
+    """Local sub-threshold traffic, never broker write evidence."""
+    identity: str
+    route: str
+    rates: tuple
+    measured_at: float
+    quorum: bool
+
+
 IDLE_RECHECK_SECONDS=30.
 
 
 @dataclass(frozen=True)
 class Measurement:
-    evidence: Evidence | IdleObservation
+    evidence: Evidence | IdleObservation | LowDemandObservation
     traffic: tuple
     raw: float | None
     delay: float | None
@@ -144,16 +154,20 @@ class Collector:
     The extra snapshots are conservative and must be benchmarked before use.
     Quorum loss never produces a measurement or authorizes a write.
     """
-    def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False,lean_idle=False):
+    def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False,
+                 lean_idle=False,lean_demand=False):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
                 len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
             raise ValueError('Invalid trusted measurement epoch')
-        if type(compact_poll) is not bool or type(lean_idle) is not bool:
+        if (type(compact_poll) is not bool or type(lean_idle) is not bool or
+                type(lean_demand) is not bool or (lean_demand and not lean_idle)):
             raise ValueError('Invalid measurement route policy')
         self.compact_poll=compact_poll
         self.lean_idle=lean_idle
+        self.lean_demand=lean_demand
         self.last_full=None
         self.was_idle=False
+        self.was_low_demand=False
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -167,6 +181,7 @@ class Collector:
         self.previous=None
         self.last_full=None
         self.was_idle=False
+        self.was_low_demand=False
         for baseline in self.baseline:
             baseline.clear()
         self.recent.clear()
@@ -232,6 +247,7 @@ class Collector:
         self.previous=None
         self.last_full=None
         self.was_idle=False
+        self.was_low_demand=False
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
@@ -250,7 +266,7 @@ class Collector:
         old_at,old,rates_before=self.previous
         # Only already calibrated, settled, low-load intervals are eligible.
         # The tentative read is never used as an authoritative busy sample.
-        light=(self.lean_idle and not force_full and self.was_idle and
+        light=(self.lean_idle and not force_full and (self.was_idle or self.was_low_demand) and
                self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS and
                rates==rates_before)
         if light:
@@ -263,8 +279,11 @@ class Collector:
                 raise
             at=self.clock()
             gap=at-old_at
-            light=(.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old)) and
-                   self.idle_traffic(tuple((a-b)*8/1e6/gap for a,b in zip(counters,old)),rates))
+            light=.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old))
+            if light:
+                tentative=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
+                light=(self.idle_traffic(tentative,rates) or
+                       (self.lean_demand and self.low_demand_traffic(tentative,rates)))
             if not light and any(a<b for a,b in zip(counters,old)):
                 self.state(rates)
                 self.previous=None
@@ -274,6 +293,7 @@ class Collector:
         # vendor shared lock span this read-only cycle. Full transaction,
         # pending gain, periodic idle validation and calibration stay strict.
         single=(self.lean_idle and not force_full and not light and not self.was_idle and
+                not self.was_low_demand and
                 sum(len(b)>=15 for b in self.baseline)>=2 and
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         if not light:
@@ -354,14 +374,33 @@ class Collector:
             self.recent.append(raw)
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
         self.was_idle=idle and ready
+        self.was_low_demand=(self.lean_demand and ready and not idle and
+                             self.low_demand_traffic(traffic,rates))
         if not light and not single:
             self.last_full=end
-        kind=IdleObservation if light else Evidence
+        kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)
 
     def idle_traffic(self,traffic,rates):
         return all(0<=t<min(.05*r,.10*f)/1000 for t,r,f in zip(traffic,rates,self.floors))
+
+    def low_demand_traffic(self,traffic,rates):
+        # Both directions must be strictly below the controller's smallest
+        # possible reduction demand; leave a 10% margin for rounding.
+        # Increase thresholds are higher still. Pending gains force full
+        # collection independently at the cycle boundary.
+        return all(0<=t<.90*max(.05*r,min(.60*r,.50*f))/1000
+                   for t,r,f in zip(traffic,rates,self.floors))
+
+    def verify_low_demand(self,sample,rates,now):
+        e=sample.evidence
+        if (not self.lean_idle or not self.lean_demand or type(e) is not LowDemandObservation or
+                e.identity!=self.identity or e.route!=self.route or e.rates!=rates or
+                e.quorum is not True or type(sample.traffic) is not tuple or len(sample.traffic)!=2 or
+                not 0<=now-e.measured_at<=2 or not self.low_demand_traffic(sample.traffic,rates) or
+                self.idle_traffic(sample.traffic,rates)):
+            raise ValueError('Invalid low-demand-only observation')
 
     def verify_idle(self,sample,rates,now):
         e=sample.evidence
