@@ -26,6 +26,24 @@ def live():
     return sqm.inventory_from_text(rules,QUEUES,SCHED,'auto',('igc0',)*3)
 
 class SetupTests(unittest.TestCase):
+    def test_reload_evidence_keeps_configured_target_separate_from_settled_live(self):
+        inventory=live()
+        binding=sqm.binding_from_plan(sqm.setup_plan(sqm.persistent_shaper(config()),inventory))
+        # The live verified scheduler rate is not a persistent rate change.
+        inventory['bindings'][0]['limit_mbps']=205.
+        with self.assertRaises(ValueError):
+            sqm.reload_evidence(config(),inventory,binding,'a'*64)
+        evidence=sqm.reload_evidence(config(),inventory,binding,'a'*64',
+                                     authorized_live_rates=(205.,41.))
+        self.assertEqual(evidence['rates_mbps'],[200.,41.])
+        for pair in ((206.,41.),(205.,40.),(True,41.),(205.,),[205.,41.]):
+            with self.assertRaises(ValueError):
+                sqm.reload_evidence(config(),inventory,binding,'a'*64',
+                                     authorized_live_rates=pair)
+        with self.assertRaises(ValueError):
+            sqm.reload_evidence(config(),inventory,None,'a'*64',
+                                 authorized_live_rates=(205.,41.))
+
     def test_uuid_mapping(self):
         r=sqm.setup_plan(sqm.persistent_shaper(config()),live())
         self.assertTrue(r['ready'],r)
