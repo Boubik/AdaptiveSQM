@@ -87,3 +87,35 @@ class WorkerRuntimeTests(unittest.TestCase):
         for value in ([True,None],[180001,None],[34999,None],[None,36000],[None],None):
             with self.assertRaises(ValueError):
                 runtime.validate_learned(value,FLOORS,CAPS)
+
+    def test_ready_frame_requires_exact_types_and_fields(self):
+        import json
+        from unittest.mock import Mock
+        for row in (dict(schema=True,ready=True,capsicum=True),
+                    dict(schema=1,ready=1,capsicum=True),
+                    dict(schema=1,ready=True,capsicum=1),
+                    dict(schema=1,ready=True,capsicum=True,unexpected=0),
+                    dict(schema=1,ready=True,capsicum=False)):
+            with patch.object(runtime.broker_ipc,'read_frame',return_value=json.dumps(row).encode()), \
+                    self.assertRaises(ValueError):
+                runtime.ready(Mock(),True)
+        with patch.object(runtime.broker_ipc,'read_frame',
+                return_value=b'{"schema":1,"ready":true,"capsicum":true}'):
+            runtime.ready(Mock(),True)
+
+    def test_child_frame_uses_one_absolute_deadline(self):
+        import ast
+        from unittest.mock import Mock
+        source=ast.parse(runtime.BOOT)
+        exact=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='exact')
+        # Execute just the fixed trusted framing function, no child startup.
+        sock=Mock()
+        sock.recv.side_effect=[b'a',b'b']
+        clock=Mock()
+        clock.monotonic.side_effect=[1.,4.,5.]
+        env={'s':sock,'time':clock}
+        exec(compile(ast.Module(body=[exact],type_ignores=[]),'<fixture>','exec'),env)
+        with self.assertRaises(TimeoutError):
+            env['exact'](3,5.)
+        self.assertEqual([c.args[0] for c in sock.settimeout.call_args_list],[4.,1.])
+        self.assertEqual(sock.recv.call_count,2)

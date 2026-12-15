@@ -189,9 +189,8 @@ class RotationTests(unittest.TestCase):
             with self.subTest(drift=drift):
                 self.setUp()
                 self.enable_local_shutdown_fixture()
-                original=self.wait
                 def wait():
-                    original()
+                    type(self).wait(self)
                     if self.v.writes and self.v.backend.gain.probe is None:
                         self.stop=True
                         if drift:

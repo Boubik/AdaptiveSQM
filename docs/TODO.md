@@ -144,6 +144,9 @@ regulation or safety benefit.
 - [ ] Run matched-load target benchmark: idle, moderate traffic, saturation,
   upload, bidirectional, outage/recovery and long soak. Compare CPU, command
   counts, RSS, sample gaps, RTT, achieved throughput and writes/gains.
+- [x] Enforce exact typed worker readiness and one absolute header/payload
+  receive deadline inside the sandbox (parent already bounded). Reject
+  partial/trickled frames without extending the session wait.
 - [ ] Audit worker isolation, bounded IPC, root write paths, UUID ownership,
   concurrency, recovery receipts, install/upgrade and untrusted input.
   PF/NAT/listener integrity remains stopped acceptance diagnostics, not

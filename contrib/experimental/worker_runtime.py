@@ -37,7 +37,7 @@ DEFAULT_THRESHOLDS=(20.,30.,50.)
 PINNED_CONTROLLER=None
 
 BOOT=r'''
-import hashlib, json, math, os, resource, socket, statistics, struct, sys
+import hashlib, json, math, os, resource, socket, statistics, struct, sys, time
 from collections import deque
 uid,gid,fd,count,capsicum=map(int,sys.argv[1:6])
 if not 1<=count<=3600:
@@ -61,9 +61,13 @@ for kind,limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
     ceiling(kind,limit)
 s=socket.socket(fileno=fd)
 s.settimeout(5)
-def exact(n):
+def exact(n,deadline):
     data=bytearray()
     while len(data)<n:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError("Worker frame deadline")
+        s.settimeout(remaining)
         chunk=s.recv(n-len(data))
         if not chunk: raise EOFError("Worker disconnected")
         data.extend(chunk)
@@ -71,6 +75,7 @@ def exact(n):
 def send(row):
     data=json.dumps(row,separators=(",",":"),allow_nan=False).encode("ascii")
     if not 1<=len(data)<=512: raise ValueError("Invalid frame")
+    s.settimeout(5.)
     s.sendall(struct.pack("!H",len(data))+data)
 '''
 
@@ -82,9 +87,10 @@ if capsicum:
     if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
         raise RuntimeError("Capsicum required")
 def receive():
-    size,=struct.unpack("!H",exact(2))
+    deadline=time.monotonic()+5.
+    size,=struct.unpack("!H",exact(2,deadline))
     if not 1<=size<=512: raise ValueError("Invalid frame")
-    return decode(exact(size))
+    return decode(exact(size,deadline))
 ctl=Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),*thresholds,
                diagnostic_history=bool(diagnostic_history))
 ctl.learned_hint=[v/1000 if v is not None else None for v in learned]
@@ -156,8 +162,11 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
 
 
 def ready(parent,capsicum):
-    if channel.decode(broker_ipc.read_frame(parent)) != {
-            'schema':1,'ready':True,'capsicum':capsicum}:
+    row=channel.decode(broker_ipc.read_frame(parent))
+    if (type(capsicum) is not bool or type(row) is not dict or
+            set(row)!={'schema','ready','capsicum'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            row['ready'] is not True or row['capsicum'] is not capsicum):
         raise ValueError('Sandbox not ready')
 
 
