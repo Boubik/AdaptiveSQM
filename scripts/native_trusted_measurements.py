@@ -411,6 +411,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     import native_rc5_acceptance as acceptance
     import native_counter_shadow as counters
     import native_echo_shadow as echo
+    import native_echo
+    from broker_policy import ProbeEpochFault
     import native_api_shadow as shadow
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False,
                 measurement_mode=mode)
@@ -452,9 +454,12 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             with gate.hold() as generation:
                 guard()
                 if echo_native:
-                    transport=stack.enter_context(echo.freebsd_echo_transport(local,targets))
-                    rounds=echo.EchoSource(echo.EchoRounds(local,targets),transport)
-                    stack.callback(rounds.retire)
+                    def observe_local(interface):
+                        if sqm.IFACE!=interface:
+                            raise ValueError('Echo interface changed')
+                        return echo.local_address(sqm.wan_interface_observation())
+                    factory=native_echo.finite_echo_factory(local,observe_local)
+                    echo_probe=stack.enter_context(factory(iface,names,guard))
                 guard()
             @contextmanager
             def boundary():
@@ -464,9 +469,14 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     guard()
             def counter():
                 return pinned() if counter_native else cli_counters()
+            probe_failure=None
             def probe():
-                nonlocal echo_rounds
-                values=rounds() if echo_native else tuple(pool.map(sqm.ping,names))
+                nonlocal echo_rounds,probe_failure
+                try:
+                    values=echo_probe() if echo_native else tuple(pool.map(sqm.ping,names))
+                except ProbeEpochFault as exc:
+                    probe_failure=exc.reason
+                    raise
                 echo.valid_replies(values)
                 echo_rounds+=1
                 return values
@@ -479,6 +489,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
                 if counter_native and pinned.failure is not None:
                     refused['counter_failure']=pinned.failure
+                if probe_failure is not None:
+                    refused['probe_failure']=probe_failure
                 return refused
             stage='final_state'
             with boundary():
@@ -500,6 +512,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             result['failure_code']=shadow.compile_failure(exc)
         if isinstance(exc,counters.CounterEpochFault):
             result['counter_failure']=exc.reason
+        if isinstance(exc,ProbeEpochFault):
+            result['probe_failure']=exc.reason
     return result
 
 
