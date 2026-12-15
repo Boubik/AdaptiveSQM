@@ -110,6 +110,10 @@ def sample_projection(row,now):
     v=row.get('excess_rtt_ms')
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
+    advice=sqm.project_learned_advice(row.get('learned_advice'))
+    if advice is not None:
+        result['active_learned_advice']=dict(advice,
+            note='Current broker memory; advisory target only, not live limit or proof of worker use.')
     obs=row.get('observation')
     basic={'full_samples','idle_samples','last_full'}
     extended=basic|{'low_demand_samples','last_low_demand'}

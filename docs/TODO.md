@@ -88,6 +88,9 @@ regulation or safety benefit.
 - [x] Reuse existing pause projection in trial report; bound retained parsed
   events, preserve complete records at tail boundary, isolate malformed deeply
   nested records. Offline CI 49454780429 passed.
+- [x] Publish only sanitized current broker memory (advisory rates, reason,
+  persistence health) through existing live metrics/report/overview, no new
+  file/native reads and no history storage. Distinguish target from limit.
 - [ ] Review remaining runtime log duplication, retention, inexpensive
   publication and useful distinction between current telemetry and last
   verified shaper limits.

@@ -56,6 +56,18 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('adaptive_sqm_health up=1i',sqm.influx_metrics(row))
         self.assertIn('adaptive_sqm_up 1',sqm.prometheus_metrics(row))
 
+    def test_selected_live_advice_is_distinct_and_not_archived(self):
+        advice=dict(target_kbit=[189300,31000],reason='source_matched_advice',writable=True)
+        self.publish(sample(learned_advice=advice))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['learned_advice'],advice)
+        self.assertEqual(overview.project(row)['learned_advice']['target_mbps'],[189.3,31.])
+        self.assertNotIn('learned_advice',sqm.read_history(self.state,10)[0])
+        envelope=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)
+        envelope['metrics']['learned_advice']['identity']='forged'
+        sqm.atomic_json(self.state/'isolated-metrics.json',envelope)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
     def test_history_uses_actual_interval_and_verified_end_rate(self):
         self.publish(sample(verified_rates_kbit=[205000,40000],committed=True))
         history=sqm.read_history(self.state,10)

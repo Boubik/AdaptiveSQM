@@ -33,6 +33,22 @@ class TelemetryTests(unittest.TestCase):
         self.assertIsNone(public['queue_stats'])
         self.assertNotIn('worker_pid',public)
 
+    def test_advice_is_bounded_public_data_not_current_limit(self):
+        advice=dict(target_kbit=[189300,31000],reason='source_matched_advice',writable=True)
+        p=telemetry.Projection()
+        row=p.project(sample(learned_advice=advice),now=100.)
+        public=overview.project(row)
+        self.assertEqual(public['limit_mbps'],[200.,40.])
+        self.assertEqual(public['learned_advice'],dict(target_mbps=[189.3,31.],
+            reason='source_matched_advice',writable=True))
+        for bad in (dict(advice,route='secret'),dict(advice,target_kbit=[True,31000]),
+                    dict(advice,reason='missing'),dict(advice,target_kbit=[None,None]),
+                    dict(advice,writable=1)):
+            p=telemetry.Projection()
+            with self.assertRaises(ValueError):
+                p.project(sample(learned_advice=bad))
+            self.assertEqual(p.sequence,0)
+
     def test_commit_and_confirmation_counts(self):
         p=telemetry.Projection()
         row=p.project(sample(verified_rates_kbit=[205000,40000],committed=True))

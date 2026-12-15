@@ -682,14 +682,19 @@ class LearnedRates:
         return tuple(e['rate_kbit'] if self.valid(i,e) else None
                      for i,e in enumerate(self.entries))
 
-    def hint_reason(self):
-        valid=[i for i,e in enumerate(self.entries) if self.valid(i,e)]
+    def hint_reason(self,hints=None):
+        hints=self.hints() if hints is None else hints
+        valid=[i for i,v in enumerate(hints) if v is not None]
         if valid:
             return 'source_matched_advice' if any(self.changed_epoch(i) for i in valid) else 'exact_epoch_advice'
         if any(e is not None for e in self.entries) or self.load_reason in (
                 'exact_epoch_advice','revalidated_advice'):
             return 'expired_or_invalidated'
         return self.load_reason
+
+    def advice(self):
+        hints=self.hints()
+        return dict(target_kbit=list(hints),reason=self.hint_reason(hints),writable=self.writable)
 
     def save(self):
         if not self.writable:
@@ -727,6 +732,7 @@ class LearnedRates:
                 if entry is not None and entry['rate_kbit']>after[i]:
                     self.entries[i]=None
                     self.provenance[i]=None
+                    self.load_reason='expired_or_invalidated'
                     self.save()
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
@@ -845,6 +851,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             sequence+=1
             if learned is not None:
                 learned.observe(row)
+                row=dict(row,learned_advice=learned.advice())
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
@@ -915,7 +922,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if learned is not None:
                                 sqm.emit(event='isolated_learned_rates',outcome='available' if any(
                                     v is not None for v in hints) else 'unavailable',
-                                    reason=learned.hint_reason(),
+                                    reason=learned.hint_reason(hints),
                                     learned_mbps=[v/1000 if v is not None else None for v in hints])
                             return worker_runtime.session(uid,gid,budget,rates,
                                 list(floors),list(caps),config.thresholds,holds=holds,

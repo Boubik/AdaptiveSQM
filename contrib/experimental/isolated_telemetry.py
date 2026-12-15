@@ -32,7 +32,7 @@ class Projection:
         self.low_demand_observations=0
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation'}!=KEYS or
+        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation','learned_advice'}!=KEYS or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -43,6 +43,8 @@ class Projection:
                 any(type(row[k]) is not bool for k in ('baseline_ready','probe_quality',
                                                        'committed','gain_confirmed'))):
             raise ValueError('Invalid trusted telemetry projection')
+        if 'learned_advice' in row and not sqm.valid_learned_advice(row['learned_advice']):
+            raise ValueError('Invalid local learned advice')
         replies=row.get('probe_replies_ms')
         if replies is not None and (type(replies) is not list or len(replies)!=3 or
                 any(v is not None and not number(v,60000) for v in replies) or
@@ -77,6 +79,9 @@ class Projection:
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
                     samples_total=self.sequence,writes_total=self.writes,
                     independently_confirmed_gains=self.gains)
+        if 'learned_advice' in row:
+            advice=row['learned_advice']
+            result['learned_advice']=dict(advice,target_kbit=list(advice['target_kbit']))
         if 'full_observation' in row:
             result['observation']=dict(full_samples=self.full_observations,
                 idle_samples=self.sequence-self.full_observations-self.low_demand_observations,last_full=full)
@@ -199,6 +204,8 @@ class Publisher:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 profile=self.profile,missed_quorum_total=None,
                 subprocess_calls_total=metrics.get('subprocess_calls_total',{}),aggregate=self.aggregate.summary())
+            # A live memory hint is not a historical throughput measurement.
+            history.pop('learned_advice',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at

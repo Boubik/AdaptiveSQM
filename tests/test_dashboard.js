@@ -296,3 +296,17 @@ const trafficPath=gaps.nodes.get("asqm-down-chart").children.find(c=>c.attrs.str
 assert.equal((trafficPath.attrs.d.match(/M/g)||[]).length,2,"two separate subpaths across gap");
 assert.equal((trafficPath.attrs.d.match(/L/g)||[]).length,2,"only adjacent observations connected");
 console.log("SVG series paths preserve measurement gaps");
+
+const learnedUI=harness();
+learnedUI.requests[0].success({status:"ok",overview:{available:true,sample:{
+    limit_mbps:[155,30],learned_advice:{target_mbps:[189.3,31],reason:"source_matched_advice",writable:true}},
+    history_available:true,history:[]}});
+learnedUI.requests[0].complete();
+assert.equal(learnedUI.control("down-limit").label,"155.00");
+assert.match(learnedUI.control("learned").label,/189\.30 \/ 31\.00.*Advisory, not current limit/);
+assert.equal(learnedUI.control("learned").props.hidden,false);
+learnedUI.event("refresh","click");
+learnedUI.finish(1);
+assert.equal(learnedUI.control("learned").props.hidden,true);
+assert.equal(learnedUI.control("learned").label,"");
+console.log("Live learned capacity and current limit are distinct");

@@ -127,6 +127,7 @@ def project(row):
     stats=row.get('probe_stats')
     stats=stats if isinstance(stats,dict) else {}
     return dict(updated_at=number(row.get('updated_at')),
+                learned_advice=sqm.project_learned_advice(row.get('learned_advice')),
                 aggregate=aggregate(row),
                 bucket_start=nonnegative(row.get('bucket_start')),
                 probe_increase_allowed=stats.get('increase_allowed') if type(stats.get('increase_allowed')) is bool else None,

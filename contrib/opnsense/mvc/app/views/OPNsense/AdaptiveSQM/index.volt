@@ -67,6 +67,7 @@
                 <div>ICMP targets</div>
             </div></div>
         </div>
+        <p id="asqm-learned" class="text-muted" role="status" hidden></p>
         <h3>Connection history</h3>
         <div class="form-inline">
             <label for="asqm-range">Time range</label>
@@ -249,6 +250,17 @@ $(function () {
         $("#asqm-probes").text(sample && numeric(sample.probe_replies) ? sample.probe_replies : "—");
         $("#asqm-baseline").text(sample ? (sample.baseline_ready ? "Ready" : "Learning / unavailable") : "—");
         $("#asqm-summary").text(sample ? [sample.profile || "Unknown profile",sample.mode || "Unknown mode","Updated "+at(sample.updated_at)].join(" · ") : "");
+        var memory=sample && sample.learned_advice;
+        var reasons={exact_epoch_advice:"Verified prior capacity",source_matched_advice:"Prior capacity on the same configured WAN; new measurements required",
+            missing:"No saved capacity yet",unreadable:"Saved capacity unavailable",invalid_schema:"Saved capacity format unsupported",
+            scope_changed:"Saved capacity belongs to a different configuration",expired_or_out_of_bounds:"Saved capacity expired or outside bounds",
+            expired_or_invalidated:"Saved capacity expired or invalidated"};
+        var memoryOk=memory && Array.isArray(memory.target_mbps) && memory.target_mbps.length===2 &&
+            memory.target_mbps.every(function(v){return v===null || (numeric(v) && v>0);}) &&
+            Object.prototype.hasOwnProperty.call(reasons,memory.reason) && typeof memory.writable==="boolean";
+        $("#asqm-learned").prop("hidden",!memoryOk).text(memoryOk ?
+            "Remembered capacity (DL / UL): "+memory.target_mbps.map(fmt).join(" / ")+" Mbit/s · "+
+            reasons[memory.reason]+(memory.writable?"":" · Persistence unavailable")+" · Advisory, not current limit" : "");
         var d=sample && sample.diagnostics || {};
         $("#asqm-no-reply").text(sample && numeric(sample.probe_no_reply_pct) ? fmt(sample.probe_no_reply_pct)+"%" : "—");
         $("#asqm-attempts").text(sample && numeric(sample.probe_attempts) ? sample.probe_attempts+" probe attempts in window" : "No window data");
