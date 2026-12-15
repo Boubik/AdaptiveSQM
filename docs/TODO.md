@@ -481,3 +481,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   stale rates.
 - [ ] Native runtime integration: stopped parity, controlled epoch switch,
   independent guards and lifecycle/rollback tests before live activation.
+
+
+- [x] RC3 settings layout: replace auto-sized Bootstrap Select buttons with
+  scoped 300px controls (shrink within available width), consistent input
+  widths, caret spacing and explicit default theme. Widen Overview/Log
+  selectors; honor hidden rate-policy help. Markup and behavior regression
+  tests; verify rendered layout on the actual OPNsense dark/light theme.
