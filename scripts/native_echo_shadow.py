@@ -16,7 +16,7 @@ import time
 import native_rc5_acceptance as acceptance
 import adaptive_sqm as sqm
 from native_backend import FirewallEpoch
-from native_echo import EchoRounds,freebsd_echo_transport,scope
+from native_echo import EchoRounds,EchoSource,freebsd_echo_transport,scope
 from hybrid_probe_shadow import CadenceTracker
 
 
