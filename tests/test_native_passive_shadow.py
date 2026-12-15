@@ -287,3 +287,13 @@ class PassiveShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 shadow.collect(1,native_scope_guard=True)
             lease.assert_not_called()
+
+
+    def test_event_mode_requires_sandbox_and_disables_active_reference(self):
+        with patch.object(shadow.acceptance,'stopped_lease') as lease:
+            for options in (dict(event_driven=True),
+                            dict(event_driven=True,sandbox_user='nobody',compare_active=True),
+                            dict(event_driven=1,sandbox_user='nobody')):
+                with self.assertRaises(ValueError):
+                    shadow.collect(1,**options)
+            lease.assert_not_called()
