@@ -21,12 +21,16 @@ import native_route_shadow as route
 import native_address_shadow as address
 import native_topology_shadow as topology
 import native_fq_shadow as fq
+import native_rule_shadow as rules
+import native_queue_shadow as queue
 
 READERS=(('counter',counter.SOURCE,counter.CounterReader),
          ('route',route.SOURCE,route.RouteReader),
          ('address',address.SOURCE,address.AddressReader),
          ('topology',topology.SOURCE,topology.TopologyReader),
-         ('fq',fq.SOURCE,fq.FqReader))
+         ('fq',fq.SOURCE,fq.FqReader),
+         ('rules',rules.SOURCE,rules.RuleReader),
+         ('queues',queue.SOURCE,queue.QueueReader))
 
 
 def build(directory):
@@ -46,6 +50,7 @@ def build(directory):
 
 def cli(iface,targets):
     return dict(snapshot=sqm.snapshot(),
+                rules=rules.cli_rules(sqm.run('/sbin/ipfw','list')),
                 routes=tuple(route.cli_route(t) for t in targets),
                 addresses=address.cli_addresses(sqm.wan_interface_observation()),
                 counters=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface)))
@@ -56,7 +61,9 @@ def native(readers,iface,targets,live):
                 addresses=readers['address'].collect(iface),
                 counters=readers['counter'].collect(iface),
                 rates=readers['topology'].collect(live[0],topology.selected_queues(live)),
-                fq=readers['fq'].collect(live[0]))
+                fq=readers['fq'].collect(live[0]),
+                rules=readers['rules'].collect(),
+                queues=readers['queues'].collect(live[0],topology.selected_queues(live)))
 
 
 def compare(first,observed,last,live,iface):
@@ -75,9 +82,13 @@ def compare(first,observed,last,live,iface):
     rates=shadow.bandwidth(observed['rates'],live[0],live[1])
     if observed['fq']!=fq.cli_parameters(live):
         raise ValueError('Combined FQ-CoDel parity failed')
+    rule_rows=rules.parity(observed['rules'],first['rules'],last['rules'],live)
+    queue_rows=tuple(queue.checked(r) for r in observed['queues'])
+    if tuple(r[:6] for r in queue_rows)!=queue.cli_parameters(live):
+        raise ValueError('Combined queue parity failed')
     # No dynamic counters in the epoch key. Exact rates and every stable
     # observed native field must agree across the entire stopped test.
-    return (index,observed['routes'],rows,tuple(observed['rates']['bps']),observed['fq']),rates
+    return (index,observed['routes'],rows,tuple(observed['rates']['bps']),observed['fq'],rule_rows,queue_rows),rates
 
 
 def collect(count):
@@ -99,6 +110,7 @@ def collect(count):
                 raise ValueError('Unexpected target set')
             topology.selected_queues(live)
             fq.cli_parameters(live)
+            queue.cli_parameters(live)
             native_times=[]
             cli_times=[]
             epoch=None
@@ -133,7 +145,7 @@ def collect(count):
             return dict(result,ok=True,samples=count,maximum_rounding_bps=rounding,
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_read=0,
-                        note='Native batch excludes full IPFW rule ownership and queue parameter verification.')
+                        note='Native batch excludes full IPFW rule semantics and unsupported queue configurations.')
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError):
         return dict(result,error='combined_shadow_refused_or_incomplete',failed_stage=stage)
