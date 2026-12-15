@@ -70,6 +70,7 @@ class ReaderTests(unittest.TestCase):
         random=iter((b'e'*16,b'z'*32))
         pair=native.Pair(reader,((20,16384,4),(21,16384,4)),LOCAL,Mock(),
                          clock=clock,close=close,random_bytes=lambda n:next(random))
+        self.assertEqual(pair.datalink,'null')
         return reader,close,pair
 
     def test_drain_both_directions_and_discard_pre_epoch(self):
