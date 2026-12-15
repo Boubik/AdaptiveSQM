@@ -939,13 +939,7 @@ class LearnedRates:
             self.save()
 
 
-def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,stopping):
-    """Prepare an explicit finite-trial source before creating any journal.
-
-    No fallback after an attempted source change. A failed preparation
-    cannot create a worker or a recovery receipt. The normal backend
-    independently verifies the same evidence again before journaling.
-    """
+def preparation_guard(reader,evidence,verify,stopping):
     def guard():
         verify()
         native_backend.lifecycle_guard()
@@ -955,6 +949,17 @@ def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,sto
         if (observed.identity,observed.route,observed.rates)!=(
                 evidence.identity,evidence.route,evidence.rates):
             raise ValueError('Native counter preparation epoch changed')
+    return guard
+
+
+def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,stopping):
+    """Prepare an explicit finite-trial source before creating any journal.
+
+    No fallback after an attempted source change. A failed preparation
+    cannot create a worker or a recovery receipt. The normal backend
+    independently verifies the same evidence again before journaling.
+    """
+    guard=preparation_guard(reader,evidence,verify,stopping)
     guard()
     counter=stack.enter_context(factory(interface,cli,guard))
     if not callable(counter):
@@ -967,8 +972,25 @@ def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,sto
     return counter
 
 
+def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,stopping):
+    """Prepare an explicit finite probe source before journal creation."""
+    guard=preparation_guard(reader,evidence,verify,stopping)
+    guard()
+    probe=stack.enter_context(factory(interface,targets,guard))
+    if not callable(probe):
+        raise ValueError('Invalid prepared probe source')
+    replies=probe()
+    if (type(replies) is not tuple or len(replies)!=3 or
+            any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
+                or not 0<=v<=60000) for v in replies) or
+            sum(v is not None for v in replies)<2):
+        raise ValueError('Unverified prepared probe quorum')
+    guard()
+    return probe
+
+
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        counter_source_factory=None,counter_fault_fallback=False,
+        counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
@@ -985,6 +1007,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     if counter_source_factory is not None and (not callable(counter_source_factory) or
             config.count is None or rotate_workers):
         raise ValueError('Native counter source requires explicit finite trial')
+    if probe_source_factory is not None and (not callable(probe_source_factory) or
+            config.count is None or rotate_workers or counter_fault_fallback):
+        raise ValueError('Native probe source requires explicit finite trial without fallback')
     if type(counter_fault_fallback) is not bool or (counter_fault_fallback and counter_source_factory is None):
         raise ValueError('Invalid finite counter fallback policy')
     selection_check()
@@ -1020,7 +1045,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
-        gate=native_backend.FirewallEpoch() if rotate_workers or counter_fault_fallback else None
+        gate=native_backend.FirewallEpoch() if rotate_workers or counter_fault_fallback or probe_source_factory is not None else None
         epoch=None
         expected_restart=None
         sequence=0
@@ -1099,6 +1124,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         if counter_source_factory is not None and not fallback_used:
                             counter=prepare_counter_epoch(source_stack,counter_source_factory,
                                 config.interface,cli_counters,reader,evidence,verify,stopping)
+                        probe=None
+                        if probe_source_factory is not None:
+                            probe=prepare_probe_epoch(source_stack,probe_source_factory,
+                                config.interface,config.targets,reader,evidence,verify,stopping)
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
@@ -1107,7 +1136,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     if not rotate_workers:
                         remaining=config.count-finite_samples if counter_fault_fallback else config.count
                         try:
-                            with trusted_measurements.cli_sources(counter,config.targets,sqm.ping) as measurements:
+                            sources=(trusted_measurements.cli_sources(counter,config.targets,sqm.ping)
+                                     if probe is None else trusted_measurements.owned_sources(counter,probe))
+                            with sources as measurements:
                                 collector=measurements.collector(reader,policy.identity,policy.route,floors,
                                     compact_poll=False,lean_idle=False,lean_demand=False)
                                 identity_check()
@@ -1121,7 +1152,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                         wait=lambda:wait_next(collector,stopping),
                                         publish=finite_publish if counter_fault_fallback else publish,
                                         progress=progress,
-                                        **({'boundary':lambda:gate.hold(epoch)} if counter_fault_fallback else {}))
+                                        **({'boundary':lambda:gate.hold(epoch)} if gate is not None else {}))
                         except regulation_cycle.CounterSourceBoundary:
                             if not counter_fault_fallback or fallback_used or stopping():
                                 raise
