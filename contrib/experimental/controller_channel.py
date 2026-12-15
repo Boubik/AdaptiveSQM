@@ -223,7 +223,8 @@ class Engine:
                         raise ValueError('Controller gain epoch mismatch')
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
-                        row['raw'],row['quality'],trusted_gain=gain_state)
+                        row['raw'],row['quality'],trusted_gain=gain_state,
+                        trusted_hint_ceiling='learned_ceiling' in row)
             # Do not propose an increase the independent trusted history
             # has already ruled out. Never suppress a decrease or rollback.
             if (d is not None and d[2].startswith('increase_') and
