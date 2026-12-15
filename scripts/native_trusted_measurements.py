@@ -446,7 +446,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
                     parity=pinned.parity_checks
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
-            result.update(measured,measurement_mode='guarded_native' if use_native else 'guarded_cli',
+            result.update(measured,measurement_mode=mode,
                 native_counter_reads_including_final=native_reads,counter_cli_parity_checks=parity,
                 probe_rounds=echo_rounds,production_authorization=False,native_backend_active=False)
             result['note']='Stopped guarded laboratory profile; setup and final parity excluded from measurement CPU. Guard commands included during measurement. Sequential load may differ; no write authority or production activation.'
