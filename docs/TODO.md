@@ -103,6 +103,9 @@ regulation or safety benefit.
 - [x] Add offline bounded raw IPv4 handshake normalizer with opaque flow identifiers,
   direction/length/fragment checks, explicit capture discontinuity and
   freshness metadata; no capture permissions or runtime wiring.
+- [x] Offline capture-batch boundary: bounded header-only batches,
+  cumulative drop counter, pinned epoch and monotonic timestamps,
+  reject whole invalid batch and quarantine stale associations.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes
