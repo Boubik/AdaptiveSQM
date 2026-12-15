@@ -72,7 +72,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_launch_passes_only_three_descriptors_and_reaps_on_context_exit(self):
         reader=Mock()
-        reader.acquire.side_effect=[(20,16384),(21,16384)]
+        reader.acquire.side_effect=[(20,16384,4),(21,16384,4)]
         parent,child=MagicMock(),MagicMock()
         child.fileno.return_value=9
         proc=Mock()
@@ -98,7 +98,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_partial_open_closes_acquired_descriptor_without_spawning(self):
         reader=Mock()
-        reader.acquire.side_effect=[(20,16384),ValueError('fixture')]
+        reader.acquire.side_effect=[(20,16384,4),ValueError('fixture')]
         with patch.object(sandbox.platform,'system',return_value='FreeBSD'), \
                 patch.object(sandbox.os,'geteuid',return_value=0), \
                 patch.object(sandbox,'stage_sources'), \
