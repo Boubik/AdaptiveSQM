@@ -8,7 +8,12 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import native_combined_shadow as combined
-from test_native_fq import LIVE,ROW
+from test_native_fq import TEXT,ROW
+from test_native_rules import DOWN,UP,ROWS as RULE_ROWS
+from test_native_queue import LIVE as QUEUE_LIVE,ROW as QUEUE_ROW
+
+LIVE=(QUEUE_LIVE[0],QUEUE_LIVE[1],((TEXT,'1000',DOWN,QUEUE_LIVE[2][0][3]),
+                                 (TEXT,'2000',UP,QUEUE_LIVE[2][1][3])))
 
 IFACE='pppoe0'
 TARGETS=('1.1.1.1','8.8.8.8','9.9.9.9')
@@ -17,7 +22,8 @@ ROUTES=((IFACE,'192.0.2.1'),)*3
 
 
 def cli(rx,tx):
-    return dict(snapshot=LIVE,routes=ROUTES,addresses=ADDRESSES,counters=(rx,tx))
+    return dict(snapshot=LIVE,routes=ROUTES,addresses=ADDRESSES,counters=(rx,tx),
+                rules=tuple((n,k,t) for n,s,e,k,t in RULE_ROWS if e))
 
 
 def native(rx,tx):
@@ -25,7 +31,7 @@ def native(rx,tx):
                 addresses=(7,ADDRESSES),
                 counters=dict(schema=1,ifindex=7,counters=[rx,tx]),
                 rates=dict(schema=1,ids=[10,20],bps=[155000000,30000000],bandwidth_bits=32),
-                fq=(ROW,ROW))
+                fq=(ROW,ROW),rules=RULE_ROWS,queues=(QUEUE_ROW,QUEUE_ROW))
 
 
 class CombinedTests(unittest.TestCase):
@@ -41,12 +47,14 @@ class CombinedTests(unittest.TestCase):
             ('addresses',(8,ADDRESSES)),
             ('counters',dict(schema=1,ifindex=7,counters=[121,210])),
             ('fq',((5001,*ROW[1:]),ROW)),
+            ('rules',(*RULE_ROWS,(300,2,0,1,1000))),
+            ('queues',((51,*QUEUE_ROW[1:]),QUEUE_ROW)),
             ('rates',dict(schema=1,ids=[10,20],bps=[156000000,30000000],bandwidth_bits=32))):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 combined.compare(first,dict(observed,**{field:value}),last,LIVE,IFACE)
 
     def test_combined_lease_and_exact_epoch(self):
-        for kind in ('ok','rate','index','regression','route','state','lease'):
+        for kind in ('ok','rate','index','regression','route','state','lease','rule_set','queue_flags'):
             with self.subTest(kind=kind):
                 held=[]
                 @contextmanager
@@ -67,6 +75,10 @@ class CombinedTests(unittest.TestCase):
                     observations[-1]['addresses']=(8,ADDRESSES)
                     observations[-1]['counters']['ifindex']=8
                     observations[-1]['routes']=tuple((*r,8) for r in ROUTES)
+                if kind=='rule_set':
+                    observations[-1]['rules']=((100,1,1,1,1000),RULE_ROWS[1])
+                if kind=='queue_flags':
+                    observations[-1]['queues']=((*QUEUE_ROW[:6],2),QUEUE_ROW)
                 if kind=='regression':
                     cli_rows[-2]=cli(119,219)
                 routes=['b'*64]*5
