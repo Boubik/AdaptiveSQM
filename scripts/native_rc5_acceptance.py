@@ -330,7 +330,7 @@ def compact_report(row):
         result['experimental_stages']=[
             {k:v for k,v in stage.items() if k in
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
-              'cli_batch','full_cli_snapshot','timing','sandboxed','windows_with_recent_rtt',
+              'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
               'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
               'median_absolute_recent_reference_difference_ms')}
             for stage in row['native_shadows'].get('stages',[])]
