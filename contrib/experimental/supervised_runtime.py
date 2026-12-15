@@ -215,7 +215,8 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
         if backend.policy.rates==initial:
             archive_reset(backend,first,read,wan=True)
         else:
-            restore_rebound_pair(backend,first,read,stopping=stopping)
+            restore_rebound_pair(backend,first,read,
+                stopping=lambda:stopping() or clock()>=deadline)
     return first[1]['route']
 
 
