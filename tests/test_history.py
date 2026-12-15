@@ -170,3 +170,35 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual([r['updated_at'] for r in projected],[1,1.125])
             self.assertEqual(projected[0]['traffic_mbps'],[3,4])
             self.assertEqual(sqm.read_history(d,1)[0]['updated_at'],1.125)
+
+
+    def test_archive_rejects_overflow_before_pruning_existing_days(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(sqm,'ARCHIVE_DAYS',2):
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            for ts in (100,86500):
+                sqm.append_archive(d,dict(sample(ts),aggregate=a.summary()))
+            old=sqm.archive_path(d,0)
+            original=old.read_bytes()
+            with self.assertRaises(ValueError):
+                sqm.append_archive(d,dict(sample(172900),aggregate=dict(a.summary(),
+                    traffic_peak_mbps=[float('inf'),2.])))
+            self.assertEqual(old.read_bytes(),original)
+            self.assertFalse(sqm.archive_path(d,2).exists())
+            sqm.append_archive(d,dict(sample(172900),aggregate=a.summary()))
+            self.assertFalse(old.exists())
+            self.assertTrue(sqm.archive_path(d,2).exists())
+
+    def test_archive_projects_one_sample_for_both_resolutions(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            with patch.object(sqm,'history_record',wraps=sqm.history_record) as project:
+                sqm.append_archive(d,dict(sample(100),aggregate=a.summary()))
+                project.assert_called_once()
+            doc=sqm.archive_document(sqm.archive_path(d,0),0)
+            self.assertEqual(doc['tiers']['900'][0]['aggregate'],doc['tiers']['3600'][0]['aggregate'])
+            path=sqm.archive_path(d,0)
+            path.write_text('{"schema":1,"day":0,"tiers":{"900":[],"3600":[]},"x":1e999}')
+            with self.assertRaises(ValueError):
+                sqm.archive_document(path,0)
