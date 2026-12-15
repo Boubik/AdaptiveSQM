@@ -36,11 +36,13 @@ def _read_exact(sock, length, deadline):
     return bytes(data)
 
 
-def read_frame(sock, timeout=2):
+def read_frame(sock, timeout=2, *, max_size=MAX_FRAME):
     """Absolute deadline across header and payload, even for trickle input."""
+    if type(max_size) is not int or not 1<=max_size<=MAX_FRAME:
+        raise ValueError('Invalid broker frame budget')
     deadline = _deadline(timeout)
     size, = struct.unpack('!H', _read_exact(sock, 2, deadline))
-    if not 1 <= size <= MAX_FRAME:
+    if not 1 <= size <= max_size:
         raise ValueError('Invalid broker frame length')
     return _read_exact(sock, size, deadline)
 
