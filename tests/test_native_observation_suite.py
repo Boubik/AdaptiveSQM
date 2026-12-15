@@ -208,3 +208,25 @@ class ObservationSuiteTests(unittest.TestCase):
                        dict(measurement_commands={'/private/path':1}),
                        dict(traffic_peak_mbps=[0.,4.]),dict(observations=dict(full=19,idle=0,low_demand=0))):
             self.assertIsNone(suite.profile_projection(dict(base,**change),'guarded_native',20))
+
+
+    def test_echo_target_projection_refuses_inconsistent_and_private_data(self):
+        from copy import deepcopy
+        base=dict(target_comparison=[dict(slot=i,paired=8,native_only=1,cli_only=0,
+            neither=1,median_difference_ms=.5,max_difference_ms=1.) for i in (1,2,3)],
+            paired_replies=24,native_replies=27,cli_replies=24)
+        self.assertEqual(suite.echo_target_projection(base,10),base['target_comparison'])
+        for change in (dict(slot=2),dict(paired=True),dict(neither=0),
+                       dict(max_difference_ms=.1),dict(private='not exported')):
+            bad=deepcopy(base)
+            bad['target_comparison'][0].update(change)
+            self.assertIsNone(suite.echo_target_projection(bad,10))
+        self.assertIsNone(suite.echo_target_projection(dict(base,native_replies=28),10))
+        for valid in (True,False):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            replies[-2]=self.child(10,**dict(base,paired_replies=24 if valid else 25))
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_latency=True,guard=lambda:True,continue_on_failure=True)
+            self.assertEqual(row['ok'],valid)
+            self.assertEqual(row['stages'][-2].get('target_comparison'),
+                             base['target_comparison'] if valid else None)
