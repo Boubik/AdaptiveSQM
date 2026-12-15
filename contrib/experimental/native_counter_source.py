@@ -1,0 +1,126 @@
+"""Trusted native counter adapter; no compilation, file loading or service entry point.
+
+Only a caller-pinned, preloaded library is accepted. No fallback or write authority.
+"""
+import ctypes
+import re
+import subprocess
+
+
+def integer(v,lo,hi):
+    return type(v) is int and lo<=v<=hi
+
+
+def pair(v):
+    return type(v) in (list,tuple) and len(v)==2 and all(integer(x,0,2**64-1) for x in v)
+
+
+class CounterReader:
+    def __init__(self,library):
+        self.library=library
+        abi=library.asqm_counter_abi
+        abi.argtypes=[]
+        abi.restype=ctypes.c_uint32
+        if abi()!=1:
+            raise ValueError('Counter ABI mismatch')
+        self.read=library.asqm_read_counters
+        self.read.argtypes=[ctypes.c_char_p,ctypes.POINTER(ctypes.c_uint32),
+                            ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_uint64)]
+        self.read.restype=ctypes.c_int
+
+    def collect(self,interface):
+        if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+            raise ValueError('Invalid native interface')
+        index=ctypes.c_uint32()
+        rx=ctypes.c_uint64()
+        tx=ctypes.c_uint64()
+        if self.read(interface.encode('ascii'),ctypes.byref(index),
+                     ctypes.byref(rx),ctypes.byref(tx))!=0 or index.value==0:
+            raise ValueError('Native counter observation failed')
+        return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
+
+
+class CounterEpochFault(ValueError):
+    """Fixed diagnostic category; no source values or interface names."""
+    def __init__(self,reason):
+        self.reason=reason
+        super().__init__(reason)
+
+
+class PinnedCounter:
+    """One trusted counter epoch, never silently substitute a different source.
+
+    Caller independently pins WAN and shaper ownership. Explicit CLI
+    brackets prove parity at selected boundaries; intermediate reads
+    still reject index changes, resets and malformed native results.
+    """
+    def __init__(self,reader,interface,cli,*,parity_interval=None):
+        if (type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface)
+                or not callable(cli) or
+                (parity_interval is not None and not integer(parity_interval,1,60))):
+            raise ValueError('Invalid counter scope')
+        self.reader,self.interface,self.cli=reader,interface,cli
+        self.index=self.previous=self.minimum=None
+        self.closed=False
+        self.native_reads=self.parity_checks=0
+        self.failure=None
+        self.parity_interval=parity_interval
+
+    def read(self,*,verify=False):
+        if self.closed or type(verify) is not bool:
+            raise ValueError('Counter epoch closed or invalid policy')
+        try:
+            verify=(verify or self.index is None or
+                    (self.parity_interval is not None and self.native_reads%self.parity_interval==0))
+            stage='cli_before' if verify else 'native_read'
+            first=self.cli() if verify else None
+            stage='native_read'
+            row=self.reader.collect(self.interface)
+            stage='native_schema'
+            if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+                    type(row['schema']) is not int or row['schema']!=1 or
+                    not integer(row['ifindex'],1,2**32-1) or
+                    type(row['counters']) is not list or not pair(row['counters'])):
+                raise ValueError('Invalid native counters')
+            current=tuple(row['counters'])
+            if (self.index is not None and row['ifindex']!=self.index or
+                    self.minimum is not None and any(a<b for a,b in zip(current,self.minimum))):
+                stage='native_epoch'
+                raise ValueError('Native counter epoch changed')
+            if verify:
+                stage='cli_before'
+                if self.previous is not None and (type(first) is not tuple or len(first)!=2 or
+                        not all(integer(v,0,2**64-1) for v in first) or
+                        any(a<b for a,b in zip(first,self.minimum))):
+                    raise ValueError('CLI counter epoch changed')
+                stage='cli_after'
+                last=self.cli()
+                stage='cli_parity'
+                if (type(first) is not tuple or type(last) is not tuple or
+                        not pair(first) or not pair(last) or
+                        not all(lo<=v<=hi for lo,v,hi in zip(first,current,last))):
+                    raise ValueError('Native counters disagree with CLI bracket')
+                self.parity_checks+=1
+            self.index=row['ifindex']
+            self.previous=current
+            # A trailing independent CLI read is newer than the native read.
+            # Preserve its high-water mark across subsequent native-only reads.
+            self.minimum=last if verify else current
+            self.native_reads+=1
+            return current
+        except (ValueError,OSError,RuntimeError,TypeError,KeyError,AttributeError,
+                OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+            self.closed=True
+            self.failure=stage
+            raise CounterEpochFault(stage) from exc
+        except BaseException:
+            self.closed=True
+            raise
+
+    def retire(self):
+        self.closed=True
+
+    def __call__(self):
+        return self.read()
+
+
