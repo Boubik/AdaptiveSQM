@@ -175,9 +175,19 @@ class Collector:
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
         self.previous=None
+        self.retired=False
         self.baseline=[BaselineWindow() for _ in range(3)]
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
+
+    def require_open(self):
+        if self.retired:
+            raise ValueError('Measurement epoch retired')
+
+    def retire(self):
+        """Permanently discard calibration before changing measurement sources."""
+        self.retired=True
+        self.discard_calibration()
 
     def discard_calibration(self):
         """Do not use any pre-discontinuity sample or RTT calibration."""
@@ -193,6 +203,7 @@ class Collector:
 
     def state(self,rates):
         # Strict standalone observation, also used by recovery/prime.
+        self.require_open()
         return self._state(rates,route_before=True,route_after=True)
 
     def _state(self,rates,*,route_before,route_after):
@@ -217,6 +228,7 @@ class Collector:
             raise RouteEpochChanged('Verified route fingerprint changed')
 
     def read_counters(self):
+        self.require_open()
         values=self.counters()
         if (type(values) is not tuple or len(values)!=2 or
                 not all(integer(v,0,2**64-1) for v in values)):
@@ -224,6 +236,7 @@ class Collector:
         return values
 
     def probe_replies(self):
+        self.require_open()
         replies=self.probes()
         if (type(replies) is not tuple or len(replies)!=3 or
                 any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
@@ -233,6 +246,7 @@ class Collector:
 
     def quorum_check(self,rates,previous_counters):
         """Read-only recovery observation; no sample or policy evidence."""
+        self.require_open()
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
@@ -248,6 +262,7 @@ class Collector:
 
     def prime(self,rates,*,minimum_counters=None):
         """Start a new rate interval after commit; retain RTT calibration."""
+        self.require_open()
         self.previous=None
         self.last_full=None
         self.was_idle=False
@@ -265,6 +280,7 @@ class Collector:
         self.previous=(at,counters,rates)
 
     def poll(self,rates,*,force_full=False):
+        self.require_open()
         if self.previous is None:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
@@ -414,6 +430,7 @@ class Collector:
                    for t,r,f in zip(traffic,rates,self.floors))
 
     def verify_low_demand(self,sample,rates,now):
+        self.require_open()
         e=sample.evidence
         if (not self.lean_idle or not self.lean_demand or type(e) is not LowDemandObservation or
                 e.identity!=self.identity or e.route!=self.route or e.rates!=rates or
@@ -423,6 +440,7 @@ class Collector:
             raise ValueError('Invalid low-demand-only observation')
 
     def verify_idle(self,sample,rates,now):
+        self.require_open()
         e=sample.evidence
         if (not self.lean_idle or type(e) is not IdleObservation or e.identity!=self.identity or
                 e.route!=self.route or e.rates!=rates or e.quorum is not True or
