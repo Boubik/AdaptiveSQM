@@ -974,8 +974,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
 
     The caller owns the watchdog and status publishing. Publication receives
     only trusted local cycle projection; no existing GUI compatibility claim.
-    Only the narrowly verified configured-reset boundary can start a fresh
-    policy epoch; all other failures remain terminal. No legacy fallback.
+    Continuous sessions only restart at verified WAN/configured-reset
+    boundaries. The explicit finite counter trial may opt into one settled
+    counter-fault recovery and fresh CLI epoch. No legacy fallback.
     """
     config.validate()
     if (type(rotate_workers) is not bool or
@@ -1029,7 +1030,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         finite_samples=finite_commits=finite_gains=0
         def finite_publish(row):
             nonlocal finite_samples,finite_commits,finite_gains
-            publish(row)
+            publish(dict(row,sequence=finite_samples+1))
             finite_samples+=1
             finite_commits+=int(row['committed'])
             finite_gains+=int(row['gain_confirmed'])
