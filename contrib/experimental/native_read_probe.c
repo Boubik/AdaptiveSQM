@@ -197,6 +197,28 @@ selftest(void)
         }
         buf[i] = saved;
     }
+    /* Deterministic multi-byte corruption and arbitrary length inputs.
+     * This is a bounded regression corpus, not exhaustive fuzz coverage. */
+    uint32_t seed = 0x61215u;
+    for (unsigned int trial = 0; trial < 10000; ++trial) {
+        unsigned char mutated[sizeof(buf)];
+        memcpy(mutated, buf, sizeof(buf));
+        for (unsigned int j = 0; j < 4; ++j) {
+            seed = seed * 1664525u + 1013904223u;
+            size_t pos = (size_t)(seed >> 8) % sizeof(mutated);
+            mutated[pos] ^= (unsigned char)(seed >> 24);
+        }
+        seed = seed * 1664525u + 1013904223u;
+        size_t size = trial % 2 == 0 ? sizeof(mutated) :
+            (size_t)(seed >> 8) % (sizeof(mutated) + 1);
+        rates[0] = 123;
+        rates[1] = 456;
+        if (links(mutated, size, ids, rates) == 0) {
+            if (rates[0] == 0 || rates[1] == 0)
+                return -1;
+        } else if (rates[0] != 123 || rates[1] != 456)
+            return -1;
+    }
     memcpy(buf + sizeof(header) + sizeof(first), &first, sizeof(first));
     if (links(buf, sizeof(buf), ids, rates) == 0)
         return -1;
