@@ -88,6 +88,7 @@ class Projection:
         self.gains=0
         self.full_observations=0
         self.low_demand_observations=0
+        self.traffic_sample_sums=[0,0]
 
     def project(self,row,now=None):
         if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation','learned_advice'}!=KEYS or
@@ -131,12 +132,17 @@ class Projection:
         self.gains+=int(row['gain_confirmed'])
         self.full_observations+=int(full)
         self.low_demand_observations+=int(low)
+        if self.traffic_sample_sums is not None:
+            sums=[a+round(v*1000) for a,v in zip(self.traffic_sample_sums,row['traffic_mbps'])]
+            self.traffic_sample_sums=sums if max(sums)<=2**53-1 else None
         result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
                     limit_mbps=[v/1000 for v in after],traffic_mbps=list(row['traffic_mbps']),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
                     samples_total=self.sequence,writes_total=self.writes,
                     independently_confirmed_gains=self.gains)
+        if self.traffic_sample_sums is not None:
+            result['traffic_sample_sum_milli_mbps']=list(self.traffic_sample_sums)
         if 'learned_advice' in row:
             advice=row['learned_advice']
             result['learned_advice']=dict(advice,target_kbit=list(advice['target_kbit']))
@@ -267,6 +273,7 @@ class Publisher:
                 subprocess_calls_total=metrics.get('subprocess_calls_total',{}),aggregate=self.aggregate.summary())
             # A live memory hint is not a historical throughput measurement.
             history.pop('learned_advice',None)
+            history.pop('traffic_sample_sum_milli_mbps',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at

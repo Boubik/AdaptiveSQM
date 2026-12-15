@@ -300,6 +300,26 @@ def interval_delta(first,second):
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
         raise ValueError('Incomplete interval accounting')
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
+    load=None
+    def traffic_sums(row):
+        values=row.get('traffic_sample_sum_milli_mbps')
+        if (type(values) is not list or len(values)!=2 or
+                any(type(v) is not int or not 0<=v<=min(2**53-1,row['samples_total']*100000000)
+                    for v in values)):
+            raise ValueError('Invalid interval traffic accounting')
+        return values
+    if 'traffic_sample_sum_milli_mbps' in a and 'traffic_sample_sum_milli_mbps' in b:
+        sums=[delta(x,y) for x,y in zip(traffic_sums(a),traffic_sums(b))]
+        if max(sums)>samples*100000000:
+            raise ValueError('Inconsistent interval traffic accounting')
+        load=[round(v/samples/1000,3) for v in sums]
+    wall=None
+    if pa['native_command_wall_seconds'] is not None and pb['native_command_wall_seconds'] is not None:
+        # Use original unrounded cumulative values, not projected lifetime
+        # averages. A completion can belong to a command started before
+        # the first endpoint; wall times may overlap and are not CPU time.
+        wall={k:round(delta(a['subprocess_wall_seconds_total'][k],
+                           b['subprocess_wall_seconds_total'][k]),6) for k in COMMANDS}
     observation=None
     oa,ob=(sample_projection(v,v['updated_at']).get('observation') for v in (a,b))
     if oa is not None and ob is not None:
@@ -314,10 +334,13 @@ def interval_delta(first,second):
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
         native_calls_per_sample=round(sum(calls.values())/samples,3),
+        native_calls_per_sample_by_command={k:round(v/samples,3) for k,v in calls.items()},
+        native_command_wall_seconds=wall,
+        traffic_sample_mean_mbps=load,
         samples_per_minute=round(samples*60/elapsed,2),observation=observation,
         nominal_icmp_request_kbit_per_second=round(calls['ping']*84*8/elapsed/1000,4),
         initial_limit_mbps=pair(a.get('limit_mbps')),final_limit_mbps=pair(b.get('limit_mbps')),
-        note='Same broker session counter deltas, including any pauses and reaped child CPU. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
+        note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
 
 
 def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):

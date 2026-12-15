@@ -151,6 +151,9 @@ regulation or safety benefit.
 - [x] Add read-only same-session interval counter report, distinct from
   lifetime averages; exact installed commit and private session pin,
   fresh endpoint metrics, reject counter resets and inconsistent totals.
+- [x] Interval benchmark reports mean observed traffic from bounded
+  cumulative per-sample sums and exact per-command duration/call deltas.
+  No additional native reads, no history fields, no invented time-weighted load.
 - [ ] Run matched-load target benchmark: idle, moderate traffic, saturation,
   upload, bidirectional, outage/recovery and long soak. Compare CPU, command
   counts, RSS, sample gaps, RTT, achieved throughput and writes/gains.

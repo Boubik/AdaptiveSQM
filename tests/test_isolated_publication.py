@@ -416,3 +416,19 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(overview.overview(self.state)['supervisor']['wait_reason'],'wan_route_unavailable')
         self.publisher.pause_notice('completed')
         self.assertFalse((self.state/'isolated-pause.json').exists())
+
+    def test_interval_traffic_totals_survive_rebase_and_are_not_archived(self):
+        self.publish(sample(traffic_mbps=[1.2345,2.]))
+        first=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(first['traffic_sample_sum_milli_mbps'],[1234,2000])
+        self.publisher.rebase()
+        self.publish(sample(sequence=2,traffic_mbps=[10.,0.]))
+        second=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(second['traffic_sample_sum_milli_mbps'],[11234,2000])
+        self.assertNotIn('traffic_sample_sum_milli_mbps',sqm.read_history(self.state,10)[-1])
+        path=self.state/'isolated-metrics.json'
+        envelope=sqm.bounded_private_json(path,65536)
+        for invalid in ([True,2000],[9999,2000],[11234,200000001],[1,2,3]):
+            envelope['metrics']['traffic_sample_sum_milli_mbps']=invalid
+            sqm.atomic_json(path,envelope)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))

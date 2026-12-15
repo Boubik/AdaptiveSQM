@@ -270,3 +270,24 @@ class TrialReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial.interval_report(301,capture=capture,sleep=sleep)
         self.assertEqual(capture.call_count,1)
+
+    def test_interval_mean_uses_sample_sums_and_exact_wall_deltas(self):
+        key=('a'*64,10,11,'c'*40,'version')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=20.,
+            samples_total=100,writes_total=0,independently_confirmed_gains=0,
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100),
+            subprocess_wall_seconds_total=dict.fromkeys(trial.COMMANDS,1.0004),
+            traffic_sample_sum_milli_mbps=[100000,200000])
+        b=dict(a,updated_at=1060.,worker_elapsed_seconds=160.,worker_cpu_seconds=23.,
+            samples_total=150,subprocess_calls_total=dict.fromkeys(trial.COMMANDS,150),
+            subprocess_wall_seconds_total=dict.fromkeys(trial.COMMANDS,2.0006),
+            traffic_sample_sum_milli_mbps=[5100000,700000])
+        result=trial.interval_delta((key,a),(key,b))
+        self.assertEqual(result['traffic_sample_mean_mbps'],[100.,10.])
+        self.assertEqual(result['native_command_wall_seconds'],dict.fromkeys(trial.COMMANDS,1.0002))
+        self.assertEqual(result['native_calls_per_sample_by_command'],dict.fromkeys(trial.COMMANDS,1.))
+        for totals in ([0,700000],[True,700000],[15000000001,700000]):
+            with self.assertRaises(ValueError):
+                trial.interval_delta((key,a),(key,dict(b,traffic_sample_sum_milli_mbps=totals)))
+        b.pop('traffic_sample_sum_milli_mbps')
+        self.assertIsNone(trial.interval_delta((key,a),(key,b))['traffic_sample_mean_mbps'])
