@@ -109,3 +109,15 @@ class PassiveRTTTests(unittest.TestCase):
         for capacity in (0,True,MAX_PENDING+1):
             with self.assertRaises(ValueError):
                 HandshakeRTT(capacity=capacity)
+
+
+    def test_recent_projection_excludes_old_samples_without_advancing_clock(self):
+        p=HandshakeRTT()
+        p.observe(0.,self.key(1),'syn',1)
+        p.observe(.1,self.key(1),'syn_ack',2)
+        p.observe(3.,self.key(2),'syn',1)
+        p.observe(3.01,self.key(2),'syn_ack',2)
+        self.assertEqual(p.project_recent(3.1),dict(samples=1,median_ms=10.,p90_ms=10.))
+        self.assertEqual(p.summary(3.01)['samples'],2)
+        self.assertEqual(p.project_recent(5.02),dict(samples=0,median_ms=None,p90_ms=None))
+        self.assertEqual(p.freshness(3.02)['recent_samples'],1)
