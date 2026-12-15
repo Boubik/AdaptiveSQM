@@ -242,7 +242,7 @@ class RuntimeRestartTests(unittest.TestCase):
         first=SimpleNamespace(identity='b'*64,route='c'*64,rates=(205000 if initial_mismatch else 200000,41000))
         second=SimpleNamespace(identity=first.identity,route=first.route,
                                rates=(199000 if wrong else 200000,41000))
-        reader=Mock()
+        reader=Mock(source='a'*64)
         reader.collect.side_effect=[first,second]
         gate=Mock()
         gate.hold.side_effect=lambda expected=None,**kw:nullcontext(

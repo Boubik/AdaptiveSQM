@@ -661,6 +661,10 @@ class LearnedRates:
         if any(e is not None for e in self.entries):
             self.load_reason='revalidated_advice' if any(
                 e is not None and self.changed_epoch(i) for i,e in enumerate(self.entries)) else 'exact_epoch_advice'
+            # The legacy identity was verified against this exact native
+            # source. Upgrade its format without changing age/provenance.
+            if row['schema']==1 and self.scope is not None:
+                self.save()
 
     def changed_epoch(self,i):
         return self.provenance[i] is not None and self.provenance[i]!=(self.policy.identity,self.policy.route)
@@ -677,6 +681,15 @@ class LearnedRates:
     def hints(self):
         return tuple(e['rate_kbit'] if self.valid(i,e) else None
                      for i,e in enumerate(self.entries))
+
+    def hint_reason(self):
+        valid=[i for i,e in enumerate(self.entries) if self.valid(i,e)]
+        if valid:
+            return 'source_matched_advice' if any(self.changed_epoch(i) for i in valid) else 'exact_epoch_advice'
+        if any(e is not None for e in self.entries) or self.load_reason in (
+                'exact_epoch_advice','revalidated_advice'):
+            return 'expired_or_invalidated'
+        return self.load_reason
 
     def save(self):
         if not self.writable:
@@ -902,7 +915,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if learned is not None:
                                 sqm.emit(event='isolated_learned_rates',outcome='available' if any(
                                     v is not None for v in hints) else 'unavailable',
-                                    reason=learned.load_reason,
+                                    reason=learned.hint_reason(),
                                     learned_mbps=[v/1000 if v is not None else None for v in hints])
                             return worker_runtime.session(uid,gid,budget,rates,
                                 list(floors),list(caps),config.thresholds,holds=holds,

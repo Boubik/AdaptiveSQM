@@ -28,6 +28,9 @@ regulation or safety benefit.
   provenance, recent advice across source-stable WAN epochs, preserve higher
   target during retracing without renewing its age. Keep original recovery
   anchor and independent gain checks. Offline CI and native acceptance pending.
+- [x] Add virtual restart comparison with actual disposable journal,
+  verified gain seed, changed WAN route, idle and reduced capacity.
+  Legacy advice migration does not renew old timestamps.
 - [ ] Evaluate bounded warm startup versus current demand-driven retracing;
   measure recovery speed and stale line conditions without granting stored
   advice write authority.
