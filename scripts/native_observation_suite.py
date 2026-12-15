@@ -258,6 +258,12 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state','setup','measurement'):
                 item['failed_stage']=row['failed_stage']
+            if name=='guarded_native' and row.get('counter_failure') in (
+                    'cli_before','native_read','native_schema','native_epoch','cli_after','cli_parity'):
+                item['counter_failure']=row['counter_failure']
+            if name in ('guarded_cli','guarded_native') and row.get('measurement_failure') in (
+                    'trusted_state','local_settings','native_epoch','projection_benchmark','measurement_epoch'):
+                item['measurement_failure']=row['measurement_failure']
             if item.get('failed_stage')=='compile' and row.get('failure_code') in (
                     'compiler_timeout','compiler_unavailable','missing_header','missing_member',
                     'undeclared_identifier','type_mismatch','signedness','unused_declaration',
