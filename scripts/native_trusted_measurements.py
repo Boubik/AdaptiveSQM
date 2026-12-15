@@ -176,6 +176,8 @@ def cadence_summary(rows):
     return dict(reference_complete_cycles=len(rows),passive_comparability=False,
         variants=[compare(rows,idle_seconds=idle,low_seconds=low)
                   for idle,low in ((1,1),(2,2),(3,2),(5,3))],
+        cautious_variants=[compare(rows,idle_seconds=idle,low_seconds=low,cautious=True)
+                  for idle,low in ((1,1),(2,2),(3,2),(5,3))],
         note='Counterfactual on successful native reference cycles; always-probe collector still sent all pings. Full brackets active; no passive equivalence, outage coverage or control parity claimed.')
 
 
