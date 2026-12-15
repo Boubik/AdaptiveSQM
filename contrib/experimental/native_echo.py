@@ -5,6 +5,8 @@ echo request per configured target per explicitly requested round.
 FreeBSD raw sockets remain privileged: never hand these to a worker.
 """
 from contextlib import contextmanager, ExitStack
+from ipaddress import IPv4Address
+from broker_policy import ProbeEpochFault
 import hmac
 import math
 import os
@@ -170,6 +172,7 @@ class EchoSource:
         self.rounds,self.transport=rounds,transport
         self.closed=False
         self.completed=0
+        self.failure=None
 
     def retire(self):
         self.closed=True
@@ -177,14 +180,20 @@ class EchoSource:
     def __call__(self):
         if self.closed:
             raise ValueError('Native echo source retired')
+        stage='echo_transport'
         try:
             result=self.rounds.collect(self.transport)
+            stage='echo_result'
             if (type(result) is not tuple or len(result)!=3 or
                     any(v is not None and (type(v) not in (int,float) or
                         not 0<=v<=DEADLINE*1000) for v in result)):
                 raise ValueError('Invalid native echo result')
             self.completed+=1
             return result
+        except (OSError,ValueError,RuntimeError,TypeError,OverflowError,AttributeError) as exc:
+            self.failure=stage
+            self.retire()
+            raise ProbeEpochFault(stage) from exc
         except BaseException:
             self.retire()
             raise
@@ -257,3 +266,48 @@ def freebsd_echo_transport(local,targets):
             sock.setblocking(False)
             sockets.append(sock)
         yield ConnectedEchoTransport(tuple(sockets))
+
+
+def finite_echo_factory(local_address,observe_local):
+    """Explicit source-only factory, never called by the installed entry.
+
+    Pin the selected local IPv4 address and configured target tuple. The
+    broker owns independent route, shaper and lifecycle checks; this
+    factory never changes routing, passes sockets to a worker or falls back.
+    """
+    address(local_address)
+    if not callable(observe_local):
+        raise ValueError('Invalid echo source observer')
+
+    @contextmanager
+    def open_epoch(interface,names,guard):
+        if (type(interface) is not str or type(names) is not tuple or len(names)!=3
+                or any(type(v) is not str for v in names) or not callable(guard)):
+            raise ValueError('Invalid echo epoch scope')
+        targets=tuple(IPv4Address(v).packed for v in names)
+        scope(local_address,targets)
+        def check():
+            if observe_local(interface)!=local_address:
+                raise ProbeEpochFault('echo_scope')
+        guard()
+        check()
+        with freebsd_echo_transport(local_address,targets) as transport:
+            source=EchoSource(EchoRounds(local_address,targets),transport)
+            def probe():
+                if source.closed:
+                    raise ValueError('Native echo source retired')
+                try:
+                    check()
+                    result=source()
+                    check()
+                    return result
+                except BaseException:
+                    source.retire()
+                    raise
+            try:
+                check()
+                guard()
+                yield probe
+            finally:
+                source.retire()
+    return open_epoch
