@@ -171,3 +171,25 @@ class PassiveShadowTests(unittest.TestCase):
             cpu_clock=lambda:0.,sleep=lambda v:now.__setitem__(0,now[0]+v))
         self.assertEqual(result['reference_exclusions'],dict(no_quorum=1,
             insufficient_freshness=1,reference_too_slow=0,capture_too_late=0))
+
+
+    def test_coverage_breakdown_and_fresh_p90_exclude_sparse_or_stale_data(self):
+        stale=row()
+        stale['rtt']=dict(samples=10,median_ms=100.)
+        stale['freshness']['latest_age_seconds']=3.
+        aged=row(4)
+        aged['freshness']['latest_age_seconds']=1.5
+        fresh=row(3)
+        fresh['recent_rtt']['p90_ms']=25.
+        now=[0.]
+        samples=iter([row(),stale,row(1),aged,fresh])
+        result=shadow.measure(5,lambda:next(samples),clock=lambda:now[0],
+            cpu_clock=lambda:0.,sleep=lambda v:now.__setitem__(0,now[0]+v))
+        self.assertEqual(result['coverage_breakdown'],
+            dict(empty=1,stale_only=1,sparse=1,aged=1,fresh=1))
+        self.assertEqual(result['fresh_rtt_summary'],
+            dict(median_of_medians_ms=15.,median_of_p90_ms=25.,median_p90_spread_ms=10.))
+        self.assertEqual(result['fresh_coverage_percent'],20.)
+        empty=shadow.measure(1,row)
+        self.assertEqual(empty['fresh_rtt_summary'],
+            dict(median_of_medians_ms=None,median_of_p90_ms=None,median_p90_spread_ms=None))
