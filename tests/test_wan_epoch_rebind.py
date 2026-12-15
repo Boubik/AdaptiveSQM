@@ -62,6 +62,67 @@ class WanEpochTests(unittest.TestCase):
             self.config,INITIAL,stopping=stopping,progress=lambda:None,
             clock=lambda:self.v.now,sleep=self.sleep)
 
+    def continuous_settle(self,*,stopping=lambda:False,sleep=None):
+        # Model real reload_evidence: the fresh route is part of the proof,
+        # not a persistent configuration value.
+        sqm.reload_evidence.side_effect=lambda data,live,binding,route,**kw:dict(
+            self.configured,route=route)
+        return runtime.settle_route_rebind(self.gate,'epoch',self.v.backend,
+            self.config,INITIAL,stopping=stopping,progress=lambda:None,
+            clock=lambda:self.v.now,sleep=sleep or self.sleep,continuous=True)
+
+    def test_continuous_wan_churn_waits_until_stable_even_if_original_ip_returns(self):
+        old=self.v.journal()
+        old_route=old['route']
+        calls=[]
+        original=self.v.reader.verify_online
+        def online(route):
+            calls.append(route)
+            if len(calls)<=80:
+                raise sqm.WANInterrupted('fixture','probe_quorum_lost')
+            original(route)
+        self.v.reader.verify_online=online
+        started=[None]
+        def sleep(seconds):
+            self.assertEqual(self.v.journal(),old)
+            self.assertEqual(self.v.writes,[])
+            self.sleep(seconds)
+            if len(calls)>80:
+                if started[0] is None:
+                    started[0]=self.v.now
+                elapsed=self.v.now-started[0]
+                self.v.route='e'*64 if elapsed<18 else old_route
+        self.assertEqual(self.continuous_settle(sleep=sleep),old_route)
+        self.assertGreater(self.v.now,120.)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_continuous_wan_renewal_stops_before_mutation_and_can_restore_locally(self):
+        old=self.adapted()
+        sqm.reload_evidence.side_effect=lambda data,live,binding,route,**kw:dict(
+            self.configured,route=route)
+        with self.assertRaises(runtime.WanRenewalStopped):
+            self.continuous_settle(stopping=lambda:self.v.now>=3.)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+        # Native fixture is explicitly bound; old worker and policy closed.
+        with patch.object(sqm,'BINDING',{'fixture':True}):
+            with self.gate.hold('epoch'):
+                session_lifecycle.restore_clean(self.v.backend,INITIAL,
+                    local_stop=True,closed_epoch=True)
+        self.assertEqual(self.v.writes,[(0,200.),(1,40.)])
+        self.assertFalse(self.v.path.exists())
+
+    def test_continuous_renewal_does_not_retry_config_or_shaper_drift(self):
+        self.adapted()
+        def sleep(seconds):
+            self.sleep(seconds)
+            self.configured['config_sha256']='f'*64
+        with self.assertRaisesRegex(ValueError,'evidence changed during quiet interval'):
+            self.continuous_settle(sleep=sleep)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
     def test_original_pair_is_archived_after_quiet_new_route_without_writes(self):
         old=self.v.journal()
         self.assertEqual(self.settle(),NEW_ROUTE)
