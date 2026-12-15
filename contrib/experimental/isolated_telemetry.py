@@ -292,12 +292,22 @@ class Publisher:
             last=self.history_faults.get(kind)
             if last is None or at-last>=900.:
                 self.history_faults[kind]=at
-                sqm.emit(event='history_error',error='isolated history publication failed',
-                         history_kind=kind)
+                self.history_notice(event='history_error',error='isolated history publication failed',
+                                    history_kind=kind)
         else:
             if kind in self.history_faults:
                 del self.history_faults[kind]
-                sqm.emit(event='history_recovered',history_kind=kind)
+                self.history_notice(event='history_recovered',history_kind=kind)
+
+    @staticmethod
+    def history_notice(**fields):
+        # A history sink and its diagnostic log can fail together (e.g.
+        # storage exhaustion). Do not turn advisory reporting into a
+        # regulation failure or skip the independent second history sink.
+        try:
+            sqm.emit(**fields)
+        except (OSError,ValueError):
+            pass
 
     def pause_notice(self,outcome,reason='probe_quorum_lost'):
         """Publish a broker-owned pause marker, never a substitute sample."""
