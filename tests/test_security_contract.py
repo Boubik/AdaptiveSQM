@@ -138,6 +138,23 @@ class SecurityContractTests(unittest.TestCase):
         self.assertFalse(installed & research)
         self.assertFalse({Path(v).name for v in guard.BUNDLE_PATHS} & research)
 
+    def test_dormant_counter_bundle_has_no_runtime_build_or_load_path(self):
+        import ast
+        import upgrade
+        installed={Path(v).name for v in upgrade.target_modes()}
+        self.assertTrue({'native_library.py','native_counter_api.c','native_counter_source.py'}<=installed)
+        self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c',))
+        for relative in ('contrib/experimental/supervised_entry.py',
+                         'contrib/experimental/supervised_runtime.py','upgrade.py',
+                         'supervise.py'):
+            tree=ast.parse((ROOT/relative).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Import):
+                    self.assertFalse({a.name for a in node.names}&{'native_library','native_counter_source','native_echo'})
+                elif isinstance(node,ast.ImportFrom):
+                    self.assertNotIn(node.module,('native_library','native_counter_source','native_echo'))
+        self.assertNotIn('/usr/bin/cc',(ROOT/'install.sh').read_text())
+
     def test_installer_ignores_inherited_python_import_overrides(self):
         script=(ROOT/'install.sh').read_text()
         self.assertIn('PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin\nexport PATH',script)
