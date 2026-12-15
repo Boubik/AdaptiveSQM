@@ -602,3 +602,38 @@ class LearnedRatesTests(unittest.TestCase):
         changed=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
         self.assertEqual(changed.last_confirmed,[None,None])
         self.assertEqual(changed.hints(),(186900,None))
+
+
+    def test_persisted_secondary_can_only_be_selected_by_verified_clean_exact_rollback(self):
+        scope='d'*64
+        for fault in ('none','wrong_rate','congestion','reduction'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                self.event((155000,30000),(186900,30000),committed=True)
+                self.event((186900,30000),(186900,30000),confirmed=True)
+                self.policy.rates=(155000,30000)
+                self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                self.event((155000,30000),(179300,30000),committed=True)
+                self.event((179300,30000),(179300,30000),confirmed=True)
+                stamp=self.now
+                self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                before=(179300,30000) if fault!='wrong_rate' else (178000,30000)
+                trial=(181100,30000)
+                clean=dict(full_observation=True,baseline_ready=True,probe_quality=True,
+                    raw_excess_ms=8.,excess_ms=7.,traffic_mbps=[93.,16.])
+                self.policy.rates=trial
+                self.learned.observe(dict(clean,observed_rates_kbit=list(before),
+                    verified_rates_kbit=list(trial),committed=True,gain_confirmed=False))
+                self.policy.rates=before
+                decision=self.learned.observe(dict(clean,
+                    raw_excess_ms=80. if fault=='congestion' else 8.,
+                    observed_rates_kbit=list(trial),verified_rates_kbit=list(before),
+                    committed=True,gain_confirmed=False,verified_rollback=fault!='reduction'))
+                if fault=='none':
+                    self.assertEqual(decision['outcome'],'lowered')
+                    self.assertEqual(self.learned.hints(),(179300,None))
+                    self.assertEqual(self.learned.entries[0]['confirmed_at'],stamp)
+                else:
+                    self.assertEqual(self.learned.hints(),(None,None))
+                self.assertEqual(runtime.sqm.bounded_private_json(self.path,4096)['schema'],2)
