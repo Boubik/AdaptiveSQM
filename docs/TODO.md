@@ -451,3 +451,23 @@ immutable source and commit diff: prose only, no credential. Record one
 commit-specific fingerprint in .gitleaksignore; retain full-history
 redacted scanning, all rules, failure exit status and release gating.
 No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
+
+
+## RC3 development — RC2 soak remains pinned
+
+- [x] Match standalone queue reader header dependencies to the target-tested
+  topology/FQ readers; compile and parity on FreeBSD still pending.
+- [x] Report bounded passive sandbox startup categories including fixed child
+  phases, preserve native BPF open failure codes; target cause not confirmed.
+- [x] Paginate log tail (25/50/100), default important events, retain all
+  events and existing filters. Browser verification pending.
+- [x] Persist distinct lower independently confirmed step as optional schema 3
+  advisory data, scoped to exact identity and route, preserve original age.
+  Never promote it on startup. Only a verified clean exact-rate rollback can
+  demote higher advice to this step; do not carry it across changed epochs.
+  Schema 1/2 readable; RC2 cannot read schema 3, so a downgrade would
+  conservatively lose advice, not recovery authority. No write policy change.
+- [ ] Design rapid warm-start ramp with current demand and independent
+  full evidence, no direct restoration of stale rates.
+- [ ] Native runtime integration: stopped parity, controlled epoch switch,
+  independent guards and lifecycle/rollback tests before live activation.
