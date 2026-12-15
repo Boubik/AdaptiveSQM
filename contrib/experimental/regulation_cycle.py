@@ -7,7 +7,7 @@ import math
 from contextlib import nullcontext
 
 import controller_bridge
-from broker_policy import DIRECTIONS
+from broker_policy import DIRECTIONS,CounterEpochFault
 from sqm_controller import NO_GAIN_RETRY_MAX
 from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
                                   IdleObservation,LowDemandObservation)
@@ -31,6 +31,10 @@ class StopBeforeDispatch(ValueError):
 
 class RouteRebindBoundary(ValueError):
     """Only trusted pre-dispatch measurement or a no-write WAN pause."""
+
+
+class CounterSourceBoundary(CounterEpochFault):
+    """Only a trusted counter failure during local pre-dispatch polling."""
 
 
 class Cycle:
@@ -203,10 +207,13 @@ class Cycle:
                 try:
                     self.check()
                     p=self.policy
-                    if getattr(self.collector,'lean_idle',False) is True and self.backend.gain.probe is not None:
-                        sample=self.collector.poll(p.rates,force_full=True)
-                    else:
-                        sample=self.collector.poll(p.rates)
+                    try:
+                        if getattr(self.collector,'lean_idle',False) is True and self.backend.gain.probe is not None:
+                            sample=self.collector.poll(p.rates,force_full=True)
+                        else:
+                            sample=self.collector.poll(p.rates)
+                    except CounterEpochFault as exc:
+                        raise CounterSourceBoundary(exc.reason) from exc
                 except RouteEpochChanged as exc:
                     # Only this pre-dispatch observation may request a new
                     # epoch. A route error during ACK, commit or prime cannot.
