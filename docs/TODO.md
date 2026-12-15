@@ -514,3 +514,22 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   in stopped guarded profiles with mocked compiler/loader regression tests.
 - [ ] Verify new native build path and bundle installation on FreeBSD;
   separate active-source selection and fallback from dormant installation.
+
+
+- [x] Wire an explicit internal counter source factory into the real finite
+  supervised broker path, before journal creation. Refuse continuous or
+  rotating sessions and malformed factories. Revalidate lease, identity,
+  route and live rates before and after source preparation; no worker or
+  journal on refusal. Installed supervisor handoff and GUI remain CLI-only.
+- [x] Provide finite counter factory over pinned ephemeral library, with
+  independent CLI bracket on every native read for initial write-path
+  research. Retire source before leaving library context. No claimed CPU
+  saving in this fully bracketed mode.
+- [x] Exercise actual broker source wiring with mocks, and virtual native
+  interface identity drift both before writes and during an unconfirmed
+  increase; terminal policy close, exact journal preserved, no fallback or
+  replay. Fixed counter preparation/read failure codes in broker report.
+- [ ] Authorize a dedicated stopped native write-path acceptance only
+  after target review; no command line or GUI activation yet. Design
+  bounded fallback after independently verified recovery and fresh epoch,
+  then evaluate reduced parity frequency before any continuous deployment.
