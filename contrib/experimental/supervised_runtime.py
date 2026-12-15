@@ -594,7 +594,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 recover_worker_exit=config.count is None,
                                 observation=verify_identity.observation if config.count is None else nullcontext,
                                 config_wait=quorum_wait if config.count is None else None,
-                                wan_wait=quorum_wait if config.count is None else None)
+                                wan_wait=quorum_wait if config.count is None else None,
+                                local_shutdown=config.count is None,
+                                continuous_wan_wait=config.count is None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None or stopping():
                                 raise
