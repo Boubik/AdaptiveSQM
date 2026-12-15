@@ -173,3 +173,13 @@ class NativeBPFFixtureTests(unittest.TestCase):
                 data=packet(incoming=not out,flags=194 if out else 82,payload=b'x')
                 self.assertEqual(evaluate(program,prefix+data),0)
                 self.assertEqual(self.decode(self.encoded(prefix+data),out=out,layout=layout)[0],-1)
+
+
+    def test_empty_decode_keeps_output_untouched_and_partial_records_zeroed(self):
+        count,rows=self.decode(b'')
+        self.assertEqual(count,0)
+        self.assertEqual(bytes(rows),b'\xa5'*c.sizeof(rows))
+        count,rows=self.decode(self.encoded(packet()))
+        self.assertEqual(count,1)
+        self.assertFalse(any(bytes(rows[0].data[rows[0].len:])))
+        self.assertEqual(bytes(rows[1]),b'\xa5'*c.sizeof(Record))
