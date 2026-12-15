@@ -23,6 +23,8 @@ STAGES=(
     ('original_probe','native_api_shadow.py',5),
 )
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
+PROFILE_STAGES=(('guarded_cli','native_trusted_measurements.py',20),
+                ('guarded_native','native_trusted_measurements.py',20))
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
@@ -39,8 +41,52 @@ def invalid_constant(value):
     raise ValueError('Non-finite report field')
 
 
-def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None):
-    if type(include_latency) is not bool or type(continue_on_failure) is not bool or (
+def profile_projection(row,name,count):
+    """Bounded benchmark fields, never grant native runtime authority."""
+    keys=('native_counter_reads_including_final','counter_cli_parity_checks','probe_rounds')
+    if (name not in ('guarded_cli','guarded_native') or row.get('measurement_mode')!=name or
+            any(type(row.get(k)) is not int or not 0<=row[k]<=100 for k in keys) or
+            row['probe_rounds']!=count):
+        return None
+    reads,checks=(row[k] for k in keys[:2])
+    if ((name=='guarded_native' and not count+2<=reads<=2*count+2) or
+            (name=='guarded_native' and not 2<=checks<=reads) or
+            (name=='guarded_cli' and (reads or checks))):
+        return None
+    out={k:row[k] for k in keys}
+    for key in ('measurement_combined_cpu_ms','measurement_elapsed_seconds'):
+        v=row.get(key)
+        if type(v) not in (int,float) or not 0<=v<=360000:
+            return None
+        out[key]=v
+    if not 1<=out['measurement_elapsed_seconds']<=90:
+        return None
+    commands=row.get('measurement_commands')
+    if (type(commands) is not dict or set(commands)-{'route','ifconfig','netstat','ping','ipfw'} or
+            any(type(v) is not int or not 0<=v<=100000 for v in commands.values())):
+        return None
+    out['measurement_commands']=commands
+    for key in ('traffic_mean_mbps','traffic_peak_mbps'):
+        values=row.get(key)
+        if (type(values) is not list or len(values)!=2 or
+                any(type(v) not in (int,float) or not 0<=v<=100000 for v in values)):
+            return None
+        out[key]=values
+    if any(a>b for a,b in zip(out['traffic_mean_mbps'],out['traffic_peak_mbps'])):
+        return None
+    observations=row.get('observations')
+    if (type(observations) is not dict or set(observations)!={'full','idle','low_demand'} or
+            any(type(v) is not int or not 0<=v<=count for v in observations.values()) or
+            sum(observations.values())!=count):
+        return None
+    out['observations']=observations
+    return out
+
+
+def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None,
+        include_profiles=False):
+    if (type(include_profiles) is not bool or (include_profiles and guard is None) or
+            type(include_latency) is not bool or type(continue_on_failure) is not bool) or (
             guard is not None and not callable(guard)) or (continue_on_failure and guard is None) or (
             sandbox_user is not None and (not include_latency or type(sandbox_user) is not str or
                                          not sandbox_user or len(sandbox_user)>64 or sandbox_user.startswith('-'))):
@@ -49,7 +95,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
     report=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False,stages=results,
                 note='Independent stopped-service checks; not a continuous lease or production authorization.')
-    stages=STAGES+(LATENCY_STAGES if include_latency else ())
+    stages=STAGES+(LATENCY_STAGES if include_latency else ())+(PROFILE_STAGES if include_profiles else ())
     for name,script,count in stages:
         # A failed experimental decoder need not prevent the next independent
         # experiment, but changed stopped state always does.
@@ -61,6 +107,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
         results.append(item)
         try:
             argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
+            if name in ('guarded_cli','guarded_native'):
+                argv=argv[:-2]+['--native-poll' if name=='guarded_native' else '--guarded-cli-poll']
             if name=='echo' and sandbox_user is not None:
                 argv.append('--idle-cadence')
             if name=='passive':
@@ -86,6 +134,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name=='passive' and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
+            if name in ('guarded_cli','guarded_native'):
+                profile=profile_projection(row,name,count)
+                item['ok']=item['ok'] and profile is not None
+                if profile is not None:
+                    item['collector_profile']=profile
             for key in ('samples','address_count','bandwidth_bits','maximum_rounding_bps',
                         'lookups_per_sample','subprocesses_per_native_lookup','subprocesses_per_native_read',
                         'dummynet_inventory_dumps_per_batch',
@@ -154,7 +207,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         'elapsed_seconds','cpu_seconds','traffic_peak_mbps')}
             if row.get('failed_stage') in ('platform','identity','lease','initial_state','source','compile','load',
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
-                    'capture_open','capture_read','final_state'):
+                    'capture_open','capture_read','final_state','setup','measurement'):
                 item['failed_stage']=row['failed_stage']
             if item.get('failed_stage')=='compile' and row.get('failure_code') in (
                     'compiler_timeout','compiler_unavailable','missing_header','missing_member',
