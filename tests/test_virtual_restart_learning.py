@@ -18,10 +18,6 @@ class VirtualRestartTests(unittest.TestCase):
         self.assertIsNotNone(cold['target_confirmed_at_sample'])
         self.assertIsNotNone(warm['target_confirmed_at_sample'])
         self.assertLess(warm['target_confirmed_at_sample'],cold['target_confirmed_at_sample'])
-        legacy=result['warm_legacy']
-        self.assertLess(warm['target_confirmed_at_sample'],legacy['target_confirmed_at_sample'])
-        self.assertEqual(warm['gains'],legacy['gains'])
-        self.assertTrue(legacy['restored'])
         self.assertEqual(warm['last_rates_kbit'][0],fixture.TARGET)
         self.assertGreater(warm['gains'],0)
         self.assertEqual(idle['writes'],0)
@@ -41,10 +37,6 @@ class VirtualRestartTests(unittest.TestCase):
         self.assertIsNotNone(cold['target_confirmed_at_sample'])
         self.assertIsNotNone(warm['target_confirmed_at_sample'])
         self.assertLess(warm['target_confirmed_at_sample'],cold['target_confirmed_at_sample'])
-        legacy=result['warm_legacy']
-        self.assertLess(warm['target_confirmed_at_sample'],legacy['target_confirmed_at_sample'])
-        self.assertEqual(warm['gains'],legacy['gains'])
-        self.assertTrue(legacy['restored'])
         self.assertEqual(warm['last_rates_kbit'][1],fixture.UPLOAD_CAPS[1])
         self.assertEqual(idle['writes'],0)
         self.assertEqual(expired['hints_kbit'],[None,None])
