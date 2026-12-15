@@ -173,3 +173,38 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(row['stages'][-1].get('paired_changes'),good if valid else None)
             self.assertNotIn('paired_changes',row['stages'][0])
             self.assertNotIn('hidden',str(row))
+
+
+    def test_guarded_profiles_are_explicit_and_preserve_bounded_costs(self):
+        with self.assertRaises(ValueError):
+            suite.run(include_profiles=True)
+        stages=suite.STAGES+suite.PROFILE_STAGES
+        replies=[self.child(n) for _,_,n in suite.STAGES]
+        for name,_,n in suite.PROFILE_STAGES:
+            replies.append(self.child(n,measurement_mode=name,
+                native_counter_reads_including_final=22 if name=='guarded_native' else 0,
+                counter_cli_parity_checks=4 if name=='guarded_native' else 0,
+                probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                measurement_elapsed_seconds=20.,measurement_commands={'ping':60} if name=='guarded_cli' else {'netstat':8},
+                traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                observations=dict(full=15,idle=4,low_demand=1)))
+        with patch.object(suite.subprocess,'run',side_effect=replies) as run:
+            result=suite.run(include_profiles=True,guard=lambda:True)
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(result['stages']),len(stages))
+        self.assertEqual(run.call_args_list[-2].args[0][-1],'--guarded-cli-poll')
+        self.assertEqual(run.call_args_list[-1].args[0][-1],'--native-poll')
+        self.assertEqual(result['stages'][-1]['collector_profile']['native_counter_reads_including_final'],22)
+
+    def test_profile_projection_refuses_incomplete_or_invalid_accounting(self):
+        base=dict(measurement_mode='guarded_native',native_counter_reads_including_final=22,
+                  counter_cli_parity_checks=4,probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                  measurement_elapsed_seconds=20.,measurement_commands={'netstat':8},
+                  traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                  observations=dict(full=15,idle=4,low_demand=1))
+        self.assertIsNotNone(suite.profile_projection(base,'guarded_native',20))
+        for change in (dict(probe_rounds=19),dict(native_counter_reads_including_final=0),
+                       dict(counter_cli_parity_checks=0),dict(measurement_mode='guarded_cli'),
+                       dict(measurement_commands={'/private/path':1}),
+                       dict(traffic_peak_mbps=[0.,4.]),dict(observations=dict(full=19,idle=0,low_demand=0))):
+            self.assertIsNone(suite.profile_projection(dict(base,**change),'guarded_native',20))
