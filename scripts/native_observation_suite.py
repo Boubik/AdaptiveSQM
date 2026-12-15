@@ -272,7 +272,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name=='passive' and item.get('failed_stage')=='capture_open' and row.get('failure_code') in (
                     'bpf_scope','bpf_version','bpf_buffer','bpf_attach','bpf_datalink',
                     'bpf_direction','bpf_timestamp','bpf_filter','bpf_rights','bpf_device','bpf_unknown',
-                    'bpf_layout_changed','bpf_descriptor_metadata'):
+                    'bpf_layout_changed','bpf_descriptor_metadata',
+                    'sandbox_stage','sandbox_reader','sandbox_guard','sandbox_descriptor',
+                    'sandbox_spawn','sandbox_ready','sandbox_child_identity','sandbox_child_limits',
+                    'sandbox_child_import','sandbox_child_library','sandbox_child_pair',
+                    'sandbox_child_capsicum','sandbox_child_rights','sandbox_child_namespace'):
                 item['failure_code']=row['failure_code']
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
             item.clear()
