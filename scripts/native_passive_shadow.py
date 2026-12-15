@@ -213,7 +213,7 @@ def build_native_scope(interface,index,local,names,route):
     """Build only fixed lab readers; no installed binary or write authority."""
     import native_route_shadow as routes
     import native_address_shadow as addresses
-    from passive_scope_shadow import ScopeGuard
+    from passive_scope_shadow import ScopeGuard,cli_scope_fingerprint
 
     with tempfile.TemporaryDirectory(prefix='asqm-passive-scope-',dir='/tmp') as tmp:
         def load(module):
@@ -239,10 +239,10 @@ def build_native_scope(interface,index,local,names,route):
 
     def cli():
         output=sqm.wan_interface_observation()
-        if sqm.route_identity()!=route or local_address(output)!=local:
+        values=tuple(routes.cli_route(t) for t in names)
+        if cli_scope_fingerprint(interface,names,output,values)!=route or local_address(output)!=local:
             raise ValueError('Passive CLI scope changed')
-        return socket.if_nametoindex(interface),addresses.cli_addresses(output),tuple(
-            routes.cli_route(t) for t in names)
+        return socket.if_nametoindex(interface),addresses.cli_addresses(output),values
 
     return ScopeGuard(native,cli)
 
