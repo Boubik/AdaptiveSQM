@@ -19,6 +19,17 @@ MAX_READS_PER_DIRECTION=8
 MAX_BUFFER=16384
 
 
+OPEN_FAILURES={-1:'bpf_scope',-2:'bpf_version',-3:'bpf_buffer',
+               -4:'bpf_attach',-5:'bpf_datalink',-6:'bpf_direction',
+               -7:'bpf_timestamp',-8:'bpf_filter',-9:'bpf_rights',-10:'bpf_device'}
+
+
+class CaptureOpenError(ValueError):
+    def __init__(self,code):
+        self.code=OPEN_FAILURES.get(code,'bpf_unknown') if type(code) is int else 'bpf_unknown'
+        super().__init__(self.code)
+
+
 class Record(ctypes.Structure):
     _fields_=[('sec',ctypes.c_uint64),('nsec',ctypes.c_uint32),
               ('len',ctypes.c_uint32),('data',ctypes.c_ubyte*120)]
@@ -52,7 +63,7 @@ class NativeReader:
         size=ctypes.c_uint32()
         fd=self.open(self.interface.encode('ascii'),self.local,out,ctypes.byref(size))
         if fd<0:
-            raise ValueError('Native BPF descriptor refused')
+            raise CaptureOpenError(fd)
         if not 0<size.value<=MAX_BUFFER:
             os.close(fd)
             raise ValueError('Invalid BPF buffer size')
