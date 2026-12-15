@@ -403,8 +403,8 @@ assert.match(duplicateUI.control("down-chart-inspect").label,/Last traffic: 2 Mb
 console.log("Exact duplicate history timestamps are deterministic without collapsing fractional samples");
 
 
-const logView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/logs.volt"),"utf8");
-const logUI=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const paginationView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/logs.volt"),"utf8");
+const logUI=harness({},paginationView.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const events=Array.from({length:60},(_,i)=>({ts:"2026-12-15T09:00:00Z",event:"applied",limit_mbps:[155+i,30],reason:i===59?"needle":"verified_increase"}));
 events.push({ts:"2026-12-15T09:00:01Z",event:"isolated_baseline"},{ts:"2026-12-15T09:00:02Z",event:"isolated_learned_decision"});
 logUI.requests[0].success({available:true,events});logUI.requests[0].complete();
