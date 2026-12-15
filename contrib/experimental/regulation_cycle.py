@@ -24,6 +24,10 @@ def wan_route_missing(exc):
         'wan_no_ipv4','probe_route_mismatch','wan_interface_missing')
 
 
+class StopBeforeDispatch(ValueError):
+    """Trusted supervisor requested stop before new IPC/native dispatch."""
+
+
 class RouteRebindBoundary(ValueError):
     """Only trusted pre-dispatch measurement or a no-write WAN pause."""
 
@@ -169,7 +173,9 @@ class Cycle:
             self.close()
             raise
 
-    def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,allow_wan_pause=False):
+    def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,
+             allow_wan_pause=False,allow_orderly_stop=False):
+        pre_dispatch=True
         local_measurement_fault=False
         local_config_fault=False
         local_wan_fault=False
@@ -202,6 +208,9 @@ class Cycle:
             row=sample.frame(self.client.sequence+1,self.origin)
             row['increase_allowed']=self.backend.gain.eligible()
             row['gain_state']=self.backend.gain.probe_state()
+            if allow_orderly_stop:
+                self.alive()
+            pre_dispatch=False
             self.client.step(row)
             committed=False
             confirmed=False
@@ -261,6 +270,10 @@ class Cycle:
                         committed=committed,gain_confirmed=confirmed,
                         probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
                         verified_rollback=committed and rollback)
+        except StopBeforeDispatch:
+            if not (allow_orderly_stop and pre_dispatch):
+                self.close()
+            raise
         except RouteUnavailable:
             if not (allow_wan_pause and local_wan_fault):
                 self.close()
