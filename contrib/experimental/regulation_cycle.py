@@ -46,6 +46,10 @@ class Cycle:
         self.started=False
         self.sequence=0
         self.holds=(0.,0.)
+        self.confirmed_rotation_write=None
+        self.confirmed_rotation_at=None
+        self.adverse_rotation_until=(policy.last_write-self.origin+NO_GAIN_RETRY_MAX
+            if math.isfinite(policy.last_write) else 0.)
 
     def close(self):
         self.closed=True
@@ -145,22 +149,29 @@ class Cycle:
             raise ValueError(kind+' pause recovery state unresolved')
         return row
 
-    def rotation_holds(self):
-        # Do not trust a departing worker's retry/backoff state. Retain the
-        # conservative maximum controller retry and feedback cooldown from
-        # the most recent verified broker write, on the same time axis.
+    def rotation_holds(self,*,planned=False):
+        # Only a scheduled sample-budget rotation may use a shorter hold,
+        # and only after the broker durably confirmed the latest increase.
+        # Previous adverse writes and already inherited holds never shrink.
+        # All error/reload/pause paths retain the original conservative hold.
+        if type(planned) is not bool:
+            raise ValueError('Invalid rotation policy')
         last=self.policy.last_write
         if not math.isfinite(last):
             return self.holds
-        return (max(self.holds[0],last-self.origin+NO_GAIN_RETRY_MAX),
+        until=last-self.origin+NO_GAIN_RETRY_MAX
+        if (planned and self.backend.gain.probe is None and
+                self.confirmed_rotation_write==last and self.confirmed_rotation_at is not None):
+            until=max(self.adverse_rotation_until,self.confirmed_rotation_at-self.origin+30.)
+        return (max(self.holds[0],until),
                 max(self.holds[1],last-self.origin+30.))
 
-    def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False,minimum_counters=None):
+    def replace_worker(self,client,alive,receipt,holds,*,reset_measurements=False,minimum_counters=None,planned_rotation=False):
         """Switch IPC only; preserve policy, lease, baseline and original journal."""
         try:
             if (not self.started or not self.client.closed or receipt is None or
                     client.sequence!=0 or client.pending is not None or
-                    tuple(holds)!=self.rotation_holds()):
+                    tuple(holds)!=self.rotation_holds(planned=planned_rotation)):
                 raise ValueError('Invalid replacement worker epoch')
             self.client,self.alive=client,alive
             self.holds=tuple(holds)
@@ -272,6 +283,11 @@ class Cycle:
                 finally:
                     self.backend.dispatch_check=None
                 committed=True
+                self.confirmed_rotation_write=None
+                self.confirmed_rotation_at=None
+                if rate<sample.evidence.rates[i]:
+                    self.adverse_rotation_until=max(self.adverse_rotation_until,
+                        p.last_write-self.origin+NO_GAIN_RETRY_MAX)
                 # Discard the counter interval spanning the native write.
                 self.collector.prime(p.rates)
             elif pending is not None:
@@ -283,6 +299,8 @@ class Cycle:
                         # Worker was told confirmation was possible. Never
                         # continue with divergent epochs or clear the marker.
                         raise ValueError('Independent gain confirmation changed')
+                    self.confirmed_rotation_write=p.last_write
+                    self.confirmed_rotation_at=p.clock()
                 if not confirmed and p.clock()-pending[1]>8:
                     raise ValueError('Unresolved upward probe expired')
             # Only local measurements and verified rates leave this boundary.
