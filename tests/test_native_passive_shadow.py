@@ -11,7 +11,8 @@ import native_passive_shadow as shadow
 def row(n=0):
     return dict(ok=True,closed=False,accepted_headers=2*n,
         freshness=dict(recent_samples=n,latest_age_seconds=.1 if n else None,saturated=False),
-        rtt=dict(samples=n,median_ms=15. if n else None))
+        rtt=dict(samples=n,median_ms=15. if n else None),
+        recent_rtt=dict(samples=n,median_ms=15. if n else None,p90_ms=15. if n else None))
 
 
 class PassiveShadowTests(unittest.TestCase):
@@ -92,3 +93,28 @@ class PassiveShadowTests(unittest.TestCase):
         self.assertEqual(result['paired_fresh_windows'],0)
         self.assertEqual(result['reference_quorum_without_fresh_pair'],1)
         self.assertIsNone(result['median_absolute_reference_difference_ms'])
+
+
+    def test_recent_comparison_does_not_use_stale_window_median(self):
+        sample=row(3)
+        sample['rtt']['median_ms']=100.
+        result=shadow.measure(1,lambda:sample,reference=lambda:(10.,12.,14.))
+        self.assertEqual(result['median_absolute_reference_difference_ms'],88.)
+        self.assertEqual(result['median_absolute_recent_reference_difference_ms'],3.)
+        self.assertEqual(result['reference_fresh_pair_percent'],100.)
+        stale=row()
+        stale['rtt']=dict(samples=10,median_ms=100.)
+        stale['freshness']['latest_age_seconds']=3.
+        result=shadow.measure(1,lambda:stale,reference=lambda:(10.,12.,14.))
+        self.assertEqual(result['stale_only_windows'],1)
+        self.assertEqual(result['windows_with_recent_rtt'],0)
+        self.assertEqual(result['reference_fresh_pair_percent'],0.)
+        self.assertIsNone(result['median_absolute_recent_reference_difference_ms'])
+
+    def test_inconsistent_recent_aggregate_is_refused(self):
+        for recent in (dict(samples=2,median_ms=10.,p90_ms=12.),
+                       dict(samples=3,median_ms=20.,p90_ms=10.),
+                       dict(samples=3,median_ms=float('nan'),p90_ms=12.)):
+            sample=dict(row(3),recent_rtt=recent)
+            with self.assertRaises(ValueError):
+                shadow.measure(1,lambda:sample)
