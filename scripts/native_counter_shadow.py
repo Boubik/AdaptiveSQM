@@ -44,6 +44,58 @@ class CounterReader:
         return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
 
 
+class PinnedCounter:
+    """One lab counter epoch, never silently substitute a different source.
+
+    Caller independently pins WAN and shaper ownership. Explicit CLI
+    brackets prove parity at selected boundaries; intermediate reads
+    still reject index changes, resets and malformed native results.
+    """
+    def __init__(self,reader,interface,cli):
+        if (type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface)
+                or not callable(cli)):
+            raise ValueError('Invalid counter scope')
+        self.reader,self.interface,self.cli=reader,interface,cli
+        self.index=self.previous=None
+        self.closed=False
+        self.native_reads=self.parity_checks=0
+
+    def read(self,*,verify=False):
+        if self.closed or type(verify) is not bool:
+            raise ValueError('Counter epoch closed or invalid policy')
+        try:
+            verify=verify or self.index is None
+            first=self.cli() if verify else None
+            row=self.reader.collect(self.interface)
+            if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+                    type(row['schema']) is not int or row['schema']!=1 or
+                    not shadow.integer(row['ifindex'],1,2**32-1) or
+                    not shadow.pair(row['counters'],0,2**64-1)):
+                raise ValueError('Invalid native counters')
+            current=tuple(row['counters'])
+            if (self.index is not None and row['ifindex']!=self.index or
+                    self.previous is not None and any(a<b for a,b in zip(current,self.previous))):
+                raise ValueError('Native counter epoch changed')
+            if verify:
+                if self.previous is not None and (type(first) is not tuple or len(first)!=2 or
+                        not all(shadow.integer(v,0,2**64-1) for v in first) or
+                        any(a<b for a,b in zip(first,self.previous))):
+                    raise ValueError('CLI counter epoch changed')
+                last=self.cli()
+                shadow.counters(row,first,last)
+                self.parity_checks+=1
+            self.index=row['ifindex']
+            self.previous=current
+            self.native_reads+=1
+            return current
+        except BaseException:
+            self.closed=True
+            raise
+
+    def __call__(self):
+        return self.read()
+
+
 def timing(values):
     return dict(median_ms=round(statistics.median(values),3),max_ms=round(max(values),3))
 
