@@ -290,3 +290,34 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(row['core_ok'])
         self.assertFalse(row['ok'])
         self.assertFalse(row['checks']['source_after']['ok'])
+
+
+    def test_compact_report_preserves_failure_and_measurements(self):
+        row=dict(schema=1,ok=False,core_ok=True,experimental_ok=False,
+                 production_authorization=False,integrity=dict(unchanged=True),
+                 summary=dict(core=dict(passed=71),experimental=dict(failed=1)),
+                 checks=dict(good=dict(ok=True),bad=dict(ok=False,error='fixture_refused'),
+                             measurement_profile_lean=dict(ok=True,samples=20,
+                                 measurement_combined_cpu_ms=4828,observations=dict(idle=5))),
+                 native_shadows=dict(stages=[dict(stage='topology',ok=False,
+                                               failed_stage='compile',irrelevant='omit')]))
+        report=gate.compact_report(row)
+        self.assertFalse(report['ok'])
+        self.assertTrue(report['core_ok'])
+        self.assertFalse(report['experimental_ok'])
+        self.assertFalse(report['production_authorization'])
+        self.assertEqual(report['summary'],row['summary'])
+        self.assertEqual(report['failed_checks'],{'bad':row['checks']['bad']})
+        self.assertEqual(report['measurements']['measurement_profile_lean']['samples'],20)
+        self.assertEqual(report['experimental_stages'],
+                         [dict(stage='topology',ok=False,failed_stage='compile')])
+        self.assertNotIn('checks',report)
+
+    def test_compact_report_keeps_early_source_failure(self):
+        row=dict(schema=1,ok=False,production_authorization=False,
+                 checks=dict(source_before=dict(ok=False,error='candidate_source_not_verified')))
+        report=gate.compact_report(row)
+        self.assertFalse(report['ok'])
+        self.assertEqual(report['failed_checks'],row['checks'])
+        self.assertNotIn('core_ok',report)
+        self.assertNotIn('integrity',report)
