@@ -247,17 +247,109 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
+def interval_snapshot(state=STATE,metadata=METADATA,now=None):
+    """Private in-memory identity plus a fresh, validated metrics snapshot."""
+    now=time.time() if now is None else now
+    state=Path(state)
+    info=state.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+        raise ValueError('Unsafe state directory')
+    def identity():
+        status=read(state/'status.json')
+        installed=read(metadata)
+        commit=installed.get('source_commit')
+        session=status.get('runtime_session')
+        if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
+                type(session) is not str or not re.fullmatch(r'[a-f0-9]{64}',session) or
+                type(commit) is not str or not re.fullmatch(r'[a-f0-9]{40}',commit) or
+                installed.get('version')!=status.get('version') or
+                any(type(status.get(k)) is not int or status[k]<=1 for k in ('worker_pid','supervisor_pid'))):
+            raise ValueError('No selected installed session')
+        return (session,status['worker_pid'],status['supervisor_pid'],commit,status['version'])
+    key=identity()
+    metrics=sqm.load_metrics(state,now)
+    if (type(metrics) is not dict or identity()!=key or
+            metrics.get('worker_pid')!=key[1] or metrics.get('supervisor_pid')!=key[2] or
+            metrics.get('version')!=key[4] or metrics.get('probe_quorum') is not True or
+            age(metrics.get('updated_at'),now) is None or age(metrics['updated_at'],now)>3):
+        raise ValueError('No fresh selected measurement')
+    return key,metrics
+
+
+def interval_delta(first,second):
+    """Exact differences of session counters, not differences of averages."""
+    key,a=first
+    other,b=second
+    if key!=other:
+        raise ValueError('Installed session changed')
+    pa,pb=performance_projection(a),performance_projection(b)
+    def delta(x,y):
+        if (type(x) not in (int,float) or type(y) not in (int,float) or
+                not 0<=x<=y<=2**53-1):
+            raise ValueError('Missing or regressed interval counter')
+        return y-x
+    elapsed=delta(pa['elapsed_seconds'],pb['elapsed_seconds'])
+    if not 1<=elapsed<=310 or not 1<=delta(a.get('updated_at'),b.get('updated_at'))<=310:
+        raise ValueError('Invalid interval duration')
+    cpu=delta(pa['broker_and_reaped_children_cpu_seconds'],pb['broker_and_reaped_children_cpu_seconds'])
+    samples=delta(a.get('samples_total'),b.get('samples_total'))
+    writes=delta(a.get('writes_total'),b.get('writes_total'))
+    gains=delta(a.get('independently_confirmed_gains'),b.get('independently_confirmed_gains'))
+    if (not all(type(v) is int for v in (samples,writes,gains)) or
+            not 0<samples or writes>samples or gains>samples or cpu/elapsed>1024 or
+            pa['native_command_counts'] is None or pb['native_command_counts'] is None):
+        raise ValueError('Incomplete interval accounting')
+    calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
+    observation=None
+    oa,ob=(sample_projection(v,v['updated_at']).get('observation') for v in (a,b))
+    if oa is not None and ob is not None:
+        counts={k:delta(oa.get(k,0),ob.get(k,0)) for k in
+                ('full_samples','idle_samples','low_demand_samples')}
+        if sum(counts.values())!=samples or counts['full_samples']<writes:
+            raise ValueError('Inconsistent interval observation counts')
+        observation=dict(counts,telemetry_only_percent=round(
+            100*(counts['idle_samples']+counts['low_demand_samples'])/samples,2))
+    return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
+        interval_seconds=round(elapsed,3),samples=samples,writes=writes,confirmed_gains=gains,
+        cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
+        native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
+        native_calls_per_sample=round(sum(calls.values())/samples,3),
+        samples_per_minute=round(samples*60/elapsed,2),observation=observation,
+        nominal_icmp_request_kbit_per_second=round(calls['ping']*84*8/elapsed/1000,4),
+        initial_limit_mbps=pair(a.get('limit_mbps')),final_limit_mbps=pair(b.get('limit_mbps')),
+        note='Same broker session counter deltas, including any pauses and reaped child CPU. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
+
+
+def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):
+    if type(seconds) is not int or not 10<=seconds<=300:
+        raise ValueError('Interval must be 10–300 seconds')
+    first=capture()
+    if expected is not None and first[0][3]!=expected:
+        raise ValueError('Installed commit mismatch')
+    sleep(seconds)
+    return interval_delta(first,capture())
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compact',action='store_true')
     parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
+    parser.add_argument('--interval-seconds',type=int,help='read-only 10–300 second same-session counter comparison')
     args=parser.parse_args()
     if args.expect_commit is not None and not re.fullmatch(r'[a-f0-9]{40}',args.expect_commit):
         parser.error('Expected a full lowercase Git commit SHA')
+    if args.interval_seconds is not None and not 10<=args.interval_seconds<=300:
+        parser.error('Interval must be 10–300 seconds')
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         print(json.dumps(dict(schema=1,error='native_root_report_required')))
         return 2
     try:
+        if args.interval_seconds is not None:
+            row=interval_report(args.interval_seconds,args.expect_commit)
+            print(json.dumps(row,sort_keys=True,allow_nan=False,
+                             separators=(',',':') if args.compact else None,
+                             indent=None if args.compact else 2))
+            return 0
         row=report(compact=args.compact)
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))

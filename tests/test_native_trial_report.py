@@ -233,3 +233,40 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(trial.learned_projection(state,30000.)['directions'],[None,None])
             path.chmod(0o666)
             self.assertFalse(trial.learned_projection(state,30000.)['readable'])
+
+    def test_interval_reports_counter_deltas_not_lifetime_averages(self):
+        key=('a'*64,10,11,'c'*40,'1.16.0-rc5')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=20.,
+            samples_total=90,writes_total=5,independently_confirmed_gains=3,
+            limit_mbps=[180.,30.],subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100),
+            observation=dict(full_samples=20,idle_samples=70,last_full=False))
+        b=dict(a,updated_at=1060.,worker_elapsed_seconds=160.,worker_cpu_seconds=23.,
+            samples_total=145,writes_total=7,independently_confirmed_gains=4,
+            limit_mbps=[189.3,31.],subprocess_calls_total=dict.fromkeys(trial.COMMANDS,160),
+            observation=dict(full_samples=25,idle_samples=110,low_demand_samples=10,
+                             last_full=False,last_low_demand=True))
+        result=trial.interval_delta((key,a),(key,b))
+        self.assertEqual(result['cpu_percent_of_one_core'],5.)
+        self.assertEqual(result['native_commands_per_second'],5.)
+        self.assertEqual(result['samples'],55)
+        self.assertEqual(result['writes'],2)
+        self.assertEqual(result['observation']['telemetry_only_percent'],90.91)
+        self.assertNotIn('a'*64,str(result))
+        for changed in (dict(b,worker_cpu_seconds=1.),dict(b,samples_total=89),
+                        dict(b,subprocess_calls_total=dict.fromkeys(trial.COMMANDS,99)),
+                        dict(b,observation=dict(full_samples=15,idle_samples=130,last_full=True))):
+            with self.assertRaises(ValueError):
+                trial.interval_delta((key,a),(key,changed))
+        with self.assertRaises(ValueError):
+            trial.interval_delta((key,a),(('b'*64,*key[1:]),b))
+
+    def test_interval_commit_mismatch_does_not_sleep(self):
+        from unittest.mock import Mock
+        sleep=Mock()
+        capture=Mock(return_value=(('a'*64,10,11,'c'*40,'version'),{}))
+        with self.assertRaises(ValueError):
+            trial.interval_report(60,'d'*40,capture=capture,sleep=sleep)
+        sleep.assert_not_called()
+        with self.assertRaises(ValueError):
+            trial.interval_report(301,capture=capture,sleep=sleep)
+        self.assertEqual(capture.call_count,1)

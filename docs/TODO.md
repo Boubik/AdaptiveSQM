@@ -138,6 +138,9 @@ regulation or safety benefit.
 - [x] Add reproducible virtual strict/lean comparison with rate-relative
   mixed phases, verified writes/gains, clean restore and operation counts.
   Offline CI 49455833992 passed.
+- [x] Add read-only same-session interval counter report, distinct from
+  lifetime averages; exact installed commit and private session pin,
+  fresh endpoint metrics, reject counter resets and inconsistent totals.
 - [ ] Run matched-load target benchmark: idle, moderate traffic, saturation,
   upload, bidirectional, outage/recovery and long soak. Compare CPU, command
   counts, RSS, sample gaps, RTT, achieved throughput and writes/gains.
