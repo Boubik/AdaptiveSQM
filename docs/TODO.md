@@ -233,6 +233,9 @@ regulation or safety benefit.
 - [x] Native echo lab: guard raw socket setup inside vendor lease and
   round-robin ready descriptors to avoid one noisy target starving others.
   Raw send-capable sockets stay in trusted lab owner, never controller.
+- [x] Separate stateful cadence planning from active completion in offline
+  shadow; one pending cycle, no result accepted on a skipped cycle, gap
+  reset and explicit epoch reset. No production probe reduction yet.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.

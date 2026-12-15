@@ -70,6 +70,57 @@ def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warni
     return 'low_periodic' if active_age>=low_seconds else 'skip_low'
 
 
+class CadenceTracker:
+    """Advisory scheduling state; never a source of measurement evidence.
+
+    One pending active cycle at a time. Explicit completion records only
+    whether that cycle had quorum, not RTT or a reusable reply set. A skip
+    has no pending completion, so cannot be supplied a fabricated result.
+    Caller must reset at every source/route/vendor measurement boundary.
+    """
+    def __init__(self,*,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE):
+        cadence(idle_seconds,low_seconds)
+        self.idle_seconds,self.low_seconds=idle_seconds,low_seconds
+        self.previous=None
+        self.last_active=None
+        self.quorum=False
+        self.pending=None
+
+    def reset(self):
+        self.previous=None
+        self.last_active=None
+        self.quorum=False
+        self.pending=None
+
+    def begin(self,at,*,mode,passive,**fields):
+        if (self.pending is not None or not number(at,0,2**53) or
+                (self.previous is not None and at<=self.previous) or set(fields)!=set(FLAGS)):
+            raise ValueError('Invalid cadence cycle')
+        # Gaps invalidate prior scheduling context. Require a new probe
+        # even if the old result had quorum.
+        gap=self.previous is not None and at-self.previous>2.5
+        reason=plan(mode=mode,passive=passive,
+            active_age=None if self.last_active is None or gap else at-self.last_active,
+            active_quorum=self.quorum and not gap,
+            idle_seconds=self.idle_seconds,low_seconds=self.low_seconds,
+            **dict(fields,strict=True) if gap else fields)
+        self.previous=at
+        if gap:
+            self.last_active=None
+            self.quorum=False
+        if not reason.startswith('skip_'):
+            self.pending=at
+        return reason
+
+    def complete(self,at,replies):
+        if (self.pending is None or not number(at,0,2**53) or at!=self.pending or
+                type(replies) is not int or not 0<=replies<=3):
+            raise ValueError('No matching active cadence cycle')
+        self.last_active=at
+        self.quorum=replies>=2
+        self.pending=None
+
+
 class Episodes:
     """Bounded aggregate detection timing, never interpolate unobserved rows."""
     def __init__(self):
@@ -123,7 +174,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         raise ValueError('Invalid excess RTT threshold')
     cadence(idle_seconds,low_seconds)
     previous=last_active=None
-    quorum=False
+    tracker=CadenceTracker(idle_seconds=idle_seconds,low_seconds=low_seconds)
     outages=Episodes()
     congestion=Episodes()
     max_active_gap=0.
@@ -148,9 +199,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
             fields['strict']=True
             outages.finish(gap=True)
             congestion.finish(gap=True)
-        reason=plan(mode=row['mode'],passive=row['passive'],
-                    active_age=None if last_active is None else at-last_active,
-                    active_quorum=quorum,idle_seconds=idle_seconds,low_seconds=low_seconds,**fields)
+        reason=tracker.begin(at,mode=row['mode'],passive=row['passive'],**fields)
         previous=at
         reasons[reason]+=1
         missing=row['reference_replies']<2
@@ -172,7 +221,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         else:
             totals['active_cycles']+=1
             last_active=at
-            quorum=not missing
+            tracker.complete(at,row['reference_replies'])
     if not totals['samples']:
         raise ValueError('Empty shadow trace')
     outages.finish(incomplete=True)

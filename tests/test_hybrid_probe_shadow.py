@@ -6,7 +6,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from native_probe_cadence_shadow import workload
-from hybrid_probe_shadow import plan,compare
+from hybrid_probe_shadow import plan,compare,CadenceTracker
 
 
 def context(**changes):
@@ -112,3 +112,43 @@ class HybridProbeTests(unittest.TestCase):
         self.assertEqual(result['active_cycles']+result['skipped'],3600)
         self.assertEqual(result['reference_ping_invocations'],
                          result['shadow_ping_invocations']+result['saved_ping_invocations'])
+
+    def test_tracker_never_accepts_completion_for_skipped_or_old_cycles(self):
+        tracker=CadenceTracker()
+        fields=context(mode='idle')
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        self.assertEqual(tracker.begin(0.,**fields),'no_active_quorum')
+        with self.assertRaises(ValueError):
+            tracker.begin(1.,**fields)
+        with self.assertRaises(ValueError):
+            tracker.complete(0.,True)
+        tracker.complete(0.,3)
+        self.assertEqual(tracker.begin(1.,**fields),'skip_idle')
+        with self.assertRaises(ValueError):
+            tracker.complete(1.,3)
+        self.assertEqual(tracker.begin(2.,**fields),'skip_idle')
+        self.assertEqual(tracker.begin(5.,**fields),'strict')
+        with self.assertRaises(ValueError):
+            tracker.complete(0.,3)
+        tracker.complete(5.,0)
+        self.assertEqual(tracker.begin(6.,**fields),'no_active_quorum')
+        tracker.reset()
+        with self.assertRaises(ValueError):
+            tracker.complete(6.,3)
+        self.assertEqual(tracker.begin(7.,**fields),'no_active_quorum')
+
+    def test_tracker_fallback_after_stale_passive_and_pending_work(self):
+        tracker=CadenceTracker()
+        fields=context()
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        tracker.begin(0.,**fields)
+        tracker.complete(0.,3)
+        self.assertEqual(tracker.begin(1.,**fields),'skip_low')
+        self.assertEqual(tracker.begin(2.,**dict(fields,passive_comparable=False)),
+                         'passive_insufficient')
+        tracker.complete(2.,2)
+        self.assertEqual(tracker.begin(3.,**dict(fields,pending=True)),'strict')
+        tracker.complete(3.,3)
+        self.assertEqual(tracker.begin(4.,**dict(fields,mode='loaded')),'loaded')
