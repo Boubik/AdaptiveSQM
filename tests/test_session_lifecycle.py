@@ -273,6 +273,39 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(v.path.exists(),fault=='reappears')
 
 
+    def test_native_probe_fault_or_quorum_loss_preserves_unconfirmed_journal(self):
+        from unittest.mock import Mock
+        from broker_policy import ProbeEpochFault
+        import trusted_measurements
+        for fault in ('transport','quorum','invalid'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as directory:
+                v=Virtual(directory)
+                client=LocalClient()
+                def replies():
+                    if not v.writes:
+                        return v.rtts
+                    if fault=='transport':
+                        raise ProbeEpochFault('echo_transport')
+                    return (None,None,14.) if fault=='quorum' else (True,12.,14.)
+                probe=Mock(side_effect=replies)
+                with trusted_measurements.owned_sources(lambda:v.counts,probe) as pair:
+                    cycle=v.cycle(client,lambda:None)
+                    cycle.collector=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                    def wait():
+                        v.advance((.5,.5) if v.now<16 else (195.,1.))
+                    with self.assertRaises(ValueError):
+                        session_lifecycle.run(cycle,count=32,stopping=lambda:False,
+                            wait=wait,publish=lambda row:None,progress=lambda:None)
+                    self.assertTrue(v.policy.closed and client.closed)
+                    self.assertEqual(v.writes,[(0,205.)])
+                    self.assertIn('unconfirmed_increase',v.journal())
+                self.assertTrue(cycle.collector.retired)
+                previous=probe.call_count
+                with self.assertRaises(ValueError):
+                    pair.probes()
+                self.assertEqual(probe.call_count,previous)
+
+
 class InheritedLeaseTests(unittest.TestCase):
     def test_held_descriptor_and_parent_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
