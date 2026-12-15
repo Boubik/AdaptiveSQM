@@ -1,0 +1,146 @@
+"""Exercise idle-only observations with actual controller and disposable journal."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+from virtual_regulation_fixture import Virtual,LocalClient,trace
+from trusted_measurements import IdleObservation,RouteEpochChanged,ProbeQuorumFault
+from broker_policy import Evidence
+from isolated_telemetry import Projection
+
+
+class LeanMeasurementTests(unittest.TestCase):
+    def fixture(self,root,lean=True):
+        v=Virtual(root)
+        v.collector.lean_idle=lean
+        v.collector.compact_poll=True
+        v.reader.snapshot=Mock(wraps=v.reader.snapshot)
+        v.reader.route=Mock(wraps=v.reader.route)
+        return v
+
+    def calibrated(self,root):
+        v=self.fixture(root)
+        client=LocalClient()
+        cycle=v.cycle(client,lambda:None)
+        cycle.start()
+        for _ in range(15):
+            v.advance((.5,.5))
+            row=cycle.step()
+            self.assertTrue(row['full_observation'])
+        self.assertTrue(row['baseline_ready'])
+        return v,client,cycle
+
+    def test_idle_cycle_skips_snapshots_and_route_checks_but_rechecks_periodically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.reader.snapshot.reset_mock()
+            v.reader.route.reset_mock()
+            initial=v.journal()
+            projection=Projection()
+            for i in range(1,121):
+                v.advance((.5,.5))
+                row=cycle.step()
+                self.assertEqual(row['full_observation'],i%30==0)
+                self.assertFalse(row['committed'])
+                self.assertFalse(row['gain_confirmed'])
+                metrics=projection.project(dict(row,sequence=i),now=float(i))
+            self.assertEqual(v.reader.snapshot.call_count,8)
+            self.assertEqual(v.reader.route.call_count,8)
+            self.assertEqual(metrics['observation'],
+                             dict(full_samples=4,idle_samples=116,last_full=True))
+            self.assertEqual(v.journal(),initial)
+            self.assertEqual(v.writes,[])
+
+    def test_load_transition_rechecks_before_controller_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.advance((.5,.5))
+            self.assertFalse(cycle.step()['full_observation'])
+            v.reader.snapshot.reset_mock()
+            v.advance((195.,1.))
+            self.assertTrue(cycle.step()['full_observation'])
+            self.assertEqual(v.reader.snapshot.call_count,2)
+            self.assertEqual(v.writes,[])
+
+    def test_idle_measurement_cannot_authorize_a_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.advance((.5,.5))
+            sample=v.collector.poll(v.policy.rates)
+            self.assertIs(type(sample.evidence),IdleObservation)
+            with self.assertRaisesRegex(ValueError,'Unverified broker evidence'):
+                v.policy.verify(sample.evidence,v.policy.rates,v.now)
+            self.assertTrue(v.collector.verify_idle(sample,v.policy.rates,v.now) is None)
+            # A hypothetical dishonest worker proposal must not reach the
+            # transaction path, even though its frame looks structurally valid.
+            v.advance((.5,.5))
+            initial=v.journal()
+            def propose(row):
+                client.pending=(0,195000,'decrease_down_severe')
+            with patch.object(client,'step',side_effect=propose), \
+                    patch.object(v.backend,'prepare') as prepare:
+                with self.assertRaisesRegex(ValueError,'idle-only'):
+                    cycle.step()
+                prepare.assert_not_called()
+            self.assertEqual(v.writes,[])
+            self.assertEqual(v.journal(),initial)
+            self.assertTrue(v.policy.closed)
+
+    def test_idle_faults_and_periodic_validation_fail_closed(self):
+        for kind in ('source','route','shaper','regression','quorum'):
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
+                v,client,cycle=self.calibrated(tmp)
+                receipt=v.journal()
+                if kind=='source':
+                    v.source='d'*64
+                elif kind=='route':
+                    v.route='d'*64
+                elif kind=='shaper':
+                    v.live=(v.live[0],(180.,40.),v.live[2])
+                elif kind=='regression':
+                    v.counts=(0,0)
+                if kind in ('route','shaper'):
+                    for _ in range(29):
+                        v.advance((.5,.5))
+                        self.assertFalse(cycle.step()['full_observation'])
+                v.advance((.5,.5),(None,None,None) if kind=='quorum' else (10.,12.,14.))
+                expected=ProbeQuorumFault if kind=='quorum' else ValueError
+                with self.assertRaises(expected):
+                    cycle.step()
+                self.assertEqual(v.writes,[])
+                self.assertEqual(v.journal(),receipt)
+
+    def test_active_probe_uses_full_observations_even_when_load_ends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            for _ in range(20):
+                v.advance((195.,1.))
+                row=cycle.step()
+                self.assertTrue(row['full_observation'])
+                if v.backend.gain.probe is not None:
+                    break
+            self.assertIsNotNone(v.backend.gain.probe)
+            v.advance((.5,.5))
+            self.assertTrue(cycle.step()['full_observation'])
+
+    def test_virtual_gain_rollback_and_decrease_outcomes_preserved(self):
+        for outcome in ('gain','rollback','decrease'):
+            with self.subTest(outcome=outcome),tempfile.TemporaryDirectory() as tmp:
+                v=self.fixture(tmp)
+                row=trace(v,LocalClient(),lambda:None,outcome)
+                self.assertTrue(row['match'],row)
+
+    def test_projection_refuses_idle_write_or_gain_claim(self):
+        base=dict(sequence=1,observed_rates_kbit=[200000,40000],
+            verified_rates_kbit=[200000,40000],traffic_mbps=[.5,.5],
+            raw_excess_ms=0.,excess_ms=0.,baseline_ready=True,probe_quality=True,
+            committed=False,gain_confirmed=False,full_observation=False)
+        for change in (dict(committed=True,verified_rates_kbit=[195000,40000]),
+                       dict(gain_confirmed=True),dict(full_observation=1)):
+            with self.assertRaises(ValueError):
+                Projection().project(dict(base,**change),now=1.)
+        self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
