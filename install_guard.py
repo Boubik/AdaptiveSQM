@@ -51,7 +51,7 @@ def check(root=Path('/'),uid=None):
     if base.exists():
         for p in base.glob('*.bak'):
             inspect(p,False,uid)
-    for name in ('recovery.json','supervisor.lock','management.lock','upgrade-pending.json','reload-pending.json','installer.lock','install-resume.json','service-identity.json','service-identity.lock','isolated-metrics.json'):
+    for name in ('recovery.json','supervisor.lock','management.lock','upgrade-pending.json','reload-pending.json','installer.lock','install-resume.json','service-identity.json','service-identity.lock','isolated-metrics.json','settings.lock','pending-settings.json'):
         inspect(root/'var/db/adaptive_sqm'/name,False,uid)
 
 if __name__=='__main__':
