@@ -110,6 +110,10 @@ regulation or safety benefit.
 - [x] Offline capture-batch boundary: bounded header-only batches,
   cumulative drop counter, pinned epoch and monotonic timestamps,
   reject whole invalid batch and quarantine stale associations; CI 49459425255 passed.
+- [x] Generate bounded classic BPF instruction arrays for DLT_RAW IPv4
+  with pinned address/direction and exact header-only SYN/SYN+ACK filtering.
+  Offline parser parity, mutation and jump-bound tests. Native installation
+  and kernel interpreter parity still pending.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

@@ -11,6 +11,7 @@ from unittest.mock import Mock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
+sys.path.insert(0,str(ROOT/'scripts'))
 import adaptive_sqm as sqm
 import native_backend as native
 import supervised_runtime as runtime
