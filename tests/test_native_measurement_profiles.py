@@ -327,3 +327,24 @@ class MeasurementProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     measurement.native_profile(**options)
                 run.assert_not_called()
+
+
+    def test_counter_coverage_tracks_adjacent_endpoints_not_current_read_only(self):
+        from unittest.mock import Mock
+        flags=Mock(side_effect=[True,False,True,True,False,False])
+        coverage=measurement.CounterCoverage(flags)
+        with self.assertRaises(ValueError):
+            coverage.observe('full')
+        coverage.prime()
+        for kind in ('idle','full','full','low_demand','idle'):
+            coverage.observe(kind)
+        self.assertEqual(coverage.report(),dict(
+            full=dict(both=1,one=1,neither=0),
+            idle=dict(both=0,one=1,neither=1),
+            low_demand=dict(both=0,one=1,neither=0)))
+        snapshot=coverage.report()
+        snapshot['full']['both']=999
+        self.assertEqual(coverage.report()['full']['both'],1)
+        for invalid in (1,None,'true'):
+            with self.assertRaises(ValueError):
+                measurement.CounterCoverage(lambda:invalid).prime()
