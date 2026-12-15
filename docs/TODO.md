@@ -689,3 +689,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   route fingerprint from those observations, verify against pinned
   identity. Preserve before/after parity, reject slow initial brackets
   and report fixed scope fault stage. No change to production guard.
+
+- [x] Split event-driven sandbox request into readiness W and guarded
+  drain R with exact per-cycle sequence. Wait outside vendor lock; reacquire
+  original generation before drain and publish only after exit validation.
+  Poll fault, invalid hint or changed generation closes the client with no
+  published aggregate. No new descriptors or capture authority. Target
+  timing and BPF readiness remain unverified.
