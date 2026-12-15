@@ -968,7 +968,7 @@ def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,sto
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        counter_source_factory=None,
+        counter_source_factory=None,counter_fault_fallback=False,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
@@ -984,6 +984,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     if counter_source_factory is not None and (not callable(counter_source_factory) or
             config.count is None or rotate_workers):
         raise ValueError('Native counter source requires explicit finite trial')
+    if type(counter_fault_fallback) is not bool or (counter_fault_fallback and counter_source_factory is None):
+        raise ValueError('Invalid finite counter fallback policy')
     selection_check()
     native_backend.native_preflight()
     parent=native_backend.inherited_supervisor(supervisor_fd,parent_pid,STATE/'supervisor.lock')
@@ -1017,12 +1019,20 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
-        gate=native_backend.FirewallEpoch() if rotate_workers else None
+        gate=native_backend.FirewallEpoch() if rotate_workers or counter_fault_fallback else None
         epoch=None
         expected_restart=None
         sequence=0
         reset_times=[]
         learned=None
+        fallback_used=False
+        finite_samples=finite_commits=finite_gains=0
+        def finite_publish(row):
+            nonlocal finite_samples,finite_commits,finite_gains
+            publish(row)
+            finite_samples+=1
+            finite_commits+=int(row['committed'])
+            finite_gains+=int(row['gain_confirmed'])
         def publish_row(row):
             nonlocal sequence
             sequence+=1
@@ -1084,26 +1094,55 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         def cli_counters():
                             return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface))
                         counter=cli_counters
-                        if counter_source_factory is not None:
-                            counter=prepare_counter_epoch(stack,counter_source_factory,
+                        source_stack=stack.enter_context(ExitStack())
+                        if counter_source_factory is not None and not fallback_used:
+                            counter=prepare_counter_epoch(source_stack,counter_source_factory,
                                 config.interface,cli_counters,reader,evidence,verify,stopping)
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
                         low=config.thresholds[0],scope=reader.source) if config.count is None else None
+                    if not rotate_workers:
+                        remaining=config.count-finite_samples if counter_fault_fallback else config.count
+                        try:
+                            with trusted_measurements.cli_sources(counter,config.targets,sqm.ping) as measurements:
+                                collector=measurements.collector(reader,policy.identity,policy.route,floors,
+                                    compact_poll=False,lean_idle=False,lean_demand=False)
+                                identity_check()
+                                with worker_runtime.session(uid,gid,remaining,list(policy.rates),
+                                        list(floors),list(caps),config.thresholds,
+                                        **({'holds':(1800.,30.)} if fallback_used else {})) as (client,alive):
+                                    cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
+                                    if fallback_used:
+                                        cycle.holds=(1800.,30.)
+                                    result=session_lifecycle.run(cycle,count=remaining,stopping=stopping,
+                                        wait=lambda:wait_next(collector,stopping),
+                                        publish=finite_publish if counter_fault_fallback else publish,
+                                        progress=progress,
+                                        **({'boundary':lambda:gate.hold(epoch)} if counter_fault_fallback else {}))
+                        except regulation_cycle.CounterSourceBoundary:
+                            if not counter_fault_fallback or fallback_used or stopping():
+                                raise
+                            # Both worker and Collector contexts have exited.
+                            # Retire native adapter before independent recovery.
+                            source_stack.close()
+                            with gate.hold(epoch,stopping=stopping):
+                                session_lifecycle.restore_clean(backend,initial,closed_epoch=True)
+                            expected_restart=(policy.identity,policy.route,initial)
+                            fallback_used=True
+                            rebase()
+                            continue
+                        if fallback_used:
+                            result=dict(result,samples=finite_samples,commits=finite_commits,
+                                gain_confirmations=finite_gains,counter_fallback=True)
+                        return result
                     with trusted_measurements.cli_sources(
                             counter,config.targets,sqm.ping) as measurements:
                         collector=measurements.collector(reader,policy.identity,policy.route,floors,
                             compact_poll=config.count is None,lean_idle=config.count is None,
                             lean_demand=config.count is None)
                         identity_check()
-                        if not rotate_workers:
-                            with worker_runtime.session(uid,gid,config.count,list(policy.rates),
-                                    list(floors),list(caps),config.thresholds) as (client,alive):
-                                cycle=regulation_cycle.Cycle(client,policy,backend,collector,alive)
-                                return session_lifecycle.run(cycle,count=config.count,stopping=stopping,
-                                    wait=lambda:wait_next(collector,stopping),publish=publish,progress=progress)
                         def worker(rates,holds,budget):
                             identity_check()
                             hints=learned.hints() if learned is not None else (None,None)
