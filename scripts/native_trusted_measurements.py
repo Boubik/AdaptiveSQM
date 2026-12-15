@@ -304,6 +304,35 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
     return result
 
 
+def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_counters):
+    """Explicit stopped-lab source boundary, never automatic live fallback.
+
+    Caller holds the stopped lifecycle lease and proves vendor/route/receipt
+    invariants using guard. Retire the old collector irreversibly; do not
+    transfer counters, calibration or pending observations across sources.
+    The independent counter lower bound is used only to reject regression,
+    not for calculating a traffic interval. Failed setup retires both epochs.
+    """
+    if (type(old) is not trusted_measurements.Collector or old.retired or
+            not all(callable(v) for v in (counters,probes,boundary,guard)) or
+            type(minimum_counters) is not tuple or len(minimum_counters)!=2 or
+            any(type(v) is not int or not 0<=v<=2**64-1 for v in minimum_counters)):
+        raise ValueError('Invalid laboratory replacement request')
+    old.retire()
+    fresh=trusted_measurements.Collector(old.reader,counters,probes,old.identity,
+        old.route,old.floors,compact_poll=old.compact_poll,lean_idle=old.lean_idle,
+        lean_demand=old.lean_demand)
+    try:
+        with boundary():
+            guard()
+            fresh.prime(rates,minimum_counters=minimum_counters)
+            guard()
+        return fresh
+    except BaseException:
+        fresh.retire()
+        raise
+
+
 def native_profile(*,use_native):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
