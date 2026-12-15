@@ -2000,7 +2000,6 @@ def read_history(state, limit):
     if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
         raise ValueError('History limit must be 1–1440')
     records=[]
-    seen_times=set()
     def unique(pairs):
         result={}
         for key,value in pairs:
@@ -2037,8 +2036,7 @@ def read_history(state, limit):
                     row=json.loads(data[start:end],object_pairs_hook=unique,
                                    parse_constant=invalid_constant,parse_float=finite_float)
                     ts=row.get('updated_at') if type(row) is dict else None
-                    if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts) and ts not in seen_times:
-                        seen_times.add(ts)
+                    if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
                         records.append(row)
                 except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
                     pass
