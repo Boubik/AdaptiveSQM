@@ -119,3 +119,61 @@ class WorkerRuntimeTests(unittest.TestCase):
             env['exact'](3,5.)
         self.assertEqual([c.args[0] for c in sock.settimeout.call_args_list],[4.,1.])
         self.assertEqual(sock.recv.call_count,2)
+
+
+    def test_worker_enters_capability_mode_before_controller_source(self):
+        source=runtime.child_source()
+        self.assertLess(source.index('libc.cap_enter()'),source.index('class Controller:'))
+        self.assertLess(source.index('s.getpeername()'),source.index('libc.cap_enter()'))
+        self.assertEqual(source.count('libc.cap_enter()'),1)
+
+    def test_invalid_ipc_descriptor_refused_before_launch(self):
+        from unittest.mock import Mock
+        with patch.object(runtime.os,'geteuid',return_value=0), \
+                patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                patch.object(runtime.subprocess,'Popen') as popen:
+            for fd in (0,1,2,-1,True,2**31):
+                child=Mock()
+                child.fileno.return_value=fd
+                with self.assertRaises(ValueError):
+                    runtime.start(child,1,1,10,True,RATES,FLOORS,CAPS)
+            popen.assert_not_called()
+
+    def test_session_reaps_child_even_when_client_close_fails(self):
+        from unittest.mock import MagicMock,Mock
+        parent,child=MagicMock(),MagicMock()
+        proc=Mock()
+        proc.poll.return_value=None
+        client=Mock(closed=False)
+        client.close.side_effect=OSError('fixture')
+        with patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                patch.object(runtime.socket,'socketpair',return_value=(parent,child)), \
+                patch.object(runtime,'start',return_value=proc), \
+                patch.object(runtime,'ready'), \
+                patch.object(runtime.controller_client,'Client',return_value=client):
+            with self.assertRaises(OSError):
+                with runtime.session(1,1,10,RATES,FLOORS,CAPS):
+                    pass
+        proc.kill.assert_called_once()
+        proc.wait.assert_called_once_with(timeout=3)
+
+    def test_session_reaps_child_before_best_effort_exit_log(self):
+        from unittest.mock import MagicMock,Mock
+        parent,child=MagicMock(),MagicMock()
+        proc=Mock()
+        proc.poll.side_effect=(None,-9,-9)
+        client=Mock(closed=False)
+        def log(*args,**kwargs):
+            proc.wait.assert_called_once_with(timeout=3)
+            raise OSError('fixture')
+        with patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                patch.object(runtime.socket,'socketpair',return_value=(parent,child)), \
+                patch.object(runtime,'start',return_value=proc), \
+                patch.object(runtime,'ready'), \
+                patch.object(runtime.controller_client,'Client',return_value=client), \
+                patch('builtins.print',side_effect=log) as emit:
+            with runtime.session(1,1,10,RATES,FLOORS,CAPS):
+                pass
+        proc.kill.assert_not_called()
+        client.close.assert_called_once()
+        emit.assert_called_once()
