@@ -35,8 +35,16 @@ def workload(samples):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=3600)
+    parser.add_argument('--compare-cadence',action='store_true',
+                        help='Compare identical synthetic traces at 1/1, 2/2, 3/2 and 5/3 seconds')
     args=parser.parse_args()
-    print(json.dumps(compare(workload(args.samples)),sort_keys=True,allow_nan=False))
+    if args.compare_cadence:
+        result=dict(schema=1,variants=[
+            compare(workload(args.samples),idle_seconds=idle,low_seconds=low)
+            for idle,low in ((1,1),(2,2),(3,2),(5,3))])
+    else:
+        result=compare(workload(args.samples))
+    print(json.dumps(result,sort_keys=True,allow_nan=False))
 
 
 if __name__=='__main__':

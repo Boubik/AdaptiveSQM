@@ -114,6 +114,9 @@ regulation or safety benefit.
   passive low-demand max 3 s, always probe during loaded/strict/pending
   work and uncertainty. Report skipped reference failures/high RTT,
   never treat skipped data as fresh quorum. Synthetic-only, CI pending.
+- [x] Compare bounded cadence variants against the same synthetic trace:
+  distinguish missed complete episodes, observed detection delay, censored
+  end and discontinuity. No interpolated outage duration or runtime changes.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.

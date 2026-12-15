@@ -32,8 +32,15 @@ def freshness(row):
             row['latest_age_seconds'] is not None and row['latest_age_seconds']<=MAX_PASSIVE_AGE)
 
 
+def cadence(idle_seconds,low_seconds):
+    if (not number(idle_seconds,1,IDLE_MAX_AGE) or
+            not number(low_seconds,1,LOW_DEMAND_MAX_AGE) or low_seconds>idle_seconds):
+        raise ValueError('Invalid research probe cadence')
+
+
 def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warning,
-         passive,active_age,active_quorum):
+         passive,active_age,active_quorum,idle_seconds=IDLE_MAX_AGE,
+         low_seconds=LOW_DEMAND_MAX_AGE):
     """Choose a probe for an offline trace; no result implies write permission.
 
     Require a current active observation whenever the controller may act.
@@ -46,6 +53,7 @@ def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warni
                 passive_comparable,passive_warning,active_quorum)) or
             (active_age is not None and not number(active_age,0,2**53))):
         raise ValueError('Invalid shadow probe context')
+    cadence(idle_seconds,low_seconds)
     fresh=freshness(passive)
     if strict or pending or transition or not ready:
         return 'strict'
@@ -56,13 +64,53 @@ def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warni
     if passive['saturated'] or passive_warning:
         return 'passive_uncertain'
     if mode=='idle':
-        return 'idle_periodic' if active_age>=IDLE_MAX_AGE else 'skip_idle'
+        return 'idle_periodic' if active_age>=idle_seconds else 'skip_idle'
     if not passive_comparable or not fresh:
         return 'passive_insufficient'
-    return 'low_periodic' if active_age>=LOW_DEMAND_MAX_AGE else 'skip_low'
+    return 'low_periodic' if active_age>=low_seconds else 'skip_low'
 
 
-def compare(rows,*,high_ms=30.):
+class Episodes:
+    """Bounded aggregate detection timing, never interpolate unobserved rows."""
+    def __init__(self):
+        self.start=None
+        self.detected=False
+        self.count=self.seen=self.missed=self.incomplete=self.gaps=0
+        self.max_delay=None
+
+    def finish(self,*,incomplete=False,gap=False):
+        if self.start is None:
+            return
+        if not self.detected:
+            if gap:
+                self.gaps+=1
+            elif incomplete:
+                self.incomplete+=1
+            else:
+                self.missed+=1
+        self.start=None
+        self.detected=False
+
+    def observe(self,at,bad,probed):
+        if not bad:
+            self.finish()
+            return
+        if self.start is None:
+            self.start=at
+            self.count+=1
+        if probed and not self.detected:
+            self.detected=True
+            self.seen+=1
+            delay=at-self.start
+            self.max_delay=delay if self.max_delay is None else max(self.max_delay,delay)
+
+    def report(self):
+        return dict(episodes=self.count,detected=self.seen,
+                    missed_completed=self.missed,incomplete_undetected=self.incomplete,
+                    gap_interrupted_undetected=self.gaps,max_detection_delay_seconds=self.max_delay)
+
+
+def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE):
     """Compare proposed cadence with an always-probe reference trace.
 
     Every row contains actual/reference active replies for evaluation.
@@ -73,8 +121,12 @@ def compare(rows,*,high_ms=30.):
     """
     if not number(high_ms,1,1000):
         raise ValueError('Invalid excess RTT threshold')
+    cadence(idle_seconds,low_seconds)
     previous=last_active=None
     quorum=False
+    outages=Episodes()
+    congestion=Episodes()
+    max_active_gap=0.
     totals=Counter()
     reasons=Counter()
     for row in rows:
@@ -94,14 +146,25 @@ def compare(rows,*,high_ms=30.):
         fields={k:row[k] for k in FLAGS}
         if previous is not None and at-previous>2.5:
             fields['strict']=True
+            outages.finish(gap=True)
+            congestion.finish(gap=True)
         reason=plan(mode=row['mode'],passive=row['passive'],
                     active_age=None if last_active is None else at-last_active,
-                    active_quorum=quorum,**fields)
+                    active_quorum=quorum,idle_seconds=idle_seconds,low_seconds=low_seconds,**fields)
         previous=at
         reasons[reason]+=1
         missing=row['reference_replies']<2
         high=(row['reference_excess_ms'] is not None and row['reference_excess_ms']>=high_ms)
-        if reason.startswith('skip_'):
+        probed=not reason.startswith('skip_')
+        outages.observe(at,missing,probed)
+        # An unavailable reference RTT is not evidence of a recovered RTT.
+        if row['reference_excess_ms'] is None:
+            congestion.finish(gap=True)
+        else:
+            congestion.observe(at,high,probed)
+        if last_active is not None:
+            max_active_gap=max(max_active_gap,at-last_active)
+        if not probed:
             totals['skipped']+=1
             totals['skipped_reference_quorum_loss']+=int(missing)
             totals['skipped_reference_high_rtt']+=int(high)
@@ -112,10 +175,15 @@ def compare(rows,*,high_ms=30.):
             quorum=not missing
     if not totals['samples']:
         raise ValueError('Empty shadow trace')
+    outages.finish(incomplete=True)
+    congestion.finish(incomplete=True)
     return dict(schema=1,**{k:totals[k] for k in ('samples','active_cycles','skipped',
         'skipped_reference_quorum_loss','skipped_reference_high_rtt','skipped_reference_unknown_rtt')},
         reference_ping_invocations=3*totals['samples'],
         shadow_ping_invocations=3*totals['active_cycles'],
         saved_ping_invocations=3*totals['skipped'],
         reasons=dict(sorted(reasons.items())),
+        cadence_seconds=dict(idle=idle_seconds,low_demand=low_seconds),
+        max_observed_active_gap_seconds=max_active_gap,
+        reference_episodes=dict(quorum_loss=outages.report(),high_rtt=congestion.report()),
         note='Offline counterfactual only; reference RTT and quorum at skipped rows are not available to a live scheduler.')

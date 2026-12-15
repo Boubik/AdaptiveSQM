@@ -60,6 +60,41 @@ class HybridProbeTests(unittest.TestCase):
         self.assertEqual(result['saved_ping_invocations'],15)
         self.assertEqual(result['reasons']['no_active_quorum'],3)
 
+    def test_episode_detection_and_censored_end(self):
+        def row(at,replies):
+            fields=context(mode='idle')
+            fields.pop('active_age')
+            fields.pop('active_quorum')
+            return dict(fields,at=at,reference_replies=replies,
+                        reference_excess_ms=1. if replies>=2 else None)
+        result=compare([row(i,0 if i in (1,3,4,5,9) else 3) for i in range(10)])
+        self.assertEqual(result['reference_episodes']['quorum_loss'],dict(
+            episodes=3,detected=1,missed_completed=1,incomplete_undetected=1,
+            gap_interrupted_undetected=0,max_detection_delay_seconds=2.))
+        self.assertEqual(result['max_observed_active_gap_seconds'],5.)
+
+    def test_gap_does_not_invent_episode_recovery(self):
+        rows=list(workload(3))
+        for i,r in enumerate(rows):
+            r.update(ready=True,strict=False,transition=False,at=float(i if i<2 else 10))
+        rows[1].update(reference_replies=0,reference_excess_ms=None)
+        rows[2].update(reference_replies=0,reference_excess_ms=None)
+        result=compare(rows)
+        self.assertEqual(result['reference_episodes']['quorum_loss'],dict(
+            episodes=2,detected=1,missed_completed=0,incomplete_undetected=0,
+            gap_interrupted_undetected=1,max_detection_delay_seconds=0.))
+
+    def test_cadence_comparison_never_extends_research_bounds(self):
+        baseline=compare(workload(360),idle_seconds=1,low_seconds=1)
+        self.assertEqual(baseline['skipped'],0)
+        self.assertEqual(baseline['reference_episodes']['quorum_loss']['missed_completed'],0)
+        self.assertEqual(baseline['reference_episodes']['quorum_loss']['max_detection_delay_seconds'],0.)
+        relaxed=compare(workload(360),idle_seconds=5,low_seconds=3)
+        self.assertGreater(relaxed['saved_ping_invocations'],baseline['saved_ping_invocations'])
+        for idle,low in ((6,3),(5,4),(2,3),(True,1),(0,1)):
+            with self.subTest(idle=idle,low=low),self.assertRaises(ValueError):
+                compare(workload(3),idle_seconds=idle,low_seconds=low)
+
     def test_gap_forces_new_probe(self):
         rows=list(workload(3))
         for i,r in enumerate(rows):
