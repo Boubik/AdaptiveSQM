@@ -339,7 +339,7 @@ def compact_report(row):
               'windows_with_rtt','windows_with_fresh_coverage','reference_rounds',
               'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
               'median_absolute_reference_difference_ms','cpu_seconds','median_collect_wall_ms',
-              'max_collect_wall_ms')}
+              'max_collect_wall_ms','reference_exclusions')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
