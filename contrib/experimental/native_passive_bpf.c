@@ -237,7 +237,9 @@ asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,
     ssize_t length=read(fd,buffer,buffer_size);
     if (length<0 && (errno==EAGAIN || errno==EWOULDBLOCK))
         length=0;
-    if (length<0 || ioctl(fd,BIOCGSTATS,&last)!=0 || first.bs_drop!=last.bs_drop)
+    else if (length<=0)
+        return -1; /* EOF/detach is not a successful empty observation. */
+    if (ioctl(fd,BIOCGSTATS,&last)!=0 || first.bs_drop!=last.bs_drop)
         return -1;
     int n=asqm_bpf_decode(buffer,(size_t)length,local,out,rows,capacity);
     if (n<0)

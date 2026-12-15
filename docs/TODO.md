@@ -117,6 +117,10 @@ regulation or safety benefit.
 - [x] Native C BPF descriptor setup and atomic record decoder, fixed filter
   parity and bounded fixture tests. Read-only descriptor, locked filter and
   restricted statistics ioctl; no service caller or native ABI validation yet.
+- [x] Offline two-direction stream merger: shared drain watermark, bounded
+  future records, integer timestamp ordering, permanent invalidation on
+  late packets/drops/ambiguous ordering. Real driver watermark contract
+  and descriptor owner remain native validation tasks.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes
