@@ -26,6 +26,16 @@ class CounterEpochFault(ValueError):
         super().__init__(reason)
 
 
+class ProbeEpochFault(ValueError):
+    """Terminal trusted probe source fault, not ordinary missing replies."""
+    REASONS=('echo_transport','echo_result','echo_scope')
+    def __init__(self,reason):
+        if reason not in self.REASONS:
+            raise ValueError('Invalid probe failure category')
+        self.reason=reason
+        super().__init__(reason)
+
+
 def integer(value, lo, hi):
     return type(value) is int and lo <= value <= hi
 
