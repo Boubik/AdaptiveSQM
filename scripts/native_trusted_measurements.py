@@ -6,6 +6,7 @@ persistent state changes. Live RC4 may change rates during this observation;
 that correctly invalidates the pinned measurement epoch.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -96,11 +97,47 @@ def identity_benchmark():
                 reused_xml_cpu=timing(new_cpu))
 
 
+def identity_observation_benchmark():
+    """Compare two records() calls inside/outside one trusted read bracket.
+
+    Same exact configuration bytes and account evidence in both modes;
+    diagnostic-only scope uses full config digest, not relaxed ownership.
+    """
+    def scope(data):
+        return hashlib.sha256(data).hexdigest(),{}
+    strict=identity_system.System(configuration_scope=scope)
+    lean=identity_system.System(configuration_scope=scope)
+    reference=strict.records()
+    expected=strict.config
+    if lean.records()!=reference or lean.config!=expected:
+        raise ValueError('Identity observation initial mismatch')
+    times={mode:dict(wall=[],cpu=[]) for mode in ('strict','scoped')}
+    started=time.monotonic()
+    for i in range(4):
+        for mode,system in ((('strict',strict),('scoped',lean)) if i%2==0 else
+                            (('scoped',lean),('strict',strict))):
+            if time.monotonic()-started>10:
+                raise ValueError('Identity observation benchmark budget exceeded')
+            a,b=time.monotonic(),time.process_time()
+            with (system.observation() if mode=='scoped' else nullcontext()):
+                for _ in range(2):
+                    if system.records()!=reference or system.config!=expected:
+                        raise ValueError('Identity observation mismatch')
+            times[mode]['wall'].append(time.monotonic()-a)
+            times[mode]['cpu'].append(time.process_time()-b)
+    if time.monotonic()-started>10:
+        raise ValueError('Identity observation benchmark budget exceeded')
+    return dict(samples_per_mode=4,records_per_sample=2,
+                **{mode:{key:timing(values) for key,values in metrics.items()}
+                   for mode,metrics in times.items()})
+
+
 def benchmark_only():
     row=dict(schema=1,ok=False,read_only=True)
     try:
         row['projection_benchmark']=projection_benchmark()
         row['identity_benchmark']=identity_benchmark()
+        row['identity_observation_benchmark']=identity_observation_benchmark()
         row['ok']=True
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError):
@@ -109,9 +146,11 @@ def benchmark_only():
     return row
 
 
-def collect(*,compact_poll=False):
+def collect(*,compact_poll=False,lean_poll=False):
+    if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
+        raise ValueError('Invalid native measurement profile')
     stage='trusted_state'
-    result=dict(schema=1,ok=False,measurement_mode='compact' if compact_poll else 'strict',
+    result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
                 samples=0,baseline_ready_samples=0,
                 probe_quality_samples=0,max_collection_ms=0.)
     try:
@@ -157,6 +196,7 @@ def collect(*,compact_poll=False):
         stage='projection_benchmark'
         result['projection_benchmark']=projection_benchmark()
         result['identity_benchmark']=identity_benchmark()
+        result['identity_observation_benchmark']=identity_observation_benchmark()
         stage='measurement_epoch'
         durations=[]
         cpu_start=time.process_time()
@@ -166,12 +206,15 @@ def collect(*,compact_poll=False):
         combined_start=total_cpu()
         wall_start=time.monotonic()
         command_start=dict(sqm.COMMAND_COUNTS)
+        observations=dict(full=0,idle=0,low_demand=0)
+        traffic_sum=[0.,0.]
+        traffic_peak=[0.,0.]
         with ThreadPoolExecutor(max_workers=3) as pool:
             collector=trusted_measurements.Collector(reader,
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
                 lambda:tuple(pool.map(sqm.ping,sqm.TARGETS)),
                 evidence.identity,evidence.route,tuple(round(v*1000) for v in floors),
-                compact_poll=compact_poll)
+                compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll)
             collector.prime(evidence.rates)
             next_at=time.monotonic()+1.
             for _ in range(COUNT):
@@ -183,8 +226,20 @@ def collect(*,compact_poll=False):
                 result['samples']+=1
                 result['baseline_ready_samples']+=int(sample.ready)
                 result['probe_quality_samples']+=int(sample.quality)
+                kind=('idle' if isinstance(sample.evidence,trusted_measurements.IdleObservation) else
+                      'low_demand' if isinstance(sample.evidence,trusted_measurements.LowDemandObservation) else 'full')
+                observations[kind]+=1
+                for i,v in enumerate(sample.traffic):
+                    traffic_sum[i]+=v
+                    traffic_peak[i]=max(traffic_peak[i],v)
                 result['max_collection_ms']=max(result['max_collection_ms'],round(elapsed*1000,3))
                 next_at+=1.
+            # End every profile with a fresh full bracket, especially if
+            # the last row was telemetry-only. No stale pair passes a lab run.
+            collector.state(evidence.rates)
+        result['observations']=observations
+        result['traffic_mean_mbps']=[round(v/COUNT,3) for v in traffic_sum]
+        result['traffic_peak_mbps']=[round(v,3) for v in traffic_peak]
         result['collection_timing']=timing(durations)
         result['measurement_cpu_ms']=round((time.process_time()-cpu_start)*1000,3)
         result['measurement_combined_cpu_ms']=round((total_cpu()-combined_start)*1000,3)
@@ -202,10 +257,12 @@ def collect(*,compact_poll=False):
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
-    report=benchmark_only() if sys.argv[1:]==['--projection-only'] else collect(compact_poll=sys.argv[1:]==['--compact-poll'])
+    mode=sys.argv[1:]
+    report=benchmark_only() if mode==['--projection-only'] else collect(
+        compact_poll=mode in (['--compact-poll'],['--lean-poll']),lean_poll=mode==['--lean-poll'])
     print(json.dumps(report,sort_keys=True,indent=2))
     return 0 if report['ok'] else 2
 

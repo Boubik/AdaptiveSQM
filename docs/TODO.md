@@ -56,6 +56,10 @@ regulation or safety benefit.
   Still read fresh bytes at the start of every identity check; retain no raw
   account snapshots on System. Strict launch/write/recovery paths unchanged.
   Regression tests added; Offline CI 49454636701 passed; native validation pending.
+- [x] Add paired native identity observation benchmark (two records calls
+  per bracket, exact account/config parity), plus strict/compact/lean
+  collection profiles, observed load and full/idle/light counts in the
+  consolidated suite. Native execution pending.
 - [ ] Measure remaining identity overhead and actual CPU savings on target.
   Full checks at worker launch, privileged transactions and recovery.
 - [x] Share one bounded XML parse for runtime reserved-ID and owned-shaper
@@ -135,7 +139,7 @@ regulation or safety benefit.
   PF/NAT/listener integrity remains stopped acceptance diagnostics, not
   periodic runtime monitoring.
 - [x] Consolidated opt-in stopped development acceptance: original checks,
-  21 additional regression modules and all 12 native shadow stages, including
+  additional regression modules and all 12 native shadow stages, including
   ICMP and BPF. Core fail-fast; independent experimental failures collected
   only while stopped state remains unchanged. No installation or activation.
 - [ ] Freeze and test 1.17 candidate separately from 1.16; native target

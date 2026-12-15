@@ -47,7 +47,8 @@ DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py
     'test_native_passive_bpf.py','test_native_passive_reader.py','test_native_passive_shadow.py',
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
-    'test_security_contract.py','test_broker_policy.py','test_broker_journal.py')
+    'test_security_contract.py','test_broker_policy.py','test_broker_journal.py',
+    'test_native_measurement_profiles.py')
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
@@ -66,6 +67,8 @@ def commands(user,live,require_boot_recovery=False,development=False):
         () if live else ('--projection-only',)),True,90
     if live:
         yield 'measurement_profile_compact',py+('scripts/native_trusted_measurements.py','--compact-poll'),True,90
+    if development:
+        yield 'measurement_profile_lean',py+('scripts/native_trusted_measurements.py','--lean-poll'),True,90
 
 
 def run_one(argv,report_json,timeout):
@@ -86,6 +89,7 @@ def run_one(argv,report_json,timeout):
                 # scripts. Expose only migration summary and performance data.
                 for key in ('binding','identity','blockers','candidate_uid','candidate_gid',
                             'ownership_audit','projection_benchmark','identity_benchmark',
+                            'identity_observation_benchmark','observations','traffic_mean_mbps','traffic_peak_mbps',
                             'collection_timing','measurement_cpu_ms','measurement_commands',
                             'measurement_mode','measurement_combined_cpu_ms','measurement_elapsed_seconds',
                             'samples','baseline_ready_samples','probe_quality_samples',

@@ -124,6 +124,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(set(gate.DEVELOPMENT_TESTS)<=plan)
         self.assertIn('measurement_profile_compact',plan)
         self.assertIn('boot_recovery_capability',plan)
+        self.assertIn('measurement_profile_lean',plan)
         with self.assertRaises(ValueError):
             gate.collect('nobody',development=True)
 
@@ -136,11 +137,11 @@ class AcceptanceTests(unittest.TestCase):
                     patch.object(gate,'run_one',return_value={'ok':True}), \
                     patch.object(gate.shadows,'run',return_value={'ok':passed,'stages':[]}) as shadow:
                 result=gate.collect('nobody',True,True,True,development=True)
+                self.assertTrue(shadow.call_args.kwargs['guard']())
             self.assertEqual(result['ok'],passed)
             self.assertFalse(result['production_authorization'])
             self.assertTrue(shadow.call_args.kwargs['include_latency'])
             self.assertTrue(shadow.call_args.kwargs['continue_on_failure'])
-            self.assertTrue(shadow.call_args.kwargs['guard']())
 
     def test_core_failure_skips_experimental_suite(self):
         initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
