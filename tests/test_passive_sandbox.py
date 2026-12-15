@@ -89,6 +89,9 @@ class SandboxTests(unittest.TestCase):
             with sandbox.open_sandbox(None,Path('/tmp/stage'),'pppoe0',b'1234',lambda:None,1,2,1) as client:
                 self.assertEqual(client.datalink,'null')
                 self.assertEqual([c.args[0] for c in close.call_args_list],[21,20])
+        self.assertTrue(client.closed)
+        with self.assertRaises(ValueError):
+            client.collect()
         options=popen.call_args.kwargs
         self.assertEqual(options['pass_fds'],(9,20,21))
         self.assertEqual((options['user'],options['group'],options['extra_groups']),(1,2,[]))
@@ -159,3 +162,35 @@ class SandboxTests(unittest.TestCase):
             self.assertEqual(caught.exception.code,'sandbox_child_rights')
             self.assertEqual([c.args[0] for c in close.call_args_list],[21,20])
             proc.kill.assert_not_called()
+
+
+    def test_fixed_fault_frame_never_becomes_success_or_exposes_raw_text(self):
+        for code in ('bpf_drop','capture_merge','/private/path',['bad']):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            client=sandbox.Client(sock,proc,guard,2)
+            frame=dict(schema=1,ok=False,sequence=1,failure_code=code)
+            with patch.object(sandbox.broker_ipc,'read_frame',return_value=json.dumps(frame).encode()) as read:
+                with self.assertRaises(sandbox.CaptureReadError) as caught:
+                    client.collect()
+                read.assert_called_once_with(sock,max_size=512)
+            self.assertEqual(caught.exception.code,code if code in ('bpf_drop','capture_merge') else 'capture_internal')
+            self.assertEqual(client.sequence,0)
+            self.assertTrue(client.closed)
+            self.assertEqual(guard.call_count,2)
+            with self.assertRaises(ValueError):
+                client.collect()
+            sock.sendall.assert_called_once_with(b'R')
+
+    def test_fault_frame_requires_exact_schema_sequence_and_boolean(self):
+        for change in (dict(sequence=2),dict(ok=0),dict(schema=True),dict(private='hidden')):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            client=sandbox.Client(sock,proc,guard,2)
+            frame=dict(schema=1,ok=False,sequence=1,failure_code='bpf_drop')
+            frame.update(change)
+            with patch.object(sandbox.broker_ipc,'read_frame',return_value=json.dumps(frame).encode()):
+                with self.assertRaises(ValueError) as caught:
+                    client.collect()
+            self.assertNotIsInstance(caught.exception,sandbox.CaptureReadError)
+            self.assertTrue(client.closed)
