@@ -1,9 +1,9 @@
 <script>
 $(function(){
     "use strict";
-    var rows=[],busy=false;
+    var rows=[],busy=false,page=0;
     var labels={isolated_worker_ready:"Worker ready",isolated_worker_rotation:"Worker rotation",
-        isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",
+        isolated_learned_decision:"Learned capacity decision",isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",
         isolated_configured_reset:"Verified configured reset",isolated_wan_rebind:"Verified WAN epoch renewal",isolated_boot_recovery:"Verified reboot recovery",isolated_runtime_fault:"Runtime fault",
         isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
         probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready",
@@ -16,21 +16,33 @@ $(function(){
     function render(){
         var query=String($("#asqm-log-filter").val()||"").toLowerCase();
         var type=$("#asqm-log-type").val();
-        var body=$("#asqm-events").empty(), count=0;
+        var body=$("#asqm-events").empty(), matched=[];
+        var size=Number($("#asqm-log-page-size").val());
+        if([25,50,100].indexOf(size)<0){size=25;}
         rows.slice().reverse().forEach(function(r){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
             var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
-            if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery"].indexOf(r.event)<0){return;}
+            if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery","isolated_learned_decision"].indexOf(r.event)<0){return;}
+            if(type==="important" && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation"){return;}
             if(type==="lifecycle" && lifecycle.indexOf(r.event)<0){return;}
             if(type==="recovery" && recovery.indexOf(r.event)<0){return;}
             if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
             var label=Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
             if(query && [r.ts,r.event,label,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
-            var tr=$("<tr>");
-            [r.ts,label===r.event?label:label+" ("+r.event+")",rate,details||"—"].forEach(function(v){$("<td>").text(v).appendTo(tr);});
-            body.append(tr);count++;
+            matched.push([r.ts,label===r.event?label:label+" ("+r.event+")",rate,details||"—"]);
         });
-        $("#asqm-log-count").text(count+" / "+rows.length+" events");
+        var pages=Math.max(1,Math.ceil(matched.length/size));
+        page=Math.max(0,Math.min(page,pages-1));
+        var start=page*size,end=Math.min(start+size,matched.length);
+        matched.slice(start,end).forEach(function(values){
+            var tr=$("<tr>");
+            values.forEach(function(v){$("<td>").text(v).appendTo(tr);});
+            body.append(tr);
+        });
+        $("#asqm-log-count").text((matched.length?start+1:0)+"–"+end+" / "+matched.length+" matching ("+rows.length+" total)");
+        $("#asqm-log-page").text("Page "+(page+1)+" / "+pages);
+        $("#asqm-log-prev").prop("disabled",page===0);
+        $("#asqm-log-next").prop("disabled",page+1>=pages);
     }
     function showPauses(summary){
         var reasons=summary&&summary.reasons,parts=[];
@@ -51,13 +63,17 @@ $(function(){
         if(busy){return;}busy=true;$("#asqm-log-refresh").prop("disabled",true);
         $("#asqm-log-status").text("Loading…");showPauses(null);
         $.ajax({url:"/api/adaptivesqm/diagnostics/events",method:"GET",dataType:"json",cache:false,timeout:15000})
-          .done(function(r){rows=r&&r.available&&Array.isArray(r.events)?r.events:[];
+          .done(function(r){rows=r&&r.available&&Array.isArray(r.events)?r.events.slice(-200).filter(function(v){return v&&typeof v==="object"&&typeof v.event==="string";}):[];
             $("#asqm-log-status").text(r&&r.available?"Current log tail only"+(r.tail_truncated?" (bounded)":""):"Unavailable");showPauses(r&&r.available?r.pause_history:null);render();})
           .fail(function(){rows=[];render();$("#asqm-log-status").text("Unavailable");})
           .always(function(){busy=false;$("#asqm-log-refresh").prop("disabled",false);});
     }
-    $("#asqm-log-type").on("change",render).selectpicker("refresh");
-    $("#asqm-log-filter").on("input",render);
+    function reset(){page=0;render();}
+    $("#asqm-log-type").val("important").on("change",reset).selectpicker("refresh");
+    $("#asqm-log-page-size").val("25").on("change",reset).selectpicker("refresh");
+    $("#asqm-log-filter").on("input",reset);
+    $("#asqm-log-prev").on("click",function(){page--;render();});
+    $("#asqm-log-next").on("click",function(){page++;render();});
     $("#asqm-log-refresh").on("click",refresh);
     refresh();
 });
@@ -65,14 +81,22 @@ $(function(){
 <div class="content-box __mb">
     <div class="content-box-main" style="padding:12px">
         <div class="form-inline">
-            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
+            <select class="selectpicker" data-width="160px" id="asqm-log-type"><option value="important">Important events</option><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
             <input id="asqm-log-filter" class="form-control" type="search" placeholder="Filter events" aria-label="Filter events">
             <button id="asqm-log-refresh" class="btn btn-default"><i class="fa fa-refresh"></i> Refresh</button>
             <span id="asqm-log-status" role="status"></span>
         </div>
         <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded. Verified changes are logged as events; missing historical events cannot be reconstructed.</p>
         <p id="asqm-pause-summary" class="help-block"></p>
-        <p id="asqm-log-count"></p>
+        <div class="form-inline" style="margin:8px 0">
+            <button id="asqm-log-prev" class="btn btn-default" type="button">Previous</button>
+            <span id="asqm-log-page" role="status"></span>
+            <button id="asqm-log-next" class="btn btn-default" type="button">Next</button>
+            <select class="selectpicker" data-width="100px" id="asqm-log-page-size" aria-label="Events per page">
+                <option value="25">25 rows</option><option value="50">50 rows</option><option value="100">100 rows</option>
+            </select>
+            <span id="asqm-log-count" role="status"></span>
+        </div>
         <div class="table-responsive"><table class="table table-striped table-condensed">
             <thead><tr><th>Time (UTC)</th><th>Event</th><th>DL / UL (Mbit/s)</th><th>Details</th></tr></thead>
             <tbody id="asqm-events"></tbody>
