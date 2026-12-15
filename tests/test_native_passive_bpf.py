@@ -123,3 +123,33 @@ class NativeBPFFixtureTests(unittest.TestCase):
                         self.assertEqual(evaluate(program,bad),0)
                         self.assertEqual(self.decode(self.encoded(bad),out=out,layout=4)[0],-1)
         self.assertEqual(self.decode(self.encoded(prefix+packet()),layout=5)[0],-1)
+
+
+    def test_null_filter_mutations_match_raw_filter_and_refuse_payload(self):
+        from random import Random
+        from passive_ipv4 import IPv4Handshake
+        prefix=struct.pack('=I',2)
+        parser=IPv4Handshake(LOCAL,b'z'*32)
+        rng=Random(2617)
+        for out in (0,1):
+            insns=(Insn*64)()
+            count=self.lib.asqm_bpf_filter_layout(LOCAL,out,4,insns,64)
+            program=tuple((v.code,v.jt,v.jf,v.k) for v in insns[:count])
+            raw=packet(incoming=not out,ip_options=b'\x01'*4,tcp_options=b'\x01'*8)
+            for i in range(len(raw)):
+                for v in (0,1,16,64,128,255):
+                    changed=raw[:i]+bytes([v])+raw[i+1:]
+                    expected=len(changed)+4 if parser.normalize(changed,'out' if out else 'in') is not None else 0
+                    self.assertEqual(evaluate(program,prefix+changed),expected)
+            for _ in range(300):
+                changed=bytes(rng.randrange(256) for _ in range(rng.randrange(128)))
+                self.assertEqual(evaluate(program,prefix+changed),0)
+            frame=prefix+packet(incoming=not out,payload=b'x')
+            self.assertEqual(evaluate(program,frame),0)
+            good=self.encoded(prefix+raw)
+            self.assertEqual(self.decode(good+self.encoded(frame),out=out,layout=4)[0],-1)
+            for i in range(4):
+                bad=bytearray(prefix)
+                bad[i]^=1
+                self.assertEqual(evaluate(program,bytes(bad)+raw),0)
+                self.assertEqual(self.decode(self.encoded(bytes(bad)+raw),out=out,layout=4)[0],-1)
