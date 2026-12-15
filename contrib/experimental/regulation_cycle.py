@@ -9,7 +9,7 @@ from contextlib import nullcontext
 import controller_bridge
 from broker_policy import DIRECTIONS
 from sqm_controller import NO_GAIN_RETRY_MAX
-from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
+from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,IdleObservation
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
 
@@ -188,7 +188,10 @@ class Cycle:
                 try:
                     self.check()
                     p=self.policy
-                    sample=self.collector.poll(p.rates)
+                    if getattr(self.collector,'lean_idle',False) is True and self.backend.gain.probe is not None:
+                        sample=self.collector.poll(p.rates,force_full=True)
+                    else:
+                        sample=self.collector.poll(p.rates)
                 except RouteEpochChanged as exc:
                     # Only this pre-dispatch observation may request a new
                     # epoch. A route error during ACK, commit or prime cannot.
@@ -202,11 +205,19 @@ class Cycle:
                 except (CounterTimingFault,ProbeQuorumFault):
                     local_measurement_fault=True
                     raise
-                p.verify(sample.evidence,p.rates,p.clock())
-                self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
-                                          sample.delay,sample.ready,sample.quality)
+                idle_only=type(sample.evidence) is IdleObservation
+                if idle_only:
+                    self.collector.verify_idle(sample,p.rates,p.clock())
+                    if self.backend.prepared is not None or self.backend.gain.probe is not None:
+                        raise ValueError('Idle observation outside settled epoch')
+                    # No light observation may enter independent gain history.
+                    self.backend.gain.reset()
+                else:
+                    p.verify(sample.evidence,p.rates,p.clock())
+                    self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
+                                              sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
-            row['increase_allowed']=self.backend.gain.eligible()
+            row['increase_allowed']=[False,False] if idle_only else self.backend.gain.eligible()
             row['gain_state']=self.backend.gain.probe_state()
             if allow_orderly_stop:
                 self.alive()
@@ -217,6 +228,8 @@ class Cycle:
             rollback=False
             pending=self.backend.gain.probe
             if self.client.pending is not None:
+                if idle_only:
+                    raise ValueError('Rate proposal from idle-only observation')
                 i,rate,_=self.client.pending
                 # No arbitrary rate reduction in a clean or uncalibrated
                 # cycle. Exact pending-probe rollback is independently
@@ -268,6 +281,7 @@ class Cycle:
                         raw_excess_ms=sample.raw,excess_ms=sample.delay,
                         baseline_ready=sample.ready,probe_quality=sample.quality,
                         committed=committed,gain_confirmed=confirmed,
+                        full_observation=not idle_only,
                         probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
                         verified_rollback=committed and rollback)
         except StopBeforeDispatch:
