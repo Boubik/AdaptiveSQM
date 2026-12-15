@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import secrets
+import select
 import time
 
 from passive_ipv4 import IPv4Handshake
@@ -29,7 +30,7 @@ READ_FAILURES={-1:'bpf_read_scope',-2:'bpf_stats_before',-3:'bpf_read_io',
                -4:'bpf_stats_after',-5:'bpf_drop',-6:'bpf_decode'}
 CAPTURE_FAILURES=tuple(READ_FAILURES.values())+('bpf_read_unknown','capture_record',
     'capture_drop','capture_batch','capture_timestamp','capture_budget','capture_drain',
-    'capture_merge','capture_internal')
+    'capture_merge','capture_internal','capture_wait')
 
 
 class CaptureReadError(ValueError):
@@ -154,6 +155,33 @@ class Pair:
                     error=exc
             if error is not None:
                 raise error
+
+    def wait_readable(self,timeout_ms,*,poll_factory=select.poll):
+        """Bounded readiness hint only; never substitute for a complete drain."""
+        if self.closed:
+            raise ValueError('Capture descriptor pair closed')
+        try:
+            if type(timeout_ms) is not int or timeout_ms not in (250,500):
+                raise CaptureReadError('capture_wait')
+            descriptors={h[0] for h in self.handles}
+            if len(descriptors)!=2 or min(descriptors)<3:
+                raise CaptureReadError('capture_wait')
+            poll=poll_factory()
+            for fd in sorted(descriptors):
+                poll.register(fd,select.POLLIN)
+            events=poll.poll(timeout_ms)
+            seen=set()
+            for fd,flags in events:
+                if fd not in descriptors or fd in seen or flags!=select.POLLIN:
+                    raise CaptureReadError('capture_wait')
+                seen.add(fd)
+            return bool(seen)
+        except (OSError,ValueError,TypeError,OverflowError) as exc:
+            self.close()
+            raise CaptureReadError('capture_wait') from exc
+        except BaseException:
+            self.close()
+            raise
 
     def _drain(self,out,remaining):
         records=[]
