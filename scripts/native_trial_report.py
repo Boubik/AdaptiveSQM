@@ -4,6 +4,7 @@
 No extra network probes, configuration changes, recovery or service actions.
 The last sample is historical evidence only, never current health.
 """
+import argparse
 import json
 import math
 import os
@@ -32,14 +33,14 @@ def read(path,limit=16384):
 
 
 def age(value,now):
-    if type(value) in (int,float) and math.isfinite(value) and 0<=now-value<=10**10:
+    if type(value) in (int,float) and now-10**10<=value<=now and math.isfinite(value):
         return round(now-value,1)
     return None
 
 
 def pair(value):
     if (type(value) is list and len(value)==2 and
-            all(type(v) in (int,float) and math.isfinite(v) and 0<=v<=100000 for v in value)):
+            all(type(v) in (int,float) and 0<=v<=100000 and math.isfinite(v) for v in value)):
         return value
     return None
 
@@ -90,7 +91,7 @@ def sample_projection(row,now):
         v=row.get(name)
         result[name]=v if type(v) is bool else None
     v=row.get('excess_rtt_ms')
-    result['excess_rtt_ms']=v if type(v) in (int,float) and math.isfinite(v) and 0<=v<=60000 else None
+    result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
     replies=row.get('probe_replies')
     result['probe_replies']=replies if type(replies) is int and 2<=replies<=3 else None
@@ -170,7 +171,9 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
             type(last) is dict and last.get('version')==status.get('version')):
         sample=sample_projection(last,now)
     journal_path=state/'recovery.json'
-    recovery={'present':os.path.lexists(journal_path)}
+    recovery={'present':os.path.lexists(journal_path),
+              'boot_provenance':False,
+              'boot_archive_present':os.path.lexists(state/'last-boot-recovery.json')}
     if recovery['present']:
         journal=read(journal_path,65536)
         allowed=journal.get('allowed')
@@ -178,7 +181,8 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                         authorized_mbps=pair(allowed[0]) if type(allowed) is list and len(allowed)==1 else None,
                         allowed_count=len(allowed) if type(allowed) is list and 1<=len(allowed)<=2 else None,
                         unconfirmed_increase='unconfirmed_increase' in journal,
-                        readable=bool(journal))
+                        readable=bool(journal),
+                        boot_provenance=sqm.valid_boot_epoch(journal.get('boot_epoch')))
     pause_history=None
     try:
         tail=diagnostics.read_events()['events']
@@ -195,20 +199,28 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
 
 
 def main():
-    if platform.system()!='FreeBSD' or os.geteuid()!=0 or sys.argv[1:] not in ([],['--compact']):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compact',action='store_true')
+    parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
+    args=parser.parse_args()
+    if args.expect_commit is not None and not re.fullmatch(r'[a-f0-9]{40}',args.expect_commit):
+        parser.error('Expected a full lowercase Git commit SHA')
+    if platform.system()!='FreeBSD' or os.geteuid()!=0:
         print(json.dumps(dict(schema=1,error='native_root_report_required')))
         return 2
     try:
-        row=report(compact=sys.argv[1:]==['--compact'])
+        row=report(compact=args.compact)
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2
-    if sys.argv[1:]==['--compact']:
+    if args.expect_commit is not None:
+        row['expected_commit_matches']=row['installed_commit']==args.expect_commit
+    if args.compact:
         row['note']+=' Compact events are selected from the bounded log tail and may predate this session.'
         print(json.dumps(row,separators=(',',':'),sort_keys=True,allow_nan=False))
     else:
         print(json.dumps(row,indent=2,sort_keys=True,allow_nan=False))
-    return 0
+    return 2 if row.get('expected_commit_matches') is False else 0
 
 
 if __name__=='__main__':
