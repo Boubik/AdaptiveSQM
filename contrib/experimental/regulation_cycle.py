@@ -105,7 +105,7 @@ class Cycle:
         live=self.backend.snapshot(p.rates)
         row=self.backend.journal(live)
         fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
-        if (set(row)-fields-{'suspended'} or not fields<=set(row) or
+        if (set(row)-fields-{'suspended','boot_epoch'} or not fields<=set(row) or
                 row.get('suspended',False) is not False or
                 row['initial']!=[v/1000 for v in initial] or
                 row['allowed']!=[list(live[1])]):
@@ -132,7 +132,7 @@ class Cycle:
             raise ValueError(kind+' pause requires settled state')
         row=self.backend.ops.read_recovery(self.backend.path)
         fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
-        if (not fields<=set(row) or set(row)-fields-{'suspended'} or
+        if (not fields<=set(row) or set(row)-fields-{'suspended','boot_epoch'} or
                 row.get('suspended',False) is not False or row['route']!=p.route or
                 row['initial']!=[v/1000 for v in initial] or
                 row['allowed']!=[[v/1000 for v in p.rates]] or
