@@ -357,10 +357,9 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
     echo_native=use_native if native_echo is None else native_echo
     mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
         (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
-    import ctypes
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
-    import tempfile
+    import native_library
     import native_rc5_acceptance as acceptance
     import native_counter_shadow as counters
     import native_echo_shadow as echo
@@ -394,17 +393,10 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
             native_reads=parity=echo_rounds=0
             if counter_native:
                 stage='compile'
-                tmp=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='asqm-native-profile-')))
-                source=tmp/'counter.c'
-                library=tmp/'counter.so'
-                source.write_bytes(shadow.read_source(counters.SOURCE))
-                subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra','-Werror',
-                    '-fPIC','-shared','-fvisibility=hidden',str(source),'-o',str(library)],
-                    env=shadow.ENV,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
-                    check=True,close_fds=True)
+                data=shadow.read_source(counters.SOURCE)
+                library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
                 stage='load'
-                pinned=counters.PinnedCounter(counters.CounterReader(ctypes.CDLL(str(library),
-                    mode=os.RTLD_LOCAL|os.RTLD_NOW)),iface,cli_counters,parity_interval=10)
+                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10)
                 stack.callback(pinned.retire)
             if not echo_native:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
