@@ -79,6 +79,28 @@ class MonitorTests(unittest.TestCase):
                 supervise.run_isolated_child(self.args,'a'*64,32,Mock(),self.status,lambda:False)
             spawn.assert_not_called()
 
+    def test_explicit_continuous_boot_review_launch_never_removes_journal_itself(self):
+        journal=self.state/'recovery.json'
+        journal.write_bytes(b'old receipt')
+        def sleep(seconds):
+            self.advance(seconds)
+            self.child.returncode=2
+        with patch.object(supervise,'spawn_isolated_child',return_value=self.child) as launch:
+            result=supervise.run_isolated_child(self.args,'a'*64,None,Mock(),self.status,
+                lambda:self.stop,clock=lambda:self.now,sleep=sleep,allow_boot_review=True)
+            launch.assert_called_once()
+        self.assertEqual(result,1)
+        self.assertEqual(journal.read_bytes(),b'old receipt')
+        self.assertEqual(self.status.call_args.args,('fault',))
+
+    def test_finite_run_cannot_opt_into_boot_review(self):
+        (self.state/'recovery.json').touch()
+        with patch.object(supervise,'spawn_isolated_child') as spawn:
+            with self.assertRaises(ValueError):
+                supervise.run_isolated_child(self.args,'a'*64,32,Mock(),self.status,
+                    lambda:False,allow_boot_review=True)
+            spawn.assert_not_called()
+
     def test_heartbeat_requires_exact_private_session_and_pid(self):
         path=self.state/'heartbeat'
         session='a'*64
