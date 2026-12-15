@@ -161,15 +161,15 @@ logHarness.requests[0].complete();
 for(const [kind,count] of [["all",5],["writes",1],["faults",1],["lifecycle",2],["recovery",1]]){
     logHarness.control("log-type").val(kind);
     logHarness.event("log-type","change");
-    assert.equal(logHarness.control("log-count").label,count+" / 5 events");
+    assert.equal(logHarness.control("log-count").label,"1–"+count+" / "+count+" matching (5 total)");
 }
 logHarness.control("log-type").val("all");
 logHarness.control("log-filter").val("worker ready");
 logHarness.event("log-filter","input");
-assert.equal(logHarness.control("log-count").label,"1 / 5 events");
+assert.equal(logHarness.control("log-count").label,"1–1 / 1 matching (5 total)");
 logHarness.control("log-filter").val("learned capacity hints");
 logHarness.event("log-filter","input");
-assert.equal(logHarness.control("log-count").label,"1 / 5 events");
+assert.equal(logHarness.control("log-count").label,"1–1 / 1 matching (5 total)");
 assert.equal(logHarness.requests.length,1,"local filters do not make network requests");
 console.log("Log categories and human-readable search passed");
 
