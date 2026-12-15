@@ -23,8 +23,11 @@ STAGES=(
     ('original_probe','native_api_shadow.py',5),
 )
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
-PROFILE_STAGES=(('guarded_cli','native_trusted_measurements.py',20),
-                ('guarded_native','native_trusted_measurements.py',20))
+PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
+               'guarded_echo':'--native-echo-poll','guarded_native':'--native-poll'}
+PROFILE_STAGES=tuple((mode,'native_trusted_measurements.py',20) for mode in PROFILE_FLAGS)
+COUNTER_PROFILES=('guarded_counter','guarded_native')
+ECHO_PROFILES=('guarded_echo','guarded_native')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
