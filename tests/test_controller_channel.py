@@ -257,6 +257,23 @@ class ChannelTests(unittest.TestCase):
                 self.assertEqual(cl.sequence,0)
                 sock.close.assert_called_once()
 
+    def test_native_plan_requires_both_full_and_lean_worker_cases(self):
+        from unittest.mock import patch
+        with patch.object(native.os,'geteuid',return_value=0), \
+                patch.object(native,'run_case',return_value={'match':True}), \
+                patch.object(native,'custom_settings_case',side_effect=[
+                    {'match':True},{'match':True,'revocation_verified':True}]) as custom:
+            row=native.probe(1,1,True)
+        self.assertTrue(row['ok'])
+        self.assertTrue(row['cases']['lean_worker_hint_revocation']['revocation_verified'])
+        self.assertEqual(custom.call_count,2)
+        self.assertEqual(custom.call_args.kwargs,{'lean':True})
+        with patch.object(native.os,'geteuid',return_value=0), \
+                patch.object(native,'run_case',return_value={'match':True}), \
+                patch.object(native,'custom_settings_case',side_effect=[
+                    {'match':True},ValueError('fixture')]):
+            self.assertFalse(native.probe(1,1,True)['ok'])
+
     def test_strict_frame_and_bootstrap(self):
         for value in (b'{"schema":1,"schema":1}',b'x'*513):
             with self.assertRaises(ValueError): c.decode(value)

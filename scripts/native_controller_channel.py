@@ -228,24 +228,34 @@ def exchange_case(uid,gid,rows,capsicum,drop,missing,store,lose_ack=False,expire
                 proc.wait(timeout=3)
 
 
-def custom_settings_case(uid,gid,capsicum):
+def custom_settings_case(uid,gid,capsicum,*,lean=False):
+    if type(lean) is not bool:
+        raise ValueError('Invalid worker fixture mode')
     rates=[120000,25000]
     floors=[35000,6000]
     caps=[180000,35000]
     thresholds=(10.,15.,30.)
     rows=[(115.,1.,.5,.5,True,True)]*12
+    hints=[170000,30000] if lean else [None,None]
     parent,child=socket.socketpair()
     with parent,child:
-        proc=worker_runtime.start(child,uid,gid,len(rows),capsicum,rates,floors,caps,thresholds)
+        proc=worker_runtime.start(child,uid,gid,len(rows),capsicum,rates,floors,caps,thresholds,
+                                  diagnostic_history=not lean,learned=hints)
         child.close()
         client=controller_client.Client(parent,rates,floors,caps)
-        expected=channel.Engine(sqm.Controller(tuple(v/1000 for v in floors),
-            tuple(v/1000 for v in caps),*thresholds),rates,floors,caps)
+        controller=sqm.Controller(tuple(v/1000 for v in floors),tuple(v/1000 for v in caps),
+                                  *thresholds,diagnostic_history=not lean)
+        controller.learned_hint=[v/1000 if v is not None else None for v in hints]
+        expected=channel.Engine(controller,rates,floors,caps)
         decisions=0
         try:
             worker_runtime.ready(parent,capsicum)
             for seq,row in enumerate(rows,1):
                 msg=sample(seq,client.rates,row)
+                if lean:
+                    # Both hints expire before the first loaded decision.
+                    # A later larger ceiling must not recreate a hint.
+                    msg['learned_ceiling']=[None,29999] if seq==4 else list(hints)
                 reply=client.step(msg)
                 if reply!=expected.step(msg):
                     raise ValueError('Custom worker settings parity mismatch')
@@ -260,7 +270,13 @@ def custom_settings_case(uid,gid,capsicum):
                         raise ValueError('Custom worker acknowledgement mismatch')
             if not decisions or proc.wait(timeout=3)!=0:
                 raise ValueError('Custom worker fixture incomplete')
-            return dict(match=True,samples=len(rows),decisions=decisions)
+            if lean and (controller.learned_hint!=[None,None] or controller.telemetry or
+                    any(controller.capacity) or any(controller.capacity_evidence.blocks)):
+                raise ValueError('Lean worker fixture retained revoked advice or diagnostics')
+            result=dict(match=True,samples=len(rows),decisions=decisions)
+            if lean:
+                result.update(revocation_verified=True,diagnostic_history=False)
+            return result
         finally:
             client.close()
             if proc.poll() is None:
@@ -291,7 +307,12 @@ def probe(uid,gid,capsicum):
             results['custom_worker_settings']=custom_settings_case(uid,gid,capsicum)
         except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
             results['custom_worker_settings']=dict(match=False)
-    return dict(schema=1,ok=len(results)==len(cases)+1 and all(v['match'] for v in results.values()),
+    if len(results)==len(cases)+1 and all(v['match'] for v in results.values()):
+        try:
+            results['lean_worker_hint_revocation']=custom_settings_case(uid,gid,capsicum,lean=True)
+        except (OSError,ValueError,RuntimeError,EOFError,subprocess.SubprocessError):
+            results['lean_worker_hint_revocation']=dict(match=False)
+    return dict(schema=1,ok=len(results)==len(cases)+2 and all(v['match'] for v in results.values()),
                 cases=results,note='Full-cycle synthetic protocol, durable receipts and virtual acknowledgements only; no live writes.')
 
 

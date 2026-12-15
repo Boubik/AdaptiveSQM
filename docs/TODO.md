@@ -100,6 +100,9 @@ regulation or safety benefit.
   gate is false; lazily traverse longer windows only for unresolved active
   congestion. Preserve exact direction, priority and score; randomized parity
   against previous implementation, existing capacity/recovery tests.
+- [x] Add real subprocess lean-worker IPC fixture: custom thresholds,
+  launch hints, explicit revocation and attempted revival, compare each
+  decision/digest/ack with pure reference. Native Capsicum run pending.
 - [ ] Benchmark baseline convergence and mixed traffic/rotation/cooldown on
   native target; keep strict write evidence.
 - [x] Add read-only trial report idle share, total native calls per sample and
