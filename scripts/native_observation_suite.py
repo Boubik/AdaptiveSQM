@@ -17,6 +17,8 @@ STAGES=(
     ('bandwidth','native_bandwidth_shadow.py',5),
     ('topology','native_topology_shadow.py',5),
     ('fq_codel','native_fq_shadow.py',5),
+    ('rules','native_rule_shadow.py',5),
+    ('queues','native_queue_shadow.py',5),
     ('combined','native_combined_shadow.py',5),
     ('original_probe','native_api_shadow.py',5),
 )
