@@ -28,7 +28,7 @@ import upgrade
 def assess(journal,evidence,snapshot,*,changed_route=False):
     """A settled external reset can be reviewed, not automatically adopted."""
     required={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
-    if (set(journal)-required-{'suspended'} or not required<=set(journal) or
+    if (set(journal)-required-{'suspended','boot_epoch'} or not required<=set(journal) or
             journal.get('suspended',False) is not False or len(journal['allowed'])!=1):
         raise ValueError('unsettled_or_unknown_receipt')
     route_matches=journal['route']==evidence['route']
