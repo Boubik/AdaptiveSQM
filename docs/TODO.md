@@ -196,7 +196,9 @@ regulation or safety benefit.
 - [x] Add explicit non-root Capsicum passive BPF lab subprocess with
   locked read-only descriptors, bounded aggregate-only IPC, fixed trusted
   source staging and independent parent WAN guards; included in stopped
-  development suite. Native isolation/ABI execution pending, no deployment.
+  development suite. Verify exact descriptor rights/one ioctl before handoff
+  and inside Capsicum; harmless namespace denial check and cleanup fixtures.
+  Native isolation/ABI execution pending, no deployment.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

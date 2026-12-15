@@ -156,6 +156,23 @@ asqm_bpf_decode(const uint8_t *buffer,size_t length,const uint8_t local[4],
 EXPORT size_t asqm_bpf_fixture_header(void) { return HEADER_MIN; }
 EXPORT size_t asqm_bpf_fixture_align(size_t n) { return BPF_WORDALIGN(n); }
 #else
+/* Verify the exact capability mask and ioctl allowlist without attempting
+ * to inject a packet or change an attached device. Also called by the
+ * non-root child after entering capability mode. */
+EXPORT int
+asqm_bpf_verify(int fd)
+{
+    cap_rights_t actual,expected;
+    unsigned long commands[2]={0,0};
+    cap_rights_init(&expected,CAP_READ,CAP_EVENT,CAP_IOCTL);
+    if (fd<0 || cap_rights_get(fd,&actual)!=0 ||
+        !cap_rights_contains(&actual,&expected) ||
+        !cap_rights_contains(&expected,&actual) ||
+        cap_ioctls_get(fd,commands,2)!=1 || commands[0]!=BIOCGSTATS)
+        return -1;
+    return 0;
+}
+
 /* A separate privileged lab owner must verify source and route before/after
  * setup and each read. This function does not enter a process sandbox.
  * A read-only fd is returned with only READ/EVENT and one statistics ioctl.
@@ -210,7 +227,8 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
         if_nametoindex(name)!=index ||
         ioctl(fd,BIOCLOCK)!=0 ||
         cap_ioctls_limit(fd,allowed,1)!=0 ||
-        cap_rights_limit(fd,cap_rights_init(&rights,CAP_READ,CAP_EVENT,CAP_IOCTL))!=0) {
+        cap_rights_limit(fd,cap_rights_init(&rights,CAP_READ,CAP_EVENT,CAP_IOCTL))!=0 ||
+        asqm_bpf_verify(fd)!=0) {
         close(fd);
         return -1;
     }

@@ -52,6 +52,19 @@ libc=ctypes.CDLL(None,use_errno=True)
 mode=ctypes.c_uint()
 if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
     raise RuntimeError("Capsicum required")
+verify=library.asqm_bpf_verify
+verify.argtypes=[ctypes.c_int]
+verify.restype=ctypes.c_int
+if verify(fd0)!=0 or verify(fd1)!=0:
+    raise RuntimeError("Capture capability rights not verified")
+# Harmless negative namespace check: no access even to a new /dev/null.
+try:
+    unexpected=os.open("/dev/null",os.O_RDONLY)
+except OSError:
+    pass
+else:
+    os.close(unexpected)
+    raise RuntimeError("Capability namespace unexpectedly accessible")
 def send(row):
     data=json.dumps(row,separators=(",",":"),allow_nan=False).encode("ascii")
     if not 1<=len(data)<=512:
@@ -88,9 +101,12 @@ def fixture_identity(name):
 def stage_sources(stage):
     """Stage only fixed verified program sources, never captured packets."""
     stage=Path(stage)
+    parent=stage.parent.lstat()
     info=stage.lstat()
     library=(stage/'passive.so').lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or
+    if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or
+            (parent.st_mode&0o022 and not parent.st_mode&stat.S_ISVTX) or
+            not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or
             stat.S_IMODE(info.st_mode)!=0o700 or not stat.S_ISREG(library.st_mode) or
             library.st_uid!=0 or library.st_nlink!=1 or library.st_mode&0o022):
         raise ValueError('Unsafe capture sandbox staging')
@@ -201,9 +217,17 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             guard()
             yield Client(parent,proc,guard,count)
     finally:
-        if proc is not None:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=3)
-        for fd,_ in handles:
-            os.close(fd)
+        try:
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=3)
+        finally:
+            error=None
+            for fd,_ in handles:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    error=exc
+            if error is not None:
+                raise error

@@ -144,7 +144,7 @@ def collect(count,*,compare_active=False,sandbox_user=None):
                     raise ValueError('Passive source changed')
             stage='source'
             data=shadow.read_source(SOURCE)
-            with tempfile.TemporaryDirectory(prefix='asqm-passive-shadow-') as tmp:
+            with tempfile.TemporaryDirectory(prefix='asqm-passive-shadow-',dir='/tmp') as tmp:
                 source=Path(tmp)/'passive.c'
                 library=Path(tmp)/'passive.so'
                 source.write_bytes(data)
