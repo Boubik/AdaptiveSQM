@@ -30,6 +30,10 @@ struct bpf_xhdr {
 #define EXPORT __attribute__((visibility("default")))
 #define MAX_INSNS 64
 #define MAX_HEADER 120
+#define RAW_LAYOUT 0u
+#define NULL_LAYOUT 4u
+/* FreeBSD DLT_NULL: a native-endian 32-bit AF_INET prefix. */
+#define INET_FAMILY 2u
 #define MAX_RECORDS 128
 #define MAX_BUFFER 16384
 #define HEADER_MIN (offsetof(struct bpf_xhdr,bh_hdrlen)+sizeof(uint16_t))
@@ -40,7 +44,7 @@ struct asqm_record {
     uint8_t data[MAX_HEADER];
 };
 
-EXPORT uint32_t asqm_bpf_abi(void) { return 1; }
+EXPORT uint32_t asqm_bpf_abi(void) { return 2; }
 
 static int
 valid_scope(const uint8_t local[4], unsigned out)
@@ -87,6 +91,52 @@ asqm_bpf_filter(const uint8_t local[4], unsigned out, struct bpf_insn *result,
     return (int)n;
 }
 
+/* Explicit DLT_NULL variant of the exact RAW filter. No caller bytecode.
+ * A is the IP length after subtracting the proven four-byte prefix.
+ * All packet accesses are shifted; RET A restores the frame length.
+ * BPF word loads are network-order even when the prefix is host-order. */
+EXPORT int
+asqm_bpf_filter_layout(const uint8_t local[4], unsigned out,unsigned layout,
+    struct bpf_insn *result,size_t capacity)
+{
+    if (layout==RAW_LAYOUT)
+        return asqm_bpf_filter(local,out,result,capacity);
+    if (layout!=NULL_LAYOUT || !result || capacity<MAX_INSNS)
+        return -1;
+    struct bpf_insn raw[MAX_INSNS],p[MAX_INSNS];
+    int n=asqm_bpf_filter(local,out,raw,MAX_INSNS);
+    if (n<1 || n+5>MAX_INSNS)
+        return -1;
+    uint32_t family=INET_FAMILY,word=0;
+    const uint8_t *f=(const uint8_t *)&family;
+    for (unsigned i=0;i<4;i++) word=(word<<8)|f[i];
+    size_t k=0;
+    p[k++]=(struct bpf_insn){0x20,0,0,0};
+    p[k++]=(struct bpf_insn){0x15,0,255,word};
+    /* Guard unsigned subtraction before adjusting packet length. */
+    p[k++]=(struct bpf_insn){0x80,0,0,0};
+    p[k++]=(struct bpf_insn){0x35,0,255,4};
+    p[k++]=(struct bpf_insn){0x14,0,0,4};
+    /* raw[0] is LD LEN, replaced above. The final RET A needs ADD K.
+     * All conditional rejects in the raw program jump to its last row. */
+    for (int i=1;i<n;i++) {
+        struct bpf_insn v=raw[i];
+        if (v.code==0x20 || v.code==0x28 || v.code==0x30 ||
+            v.code==0x40 || v.code==0x48 || v.code==0x50 || v.code==0xb1)
+            v.k+=4;
+        if (v.jt) v.jt=255;
+        if (v.jf) v.jf=255;
+        if (v.code==0x16) p[k++]=(struct bpf_insn){0x04,0,0,4};
+        p[k++]=v;
+    }
+    for (size_t i=0;i<k;i++) {
+        if (p[i].jt==255) p[i].jt=(uint8_t)(k-i-2);
+        if (p[i].jf==255) p[i].jf=(uint8_t)(k-i-2);
+    }
+    memcpy(result,p,k*sizeof(*p));
+    return (int)k;
+}
+
 /* Defense in depth: do not copy packet data if the header promise fails. */
 static int
 header_only(const uint8_t *p, size_t len, const uint8_t local[4], unsigned out)
@@ -111,12 +161,13 @@ header_only(const uint8_t *p, size_t len, const uint8_t local[4], unsigned out)
  * Timestamps are kernel monotonic nanoseconds, not wall clock or guessed ABI.
  */
 EXPORT int
-asqm_bpf_decode(const uint8_t *buffer,size_t length,const uint8_t local[4],
-    unsigned out,struct asqm_record *records,size_t capacity)
+asqm_bpf_decode_layout(const uint8_t *buffer,size_t length,const uint8_t local[4],
+    unsigned out,unsigned layout,struct asqm_record *records,size_t capacity)
 {
     struct asqm_record rows[MAX_RECORDS];
     size_t pos=0,n=0;
     if (buffer==NULL || length>MAX_BUFFER || !valid_scope(local,out) ||
+        (layout!=RAW_LAYOUT && layout!=NULL_LAYOUT) ||
         records==NULL || capacity>MAX_RECORDS || capacity==0)
         return -1;
     memset(rows,0,sizeof(rows));
@@ -131,15 +182,22 @@ asqm_bpf_decode(const uint8_t *buffer,size_t length,const uint8_t local[4],
             h.bh_hdrlen>remaining || h.bh_caplen!=h.bh_datalen ||
             h.bh_caplen>remaining-h.bh_hdrlen ||
             h.bh_tstamp.bt_sec<0 || h.bh_tstamp.bt_frac>=1000000000 ||
-            !header_only(buffer+pos+h.bh_hdrlen,h.bh_caplen,local,out))
+            h.bh_caplen<layout ||
+            !header_only(buffer+pos+h.bh_hdrlen+layout,h.bh_caplen-layout,local,out))
             return -1;
+        if (layout==NULL_LAYOUT) {
+            uint32_t family;
+            memcpy(&family,buffer+pos+h.bh_hdrlen,sizeof(family));
+            if (family!=INET_FAMILY)
+                return -1;
+        }
         rows[n].sec=(uint64_t)h.bh_tstamp.bt_sec;
         rows[n].nsec=(uint32_t)h.bh_tstamp.bt_frac;
-        rows[n].len=h.bh_caplen;
+        rows[n].len=h.bh_caplen-layout;
         if (n && (rows[n].sec<rows[n-1].sec ||
             (rows[n].sec==rows[n-1].sec && rows[n].nsec<rows[n-1].nsec)))
             return -1;
-        memcpy(rows[n].data,buffer+pos+h.bh_hdrlen,h.bh_caplen);
+        memcpy(rows[n].data,buffer+pos+h.bh_hdrlen+layout,rows[n].len);
         n++;
         size_t used=(size_t)h.bh_hdrlen+h.bh_caplen;
         if (used==remaining) { pos=length; break; }
@@ -150,6 +208,13 @@ asqm_bpf_decode(const uint8_t *buffer,size_t length,const uint8_t local[4],
     }
     memcpy(records,rows,n*sizeof(*rows));
     return (int)n;
+}
+
+EXPORT int
+asqm_bpf_decode(const uint8_t *buffer,size_t length,const uint8_t local[4],
+    unsigned out,struct asqm_record *records,size_t capacity)
+{
+    return asqm_bpf_decode_layout(buffer,length,local,out,RAW_LAYOUT,records,capacity);
 }
 
 #ifdef ASQM_BPF_FIXTURE
@@ -179,7 +244,7 @@ asqm_bpf_verify(int fd)
  */
 EXPORT int
 asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
-    uint32_t *buffer_size)
+    uint32_t *buffer_size,uint32_t *layout_out)
 {
     struct bpf_insn insns[MAX_INSNS],deny={0x06,0,0,0};
     struct bpf_program reject={1,&deny},filter;
@@ -191,16 +256,11 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
     unsigned int dlt=0, size=MAX_BUFFER,mode=0,one=1,
         direction=out?BPF_D_OUT:BPF_D_IN,stamp=BPF_T_NANOTIME_MONOTONIC,verify=0;
     unsigned int index;
-    if (geteuid()!=0 || name==NULL || buffer_size==NULL ||
+    if (geteuid()!=0 || name==NULL || buffer_size==NULL || layout_out==NULL ||
         strnlen(name,IFNAMSIZ)==0 || strnlen(name,IFNAMSIZ)>=IFNAMSIZ ||
         strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")!=strlen(name) ||
         !valid_scope(local,out) || (index=if_nametoindex(name))==0)
         return -1;
-    int count=asqm_bpf_filter(local,out,insns,MAX_INSNS);
-    if (count<1)
-        return -1;
-    filter.bf_len=(unsigned int)count;
-    filter.bf_insns=insns;
     int fd=open("/dev/bpf",O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
     if (fd<0)
         return -10;
@@ -225,8 +285,14 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
     if (ioctl(fd,BIOCSETIF,&ifr)!=0)
         goto refused;
     failure=-5;
-    if (ioctl(fd,BIOCGDLT,&dlt)!=0 || dlt!=DLT_RAW)
+    if (ioctl(fd,BIOCGDLT,&dlt)!=0 || (dlt!=DLT_RAW && dlt!=DLT_NULL))
         goto refused;
+    unsigned layout=dlt==DLT_NULL?NULL_LAYOUT:RAW_LAYOUT;
+    int count=asqm_bpf_filter_layout(local,out,layout,insns,MAX_INSNS);
+    if (count<1)
+        goto refused;
+    filter.bf_len=(unsigned int)count;
+    filter.bf_insns=insns;
     failure=-6;
     if (ioctl(fd,BIOCSDIRECTION,&direction)!=0 ||
         ioctl(fd,BIOCGDIRECTION,&verify)!=0 || verify!=direction)
@@ -247,6 +313,7 @@ asqm_bpf_open(const char *name,const uint8_t local[4],unsigned out,
         asqm_bpf_verify(fd)!=0)
         goto refused;
     *buffer_size=size;
+    *layout_out=layout;
     return fd;
 refused:
     close(fd);
@@ -258,7 +325,7 @@ refused:
  * No partial result or packet dump on failure.
  */
 EXPORT int
-asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,
+asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,unsigned layout,
     struct asqm_record *records,size_t capacity,uint32_t *drops)
 {
     _Alignas(long) uint8_t buffer[MAX_BUFFER];
@@ -276,7 +343,7 @@ asqm_bpf_read(int fd,uint32_t buffer_size,const uint8_t local[4],unsigned out,
         return -1; /* EOF/detach is not a successful empty observation. */
     if (ioctl(fd,BIOCGSTATS,&last)!=0 || first.bs_drop!=last.bs_drop)
         return -1;
-    int n=asqm_bpf_decode(buffer,(size_t)length,local,out,rows,capacity);
+    int n=asqm_bpf_decode_layout(buffer,(size_t)length,local,out,layout,rows,capacity);
     if (n<0)
         return -1;
     memcpy(records,rows,(size_t)n*sizeof(*rows));
