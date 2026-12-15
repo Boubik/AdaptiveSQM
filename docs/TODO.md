@@ -323,6 +323,22 @@ regulation or safety benefit.
   constants and overflowed floats); preserve raw records, latest record wins
   in chart projection on exact repeated timestamp; fractional seconds retained. Align graph selection and
   24-hour labels; offline history and dashboard regressions added.
+- [x] Enter FreeBSD Capsicum in the worker bootstrap before evaluating
+  pinned controller/channel source (standard library preloaded). Require
+  a connected UNIX stream IPC descriptor outside stdio. Reap child even
+  if IPC close or advisory exit logging fails; mock and source-order tests.
+- [x] Bound isolation fixture report receive including EOF to one absolute
+  deadline; reject duplicate fields, nonfinite/overflowed numbers and
+  oversized reports. Keep pre-Capsicum permission observations visible
+  in compact acceptance separately from sandbox pass/fail.
+- [x] Project archive sample once for both tiers; validate and serialize
+  replacement before pruning expired days, reject overflowing floats.
+  Keep durable archive fsync and bounded file count. Add history regression
+  module to core acceptance.
+- [ ] Verify actual worker early Capsicum bootstrap on FreeBSD and inspect
+  prior fixture configd_socket_write_access=true (observed before Capsicum).
+  No real configd connection; do not assume sandbox pass implies account
+  permissions are restrictive. Review installed service account and policy.
 - [ ] RC2 native lifecycle/soak, further warm retrace improvements, GUI and
   security review remain required before release.
 
