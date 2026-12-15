@@ -122,6 +122,8 @@ def collect(count):
             exact=True
             maximum_rounding=0
             bits=None
+            exact_rates=None
+            cli_counter_times=[]
             with tempfile.TemporaryDirectory(prefix='asqm-native-shadow-') as tmp:
                 helper=Path(tmp)/'probe'
                 source=Path(tmp)/'probe.c'
@@ -137,7 +139,9 @@ def collect(count):
                     lease()
                     if sqm.snapshot()!=live:
                         raise ValueError('Live snapshot changed before shadow')
+                    started=time.monotonic()
                     first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
+                    cli_counter_times.append((time.monotonic()-started)*1000)
                     row,ms=invoke(helper,'counters',sqm.IFACE)
                     last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
                     observed=counters(row,first,last)
@@ -149,6 +153,9 @@ def collect(count):
                     check=bandwidth(row,ids,rates)
                     if bits is not None and bits!=check['bandwidth_bits']:
                         raise ValueError('Native ABI changed')
+                    if exact_rates is not None and exact_rates!=row['bps']:
+                        raise ValueError('Exact native bandwidth changed within CLI resolution')
+                    exact_rates=list(row['bps'])
                     bits=check['bandwidth_bits']
                     exact=exact and check['cli_exact']
                     maximum_rounding=max(maximum_rounding,check['maximum_rounding_bps'])
@@ -160,8 +167,9 @@ def collect(count):
             return dict(result,ok=True,samples=count,bandwidth_bits=bits,
                         cli_exact=exact,maximum_rounding_bps=maximum_rounding,
                         counter_mean_ms=round(sum(counter_times)/count,3),
+                        cli_counter_mean_ms=round(sum(cli_counter_times)/count,3),
                         bandwidth_mean_ms=round(sum(rate_times)/count,3))
-    except (OSError,ValueError,RuntimeError,TypeError,KeyError,OverflowError,
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
             RecursionError,subprocess.SubprocessError):
         return dict(result,error='native_shadow_refused_or_incomplete')
 
