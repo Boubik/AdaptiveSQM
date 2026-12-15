@@ -92,7 +92,8 @@ def isolated_heartbeat(state,session,pid):
         return None
 
 
-def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep):
+def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep,
+                       allow_boot_review=False):
     """Explicit supervisor monitor, finite or continuous; no automatic fallback.
 
     Parent selects the exact child/session before it can start. No restart,
@@ -106,7 +107,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
         return 0
     state=Path(args.state_dir)
     journal=state/'recovery.json'
-    if journal.exists() or journal.is_symlink():
+    if (journal.exists() or journal.is_symlink()) and not (allow_boot_review is True and count is None):
         raise ValueError('Unresolved journal before isolated launch')
     session=secrets.token_hex(32)
     child=spawn_isolated_child(args,binding,count,lock,session)
@@ -167,13 +168,13 @@ def validate_runtime(args):
         raise ValueError('Isolated runtime requires installed root active service, fixed state and one-second measurements')
 
 
-def select_isolated(args,token,journal):
+def select_isolated(args,token,journal,*,allow_boot_review=False):
     """Check explicit selection without opening or modifying recovery state."""
     if args.runtime=='legacy':
         return False
     if (args.runtime!='isolated' or not isinstance(token,str) or
             not sqm.re.fullmatch(r'[0-9a-f]{64}',token) or
-            journal.exists() or journal.is_symlink()):
+            ((journal.exists() or journal.is_symlink()) and allow_boot_review is not True)):
         raise ValueError('Isolated runtime requires verified UUID binding and clean recovery state')
     return True
 
@@ -309,7 +310,7 @@ def main():
             sqm.require_setup_finalized(state)
         heartbeat=state/'heartbeat'
         journal=state/'recovery.json'
-        isolated=select_isolated(args,token,journal)
+        isolated=select_isolated(args,token,journal,allow_boot_review=True)
         script=Path(__file__).resolve().with_name('adaptive_sqm.py')
         common=[sys.executable,'-E','-s','-u',str(script),'--state-dir',str(state),'--binding-token',token,'--probe-targets',','.join(sqm.TARGETS),'--snapshot-interval',str(args.snapshot_interval)]
         cmd=common+['--log-interval',str(args.log_interval),'--persist','--duration',str(args.duration),'--min-down','auto' if args.min_down is None else str(args.min_down),'--min-up','auto' if args.min_up is None else str(args.min_up)]
@@ -362,7 +363,7 @@ def main():
                 time.sleep(min(1,max(0,end-time.monotonic())))
         status('starting')
         continuous=args.duration==0
-        if args.active and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
+        if args.active and not isolated and (journal.exists() or journal.is_symlink()) and not sqm.journal_suspended(journal):
             status('fault',reason='unresolved recovery journal')
             raise RuntimeError('Unresolved recovery journal; run adaptive_sqm.py --recover')
         env=child_environment(os.getpid(),heartbeat)
@@ -384,7 +385,8 @@ def main():
                 # Never enter the legacy writer or reconnect path after an
                 # isolated session, including launch failure.
                 try:
-                    return run_isolated_child(args,token,None,lock,status,lambda:stopping)
+                    return run_isolated_child(args,token,None,lock,status,lambda:stopping,
+                                              allow_boot_review=True)
                 except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
                     status('fault',reason='isolated_runtime_fault')
                     return 1
