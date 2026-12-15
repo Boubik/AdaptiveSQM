@@ -136,3 +136,46 @@ class CounterShadowTests(unittest.TestCase):
                     self.assertEqual(result['samples'],2)
                 else:
                     self.assertIn(result['failed_stage'],('observation','final_state'))
+
+
+    def test_pinned_counter_brackets_and_native_only_intermediate_reads(self):
+        reader=Mock()
+        reader.collect.side_effect=[dict(schema=1,ifindex=7,counters=[110,210]),
+            dict(schema=1,ifindex=7,counters=[130,230]),
+            dict(schema=1,ifindex=7,counters=[150,250])]
+        cli=Mock(side_effect=[(100,200),(120,220),(140,240),(160,260)])
+        pinned=shadow.PinnedCounter(reader,'pppoe0',cli)
+        self.assertEqual(pinned(),(110,210))
+        self.assertEqual(pinned(),(130,230))
+        self.assertEqual(pinned.read(verify=True),(150,250))
+        self.assertEqual((pinned.native_reads,pinned.parity_checks,cli.call_count),(3,2,4))
+
+    def test_pinned_counter_never_falls_back_or_reopens_failed_epoch(self):
+        first=dict(schema=1,ifindex=7,counters=[110,210])
+        for invalid in (dict(first,ifindex=8),dict(first,counters=[109,210]),
+                        dict(first,counters=[True,220]),dict(first,private='not accepted'),
+                        OSError('fixture')):
+            reader=Mock()
+            reader.collect.side_effect=[first,invalid]
+            cli=Mock(side_effect=[(100,200),(120,220)])
+            pinned=shadow.PinnedCounter(reader,'pppoe0',cli)
+            pinned()
+            with self.assertRaises((ValueError,OSError)):
+                pinned()
+            self.assertTrue(pinned.closed)
+            with self.assertRaises(ValueError):
+                pinned.read(verify=True)
+            self.assertEqual(reader.collect.call_count,2)
+            self.assertEqual(cli.call_count,2)
+
+    def test_pinned_counter_refuses_cli_reset_at_parity_boundary(self):
+        reader=Mock()
+        reader.collect.side_effect=[dict(schema=1,ifindex=7,counters=[110,210]),
+                                    dict(schema=1,ifindex=7,counters=[150,250])]
+        pinned=shadow.PinnedCounter(reader,'pppoe0',
+                    Mock(side_effect=[(100,200),(120,220),(109,240),(160,260)]))
+        pinned()
+        with self.assertRaises(ValueError):
+            pinned.read(verify=True)
+        self.assertEqual(pinned.native_reads,1)
+        self.assertTrue(pinned.closed)
