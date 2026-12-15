@@ -91,7 +91,9 @@ def handshake_filter(local,direction):
         op(LD_W_IND,8)
         check(JEQ_K,0)
     op(LD_B_IND,13)
-    check(JEQ_K,2 if out else 18)
+    # Accept exactly plain or RFC 3168 classic ECN setup flags.
+    program.append((JEQ_K,1,0,2 if out else 18))
+    check(JEQ_K,194 if out else 82)
     op(LD_B_IND,12)
     check(JSET_K,15,reject_true=True)
     op(RSH_K,4)
