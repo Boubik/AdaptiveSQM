@@ -870,3 +870,58 @@ class PreparedCounterTests(unittest.TestCase):
                     rebase.assert_called_once()
                 else:
                     self.assertEqual(budgets,[(32,{})])
+
+
+    def test_native_probe_rejects_continuous_rotation_and_mixed_fallback(self):
+        for count,rotate,probe,counter,fallback in (
+                (None,True,Mock(),None,False),(32,True,Mock(),None,False),
+                (32,False,True,None,False),(32,False,Mock(),Mock(),True)):
+            cfg=runtime.from_supervisor(args(),'a'*64,count)
+            with patch.object(runtime.native_backend,'native_preflight') as preflight:
+                with self.assertRaisesRegex(ValueError,'Native probe source requires'):
+                    runtime.run(cfg,9,2,stopping=lambda:False,publish=Mock(),progress=Mock(),
+                        rotate_workers=rotate,probe_source_factory=probe,
+                        counter_source_factory=counter,counter_fault_fallback=fallback)
+                preflight.assert_not_called()
+
+    def test_probe_preparation_refuses_invalid_quorum_and_changed_scope(self):
+        from contextlib import ExitStack,contextmanager
+        from types import SimpleNamespace
+        evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
+        targets=('1.1.1.1','8.8.8.8','9.9.9.9')
+        for replies in ((1.,2.,None),(None,None,1.),(True,2.,3.),
+                        (float('nan'),2.,3.),[1.,2.,3.],(1.,2.)):
+            reader=Mock()
+            reader.collect.return_value=evidence
+            probe=Mock(return_value=replies)
+            exited=[]
+            @contextmanager
+            def factory(interface,names,guard):
+                self.assertEqual((interface,names),('pppoe0',targets))
+                guard()
+                try:
+                    yield probe
+                finally:
+                    exited.append(True)
+            with patch.object(runtime.native_backend,'lifecycle_guard'), \
+                    patch.object(runtime.os.path,'lexists',return_value=False):
+                with ExitStack() as stack:
+                    if replies==(1.,2.,None):
+                        self.assertIs(runtime.prepare_probe_epoch(stack,factory,'pppoe0',targets,
+                            reader,evidence,Mock(),lambda:False),probe)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'Unverified prepared probe quorum'):
+                            runtime.prepare_probe_epoch(stack,factory,'pppoe0',targets,
+                                reader,evidence,Mock(),lambda:False)
+                self.assertEqual(exited,[True])
+                probe.assert_called_once()
+        reader=Mock()
+        reader.collect.side_effect=[evidence,evidence,SimpleNamespace(
+            identity=evidence.identity,route='c'*64,rates=evidence.rates)]
+        probe=Mock(return_value=(1.,2.,3.))
+        with patch.object(runtime.native_backend,'lifecycle_guard'), \
+                patch.object(runtime.os.path,'lexists',return_value=False):
+            with self.assertRaisesRegex(ValueError,'Native probe preparation epoch changed'):
+                with ExitStack() as stack:
+                    runtime.prepare_probe_epoch(stack,factory,'pppoe0',targets,
+                        reader,evidence,Mock(),lambda:False)
