@@ -9,14 +9,15 @@ from contextlib import ExitStack, nullcontext
 from broker_evidence import snapshot_fields
 
 
-def restore_clean(backend,initial,*,local_stop=False):
+def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
     """Restore only an orderly, fully accounted session under the writer lease.
 
     The normal recovery implementation remains the sole restore writer.
     No untrusted worker reason, rate or acknowledgement authorizes recovery.
     """
     p=backend.policy
-    if p.closed or backend.prepared is not None or p.pending is not None:
+    if (type(closed_epoch) is not bool or (closed_epoch and not(local_stop and p.closed)) or
+            (p.closed and not closed_epoch) or backend.prepared is not None or p.pending is not None):
         raise ValueError('Unresolved transaction at clean stop')
     backend.guard()
     if local_stop:
