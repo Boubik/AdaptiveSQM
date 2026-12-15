@@ -45,6 +45,41 @@ class ChannelTests(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 c.sample(dict(self.sample(1),increase_allowed=value),1)
 
+    def test_learned_ceiling_can_only_revoke_launch_hints(self):
+        e=self.engine()
+        e.ctl.learned_hint=[220.,45.]
+        row=lambda seq,ceiling:dict(self.sample(seq),traffic=[.1,.1],learned_ceiling=ceiling)
+        e.step(row(1,[230000,45000]))
+        self.assertEqual(e.ctl.learned_hint,[220.,45.])
+        e.step(row(2,[219999,None]))
+        self.assertEqual(e.ctl.learned_hint,[None,None])
+        e.step(row(3,[230000,50000]))
+        self.assertEqual(e.ctl.learned_hint,[None,None])
+        e=self.engine()
+        e.ctl.learned_hint=[220.,45.]
+        e.step(dict(self.sample(1,False),learned_ceiling=[None,45000]))
+        self.assertEqual(e.ctl.learned_hint,[None,45.])
+
+    def test_learned_ceiling_shape_bounds_and_wire_budget(self):
+        for value in (None,True,[True,None],[None],[None,2000001],
+                      [1000001,None],[None,None,None],['220000',None]):
+            with self.assertRaises(ValueError):
+                c.sample(dict(self.sample(1),learned_ceiling=value),1)
+        e=self.engine()
+        with self.assertRaisesRegex(ValueError,'outside session bounds'):
+            e.step(dict(self.sample(1),learned_ceiling=[300001,None]))
+        self.assertTrue(e.closed)
+        cl=client.Client(Mock(),native.RATES,native.FLOORS,native.CAPS)
+        cl.exchange=Mock()
+        with self.assertRaises(ValueError):
+            cl.step(dict(self.sample(1),learned_ceiling=[None,7999]))
+        cl.exchange.assert_not_called()
+        row=dict(self.sample(1),sequence=c.MAX_SEQUENCE,at=999999999.1234567,
+            rates=[2000000,2000000],traffic=[99999.123456789,99999.123456789],
+            raw=59999.123456789,delay=59999.123456789,learned_ceiling=[2000000,2000000],
+            gain_state='rollback',increase_allowed=[False,False])
+        self.assertLessEqual(len(c.encode(row)),512)
+
     def test_trusted_gain_state_shape_is_strict(self):
         for value in (None,True,1,[],{},'confirmed','arbitrary'):
             with self.subTest(value=value),self.assertRaises(ValueError):

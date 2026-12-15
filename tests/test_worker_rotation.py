@@ -55,6 +55,22 @@ class RotationTests(unittest.TestCase):
             self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
             publish=self.rows.append,progress=lambda:None,worker_budget=32,rotate_at=20,**kwargs)
 
+    def test_learned_ceiling_is_applied_before_dispatch_and_across_rotation(self):
+        original=self.worker
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as (client,alive):
+                client.engine.ctl.learned_hint=[220.,45.]
+                yield client,alive
+        self.worker=worker
+        self.wait=lambda:self.v.advance((.1,.1))
+        def ceiling():
+            return (220000,45000) if self.v.now<5 else (None,None)
+        result=self.run_cycle(count=45,learned_ceiling=ceiling)
+        self.assertGreaterEqual(result['rotations'],1)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(all(c.engine.ctl.learned_hint==[None,None] for c in self.clients))
+
     def test_rotates_without_restoring_until_final_stop(self):
         result=self.run_cycle()
         self.assertGreaterEqual(result['rotations'],2)

@@ -34,7 +34,10 @@ class RouteRebindBoundary(ValueError):
 
 
 class Cycle:
-    def __init__(self,client,policy,backend,collector,alive,*,observation=nullcontext):
+    def __init__(self,client,policy,backend,collector,alive,*,observation=nullcontext,learned_ceiling=None):
+        if learned_ceiling is not None and not callable(learned_ceiling):
+            raise ValueError('Invalid trusted learned ceiling provider')
+        self.learned_ceiling=learned_ceiling
         self.client,self.policy,self.backend=client,policy,backend
         self.collector,self.alive=collector,alive
         self.observation=observation
@@ -225,6 +228,8 @@ class Cycle:
             row=sample.frame(self.client.sequence+1,self.origin)
             row['increase_allowed']=[False,False] if telemetry_only else self.backend.gain.eligible()
             row['gain_state']=self.backend.gain.probe_state()
+            if self.learned_ceiling is not None:
+                row['learned_ceiling']=list(self.learned_ceiling())
             if allow_orderly_stop:
                 self.alive()
             pre_dispatch=False

@@ -999,7 +999,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 wan_wait=quorum_wait if config.count is None else None,
                                 local_shutdown=config.count is None,
                                 continuous_wan_wait=config.count is None,
-                                sample_boundary=sample_boundary if config.count is None else None)
+                                sample_boundary=sample_boundary if config.count is None else None,
+                                learned_ceiling=learned.hints if learned is not None else None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise

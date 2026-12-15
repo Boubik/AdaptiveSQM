@@ -38,6 +38,8 @@ class Client:
             if self.pending is not None:
                 raise ValueError('Pending proposal unresolved')
             channel.sample(row,self.sequence+1)
+            if 'learned_ceiling' in row:
+                channel.learned_ceiling(row['learned_ceiling'],self.floors,self.caps)
             if row['rates']!=self.rates or row['at']<=self.last_at or (
                     self.sequence and row['at']-self.last_at>5):
                 raise ValueError('Measurement epoch changed')

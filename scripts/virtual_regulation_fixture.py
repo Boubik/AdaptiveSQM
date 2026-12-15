@@ -91,8 +91,8 @@ class Virtual:
         self.counts=tuple(v+round(t*1e6/8) for v,t in zip(self.counts,traffic))
         self.rtts=rtts
 
-    def cycle(self,client,alive):
-        return regulation_cycle.Cycle(client,self.policy,self.backend,self.collector,alive)
+    def cycle(self,client,alive,**kwargs):
+        return regulation_cycle.Cycle(client,self.policy,self.backend,self.collector,alive,**kwargs)
 
     def journal(self):
         return sqm.read_recovery(self.path)

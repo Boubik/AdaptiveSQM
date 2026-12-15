@@ -21,7 +21,7 @@ def session(directory,*,route,wall,learn,capacity=189.3,idle_only=False):
     memory=LearnedRates(path,v.policy,clock=lambda:wall+v.now,scope=v.reader.source) if learn else None
     hints=memory.hints() if memory else (None,None)
     client=LocalClient(INITIAL,floors=FLOORS,caps=CAPS,learned=hints)
-    cycle=v.cycle(client,lambda:None)
+    cycle=v.cycle(client,lambda:None,learned_ceiling=memory.hints if memory else None)
     gains=0
     reached=None
     initial=v.journal()['initial']

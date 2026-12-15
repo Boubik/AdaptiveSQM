@@ -35,6 +35,9 @@ regulation or safety benefit.
   only when the entire observed trial stayed clean and demand in both
   directions disappeared; do not renew its timestamp. Congestion,
   unknown evidence or loaded failure still invalidate higher advice.
+- [x] Revoke expired or invalidated launch hints during an existing worker
+  epoch using bounded parent advisory ceiling. Never add/revive hints via
+  sample IPC; independent write evidence and channel size unchanged.
 - [ ] Evaluate bounded warm startup versus current demand-driven retracing;
   measure recovery speed and stale line conditions without granting stored
   advice write authority.

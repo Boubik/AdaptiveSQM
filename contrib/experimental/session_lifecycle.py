@@ -111,7 +111,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  resync_notice=None,quorum_wait=None,lifecycle_notice=None,
                  extended_quorum_wait=None, recover_worker_exit=False,
                  observation=nullcontext,config_wait=None,wan_wait=None,
-                 local_shutdown=False,continuous_wan_wait=False,sample_boundary=None):
+                 local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
+                 learned_ceiling=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -149,6 +150,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Extended quorum pause requires recovery callbacks')
     if sample_boundary is not None and not callable(sample_boundary):
         raise ValueError('Invalid sample boundary')
+    if learned_ceiling is not None and not callable(learned_ceiling):
+        raise ValueError('Invalid learned ceiling provider')
     reload_times=[]
 
     def notice(event,**fields):
@@ -308,7 +311,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     try:
         with ExitStack() as stack:
             client,alive=enter(stack,(0.,0.))
-            cycle=Cycle(client,policy,backend,collector,alive,observation=observation)
+            cycle=Cycle(client,policy,backend,collector,alive,observation=observation,
+                        learned_ceiling=learned_ceiling)
             with boundary():
                 cycle.start()
                 notice('isolated_worker_ready',limit_mbps=[v/1000 for v in policy.rates])

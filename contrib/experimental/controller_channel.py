@@ -75,13 +75,28 @@ def header(row,kind,sequence,fields):
         raise ValueError('Invalid channel message')
 
 
+def learned_ceiling(value,floors=None,caps=None):
+    if (type(value) is not list or len(value)!=2 or any(v is not None and
+            (not integer(v,1,MAX_RATE) or (v>=1000000 and v%1000!=0))
+            for v in value)):
+        raise ValueError('Invalid learned ceiling')
+    if floors is not None and any(v is not None and not lo<=v<=hi
+            for v,lo,hi in zip(value,floors,caps)):
+        raise ValueError('Learned ceiling outside session bounds')
+    return value
+
+
 def sample(row,sequence):
     fields=('at','rates','traffic','delay','raw','ready','quality','quorum')
     if type(row) is dict and 'increase_allowed' in row:
         fields+=('increase_allowed',)
     if type(row) is dict and 'gain_state' in row:
         fields+=('gain_state',)
+    if type(row) is dict and 'learned_ceiling' in row:
+        fields+=('learned_ceiling',)
     header(row,'sample',sequence,fields)
+    if 'learned_ceiling' in row:
+        learned_ceiling(row['learned_ceiling'])
     if 'gain_state' in row and (type(row['gain_state']) is not str or
             row['gain_state'] not in ('idle','hold','wait','confirm','rollback','no_gain')):
         raise ValueError('Invalid trusted gain state')
@@ -130,7 +145,7 @@ def digest(ctl):
     # Bounded histories and explicit controller state; never authorization.
     data=json.dumps([ctl.metrics,ctl.last_result,ctl.feedback_result,ctl.probe,
         ctl.feedback,ctl.retry_delay,ctl.increase_scale,ctl.blocked_until,
-        ctl.down_until,ctl.no_response,list(ctl.hist),list(ctl.telemetry),
+        ctl.down_until,ctl.no_response,ctl.learned_hint,list(ctl.hist),list(ctl.telemetry),
         [list(w) for w in ctl.capacity],ctl.capacity_evidence.pending,
         [list(w) for w in ctl.capacity_evidence.blocks]],
         sort_keys=True,separators=(',',':'),allow_nan=False)
@@ -173,6 +188,15 @@ class Engine:
             # Unknown long measurement gaps require a new trusted session.
             if self.sequence and row['at']-self.last_at>5:
                 raise ValueError('Controller measurement gap')
+            if 'learned_ceiling' in row:
+                ceiling=learned_ceiling(row['learned_ceiling'],self.floors,self.caps)
+                # The parent may revoke an expired/invalidated launch hint.
+                # It cannot inject a new hint or revive one discarded by the
+                # local controller after congestion or a failed experiment.
+                for i,current in enumerate(self.ctl.learned_hint):
+                    if current is not None and (ceiling[i] is None or
+                            round(current*1000)>ceiling[i]):
+                        self.ctl.learned_hint[i]=None
             self.sequence+=1
             self.last_at=row['at']
             d=None
