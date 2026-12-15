@@ -136,6 +136,8 @@ class HybridProbeTests(unittest.TestCase):
         tracker.reset()
         with self.assertRaises(ValueError):
             tracker.complete(6.,3)
+        with self.assertRaises(ValueError):
+            tracker.begin(6.,**fields)
         self.assertEqual(tracker.begin(7.,**fields),'no_active_quorum')
 
     def test_tracker_fallback_after_stale_passive_and_pending_work(self):

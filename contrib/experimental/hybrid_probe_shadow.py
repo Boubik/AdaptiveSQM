@@ -87,7 +87,8 @@ class CadenceTracker:
         self.pending=None
 
     def reset(self):
-        self.previous=None
+        # Keep the monotonic high-water mark. Otherwise a late completion
+        # could match a recycled timestamp after resetting the same tracker.
         self.last_active=None
         self.quorum=False
         self.pending=None

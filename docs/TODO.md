@@ -38,6 +38,9 @@ regulation or safety benefit.
 - [x] Revoke expired or invalidated launch hints during an existing worker
   epoch using bounded parent advisory ceiling. Never add/revive hints via
   sample IPC; independent write evidence and channel size unchanged.
+- [x] Extend virtual restart comparison to upload with a separate confirmed
+  target, reduced capacity, expired changed-route advice and untouched opposite
+  direction; no direct stored-rate restoration.
 - [ ] Evaluate bounded warm startup versus current demand-driven retracing;
   measure recovery speed and stale line conditions without granting stored
   advice write authority.

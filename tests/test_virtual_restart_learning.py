@@ -24,3 +24,23 @@ class VirtualRestartTests(unittest.TestCase):
         self.assertEqual(idle['last_rates_kbit'],list(fixture.INITIAL))
         self.assertIsNone(reduced['target_confirmed_at_sample'])
         self.assertLess(reduced['last_rates_kbit'][0],fixture.INITIAL[0])
+
+    def test_upload_warm_retrace_does_not_increase_download_or_trust_expired_advice(self):
+        result=fixture.run(1)
+        cold,warm,idle,reduced,expired=(result[k] for k in
+                                      ('cold','warm','idle','reduced','expired'))
+        self.assertEqual(cold['hints_kbit'],[None,None])
+        for row in (warm,idle,reduced):
+            self.assertEqual(row['hints_kbit'],[None,fixture.UPLOAD_CAPS[1]])
+            self.assertTrue(row['restored'])
+            self.assertEqual(row['last_rates_kbit'][0],fixture.INITIAL[0])
+        self.assertIsNotNone(cold['target_confirmed_at_sample'])
+        self.assertIsNotNone(warm['target_confirmed_at_sample'])
+        self.assertLess(warm['target_confirmed_at_sample'],cold['target_confirmed_at_sample'])
+        self.assertEqual(warm['last_rates_kbit'][1],fixture.UPLOAD_CAPS[1])
+        self.assertEqual(idle['writes'],0)
+        self.assertEqual(expired['hints_kbit'],[None,None])
+        self.assertEqual(expired['writes'],0)
+        self.assertTrue(expired['restored'])
+        self.assertIsNone(reduced['target_confirmed_at_sample'])
+        self.assertLess(reduced['last_rates_kbit'][1],fixture.INITIAL[1])
