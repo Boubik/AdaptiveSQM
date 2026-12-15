@@ -108,11 +108,14 @@ def collect(count):
         raise ValueError('Invalid shadow count')
     result=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False)
+    stage='lease'
     try:
         with acceptance.stopped_lease() as lease:
+            stage='initial_state'
             before=acceptance.stopped_observation(lease)
             if not before['ok']:
                 return dict(result,error='stopped_state_not_verified')
+            stage='source'
             data=read_source(SOURCE)
             live=sqm.snapshot()
             ids,rates=live[:2]
@@ -128,14 +131,17 @@ def collect(count):
                 helper=Path(tmp)/'probe'
                 source=Path(tmp)/'probe.c'
                 source.write_bytes(data)
+                stage='compile'
                 subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra',
                     '-Werror',str(source),'-o',str(helper)],env=ENV,
                     stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
                     check=True,close_fds=True)
+                stage='decoder_selftest'
                 check,_=invoke(helper,'selftest')
                 if set(check)!={'schema','ok'} or check['ok'] is not True:
                     raise ValueError('Native decoder self-test failed')
                 for _ in range(count):
+                    stage='counter_observation'
                     lease()
                     if sqm.snapshot()!=live:
                         raise ValueError('Live snapshot changed before shadow')
@@ -149,6 +155,7 @@ def collect(count):
                         raise ValueError('Native interface index changed')
                     index=observed
                     counter_times.append(ms)
+                    stage='bandwidth_observation'
                     row,ms=invoke(helper,'bandwidth',*(str(v) for v in ids))
                     check=bandwidth(row,ids,rates)
                     if bits is not None and bits!=check['bandwidth_bits']:
@@ -162,6 +169,7 @@ def collect(count):
                     rate_times.append(ms)
                     if sqm.snapshot()!=live:
                         raise ValueError('Live snapshot changed during shadow')
+            stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped configuration changed')
             return dict(result,ok=True,samples=count,bandwidth_bits=bits,
@@ -171,7 +179,7 @@ def collect(count):
                         bandwidth_mean_ms=round(sum(rate_times)/count,3))
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
             RecursionError,subprocess.SubprocessError):
-        return dict(result,error='native_shadow_refused_or_incomplete')
+        return dict(result,error='native_shadow_refused_or_incomplete',failed_stage=stage)
 
 
 def main():
