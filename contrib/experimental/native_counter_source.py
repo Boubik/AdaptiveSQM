@@ -76,7 +76,7 @@ class PinnedCounter:
         try:
             stage='native_epoch'
             started=self.clock() if self.max_parity_seconds is not None else None
-            if started is not None and (type(started) not in (int,float) or
+            if self.max_parity_seconds is not None and (type(started) not in (int,float) or
                     not math.isfinite(started) or started<0 or
                     (self.last_read_at is not None and started<self.last_read_at)):
                 raise ValueError('Native counter clock changed')
