@@ -939,16 +939,16 @@ class LearnedRates:
             self.save()
 
 
-def preparation_guard(reader,evidence,verify,stopping):
+def preparation_guard(reader,evidence,verify,stopping,*,probe=False):
     def guard():
         verify()
         native_backend.lifecycle_guard()
         if stopping() or os.path.lexists(STATE/'recovery.json'):
-            raise ValueError('Native counter preparation interrupted')
+            raise ValueError('Native probe preparation interrupted' if probe else 'Native counter preparation interrupted')
         observed=reader.collect()
         if (observed.identity,observed.route,observed.rates)!=(
                 evidence.identity,evidence.route,evidence.rates):
-            raise ValueError('Native counter preparation epoch changed')
+            raise ValueError('Native probe preparation epoch changed' if probe else 'Native counter preparation epoch changed')
     return guard
 
 
@@ -974,7 +974,7 @@ def prepare_counter_epoch(stack,factory,interface,cli,reader,evidence,verify,sto
 
 def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,stopping):
     """Prepare an explicit finite probe source before journal creation."""
-    guard=preparation_guard(reader,evidence,verify,stopping)
+    guard=preparation_guard(reader,evidence,verify,stopping,probe=True)
     guard()
     probe=stack.enter_context(factory(interface,targets,guard))
     if not callable(probe):
