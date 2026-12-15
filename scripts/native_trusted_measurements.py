@@ -213,7 +213,7 @@ class CounterCoverage:
 
 
 def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_source=None,
-            cycle_boundary=nullcontext,counter_bracketed=None):
+            cycle_boundary=nullcontext,counter_bracketed=None,verified_counter_source=None):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
     if ((counter_source is None)!=(probe_source is None) or
@@ -222,6 +222,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         raise ValueError('Invalid experimental measurement sources')
     if counter_bracketed is not None and (counter_source is None or not callable(counter_bracketed)):
         raise ValueError('Invalid counter coverage policy')
+    if verified_counter_source is not None and (counter_source is None or not callable(verified_counter_source)):
+        raise ValueError('Invalid full counter bracket policy')
     coverage=CounterCoverage(counter_bracketed) if counter_bracketed is not None else None
     stage='trusted_state'
     result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
@@ -285,7 +287,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         traffic_peak=[0.,0.]
         cadence_rows=[]
         previous_cadence=None
-        sources=(trusted_measurements.owned_sources(counter_source,probe_source)
+        sources=(trusted_measurements.owned_sources(counter_source,probe_source,
+                    verified_counters=verified_counter_source)
             if counter_source is not None else trusted_measurements.cli_sources(
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
                 tuple(sqm.TARGETS),sqm.ping))
@@ -380,7 +383,7 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
         raise
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -395,8 +398,12 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
         raise ValueError('Ambiguous native source selection')
     counter_native=use_native if native_counters is None else native_counters
     echo_native=use_native if native_echo is None else native_echo
+    if type(verify_full) is not bool or (verify_full and (not counter_native or echo_native)):
+        raise ValueError('Invalid full counter bracket profile')
     mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
         (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
+    if verify_full:
+        mode='guarded_counter_full'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -465,7 +472,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
             stage='measurement'
             measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
                              probe_source=probe,cycle_boundary=boundary,
-                             counter_bracketed=(lambda:pinned.last_bracketed) if counter_native else None)
+                             counter_bracketed=(lambda:pinned.last_bracketed) if counter_native else None,
+                             verified_counter_source=(lambda:pinned.read(verify=True)) if verify_full else None)
             if measured.get('ok') is not True:
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
                 if counter_native and pinned.failure is not None:
@@ -497,11 +505,13 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode in (['--native-counter-poll'],['--native-echo-poll']):
+    if mode==['--native-counter-full-poll']:
+        report=native_profile(use_native=False,native_counters=True,verify_full=True)
+    elif mode in (['--native-counter-poll'],['--native-echo-poll']):
         report=native_profile(use_native=False,native_counters=mode==['--native-counter-poll'],
                               native_echo=mode==['--native-echo-poll'])
     elif mode in (['--native-poll'],['--guarded-cli-poll']):
