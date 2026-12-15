@@ -333,3 +333,17 @@ class AcceptanceTests(unittest.TestCase):
             paired_fresh_windows=4,reference_quorum_without_fresh_pair=35)
         out=gate.compact_report(dict(native_shadows=dict(stages=[echo,passive])))
         self.assertEqual(out['experimental_stages'],[echo,passive])
+
+
+    def test_compact_isolation_retains_pre_capsicum_observations_without_overclaim(self):
+        permissions=dict(config_xml_read_access=False,configd_socket_write_access=True,
+                         installed_code_write_access=False)
+        row=dict(checks=dict(native_isolation=dict(ok=True,observations=permissions)))
+        out=gate.compact_report(row)['isolation']
+        self.assertTrue(out['ok'])
+        self.assertEqual(out['pre_capsicum_permissions'],permissions)
+        self.assertIn('before Capsicum',out['note'])
+        for invalid in (dict(permissions,private='hidden'),dict(permissions,configd_socket_write_access=1)):
+            self.assertIsNone(gate.isolation_projection(dict(ok=True,observations=invalid))['pre_capsicum_permissions'])
+        self.assertFalse(gate.isolation_projection(dict(ok=False))['ok'])
+        self.assertIn('test_history.py',gate.TESTS)
