@@ -925,3 +925,78 @@ class PreparedCounterTests(unittest.TestCase):
                 with ExitStack() as stack:
                     runtime.prepare_probe_epoch(stack,factory,'pppoe0',targets,
                         reader,evidence,Mock(),lambda:False)
+
+
+    def test_run_uses_owned_native_probe_without_cli_pool_and_refuses_bad_setup(self):
+        from contextlib import ExitStack,contextmanager,nullcontext
+        from types import SimpleNamespace
+        evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
+        for fault in ('none','setup','runtime'):
+            with self.subTest(fault=fault),ExitStack() as patches:
+                events=[]
+                reader=Mock()
+                reader.collect.return_value=evidence
+                gate=Mock()
+                gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
+                probe=Mock(return_value=(10.,12.,14.))
+                if fault=='setup':
+                    probe.return_value=(None,None,14.)
+                elif fault=='runtime':
+                    probe.side_effect=[(10.,12.,14.),runtime.broker_policy.ProbeEpochFault('echo_transport')]
+                @contextmanager
+                def factory(interface,targets,guard):
+                    self.assertEqual(interface,'pppoe0')
+                    self.assertEqual(targets,tuple(sqm.DEFAULT_TARGETS))
+                    guard()
+                    events.append('source_enter')
+                    try:
+                        yield probe
+                    finally:
+                        events.append('source_exit')
+                @contextmanager
+                def backend(*_args,**_kwargs):
+                    self.assertEqual(probe.call_count,1)
+                    events.append('journal')
+                    yield Mock()
+                def drive(cycle,**kw):
+                    self.assertIn('boundary',kw)
+                    events.append('drive')
+                    self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
+                    return dict(ok=True)
+                def cycle(_client,_policy,_backend,collector,_alive):
+                    return SimpleNamespace(collector=collector)
+                for obj,name,kw in (
+                    (runtime.native_backend,'native_preflight',{}),
+                    (runtime.native_backend,'inherited_supervisor',dict(return_value=Mock())),
+                    (runtime.native_backend,'lifecycle_guard',{}),
+                    (runtime.native_backend,'supervised_lease',dict(return_value=nullcontext(Mock()))),
+                    (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
+                    (runtime.native_backend,'FirewallEpoch',dict(return_value=gate)),
+                    (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
+                    (runtime.broker_evidence,'Reader',dict(return_value=reader)),
+                    (runtime,'startup_observation',dict(return_value=nullcontext(('stamp',evidence)))),
+                    (runtime.sqm,'configure_targets',{}),
+                    (runtime.sqm,'configure_binding',{}),
+                    (runtime.sqm,'IFACE',dict(new='fixture')),
+                    (runtime.sqm,'emit',{}),
+                    (runtime.os.path,'lexists',dict(return_value=False)),
+                    (runtime.worker_runtime,'session',dict(return_value=nullcontext((Mock(),Mock())))),
+                    (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
+                    (runtime.session_lifecycle,'run',dict(side_effect=drive)),
+                    (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
+                    patches.enter_context(patch.object(obj,name,**kw))
+                def run():
+                    return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),probe_source_factory=factory)
+                if fault=='none':
+                    self.assertTrue(run()['ok'])
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                self.assertEqual(events,['source_enter','source_exit'] if fault=='setup' else
+                    ['source_enter','journal','drive','source_exit'])
+                if fault=='setup':
+                    runtime.native_backend.begin_backend.assert_not_called()
+                    runtime.worker_runtime.session.assert_not_called()
+                self.assertEqual(probe.call_count,1 if fault=='setup' else 2)
+                runtime.trusted_measurements.cli_sources.assert_not_called()
