@@ -325,6 +325,54 @@ class LearnedRatesTests(unittest.TestCase):
         self.now-=1
         self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),(None,None))
 
+    def test_stable_source_hint_survives_reboot_and_keeps_provenance(self):
+        scope='d'*64
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.event((155000,30000),(189300,30000),committed=True)
+        self.event((189300,30000),(189300,30000),confirmed=True)
+        self.event((189300,30000),(189300,31000),committed=True)
+        self.event((189300,31000),(189300,31000),confirmed=True)
+        old=runtime.sqm.bounded_private_json(self.path,4096)
+        self.policy.identity='e'*64
+        self.policy.route='f'*64
+        self.policy.rates=(155000,30000)
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.assertEqual(self.learned.hints(),(189300,31000))
+        self.assertEqual(self.learned.load_reason,'revalidated_advice')
+        self.assertEqual(self.policy.rates,(155000,30000))
+        self.now+=10
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        self.assertEqual(self.learned.hints(),(189300,31000))
+        self.assertEqual(runtime.sqm.bounded_private_json(self.path,4096),old)
+        self.event((159650,30000),(189300,30000),committed=True)
+        self.event((189300,30000),(189300,30000),confirmed=True)
+        saved=runtime.sqm.bounded_private_json(self.path,4096)
+        self.assertEqual(saved['entries'][1],old['entries'][1])
+        self.assertEqual(saved['entries'][0]['route'],'f'*64)
+        self.now+=runtime.LearnedRates.CHANGED_EPOCH_MAX_AGE-5
+        self.assertEqual(self.learned.hints(),(189300,None))
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,
+            clock=lambda:self.now,scope='0'*64).hints(),(None,None))
+
+    def test_legacy_same_identity_new_route_requires_explicit_scope(self):
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(159650,30000),confirmed=True)
+        self.policy.route='f'*64
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope='d'*64)
+        self.assertEqual(restored.hints(),(159650,None))
+        self.policy.identity='e'*64
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope='d'*64)
+        self.assertEqual(restored.hints(),(None,None))
+        self.assertEqual(restored.load_reason,'scope_changed')
+
+    def test_retracing_rollback_invalidates_higher_saved_hint(self):
+        self.event((155000,30000),(189300,30000),committed=True)
+        self.event((189300,30000),(189300,30000),confirmed=True)
+        self.event((155000,30000),(159650,30000),committed=True)
+        self.event((159650,30000),(155000,30000),committed=True)
+        self.assertEqual(self.learned.hints(),(None,None))
+
     def test_unsafe_or_malformed_advisory_cache_is_ignored(self):
         self.path.write_text('not-json')
         self.path.chmod(0o600)

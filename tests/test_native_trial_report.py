@@ -199,6 +199,18 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(full,compact)
 
 
+    def test_modern_learned_projection_redacts_per_direction_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            sqm.atomic_json(state/'learned-rates.json',dict(schema=2,scope='a'*64,
+                entries=[dict(rate_kbit=189300,confirmed_at=20000.,identity='b'*64,route='c'*64),None]))
+            result=trial.learned_projection(state,30000.)
+            self.assertTrue(result['readable'])
+            self.assertEqual(result['directions'][0],dict(rate_mbps=189.3,age_seconds=10000.,
+                within_age_limit=True,within_changed_epoch_age_limit=False))
+            for value in ('a'*64,'b'*64,'c'*64):
+                self.assertNotIn(value,str(result))
+
     def test_learned_projection_redacts_scope_and_distinguishes_expired_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

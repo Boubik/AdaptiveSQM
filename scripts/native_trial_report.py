@@ -158,15 +158,21 @@ def learned_projection(state,now):
     if not result['present']:
         return result
     row=read(path,4096)
-    if (set(row)!={'schema','identity','route','entries'} or
-            type(row['schema']) is not int or row['schema']!=1 or
-            any(type(row[k]) is not str or not re.fullmatch(r'[a-f0-9]{64}',row[k])
-                for k in ('identity','route')) or
+    def token(v):
+        return type(v) is str and re.fullmatch(r'[a-f0-9]{64}',v) is not None
+    if (type(row) is not dict or type(row.get('schema')) is not int or
+            not ((row['schema']==1 and set(row)=={'schema','identity','route','entries'} and
+                  all(token(row[k]) for k in ('identity','route'))) or
+                 (row['schema']==2 and set(row)=={'schema','scope','entries'} and token(row['scope']))) or
             type(row['entries']) is not list or len(row['entries'])!=2):
         return result
     result['readable']=True
     for i,entry in enumerate(row['entries']):
-        if (type(entry) is not dict or set(entry)!={'rate_kbit','confirmed_at'} or
+        fields={'rate_kbit','confirmed_at'}
+        if row['schema']==2:
+            fields|={'identity','route'}
+        if (type(entry) is not dict or set(entry)!=fields or
+                (row['schema']==2 and not all(token(entry[k]) for k in ('identity','route'))) or
                 type(entry['rate_kbit']) is not int or not 1<=entry['rate_kbit']<=sqm.TECH_MAX*1000 or
                 type(entry['confirmed_at']) not in (int,float) or
                 not now-10**10<=entry['confirmed_at']<=now):
@@ -174,6 +180,8 @@ def learned_projection(state,now):
         seconds=now-entry['confirmed_at']
         result['directions'][i]=dict(rate_mbps=entry['rate_kbit']/1000,
             age_seconds=round(seconds,1),within_age_limit=seconds<=6*3600)
+        if row['schema']==2:
+            result['directions'][i]['within_changed_epoch_age_limit']=seconds<=2*3600
     return result
 
 

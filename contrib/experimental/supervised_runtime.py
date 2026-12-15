@@ -598,41 +598,81 @@ class LearnedRates:
     verified rates invalidate higher hints. Do not import historical GUI logs.
     """
     MAX_AGE=6*3600
+    CHANGED_EPOCH_MAX_AGE=2*3600
     REFRESH_INTERVAL=300.
 
-    def __init__(self,path,policy,*,clock=time.time,low=20.):
+    def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None):
         self.path,self.policy,self.clock=Path(path),policy,clock
         self.entries=[None,None]
         self.pending=None
         self.low=low
         self.loaded=[None,None]
         self.writable=True
+        if scope is not None and not broker_policy.token(scope):
+            raise ValueError('Invalid learned source scope')
+        self.scope=scope
+        self.provenance=[None,None]
+        self.load_reason='missing'
         try:
             row=sqm.bounded_private_json(self.path,4096)
         except FileNotFoundError:
             return
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
             self.writable=False
+            self.load_reason='unreadable'
             return
-        if (type(row) is not dict or set(row)!={'schema','identity','route','entries'} or
-                type(row['schema']) is not int or row['schema']!=1 or
-                not broker_policy.token(row['identity']) or not broker_policy.token(row['route']) or
+        basic={'schema','identity','route','entries'}
+        modern={'schema','scope','entries'}
+        if (type(row) is not dict or type(row.get('schema')) is not int or
+                not ((row['schema']==1 and set(row)==basic and
+                      broker_policy.token(row['identity']) and broker_policy.token(row['route'])) or
+                     (row['schema']==2 and set(row)==modern and broker_policy.token(row['scope']))) or
                 type(row['entries']) is not list or len(row['entries'])!=2):
-            # Unknown or malformed schema: ignore, but do not overwrite.
             self.writable=False
+            self.load_reason='invalid_schema'
             return
-        if row['identity']!=policy.identity or row['route']!=policy.route:
-            # A valid old epoch may be replaced by new confirmed evidence.
+        self.load_reason='expired_or_out_of_bounds'
+        if row['schema']==1:
+            # Legacy identity includes trusted source and native topology.
+            # Never guess a stable scope from a mismatched legacy identity.
+            if row['identity']!=policy.identity or (scope is None and row['route']!=policy.route):
+                self.load_reason='scope_changed'
+                return
+        elif scope is None or row['scope']!=scope:
+            self.load_reason='scope_changed'
             return
-        for i,entry in enumerate(row['entries']):
+        for i,stored in enumerate(row['entries']):
+            if type(stored) is not dict:
+                continue
+            if row['schema']==1:
+                entry=stored
+                provenance=(row['identity'],row['route'])
+            else:
+                if (set(stored)!={'rate_kbit','confirmed_at','identity','route'} or
+                        not all(broker_policy.token(stored[k]) for k in ('identity','route'))):
+                    continue
+                entry={k:stored[k] for k in ('rate_kbit','confirmed_at')}
+                provenance=(stored['identity'],stored['route'])
+            self.provenance[i]=provenance
             if self.valid(i,entry):
                 self.entries[i]=entry
+            else:
+                self.provenance[i]=None
+        if any(e is not None for e in self.entries):
+            self.load_reason='revalidated_advice' if any(
+                e is not None and self.changed_epoch(i) for i,e in enumerate(self.entries)) else 'exact_epoch_advice'
+
+    def changed_epoch(self,i):
+        return self.provenance[i] is not None and self.provenance[i]!=(self.policy.identity,self.policy.route)
 
     def valid(self,i,entry):
+        age=self.CHANGED_EPOCH_MAX_AGE if self.changed_epoch(i) else self.MAX_AGE
+        now=self.clock()
         return (type(entry) is dict and set(entry)=={'rate_kbit','confirmed_at'} and
                 broker_policy.integer(entry['rate_kbit'],self.policy.floors[i],self.policy.caps[i]) and
+                broker_policy.observable_rate_kbit(entry['rate_kbit']) and
                 type(entry['confirmed_at']) in (int,float) and
-                self.clock()-self.MAX_AGE<=entry['confirmed_at']<=self.clock())
+                now-age<=entry['confirmed_at']<=now)
 
     def hints(self):
         return tuple(e['rate_kbit'] if self.valid(i,e) else None
@@ -642,8 +682,15 @@ class LearnedRates:
         if not self.writable:
             return
         try:
-            sqm.atomic_json(self.path,dict(schema=1,identity=self.policy.identity,
-                route=self.policy.route,entries=self.entries))
+            if self.scope is None:
+                row=dict(schema=1,identity=self.policy.identity,route=self.policy.route,entries=self.entries)
+            else:
+                # Do not renew the other direction across a reboot.
+                entries=[dict(e,identity=self.provenance[i][0],route=self.provenance[i][1])
+                         if e is not None and self.provenance[i] is not None else None
+                         for i,e in enumerate(self.entries)]
+                row=dict(schema=2,scope=self.scope,entries=entries)
+            sqm.atomic_json(self.path,row)
         except (OSError,ValueError,TypeError,OverflowError):
             # Advisory persistence must never interrupt regulation.
             self.writable=False
@@ -666,12 +713,19 @@ class LearnedRates:
                 entry=self.entries[i]
                 if entry is not None and entry['rate_kbit']>after[i]:
                     self.entries[i]=None
+                    self.provenance[i]=None
                     self.save()
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
             if after[i]==rate:
+                prior=self.entries[i]
+                # Preserve a higher valid target during successful retracing.
+                # Never renew its age with a lower confirmed step.
+                if self.valid(i,prior) and prior['rate_kbit']>rate:
+                    return
                 self.entries[i]=dict(rate_kbit=rate,confirmed_at=self.clock())
+                self.provenance[i]=(self.policy.identity,self.policy.route)
                 self.save()
 
 
@@ -682,6 +736,7 @@ class LearnedRates:
         probes never renew a hint. No new rate is learned from this path.
         """
         if (self.pending is not None or self.policy.closed or self.policy.pending is not None or
+                row.get('full_observation',True) is not True or
                 row.get('baseline_ready') is not True or row.get('probe_quality') is not True or
                 tuple(row.get('observed_rates_kbit',()))!=self.policy.rates or
                 tuple(row.get('verified_rates_kbit',()))!=self.policy.rates):
@@ -714,6 +769,7 @@ class LearnedRates:
             if (count+1>=10 and now-start>=8. and
                     wall-entry['confirmed_at']>=self.REFRESH_INTERVAL):
                 self.entries[i]=dict(rate_kbit=rates[i],confirmed_at=wall)
+                self.provenance[i]=(self.policy.identity,self.policy.route)
                 updated=True
         if updated:
             self.save()
@@ -825,7 +881,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
-                    learned=LearnedRates(STATE/'learned-rates.json',policy,low=config.thresholds[0]) if config.count is None else None
+                    learned=LearnedRates(STATE/'learned-rates.json',policy,
+                        low=config.thresholds[0],scope=reader.source) if config.count is None else None
                     with ThreadPoolExecutor(max_workers=3) as pool:
                         collector=trusted_measurements.Collector(reader,
                             lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface)),
@@ -845,6 +902,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if learned is not None:
                                 sqm.emit(event='isolated_learned_rates',outcome='available' if any(
                                     v is not None for v in hints) else 'unavailable',
+                                    reason=learned.load_reason,
                                     learned_mbps=[v/1000 if v is not None else None for v in hints])
                             return worker_runtime.session(uid,gid,budget,rates,
                                 list(floors),list(caps),config.thresholds,holds=holds,

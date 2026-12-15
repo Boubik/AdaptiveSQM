@@ -24,6 +24,14 @@ regulation or safety benefit.
 
 ## 1.17 priority: remove work before optimizing it
 
+- [x] Restart learning continuity: scoped advisory schema 2, per-direction
+  provenance, recent advice across source-stable WAN epochs, preserve higher
+  target during retracing without renewing its age. Keep original recovery
+  anchor and independent gain checks. Offline CI and native acceptance pending.
+- [ ] Evaluate bounded warm startup versus current demand-driven retracing;
+  measure recovery speed and stale line conditions without granting stored
+  advice write authority.
+
 - [x] Separate idle telemetry from write evidence. Skip full IPFW/route
   observation when settled and idle; nominal 30 s strict recheck.
 - [x] One current shaper snapshot instead of two in settled calibrated active
