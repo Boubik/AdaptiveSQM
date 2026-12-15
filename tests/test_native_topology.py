@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from contextlib import contextmanager
+from unittest.mock import Mock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
@@ -62,6 +63,46 @@ class TopologyTests(unittest.TestCase):
         lib.asqm_read_topology.assert_called_once()
         self.assertEqual(topology.selected_queues(((10,20),(155.,30.),(('p','100'),('p','200')))),
                          (100,200))
+
+    def test_stopped_topology_brackets_refuse_drift(self):
+        for kind in ('ok','rate','cli','route','state','lease'):
+            with self.subTest(kind=kind):
+                held=[]
+                @contextmanager
+                def lease():
+                    if kind=='lease':
+                        raise BlockingIOError('fixture')
+                    held.append(True)
+                    try:
+                        yield lambda:self.assertTrue(held)
+                    finally:
+                        held.pop()
+                state=dict(ok=True,fingerprint='a'*64)
+                live=((10,20),(1500.,30.),(('p','100'),('p','200')))
+                snapshots=[live]*5
+                if kind=='cli':
+                    snapshots[-1]=(live[0],live[1],(('p','101'),('p','200')))
+                routes=['b'*64]*5
+                if kind=='route':
+                    routes[-1]='d'*64
+                row=dict(schema=1,ids=[10,20],bps=[1500000000,30000000],bandwidth_bits=32)
+                reader=Mock()
+                reader.collect.side_effect=[row,dict(row,bps=[1500000001,30000000]) if kind=='rate' else row]
+                with patch.object(topology.acceptance,'stopped_lease',side_effect=lease), \
+                        patch.object(topology.acceptance,'stopped_observation',side_effect=[state,dict(state,ok=False) if kind=='state' else state]), \
+                        patch.object(topology.shadow,'read_source',return_value=b'fixture'), \
+                        patch.object(topology.subprocess,'run') as compile, \
+                        patch.object(topology.ctypes,'CDLL'), \
+                        patch.object(topology,'TopologyReader',return_value=reader), \
+                        patch.object(topology.sqm,'route_identity',side_effect=routes), \
+                        patch.object(topology.sqm,'snapshot',side_effect=snapshots):
+                    result=topology.collect(2)
+                self.assertEqual(result['ok'],kind=='ok',result)
+                self.assertFalse(result['production_authorization'])
+                self.assertFalse(held)
+                if kind=='lease':
+                    compile.assert_not_called()
+                    reader.collect.assert_not_called()
 
     def test_compiled_parser_refuses_unexpected_attachments_and_truncations(self):
         cc=shutil.which('cc')
