@@ -1,0 +1,78 @@
+/* Synthetic libc observations. Never compile this into a target library. */
+#include <stdint.h>
+#include <string.h>
+#define IFNAMSIZ 16
+#define AF_LINK 18
+struct sockaddr {
+    uint8_t sa_len, sa_family;
+};
+struct sockaddr_dl {
+    uint8_t sdl_len, sdl_family;
+    uint16_t sdl_index;
+    char sdl_data[16];
+};
+struct if_data {
+    uint16_t ifi_datalen;
+    uint64_t ifi_ibytes, ifi_obytes;
+};
+struct ifaddrs {
+    struct ifaddrs *ifa_next;
+    char *ifa_name;
+    struct sockaddr *ifa_addr;
+    void *ifa_data;
+};
+static unsigned mode, calls, frees;
+static struct sockaddr_dl address;
+static struct if_data data;
+static struct ifaddrs rows[2];
+
+__attribute__((visibility("default"))) void
+fixture_mode(unsigned n)
+{
+    mode = n;
+    calls = frees = 0;
+}
+
+__attribute__((visibility("default"))) unsigned
+fixture_frees(void)
+{
+    return frees;
+}
+
+static unsigned
+if_nametoindex(const char *name)
+{
+    ++calls;
+    if (strcmp(name, "pppoe0") != 0 || mode == 1)
+        return 0;
+    return mode == 8 && calls > 1 ? 8 : 7;
+}
+
+static int
+getifaddrs(struct ifaddrs **head)
+{
+    if (mode == 2)
+        return -1;
+    address = (struct sockaddr_dl){.sdl_len=sizeof(address),
+        .sdl_family=AF_LINK, .sdl_index=mode==5 ? 8 : 7};
+    if (mode==4)
+        address.sdl_len=1;
+    if (mode==9)
+        address.sdl_family=2;
+    data = (struct if_data){.ifi_datalen=mode==6 ? 1 : sizeof(data),
+        .ifi_ibytes=UINT64_MAX, .ifi_obytes=UINT64_C(9223372036854775808)};
+    rows[0]=(struct ifaddrs){.ifa_name="pppoe0",
+        .ifa_addr=(struct sockaddr *)&address,.ifa_data=mode==3 ? 0 : &data,
+        .ifa_next=mode==7 ? &rows[1] : 0};
+    rows[1]=rows[0];
+    rows[1].ifa_next=0;
+    *head=rows;
+    return 0;
+}
+
+static void
+freeifaddrs(struct ifaddrs *head)
+{
+    if (head==rows)
+        ++frees;
+}
