@@ -180,6 +180,9 @@ regulation or safety benefit.
 - [x] Add explicit stopped-service passive BPF lab runner: trusted source
   compilation, bounded collection, route/lease checks, aggregate coverage
   and timing report. No native target execution yet.
+- [x] Add paired passive/independent CLI echo coverage diagnostic to the
+  stopped development suite. Bounded reference rounds, fresh pair counts,
+  descriptive RTT difference only; no path-comparability claim.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Explicit stopped-service BPF lab check; no installation or packet sending."""
+"""Explicit stopped-service BPF lab check; optional independent ICMP reference."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import json
 import math
@@ -17,7 +18,7 @@ import native_rc5_acceptance as acceptance
 import native_api_shadow as shadow
 import adaptive_sqm as sqm
 from native_backend import FirewallEpoch
-from native_echo_shadow import local_address,cpu
+from native_echo_shadow import local_address,cpu,valid_replies
 from native_passive_reader import open_pair
 from hybrid_probe_shadow import freshness
 
@@ -32,27 +33,42 @@ def budget(count):
         raise ValueError('Invalid passive shadow budget')
 
 
-def measure(count,collect,*,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep):
+def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep):
     """Measure bounded capture coverage; not evidence of path comparability."""
     budget(count)
+    if reference is not None and not callable(reference):
+        raise ValueError('Invalid independent reference')
     started=clock()
     usage=cpu_clock()
     durations=[]
     accepted=with_rtt=recent=0
     last_median=None
+    rounds=quorums=paired=uncovered=0
+    differences=[]
     for i in range(count):
         at=clock()
         if not 0<=at-started<MAX_SECONDS:
             raise ValueError('Passive shadow time budget')
+        replies=None
+        if reference is not None and i%4==0:
+            replies=reference()
+            valid_replies(replies)
+            reference_end=clock()
+            if not 0<=reference_end-at<=3:
+                raise ValueError('Reference round deadline')
+            rounds+=1
+        collect_start=clock()
         row=collect()
-        elapsed=clock()-at
+        finished=clock()
+        elapsed=finished-collect_start
         if not math.isfinite(elapsed) or not 0<=elapsed<=MAX_SECONDS:
             raise ValueError('Invalid passive shadow clock')
         if (type(row) is not dict or row.get('ok') is not True or row.get('closed') is not False or
                 type(row.get('accepted_headers')) is not int or not 0<=row['accepted_headers']<=128):
             raise ValueError('Incomplete passive observation')
         fresh=row['freshness']
-        recent+=int(freshness(fresh))
+        fresh_enough=freshness(fresh)
+        recent+=int(fresh_enough)
         rtt=row['rtt']
         median=rtt['median_ms']
         if (type(rtt['samples']) is not int or not 0<=rtt['samples']<=256 or
@@ -60,6 +76,17 @@ def measure(count,collect,*,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep)
                 (rtt['samples']>0 and (type(median) not in (float,int) or
                  not math.isfinite(median) or not 0<=median<=2000))):
             raise ValueError('Invalid passive RTT aggregate')
+        if replies is not None:
+            quorum=sum(v is not None for v in replies)>=2
+            quorums+=int(quorum)
+            # The passive median is an overlapping window of distinct
+            # destinations, NOT an ICMP-equivalent baseline. Only compare
+            # descriptively when reference and fresh coverage are close.
+            if quorum and fresh_enough and median is not None and 0<=finished-reference_end<=.5:
+                paired+=1
+                differences.append(abs(median-statistics.median(v for v in replies if v is not None)))
+            elif quorum:
+                uncovered+=1
         accepted+=row['accepted_headers']
         with_rtt+=int(median is not None)
         last_median=median
@@ -70,16 +97,25 @@ def measure(count,collect,*,clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep)
     used=cpu_clock()-usage
     if not 0<=elapsed<=MAX_SECONDS or not 0<=used<=MAX_SECONDS*4:
         raise ValueError('Invalid passive shadow elapsed/CPU')
-    return dict(samples=count,accepted_headers=accepted,windows_with_rtt=with_rtt,
+    result=dict(samples=count,accepted_headers=accepted,windows_with_rtt=with_rtt,
         windows_with_fresh_coverage=recent,last_window_median_ms=last_median,
         elapsed_seconds=round(elapsed,3),cpu_seconds=round(used,6),
         median_collect_wall_ms=round(statistics.median(durations),3),
         max_collect_wall_ms=round(max(durations),3),
         note='Overlapping passive windows; counts are coverage, not unique RTT samples. CPU includes route/lease checks and reaped children, excludes setup and kernel capture cost outside this process.')
+    if reference is not None:
+        result.update(reference_rounds=rounds,reference_quorum_rounds=quorums,
+            paired_fresh_windows=paired,reference_quorum_without_fresh_pair=uncovered,
+            reference_echo_requests=3*rounds,
+            median_absolute_reference_difference_ms=round(statistics.median(differences),3) if differences else None)
+        result['note']+=' Reference comparison includes CLI echo CPU; different destinations and overlapping windows are not path comparability evidence.'
+    return result
 
 
-def collect(count):
+def collect(count,*,compare_active=False):
     budget(count)
+    if type(compare_active) is not bool:
+        raise ValueError('Invalid passive comparison mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
     try:
@@ -125,7 +161,16 @@ def collect(count):
                     def sample():
                         with gate.hold(generation):
                             return pair.collect()
-                    report=measure(count,sample)
+                    reference=None
+                    if compare_active:
+                        pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
+                        def reference():
+                            with gate.hold(generation):
+                                guard()
+                                replies=tuple(pool.map(sqm.ping,names))
+                                guard()
+                                return replies
+                    report=measure(count,sample,reference=reference)
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
@@ -138,10 +183,12 @@ def collect(count):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
+    parser.add_argument('--compare-active',action='store_true',
+                        help='add a bounded independent CLI echo reference every four collections')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=MAX_SAMPLES:
         parser.error('Requires root on FreeBSD, stopped service and 1–60 samples')
-    row=collect(args.samples)
+    row=collect(args.samples,compare_active=args.compare_active)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

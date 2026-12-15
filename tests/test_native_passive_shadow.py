@@ -59,3 +59,36 @@ class PassiveShadowTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['failed_stage'],'initial_state')
         compile.assert_not_called()
+
+    def test_reference_is_optional_bounded_and_never_substitutes_missing_passive(self):
+        now=[0.]
+        rows=iter([row(0)]+[row(3)]*7+[row(0)])
+        reference=Mock(side_effect=[(10.,12.,14.),(10.,12.,14.),(None,None,14.)])
+        def collect():
+            now[0]+=.02
+            return next(rows)
+        result=shadow.measure(9,collect,reference=reference,clock=lambda:now[0],
+            cpu_clock=lambda:now[0]/10,sleep=lambda v:now.__setitem__(0,now[0]+v))
+        self.assertEqual(reference.call_count,3)
+        self.assertEqual(result['reference_rounds'],3)
+        self.assertEqual(result['reference_quorum_rounds'],2)
+        self.assertEqual(result['paired_fresh_windows'],1)
+        self.assertEqual(result['reference_quorum_without_fresh_pair'],1)
+        self.assertEqual(result['reference_echo_requests'],9)
+        self.assertEqual(result['median_absolute_reference_difference_ms'],3.)
+        self.assertEqual(result['windows_with_rtt'],7)
+
+    def test_malformed_reference_refuses_instead_of_counting_as_loss(self):
+        with self.assertRaises(ValueError):
+            shadow.measure(1,lambda:row(3),reference=lambda:(float('nan'),2.,3.))
+
+    def test_reference_to_capture_gap_is_not_a_fresh_pair(self):
+        now=[0.]
+        def collect():
+            now[0]+=.6
+            return row(3)
+        result=shadow.measure(1,collect,reference=lambda:(10.,12.,14.),
+            clock=lambda:now[0],cpu_clock=lambda:now[0]/10)
+        self.assertEqual(result['paired_fresh_windows'],0)
+        self.assertEqual(result['reference_quorum_without_fresh_pair'],1)
+        self.assertIsNone(result['median_absolute_reference_difference_ms'])

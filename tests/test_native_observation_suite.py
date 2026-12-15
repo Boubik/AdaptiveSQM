@@ -65,6 +65,7 @@ class ObservationSuiteTests(unittest.TestCase):
             row=suite.run(include_latency=True,guard=lambda:True,continue_on_failure=True)
         self.assertFalse(row['ok'])
         self.assertEqual(run.call_count,len(stages))
+        self.assertEqual(run.call_args.args[0][-1],'--compare-active')
         self.assertEqual(row['stages'][-2]['stage'],'echo')
         self.assertEqual(row['stages'][-2]['timing']['native']['cpu_seconds'],.1)
         self.assertTrue(row['stages'][-1]['ok'])

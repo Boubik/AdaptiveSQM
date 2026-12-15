@@ -58,8 +58,10 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False):
         item=dict(stage=name,ok=False)
         results.append(item)
         try:
-            proc=subprocess.run([sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),
-                '--samples',str(count)],cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
+            argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
+            if name=='passive':
+                argv.append('--compare-active')
+            proc=subprocess.run(argv,cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
                 capture_output=True,timeout=180,close_fds=True)
             if not 1<=len(proc.stdout)<=16384:
                 raise ValueError('Invalid report length')
@@ -80,7 +82,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False):
                         'matching_quorum_samples','paired_replies','median_absolute_rtt_difference_ms',
                         'max_absolute_rtt_difference_ms','accepted_headers','windows_with_rtt',
                         'windows_with_fresh_coverage','last_window_median_ms','cpu_seconds',
-                        'median_collect_wall_ms','max_collect_wall_ms'):
+                        'median_collect_wall_ms','max_collect_wall_ms','reference_rounds',
+                        'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
+                        'reference_echo_requests','median_absolute_reference_difference_ms'):
                 value=row.get(key)
                 if type(value) in (int,float) and 0<=value<=10**12:
                     item[key]=value
