@@ -122,3 +122,16 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertFalse(row['ok'])
         self.assertEqual(row['stages'][0]['error'],'shadow_failed_or_invalid_report')
         self.assertFalse(row['stages'][0]['ok'])
+
+
+    def test_only_fixed_compiler_failure_codes_are_projected(self):
+        for code,stage,expected in (
+                ('missing_header','compile','missing_header'),
+                ('/private/path','compile',None),
+                ('missing_header','load',None)):
+            with patch.object(suite.subprocess,'run',return_value=self.child(
+                    20,ok=False,failed_stage=stage,failure_code=code)):
+                row=suite.run()
+            self.assertFalse(row['ok'])
+            self.assertEqual(row['stages'][0].get('failure_code'),expected)
+            self.assertNotIn('/private/path',str(row))
