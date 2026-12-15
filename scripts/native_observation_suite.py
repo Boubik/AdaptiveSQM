@@ -194,8 +194,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
-            if name=='passive' and 'reference_exclusions' in row:
-                exclusions=row['reference_exclusions']
+            if name=='passive' and (sandbox_user is not None or 'reference_exclusions' in row):
+                exclusions=row.get('reference_exclusions')
                 keys=('no_quorum','insufficient_freshness','reference_too_slow','capture_too_late')
                 counters=('reference_rounds','reference_quorum_rounds','paired_fresh_windows',
                           'reference_quorum_without_fresh_pair')
@@ -223,7 +223,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         (error is None if not changes['disjoint_changes'] else
                          type(error) in (int,float) and 0<=error<=62000)):
                     item['paired_changes']=changes
-            if name=='echo' and 'target_comparison' in row:
+            if name=='echo' and (sandbox_user is not None or 'target_comparison' in row):
                 targets=echo_target_projection(row,count)
                 item['ok']=item['ok'] and targets is not None
                 if targets is not None:
