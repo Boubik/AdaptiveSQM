@@ -136,3 +136,11 @@ class PassiveShadowTests(unittest.TestCase):
         self.assertEqual(changes['active_only_rises'],1)
         self.assertEqual(changes['discontinuities'],1)
         self.assertEqual(changes['median_absolute_change_difference_ms'],20.)
+
+
+    def test_partial_active_quorum_counts_coverage_but_not_trend(self):
+        sample=row(3)
+        result=shadow.measure(1,lambda:sample,reference=lambda:(10.,None,14.))
+        self.assertEqual(result['paired_fresh_windows'],1)
+        self.assertEqual(result['paired_changes']['pairs'],0)
+        self.assertEqual(result['paired_changes']['discontinuities'],1)
