@@ -215,8 +215,12 @@ regulation or safety benefit.
 - [x] Classify native compiler failures using bounded fixed categories in
   topology, FQ-CoDel, queue, combined and passive shadows; project only
   allowlisted labels, never compiler stderr. Regression tests added.
-- [ ] Verify follow-up CI and native compiler categories; repair actual
-  FreeBSD ABI mismatches rather than relaxing compiler warnings.
+- [x] Add missing net/if.h and sys/time.h includes in topology and FQ
+  native sources. OPNsense stable/26.7 ip_fw.h uses IFNAMSIZ/IF_NAMESIZE;
+  working original and rule readers include net/if.h. This is a concrete
+  source compatibility fix, not proof of successful target compilation.
+- [ ] Verify native compiler categories and remaining ABI parity; never
+  relax compiler warnings to achieve acceptance.
 - [x] Add fixed BPF open-stage refusal categories through C, Python and
   compact acceptance output; CI 49493147111 passed.
 - [x] Support explicit DLT_NULL in the lab backend. OPNsense stable/26.7
@@ -226,7 +230,9 @@ regulation or safety benefit.
   pin matching layout on both descriptors. Bump private BPF ABI to 2.
   No guessed layouts, promiscuous mode, expanded capability rights or
   production integration. Offline interpreter/decoder parity added;
-  native target DLT and capture coverage still unverified.
+  native target DLT and capture coverage still unverified. Require an
+  explicit raw/null layout in successful passive lab reports, reject
+  unknown/mismatched descriptor layouts before read or sandbox handoff.
 - [x] Separate two-second passive RTT aggregate from ten-second history.
   Nonmutating projection at actual report time; validate exact recent
   counts and median/p90 ordering in sandbox IPC. Compare recent and
