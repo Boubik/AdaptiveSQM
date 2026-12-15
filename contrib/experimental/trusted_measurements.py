@@ -4,6 +4,8 @@ The caller supplies trusted native operations and pins the source/route/shaper
 epoch. Counter intervals never intentionally cross an owned bandwidth write.
 """
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from bisect import bisect_left, insort
 from copy import deepcopy
 import hashlib
@@ -14,6 +16,68 @@ import subprocess
 
 from broker_evidence import fingerprint,snapshot_fields
 from broker_policy import Evidence,integer,token,MAX_KBIT
+
+
+class MeasurementSources:
+    """One owned source pair; no cross-source retry or writable operations.
+
+    CLI failures retain their existing caller-level recovery semantics.
+    Native adapters enforce their own terminal fault rules. A retired pair
+    cannot be used by a stale Collector or a surviving callback.
+    """
+    def __init__(self,counters,probes):
+        if not callable(counters) or not callable(probes):
+            raise ValueError('Invalid trusted measurement sources')
+        self._counters,self._probes=counters,probes
+        self.closed=False
+        self._collector=None
+
+    def require_open(self):
+        if self.closed:
+            raise ValueError('Measurement sources retired')
+
+    def counters(self):
+        self.require_open()
+        return self._counters()
+
+    def probes(self):
+        self.require_open()
+        return self._probes()
+
+    def collector(self,reader,identity,route,floors,**options):
+        self.require_open()
+        if self._collector is not None:
+            raise ValueError('Measurement sources already bound')
+        self._collector=Collector(reader,self.counters,self.probes,identity,route,floors,**options)
+        return self._collector
+
+    def retire(self):
+        self.closed=True
+        if self._collector is not None:
+            self._collector.retire()
+        self._counters=self._probes=None
+
+
+@contextmanager
+def owned_sources(counters,probes):
+    sources=MeasurementSources(counters,probes)
+    try:
+        yield sources
+    finally:
+        sources.retire()
+
+
+@contextmanager
+def cli_sources(counters,targets,ping):
+    # Freeze the exact trusted targets for this source epoch. No pool
+    # is created by a native source pair.
+    if (type(targets) is not tuple or len(targets)!=3 or
+            any(type(v) is not str for v in targets) or len(set(targets))!=3 or
+            not callable(counters) or not callable(ping)):
+        raise ValueError('Invalid CLI measurement source')
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        with owned_sources(counters,lambda:tuple(pool.map(ping,targets))) as sources:
+            yield sources
 
 
 class PinnedPersistent:
