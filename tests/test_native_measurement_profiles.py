@@ -120,3 +120,77 @@ class MeasurementProfileTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             run.assert_not_called()
             collect.assert_not_called()
+
+
+    def test_guarded_profiles_share_collector_boundaries_and_never_activate(self):
+        from contextlib import ExitStack,nullcontext
+        from unittest.mock import Mock
+        import ctypes
+        import native_rc5_acceptance as acceptance
+        import native_counter_shadow as counters
+        import native_echo_shadow as echo
+        import native_api_shadow as shadow
+        sqm=measurement.sqm
+        state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        for use_native in (False,True):
+            held=[]
+            @contextmanager
+            def hold(generation=None):
+                if generation is not None:
+                    self.assertEqual(generation,'generation')
+                held.append(True)
+                try:
+                    yield 'generation'
+                finally:
+                    held.pop()
+            gate=Mock()
+            gate.hold.side_effect=hold
+            native_reader=Mock()
+            native_reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            def fixture_collect(**options):
+                self.assertTrue(options['lean_poll'])
+                self.assertTrue(options['compact_poll'])
+                with options['cycle_boundary']():
+                    self.assertTrue(held)
+                    self.assertEqual(options['counter_source'](),(100,200))
+                for _ in range(20):
+                    with options['cycle_boundary']():
+                        self.assertTrue(held)
+                        self.assertEqual(options['counter_source'](),(100,200))
+                        self.assertEqual(options['probe_source'](),(10.,12.,14.))
+                return dict(schema=1,ok=True,samples=20)
+            rounds=Mock()
+            rounds.collect.return_value=(10.,12.,14.)
+            with ExitStack() as stack:
+                for obj,name,kw in (
+                    (measurement.platform,'system',dict(return_value='FreeBSD')),
+                    (measurement.os,'geteuid',dict(return_value=0)),
+                    (acceptance,'stopped_lease',dict(return_value=nullcontext(Mock()))),
+                    (acceptance,'stopped_observation',dict(return_value=state)),
+                    (sqm,'IFACE',dict(new='pppoe0')),
+                    (sqm,'TARGETS',dict(new=('1.1.1.1','8.8.8.8','9.9.9.9'))),
+                    (sqm,'route_identity',dict(return_value='b'*64)),
+                    (sqm,'wan_interface_observation',dict(return_value='inet 192.0.2.4')),
+                    (sqm,'run',dict(return_value='fixture')),
+                    (sqm,'parse_counters',dict(return_value=(100,200))),
+                    (sqm,'ping',dict(side_effect=lambda host:{'1.1.1.1':10.,'8.8.8.8':12.,'9.9.9.9':14.}[host])),
+                    (echo,'FirewallEpoch',dict(return_value=gate)),
+                    (echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
+                    (echo,'EchoRounds',dict(return_value=rounds)),
+                    (shadow,'read_source',dict(return_value=b'fixture')),
+                    (ctypes,'CDLL',dict(return_value=Mock())),
+                    (counters,'CounterReader',dict(return_value=native_reader)),
+                    (measurement.subprocess,'run',dict(return_value=Mock())),
+                    (measurement,'collect',dict(side_effect=fixture_collect))):
+                    stack.enter_context(patch.object(obj,name,**kw))
+                result=measurement.native_profile(use_native=use_native)
+                self.assertTrue(result['ok'],result)
+                self.assertFalse(result['production_authorization'])
+                self.assertFalse(result['native_backend_active'])
+                self.assertEqual(result['probe_rounds'],20)
+                self.assertEqual(result['native_counter_reads_including_final'],22 if use_native else 0)
+                self.assertEqual(result['counter_cli_parity_checks'],4 if use_native else 0)
+                self.assertEqual(rounds.collect.call_count,20 if use_native else 0)
+                self.assertEqual(echo.freebsd_echo_transport.call_count,int(use_native))
+                self.assertEqual(measurement.subprocess.run.call_count,int(use_native))
+            self.assertFalse(held)
