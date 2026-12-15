@@ -924,6 +924,32 @@ def require_no_reload(state):
         raise RuntimeError('Shaper reload handoff pending; verify before starting or modifying setup')
 
 
+def configured_binding_rates(persistent,binding):
+    """Exact recovery anchor for the explicitly bound pipes, in kbit/s.
+
+    The caller must independently validate the live rule/queue/scheduler
+    relationships and pin this configuration scope. Unrelated independent
+    shaping objects are not grounds to reject the selected pair.
+    """
+    binding=validate_binding(binding)
+    rates=[]
+    for pair in binding['pairs']:
+        matches=[p for p in persistent['pipes'] if p['uuid']==pair['pipe_uuid']]
+        if len(matches)!=1 or not matches[0]['enabled']:
+            raise ValueError('Configured recovery pipe missing or disabled')
+        pipe=matches[0]
+        units={'Kbit':.001,'Mbit':1.,'Gbit':1000.}
+        unit=units.get(pipe['bandwidthMetric'])
+        if unit is None:
+            raise ValueError('Unsupported configured rate unit')
+        try:
+            value=float(pipe['bandwidth'])*unit
+        except (TypeError,ValueError,OverflowError) as exc:
+            raise ValueError('Invalid configured rate') from exc
+        rates.append(creation_rate(value))
+    return tuple(rates)
+
+
 def reload_evidence(data,live,binding,route,*,authorized_live_rates=None):
     """Exclusive pair; default requires live == persistent.
 
