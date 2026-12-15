@@ -395,7 +395,8 @@ def native_profile(*,use_native):
                     check=True,close_fds=True)
                 stage='load'
                 pinned=counters.PinnedCounter(counters.CounterReader(ctypes.CDLL(str(library),
-                    mode=os.RTLD_LOCAL|os.RTLD_NOW)),iface,cli_counters)
+                    mode=os.RTLD_LOCAL|os.RTLD_NOW)),iface,cli_counters,parity_interval=10)
+                stack.callback(pinned.retire)
             else:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
             stage='setup'
@@ -412,7 +413,7 @@ def native_profile(*,use_native):
                     yield
                     guard()
             def counter():
-                return pinned.read(verify=pinned.native_reads%10==0) if use_native else cli_counters()
+                return pinned() if use_native else cli_counters()
             def probe():
                 nonlocal echo_rounds
                 values=rounds.collect(transport) if use_native else tuple(pool.map(sqm.ping,names))
