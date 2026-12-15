@@ -109,6 +109,7 @@ def replace_rc(path,data):
         with os.fdopen(fd,'wb') as f:
             f.write(data);f.flush();os.fsync(f.fileno())
         os.replace(tmp,path)
+        sync_directory(path.parent)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 
@@ -276,6 +277,111 @@ def migration_plan(data,config,state):
                 note='Read-only prototype; rc.conf remains authoritative. No save, start or migration.')
 
 
+PENDING_SETTINGS='pending-settings.json'
+
+
+def sync_directory(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def validate_service_edit(data,values):
+    service_settings(data)
+    validate(values)
+    if diagnostic_rc_options(data):
+        raise ValueError('Custom service settings require CLI management')
+    if parse_rc(data).get(PREFIX+'runtime','legacy')=='isolated' and (
+            values['active']!='YES' or values['snapshot_interval']!='1'):
+        raise ValueError('Isolated runtime requires active mode and a one-second interval')
+
+
+def pending_settings(state,data):
+    try:
+        row=sqm.bounded_private_json(Path(state)/PENDING_SETTINGS,16384)
+    except FileNotFoundError:
+        return None
+    if (type(row) is not dict or set(row)!={'schema','base','target','settings'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            any(type(row[k]) is not str or not re.fullmatch(r'[a-f0-9]{64}',row[k])
+                for k in ('base','target'))):
+        raise ValueError('Invalid pending settings receipt')
+    validate_service_edit(data,row['settings'])
+    current=revision(data)
+    if current==row['target']:
+        if settings(data)!=row['settings']:
+            raise ValueError('Pending settings target mismatch')
+    elif current!=row['base'] or revision(render(data,row['settings']))!=row['target']:
+        raise ValueError('Pending settings conflict with rc configuration; review CLI')
+    return row
+
+
+def settings_view(state,data):
+    row=pending_settings(state,data)
+    return dict(settings=row['settings'] if row else settings(data),
+                revision=row['target'] if row else revision(data),
+                active_settings=settings(data),
+                settings_pending=bool(row and revision(data)!=row['target']))
+
+
+def edit_guard(state):
+    sqm.require_no_reload(state)
+    sqm.require_setup_finalized(state)
+    for name in ('install-resume.json','upgrade-pending.json','broker-pending.json'):
+        if os.path.lexists(Path(state)/name):
+            raise ValueError('Incomplete transaction; review before saving')
+
+
+def stage_settings(state,data,values):
+    row=dict(schema=1,base=revision(data),target=revision(render(data,values)),
+             settings=values)
+    path=Path(state)/PENDING_SETTINGS
+    sqm.atomic_json(path,row)
+    if pending_settings(state,data)!=row:
+        raise ValueError('Pending settings verification failed')
+    return row
+
+
+def commit_pending(state,rc,data,row):
+    # Caller owns settings, supervisor and writer locks. The durable receipt
+    # survives interruption before or after the atomic rc replacement.
+    stopped_clean(state)
+    edit_guard(state)
+    if read_rc(rc)!=data or pending_settings(state,data)!=row:
+        raise ValueError('Settings changed; reload the page')
+    if revision(data)!=row['target']:
+        replace_rc(rc,render(data,row['settings']))
+    committed=read_rc(rc)
+    if revision(committed)!=row['target'] or pending_settings(state,committed)!=row:
+        raise ValueError('Pending settings commit not verified')
+    (Path(state)/PENDING_SETTINGS).unlink()
+    sync_directory(state)
+
+
+def promote_pending(state,rc=RC):
+    """Internal pre-start operation. No service action or journal mutation."""
+    state=Path(state)
+    if not os.path.lexists(state/PENDING_SETTINGS):
+        return True
+    with sqm.open_lock(state/'settings.lock') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        data=read_rc(rc)
+        row=pending_settings(state,data)
+        if row is None:
+            return True
+        if running():
+            raise ValueError('Stop the service before applying pending settings')
+        edit_guard(state)
+        if recovery_pending(state):
+            # Retain the old source fingerprint for reboot recovery.
+            return False
+        with sqm.open_lock(state/'supervisor.lock') as sl, sqm.open_lock(sqm.WRITER_LOCK) as wl:
+            fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            commit_pending(state,rc,data,row)
+    return True
+
+
 def stopped_clean(state):
     sqm.require_no_reload(state)
     resume=Path(state)/'install-resume.json'
@@ -299,7 +405,7 @@ def apply_restart(payload,state,rc=RC):
         raise ValueError('Invalid apply request')
     values=validate(payload['settings'])
     data=read_rc(rc)
-    if payload['revision']!=revision(data):
+    if payload['revision']!=settings_view(state,data)['revision']:
         raise ValueError('Settings changed; reload the page')
     service_settings(data)
     if diagnostic_rc_options(data):
@@ -337,22 +443,34 @@ def save(payload,state,rc=RC):
     if not isinstance(payload,dict) or set(payload)!= {'revision','settings'}:
         raise ValueError('Invalid request')
     values=validate(payload['settings'])
-    data=read_rc(rc)
-    if payload['revision']!=revision(data): raise ValueError('Settings changed; reload the page')
-    new=render(data,values)
-    stopped_clean(state)
-    # Prevent concurrent supervisor or foreground trial while changing settings.
-    with sqm.open_lock(state/'supervisor.lock') as sl, sqm.open_lock(sqm.WRITER_LOCK) as wl:
-        fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with sqm.open_lock(state/'settings.lock') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        data=read_rc(rc)
+        if payload['revision']!=settings_view(state,data)['revision']:
+            raise ValueError('Settings changed; reload the page')
+        validate_service_edit(data,values)
+        edit_guard(state)
+        if running():
+            if read_rc(rc)!=data:
+                raise ValueError('Settings changed; reload the page')
+            stage_settings(state,data,values)
+            return dict(status='ok',message='Settings saved for next clean start. Running settings unchanged.')
         stopped_clean(state)
-        if read_rc(rc)!=data: raise ValueError('Settings changed; reload the page')
-        replace_rc(rc,new)
+        with sqm.open_lock(state/'supervisor.lock') as sl, sqm.open_lock(sqm.WRITER_LOCK) as wl:
+            fcntl.flock(sl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(wl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            stopped_clean(state)
+            if read_rc(rc)!=data:
+                raise ValueError('Settings changed; reload the page')
+            row=stage_settings(state,data,values)
+            commit_pending(state,rc,data,row)
     return dict(status='ok',message='Settings saved. Start the service explicitly to apply.')
 
 def start(state):
     stopped_clean(state)
     sqm.require_setup_finalized(state)
+    if not promote_pending(state):
+        raise ValueError('Resolve recovery before applying pending settings')
     validate(settings(read_rc()))
     if run_service('onedoctor').returncode!=0:
         raise ValueError('Doctor did not pass; check setup before starting')
@@ -385,7 +503,7 @@ def decode(value):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan','migration-verify'))
+    p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan','migration-verify','promote-pending'))
     p.add_argument('payload',nargs='?')
     args=p.parse_args()
     try:
@@ -393,6 +511,8 @@ def main():
         if (args.action=='save') != (args.payload is not None):
             raise ValueError('Unexpected payload')
         state=STATE if args.action in ('migration-plan','migration-verify') else sqm.private_dir(STATE)
+        if args.action=='promote-pending':
+            return 0 if promote_pending(state) else 3
         if args.action=='migration-verify':
             data=read_rc()
             config=sqm.config_bytes()
@@ -411,8 +531,8 @@ def main():
             if result['blockers']: result['state']='review_required'
         elif args.action=='get':
             data=read_rc()
-            result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
-                        revision=revision(data),running=running(),
+            result=dict(status='ok',**settings_view(state,data),rate_policy=rate_policy_info(),
+                        running=running(),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
@@ -432,7 +552,7 @@ def main():
     except (OSError,subprocess.SubprocessError,RecursionError,OverflowError):
         result=dict(status='failed',message='Operation failed, busy or timed out. Check CLI status before retrying.')
     print(json.dumps(result,allow_nan=False))
-    return 0
+    return 2 if args.action=='promote-pending' else 0
 
 if __name__=='__main__':
     sys.exit(main())
