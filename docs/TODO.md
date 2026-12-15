@@ -339,6 +339,14 @@ regulation or safety benefit.
   prior fixture configd_socket_write_access=true (observed before Capsicum).
   No real configd connection; do not assume sandbox pass implies account
   permissions are restrictive. Review installed service account and policy.
+- [x] Remember the most recent independently confirmed step per direction
+  within the current broker policy epoch, separately from a higher saved
+  target. On a verified, fully clean rollback to that exact lower step,
+  replace invalid higher advice with the lower confirmed step even when
+  the demand transition is ambiguous. Preserve original confirmation
+  age; no change to schema, recovery, worker injection or write authority.
+  Do not use the exception for actual reductions, bad quality, congestion,
+  changed epoch or expired evidence. Both-direction regression tests.
 - [ ] RC2 native lifecycle/soak, further warm retrace improvements, GUI and
   security review remain required before release.
 
