@@ -151,7 +151,8 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(result['history'],[])
 
 
-    def test_recent_history_ignores_ambiguous_json_and_exact_duplicate_timestamps(self):
+    def test_recent_history_rejects_ambiguous_json_and_preserves_raw_duplicate_timestamps(self):
+        import overview
         with tempfile.TemporaryDirectory() as d:
             sqm.append_history(d,sample(1))
             sqm.append_history(d,dict(sample(1),traffic_mbps=[3,4]))
@@ -163,6 +164,9 @@ class HistoryTests(unittest.TestCase):
                 stream.write(b'{"updated_at":5,"other":NaN}\n')
                 stream.write(b'{"updated_at":6,"other":1e999}\n')
             rows=sqm.read_history(d,10)
-            self.assertEqual([r['updated_at'] for r in rows],[1,1.125])
-            self.assertEqual(rows[0]['traffic_mbps'],[3,4])
+            self.assertEqual([r['updated_at'] for r in rows],[1,1,1.125])
+            self.assertEqual(rows[1]['traffic_mbps'],[3,4])
+            projected=overview.overview(d)['history']
+            self.assertEqual([r['updated_at'] for r in projected],[1,1.125])
+            self.assertEqual(projected[0]['traffic_mbps'],[3,4])
             self.assertEqual(sqm.read_history(d,1)[0]['updated_at'],1.125)
