@@ -74,6 +74,28 @@ def echo_target_projection(row,count):
     return projected
 
 
+def echo_pair_projection(row,count):
+    """Quorum confusion matrix and sequential timing, no raw samples."""
+    q=row.get('quorum_comparison')
+    t=row.get('pair_timing')
+    if (type(q) is not dict or set(q)!={'both','native_only','cli_only','neither'} or
+            any(type(v) is not int or not 0<=v<=count for v in q.values()) or sum(q.values())!=count):
+        return None
+    expected=dict(native_quorum_samples=q['both']+q['native_only'],
+                  cli_quorum_samples=q['both']+q['cli_only'],
+                  matching_quorum_samples=q['both']+q['neither'])
+    if any(type(row.get(k)) is not int or row[k]!=v for k,v in expected.items()):
+        return None
+    keys=('median_gap_ms','max_gap_ms','median_span_ms','max_span_ms')
+    if (type(t) is not dict or set(t)!=set(keys)|{'pairs'} or
+            type(t['pairs']) is not int or t['pairs']!=count or
+            any(type(t[k]) not in (int,float) or not 0<=t[k]<=30000 for k in keys) or
+            t['median_gap_ms']>t['max_gap_ms'] or t['median_span_ms']>t['max_span_ms'] or
+            t['median_gap_ms']>t['median_span_ms'] or t['max_gap_ms']>t['max_span_ms']):
+        return None
+    return dict(quorum_comparison=q,pair_timing=t)
+
+
 def profile_projection(row,name,count):
     """Bounded benchmark fields, never grant native runtime authority."""
     keys=('native_counter_reads_including_final','counter_cli_parity_checks','probe_rounds')
@@ -253,6 +275,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 item['ok']=item['ok'] and targets is not None
                 if targets is not None:
                     item['target_comparison']=targets
+            if name=='echo' and (sandbox_user is not None or 'quorum_comparison' in row or 'pair_timing' in row):
+                pairs=echo_pair_projection(row,count)
+                item['ok']=item['ok'] and pairs is not None
+                if pairs is not None:
+                    item.update(pairs)
             timing=row.get('timing')
             if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
                     all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
