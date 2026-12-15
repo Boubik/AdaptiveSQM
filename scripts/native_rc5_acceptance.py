@@ -40,11 +40,13 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_native_api_shadow.py','test_virtual_soak.py','test_virtual_capacity.py','test_wan_epoch_rebind.py','test_boot_recovery.py','test_rc_shutdown_lifecycle.py')
 
 
-def commands(user,live):
+def commands(user,live,require_boot_recovery=False):
     py=(sys.executable,'-B')
     for pattern in TESTS:
         yield pattern,py+('-m','unittest','discover','-s','tests','-p',pattern),False,90
     yield 'installation_plan',('/bin/sh','install.sh','--check'),False,90
+    if require_boot_recovery:
+        yield 'boot_recovery_capability',py+('scripts/native_boot_capability.py',),True,15
     for name in ('native_isolation','native_controller_channel','native_regulation_cycle',
                  'native_session_lifecycle','native_worker_rotation'):
         yield name,py+('scripts/'+name+'.py','--fixture-user',user),True,90
@@ -77,7 +79,7 @@ def run_one(argv,report_json,timeout):
                             'collection_timing','measurement_cpu_ms','measurement_commands',
                             'measurement_mode','measurement_combined_cpu_ms','measurement_elapsed_seconds',
                             'samples','baseline_ready_samples','probe_quality_samples',
-                            'failed_stage','error'):
+                            'failed_stage','error','boot_id_supported','boot_id_stable'):
                     if key in row:
                         result[key]=row[key]
     except (OSError,ValueError,subprocess.SubprocessError,RecursionError):
@@ -149,9 +151,9 @@ def stopped_state():
         return dict(ok=False,error='stopped_state_not_verified')
 
 
-def collect(user,live=False,stopped=False):
+def collect(user,live=False,stopped=False,require_boot_recovery=False):
     result=dict(schema=1,ok=False,production_authorization=False,
-                live_measurements=live,service_mode='stopped' if stopped else 'running',checks={})
+                live_measurements=live,require_boot_recovery=require_boot_recovery,service_mode='stopped' if stopped else 'running',checks={})
     try:
         before=native_integrity.collect()
     except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
@@ -166,7 +168,7 @@ def collect(user,live=False,stopped=False):
     if not initial['ok']:
         return result
     try:
-        for name,argv,report_json,timeout in commands(user,live):
+        for name,argv,report_json,timeout in commands(user,live,require_boot_recovery):
             if stopped and check()!=initial:
                 result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed')
                 break
@@ -196,10 +198,12 @@ def main():
     parser.add_argument('--live-measurements',action='store_true')
     parser.add_argument('--stopped-service',action='store_true',
                         help='require stopped clean service and unchanged configured shaper')
+    parser.add_argument('--require-boot-recovery',action='store_true',
+                        help='require stable native kernel boot ID support')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
-    row=collect(args.fixture_user,args.live_measurements,args.stopped_service)
+    row=collect(args.fixture_user,args.live_measurements,args.stopped_service,args.require_boot_recovery)
     print(json.dumps(row,sort_keys=True,indent=2))
     return 0 if row['ok'] else 2
 
