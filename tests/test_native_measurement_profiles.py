@@ -84,6 +84,10 @@ class MeasurementProfileTests(unittest.TestCase):
         self.assertGreater(slow['saved_ping_invocations'],0)
         self.assertNotIn('skip_low',slow['reasons'])
         self.assertEqual(slow['reference_ping_invocations'],60)
+        self.assertEqual(len(result['cautious_variants']),4)
+        self.assertTrue(all(r['cautious_requalification'] for r in result['cautious_variants']))
+        self.assertEqual(result['cautious_variants'][0]['saved_ping_invocations'],0)
+        self.assertNotIn('skip_low',result['cautious_variants'][-1]['reasons'])
 
 
     def test_experimental_source_injection_requires_both_and_lean_profile(self):
