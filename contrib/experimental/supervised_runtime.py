@@ -185,8 +185,23 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
         if stopping() or clock()>=deadline:
             raise ValueError('WAN rebind interrupted or expired')
         return route_rebind_observation(backend,config,initial)
-    with gate.hold(epoch,stopping=stopping):
-        first=read()
+    # A new address may precede usable Internet access. Retry only typed,
+    # known network unavailability before the first accepted proof.
+    for _ in range(60):
+        try:
+            with gate.hold(epoch,stopping=stopping):
+                first=read()
+            break
+        except (sqm.RouteUnavailable,sqm.WANInterrupted) as exc:
+            if exc.reason not in ('wan_interface_missing','wan_no_ipv4',
+                                  'probe_route_mismatch','probe_quorum_lost'):
+                raise
+            if stopping() or clock()>=deadline:
+                raise ValueError('WAN rebind interrupted or expired') from exc
+            progress()
+            sleep(min(2.,max(0.,deadline-clock())))
+    else:
+        raise ValueError('WAN rebind interrupted or expired')
     quiet=clock()+15.
     while not stopping() and clock()<quiet and clock()<deadline:
         progress()
