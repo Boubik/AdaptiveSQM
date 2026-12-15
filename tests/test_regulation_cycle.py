@@ -483,7 +483,7 @@ class CycleTests(unittest.TestCase):
             self.v.route='d'*64
             return self.v.rtts
         self.v.collector.probes=probes
-        with self.assertRaisesRegex(ValueError,'route changed'):
+        with self.assertRaisesRegex(ValueError,'Verified WAN epoch changed'):
             self.cycle.step()
         self.assertEqual(self.client.sequence,0)
         self.assertEqual(self.v.writes,[])
