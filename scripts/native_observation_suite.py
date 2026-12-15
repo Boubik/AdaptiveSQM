@@ -107,6 +107,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 if type(value) is dict and set(value)=={'median_ms','max_ms'} and all(
                         type(v) in (int,float) and 0<=v<=10**9 for v in value.values()):
                     item[key]=value
+            if name=='passive' and row.get('datalink') in ('raw','null'):
+                item['datalink']=row['datalink']
             timing=row.get('timing')
             if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
                     all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
@@ -144,7 +146,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 item['failure_code']=row['failure_code']
             if name=='passive' and item.get('failed_stage')=='capture_open' and row.get('failure_code') in (
                     'bpf_scope','bpf_version','bpf_buffer','bpf_attach','bpf_datalink',
-                    'bpf_direction','bpf_timestamp','bpf_filter','bpf_rights','bpf_device','bpf_unknown'):
+                    'bpf_direction','bpf_timestamp','bpf_filter','bpf_rights','bpf_device','bpf_unknown',
+                    'bpf_layout_changed','bpf_descriptor_metadata'):
                 item['failure_code']=row['failure_code']
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
             item.clear()
