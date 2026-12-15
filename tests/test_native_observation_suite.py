@@ -230,3 +230,18 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(row['ok'],valid)
             self.assertEqual(row['stages'][-2].get('target_comparison'),
                              base['target_comparison'] if valid else None)
+
+
+    def test_passive_reference_exclusions_must_reconcile_with_round_counts(self):
+        base=dict(reference_rounds=10,reference_quorum_rounds=9,paired_fresh_windows=5,
+            reference_quorum_without_fresh_pair=4,reference_exclusions=dict(no_quorum=1,
+                insufficient_freshness=2,reference_too_slow=1,capture_too_late=1))
+        for good in (True,False):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            reply=dict(base,reference_quorum_rounds=9 if good else 8)
+            replies[-1]=self.child(40,**reply)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                result=suite.run(include_latency=True,guard=lambda:True)
+            self.assertEqual(result['ok'],good)
+            self.assertEqual(result['stages'][-1].get('reference_exclusions'),
+                             base['reference_exclusions'] if good else None)
