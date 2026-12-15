@@ -44,6 +44,13 @@ class CounterReader:
         return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
 
 
+class CounterEpochFault(ValueError):
+    """Fixed diagnostic category; no source values or interface names."""
+    def __init__(self,reason):
+        self.reason=reason
+        super().__init__(reason)
+
+
 class PinnedCounter:
     """One lab counter epoch, never silently substitute a different source.
 
@@ -59,14 +66,18 @@ class PinnedCounter:
         self.index=self.previous=self.minimum=None
         self.closed=False
         self.native_reads=self.parity_checks=0
+        self.failure=None
 
     def read(self,*,verify=False):
         if self.closed or type(verify) is not bool:
             raise ValueError('Counter epoch closed or invalid policy')
         try:
             verify=verify or self.index is None
+            stage='cli_before' if verify else 'native_read'
             first=self.cli() if verify else None
+            stage='native_read'
             row=self.reader.collect(self.interface)
+            stage='native_schema'
             if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
                     type(row['schema']) is not int or row['schema']!=1 or
                     not shadow.integer(row['ifindex'],1,2**32-1) or
@@ -75,13 +86,17 @@ class PinnedCounter:
             current=tuple(row['counters'])
             if (self.index is not None and row['ifindex']!=self.index or
                     self.minimum is not None and any(a<b for a,b in zip(current,self.minimum))):
+                stage='native_epoch'
                 raise ValueError('Native counter epoch changed')
             if verify:
+                stage='cli_before'
                 if self.previous is not None and (type(first) is not tuple or len(first)!=2 or
                         not all(shadow.integer(v,0,2**64-1) for v in first) or
                         any(a<b for a,b in zip(first,self.minimum))):
                     raise ValueError('CLI counter epoch changed')
+                stage='cli_after'
                 last=self.cli()
+                stage='cli_parity'
                 shadow.counters(row,first,last)
                 self.parity_checks+=1
             self.index=row['ifindex']
@@ -91,6 +106,11 @@ class PinnedCounter:
             self.minimum=last if verify else current
             self.native_reads+=1
             return current
+        except (ValueError,OSError,RuntimeError,TypeError,KeyError,AttributeError,
+                OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+            self.closed=True
+            self.failure=stage
+            raise CounterEpochFault(stage) from exc
         except BaseException:
             self.closed=True
             raise
