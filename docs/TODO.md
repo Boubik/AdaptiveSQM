@@ -114,6 +114,9 @@ regulation or safety benefit.
   with pinned address/direction and exact header-only SYN/SYN+ACK filtering.
   Offline CI 49460293883 passed parser parity and mutation tests. Native installation
   and kernel interpreter parity still pending.
+- [x] Native C BPF descriptor setup and atomic record decoder, fixed filter
+  parity and bounded fixture tests. Read-only descriptor, locked filter and
+  restricted statistics ioctl; no service caller or native ABI validation yet.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes
@@ -161,4 +164,4 @@ commit f35761e, docs/TODO.md line 103, generic-api-key. Reviewed the
 immutable source and commit diff: prose only, no credential. Record one
 commit-specific fingerprint in .gitleaksignore; retain full-history
 redacted scanning, all rules, failure exit status and release gating.
-No history rewrite. CI verification of this correction pending.
+No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
