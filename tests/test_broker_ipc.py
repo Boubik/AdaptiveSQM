@@ -169,3 +169,17 @@ class BrokerIPCTests(unittest.TestCase):
             ipc.execute(session.policy,backend,request(),live_check=dead)
         self.assertEqual(backend.events,[])
         self.assertTrue(session.policy.closed)
+
+
+    def test_custom_frame_budget_rejects_oversize_before_payload(self):
+        from unittest.mock import Mock
+        for invalid in (0,True,policy.MAX_FRAME+1,512.0):
+            sock=Mock()
+            with self.assertRaises(ValueError):
+                ipc.read_frame(sock,max_size=invalid)
+            sock.recv.assert_not_called()
+        self.b.sendall(struct.pack('!H',513))
+        with self.assertRaises(ValueError):
+            ipc.read_frame(self.a,max_size=512)
+        self.b.sendall(struct.pack('!H',512)+b'x'*512)
+        self.assertEqual(ipc.read_frame(self.a,max_size=512),b'x'*512)
