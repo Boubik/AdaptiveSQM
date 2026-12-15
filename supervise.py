@@ -92,8 +92,16 @@ def isolated_heartbeat(state,session,pid):
         return None
 
 
+def monitor_event(**fields):
+    """Best-effort diagnostics; a broken log must not interrupt cleanup."""
+    try:
+        emit(**fields)
+    except (OSError,ValueError):
+        pass
+
+
 def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.monotonic,sleep=time.sleep,
-                       allow_boot_review=False):
+                       allow_boot_review=False,stop_signal=lambda:None):
     """Explicit supervisor monitor, finite or continuous; no automatic fallback.
 
     Parent selects the exact child/session before it can start. No restart,
@@ -113,12 +121,15 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     child=spawn_isolated_child(args,binding,count,lock,session)
     fault=False
     requested_stop=False
+    monitor_fault=None
+    forced_kill=False
+    received_signal=None
     seen=None
     started=last_progress=last_status=clock()
     def selected():
         status('running',worker_pid=child.pid,runtime='isolated',runtime_session=session)
     def terminate(grace=ISOLATED_FAULT_GRACE):
-        nonlocal fault
+        nonlocal fault,forced_kill
         if child.poll() is None:
             child.terminate()
             try:
@@ -127,6 +138,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 child.kill()
                 child.wait(timeout=5)
                 fault=True
+                forced_kill=True
     try:
         selected()
         while child.poll() is None:
@@ -140,19 +152,37 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 last_status=now
             if stopping():
                 requested_stop=True
+                received_signal=stop_signal()
+                if received_signal not in ('sigterm','sigint'):
+                    received_signal=None
+                monitor_event(event='supervisor_stop_requested',
+                              reason=received_signal or 'stop_requested',
+                              runtime_session=session,supervisor_pid=os.getpid())
                 terminate(ISOLATED_STOP_GRACE)
                 break
             if now-last_progress>30 or (count is not None and now-started>count*3+60):
                 fault=True
+                monitor_fault='watchdog_timeout' if now-last_progress>30 else 'finite_budget_timeout'
                 terminate()
                 break
             sleep(.25)
     finally:
         terminate()
     # A success exit cannot authorize disappearance of unresolved recovery.
-    fault=(fault or child.returncode!=0 or journal.exists() or journal.is_symlink() or
+    unresolved=journal.exists() or journal.is_symlink()
+    fault=(fault or child.returncode!=0 or unresolved or
            (count is None and not requested_stop))
-    status('fault' if fault else 'stopped',runtime='isolated',runtime_session=session)
+    phase='fault' if fault else 'stopped'
+    reason=(monitor_fault or ('forced_kill' if forced_kill else None) or
+            ('unresolved_recovery' if unresolved else None) or
+            ('broker_exit_nonzero' if child.returncode!=0 else None) or
+            ('unexpected_broker_exit' if count is None and not requested_stop else None) or
+            (received_signal or 'stop_requested' if requested_stop else 'finite_completed'))
+    status(phase,runtime='isolated',runtime_session=session,reason=reason)
+    monitor_event(event='supervisor_finished',reason=reason,outcome=phase,
+                  runtime_session=session,supervisor_pid=os.getpid(),
+                  worker_status=child.returncode,stop_signal=received_signal,
+                  requested_stop=requested_stop,fault=bool(fault))
     return int(fault)
 
 
@@ -320,8 +350,11 @@ def main():
                     '--decrease-rtt',str(thresholds[1]),'--severe-rtt',str(thresholds[2])])
         if args.active: cmd+=['--apply','--service']
         stopping=False
-        def stop(_signum,_frame):
-            nonlocal stopping
+        received_stop_signal=None
+        def stop(signum,_frame):
+            nonlocal stopping,received_stop_signal
+            if received_stop_signal is None:
+                received_stop_signal={signal.SIGTERM:'sigterm',signal.SIGINT:'sigint'}.get(signum)
             stopping=True
         signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
         reconnects=sqm.QuorumEpisodes()
@@ -386,7 +419,7 @@ def main():
                 # isolated session, including launch failure.
                 try:
                     return run_isolated_child(args,token,None,lock,status,lambda:stopping,
-                                              allow_boot_review=True)
+                                              allow_boot_review=True,stop_signal=lambda:received_stop_signal)
                 except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
                     status('fault',reason='isolated_runtime_fault')
                     return 1
