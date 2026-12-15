@@ -214,3 +214,53 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(native.CaptureReadError):
             reader.collect((20,16384,4),1)
         self.assertEqual(len(addresses),3)
+
+
+    def test_readiness_is_only_hint_and_timeout_still_drains_both(self):
+        import select
+        for events in ([],[(20,select.POLLIN)],[(20,select.POLLIN),(21,select.POLLIN)]):
+            reader,close,pair=self.fixture()
+            poll=Mock()
+            poll.poll.return_value=events
+            reader.collect.return_value=((),0)
+            self.assertEqual(pair.wait_readable(500,poll_factory=lambda:poll),bool(events))
+            poll.poll.assert_called_once_with(500)
+            self.assertEqual([c.args for c in poll.register.call_args_list],
+                             [(20,select.POLLIN),(21,select.POLLIN)])
+            reader.collect.assert_not_called()
+            row=pair.collect()
+            self.assertTrue(row['ok'])
+            self.assertEqual([c.args[1] for c in reader.collect.call_args_list],[0,1])
+            close.assert_not_called()
+
+    def test_readiness_fault_closes_pair_before_any_packet_read(self):
+        import select
+        for events in ([(20,select.POLLHUP)],[(20,select.POLLIN|select.POLLERR)],
+                       [(99,select.POLLIN)],[(20,select.POLLIN)]*2,OSError('fixture')):
+            reader,close,pair=self.fixture()
+            poll=Mock()
+            if isinstance(events,Exception):
+                poll.poll.side_effect=events
+            else:
+                poll.poll.return_value=events
+            with self.assertRaises(native.CaptureReadError) as caught:
+                pair.wait_readable(250,poll_factory=lambda:poll)
+            self.assertEqual(caught.exception.code,'capture_wait')
+            self.assertTrue(pair.closed)
+            reader.collect.assert_not_called()
+            self.assertEqual([c.args[0] for c in close.call_args_list],[20,21])
+
+    def test_readiness_real_pipe_without_network(self):
+        import os
+        reader,_,pair=self.fixture()
+        a,b=os.pipe()
+        c,d=os.pipe()
+        try:
+            pair.handles=((a,16384,4),(c,16384,4))
+            self.assertFalse(pair.wait_readable(250))
+            os.write(d,b'x')
+            self.assertTrue(pair.wait_readable(250))
+            reader.collect.assert_not_called()
+        finally:
+            for fd in (a,b,c,d):
+                os.close(fd)
