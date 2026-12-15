@@ -123,6 +123,15 @@ class HandshakeRTT:
                     latest_age_seconds=at-times[-1] if times else None,
                     saturated=at<self._blocked_until)
 
+    def project_recent(self,at):
+        """Two-second RTT aggregate at report time, without advancing ordering."""
+        if not finite_time(at) or (self._last is not None and at<self._last):
+            raise ValueError('Invalid passive projection time')
+        values=sorted(v for t,v in self._samples if 0<=at-t<=2.)
+        n=len(values)
+        return dict(samples=n,median_ms=round(statistics.median(values),3) if n else None,
+                    p90_ms=round(values[math.ceil(.9*n)-1],3) if n else None)
+
     def summary(self,at):
         self._advance(at)
         values=sorted(v for _,v in self._samples)
