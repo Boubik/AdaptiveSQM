@@ -13,8 +13,13 @@ regulation or safety benefit.
   usable select widths, collapsed extra information; offline CI passed.
 - [ ] Complete target soak: exceed previous 10758-sample failure point, multiple
   worker rotations, active download/upload, ordinary unrelated configuration saves.
-  Report at 2026-12-15 04:16:35 CET: 3303 samples, ready, 17 writes, 9 gains,
-  189.3/31 Mbps, 14.82% one-core CPU, 17.51 commands/s; first rotation not yet observed.
+  Latest report 2026-12-15 07:37:24 CET: exact candidate, 8278 samples,
+  22 writes, 10 gains, 186.9/31 Mbps, ready, 13.38% one-core average CPU,
+  17.37 commands/s. Two completed 3500-sample worker rotations; config.xml
+  modified 05:42 CET during this session. Journal settled, no pending gain,
+  boot provenance present; compact log tail does not prove entire uptime.
+  Broker RSS 62340 KiB, worker 22276 KiB, supervisor 27948 KiB; single point.
+  Prior failure threshold not yet exceeded; continue soak.
 - [ ] Verify controlled WAN disconnect/reconnect, clean stop/restore, explicit
   restart, startup with delayed connectivity, boot behavior and VM-only abrupt
   power loss. Keep console access and verify exact recovery evidence.
@@ -239,6 +244,10 @@ regulation or safety benefit.
 - [x] Separate stateful cadence planning from active completion in offline
   shadow; one pending cycle, no result accepted on a skipped cycle, gap
   reset and explicit epoch reset. No production probe reduction yet.
+- [x] Native lean acceptance computes conservative idle-only cadence
+  counterfactual from successful always-probe observations, lagged readiness,
+  full brackets active and no assumption of passive comparability.
+  No actual probes skipped; failed quorum invalidates the measurement run.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.

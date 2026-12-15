@@ -23,6 +23,7 @@ import broker_evidence
 import management as mg
 import identity_system
 import trusted_measurements
+from hybrid_probe_shadow import compare
 import upgrade
 from native_integrity import bounded_read
 
@@ -146,6 +147,38 @@ def benchmark_only():
     return row
 
 
+def cadence_reference_row(sample,previous):
+    """Conservative offline schedule from an always-probe lean observation.
+
+    A full bracket is always active. Readiness is lagged, not taken from
+    the current reference reply. No passive comparability assumption and
+    no gain pending because this measurement-only fixture cannot write.
+    """
+    kind=type(sample.evidence)
+    mode=('idle' if kind is trusted_measurements.IdleObservation else
+          'low_demand' if kind is trusted_measurements.LowDemandObservation else 'loaded')
+    if (sample.replies is None or len(sample.replies)!=3 or
+            any(v is not None and (type(v) not in (int,float) or not 0<=v<=60000)
+                for v in sample.replies)):
+        raise ValueError('Invalid cadence reference replies')
+    return dict(at=sample.evidence.measured_at,mode=mode,
+        ready=previous is not None and previous['observed_ready'],
+        pending=False,transition=previous is None or previous['mode']!=mode,
+        strict=mode=='loaded',passive_comparable=False,passive_warning=False,
+        passive=dict(recent_samples=0,latest_age_seconds=None,saturated=False),
+        reference_replies=sum(v is not None for v in sample.replies),
+        reference_excess_ms=sample.raw)
+
+
+def cadence_summary(rows):
+    # The collector itself aborts on unavailable quorum; these reports
+    # cover completed healthy cycles only, never measured outage behavior.
+    return dict(reference_complete_cycles=len(rows),passive_comparability=False,
+        variants=[compare(rows,idle_seconds=idle,low_seconds=low)
+                  for idle,low in ((1,1),(2,2),(3,2),(5,3))],
+        note='Counterfactual on successful native reference cycles; always-probe collector still sent all pings. Full brackets active; no passive equivalence, outage coverage or control parity claimed.')
+
+
 def collect(*,compact_poll=False,lean_poll=False):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
@@ -209,6 +242,8 @@ def collect(*,compact_poll=False,lean_poll=False):
         observations=dict(full=0,idle=0,low_demand=0)
         traffic_sum=[0.,0.]
         traffic_peak=[0.,0.]
+        cadence_rows=[]
+        previous_cadence=None
         with ThreadPoolExecutor(max_workers=3) as pool:
             collector=trusted_measurements.Collector(reader,
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
@@ -229,6 +264,10 @@ def collect(*,compact_poll=False,lean_poll=False):
                 kind=('idle' if isinstance(sample.evidence,trusted_measurements.IdleObservation) else
                       'low_demand' if isinstance(sample.evidence,trusted_measurements.LowDemandObservation) else 'full')
                 observations[kind]+=1
+                if lean_poll:
+                    reference=cadence_reference_row(sample,previous_cadence)
+                    cadence_rows.append(reference)
+                    previous_cadence=dict(mode=reference['mode'],observed_ready=sample.ready)
                 for i,v in enumerate(sample.traffic):
                     traffic_sum[i]+=v
                     traffic_peak[i]=max(traffic_peak[i],v)
@@ -238,6 +277,8 @@ def collect(*,compact_poll=False,lean_poll=False):
             # the last row was telemetry-only. No stale pair passes a lab run.
             collector.state(evidence.rates)
         result['observations']=observations
+        if lean_poll:
+            result['idle_cadence_shadow']=cadence_summary(cadence_rows)
         result['traffic_mean_mbps']=[round(v/COUNT,3) for v in traffic_sum]
         result['traffic_peak_mbps']=[round(v,3) for v in traffic_peak]
         result['collection_timing']=timing(durations)

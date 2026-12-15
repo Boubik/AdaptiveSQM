@@ -105,6 +105,7 @@ def run_one(argv,report_json,timeout):
                 for key in ('binding','identity','blockers','candidate_uid','candidate_gid',
                             'ownership_audit','projection_benchmark','identity_benchmark',
                             'identity_observation_benchmark','observations','traffic_mean_mbps','traffic_peak_mbps',
+                            'idle_cadence_shadow',
                             'collection_timing','measurement_cpu_ms','measurement_commands',
                             'measurement_mode','measurement_combined_cpu_ms','measurement_elapsed_seconds',
                             'samples','baseline_ready_samples','probe_quality_samples',

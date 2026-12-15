@@ -57,3 +57,30 @@ class MeasurementProfileTests(unittest.TestCase):
             measurement.collect(lean_poll=True)
         with self.assertRaises(ValueError):
             measurement.collect(compact_poll=1)
+
+    def test_native_reference_cadence_keeps_full_and_low_demand_active(self):
+        from types import SimpleNamespace
+        from trusted_measurements import IdleObservation,LowDemandObservation
+        rows=[]
+        previous=None
+        for i in range(20):
+            kind=IdleObservation if 1<=i<18 else LowDemandObservation if i==18 else None
+            evidence=(kind('a'*64,'b'*64,(155000,30000),float(i),True) if kind else
+                      SimpleNamespace(measured_at=float(i)))
+            sample=SimpleNamespace(evidence=evidence,replies=(10.,12.,14.),
+                                   raw=1.,ready=True)
+            row=measurement.cadence_reference_row(sample,previous)
+            rows.append(row)
+            previous=dict(mode=row['mode'],observed_ready=sample.ready)
+        self.assertFalse(rows[0]['ready'])
+        self.assertTrue(rows[1]['transition'])
+        self.assertFalse(rows[2]['strict'])
+        self.assertTrue(rows[-1]['strict'])
+        result=measurement.cadence_summary(rows)
+        self.assertEqual(result['reference_complete_cycles'],20)
+        self.assertFalse(result['passive_comparability'])
+        baseline,_,_,slow=result['variants']
+        self.assertEqual(baseline['saved_ping_invocations'],0)
+        self.assertGreater(slow['saved_ping_invocations'],0)
+        self.assertNotIn('skip_low',slow['reasons'])
+        self.assertEqual(slow['reference_ping_invocations'],60)
