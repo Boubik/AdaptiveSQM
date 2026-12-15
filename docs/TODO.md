@@ -610,3 +610,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Enforce 512-byte receive budget and retire client at context exit.
 - [ ] Re-run stopped BPF acceptance on OPNsense to identify real
   capture_open cause; no assertion that target failure is resolved.
+
+
+- [x] Report five passive window coverage categories: empty, stale-only,
+  sparse (fewer than three recent samples), aged (latest older than one
+  second despite sufficient recent samples), fresh. Fresh-window median
+  of medians, median of p90 and median of p90-minus-median spread stay
+  separate from the ten-second history; no synthetic value when unavailable.
+  Reconcile compact report totals. These are overlapping-window summaries,
+  not unique sample statistics, path equivalence or write authority.
+- [ ] Use measured fresh coverage and spread for the advisory GUI once
+  actual target BPF and isolation have passed. Do not turn no-traffic or
+  stale passive windows into a successful active probe or zero RTT.
