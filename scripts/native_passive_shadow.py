@@ -20,7 +20,7 @@ import adaptive_sqm as sqm
 from native_backend import FirewallEpoch
 from native_echo_shadow import local_address,cpu,valid_replies
 from native_passive_reader import open_pair,CaptureOpenError
-from hybrid_probe_shadow import freshness
+from hybrid_probe_shadow import freshness,PairedChanges
 import passive_sandbox
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_passive_bpf.c'
@@ -47,6 +47,7 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
     rounds=quorums=paired=uncovered=0
     differences=[]
     recent_differences=[]
+    change_agreement=PairedChanges()
     stale_windows=0
     recent_windows=0
     for i in range(count):
@@ -102,8 +103,13 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
                 active_median=statistics.median(v for v in replies if v is not None)
                 differences.append(abs(median-active_median))
                 recent_differences.append(abs(recent_rtt['median_ms']-active_median))
-            elif quorum:
-                uncovered+=1
+                change_agreement.observe(collect_start,finished,active_median,recent_rtt['median_ms'])
+            else:
+                if quorum:
+                    uncovered+=1
+                # An unavailable or stale pair breaks the chain, even if
+                # the preceding passive window was fresh.
+                change_agreement.observe(finished,finished)
         accepted+=row['accepted_headers']
         with_rtt+=int(median is not None)
         last_median=median
@@ -128,7 +134,8 @@ def measure(count,collect,*,reference=None,clock=time.monotonic,cpu_clock=cpu,sl
             reference_echo_requests=3*rounds,
             median_absolute_reference_difference_ms=round(statistics.median(differences),3) if differences else None,
             median_absolute_recent_reference_difference_ms=round(statistics.median(recent_differences),3) if recent_differences else None,
-            reference_fresh_pair_percent=round(100*paired/quorums,2) if quorums else None)
+            reference_fresh_pair_percent=round(100*paired/quorums,2) if quorums else None,
+            paired_changes=change_agreement.report())
         result['note']+=' Reference comparison includes CLI echo CPU; different destinations and overlapping windows are not path comparability evidence.'
     return result
 
