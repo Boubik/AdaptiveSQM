@@ -556,10 +556,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Refuse clock regression and native-only reads that cross the deadline.
   Publish only the last successful endpoint's bracket provenance; clear on
   retirement and failures. Finite writable trial still brackets every read.
-- [x] Report both/one/neither independently bracketed traffic interval
+- [x] Report both/previous-only/current-only/neither independently bracketed traffic interval
   endpoints separately for full, idle and low-demand observations in
   stopped native profiles. Validate totals and feasible parity counts in
   compact acceptance. Not a proof of traffic correctness or authority.
-- [ ] Evaluate endpoint coverage on real WAN and compare a full-evidence
+- [x] Implement a fifth stopped profile, guarded_counter_full, with CLI
+  ICMP and explicit native counter bracket on prime, quorum check and
+  full collection; ordinary native-only reads remain eligible only under
+  periodic parity budget. The profile must report every full observation's
+  current endpoint as bracketed. Owned verified callback is retired with
+  the Collector; default runtime path is unchanged. Virtual transition
+  tests cover idle-to-busy and fresh calibration.
+- [ ] Evaluate endpoint coverage on real WAN and compare the full-evidence
   bracket policy with periodic checks. Never authorize a write using
   an unverified prior endpoint merely because the current read is bracketed.
