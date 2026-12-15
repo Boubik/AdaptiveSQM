@@ -213,3 +213,34 @@ class CounterShadowTests(unittest.TestCase):
             self.assertTrue(pinned.closed)
             with self.assertRaises(ValueError):
                 pinned.read()
+
+
+    def test_periodic_parity_is_enforced_by_source_and_retirement_is_terminal(self):
+        reader=Mock()
+        index=0
+        def native(_):
+            nonlocal index
+            index+=1
+            return dict(schema=1,ifindex=7,counters=[index*100,index*100])
+        reader.collect.side_effect=native
+        cli=Mock(side_effect=lambda:(index*100,index*100))
+        pinned=shadow.PinnedCounter(reader,'pppoe0',cli,parity_interval=2)
+        self.assertEqual([pinned() for _ in range(5)],[(i*100,i*100) for i in range(1,6)])
+        self.assertEqual(pinned.parity_checks,3)
+        self.assertEqual(cli.call_count,6)
+        pinned.retire()
+        pinned.retire()
+        with self.assertRaises(ValueError):
+            pinned.read(verify=True)
+        self.assertEqual(reader.collect.call_count,5)
+        for interval in (0,True,61,2.5):
+            with self.assertRaises(ValueError):
+                shadow.PinnedCounter(reader,'pppoe0',cli,parity_interval=interval)
+
+    def test_reusable_counter_source_has_no_lab_dependencies(self):
+        import subprocess
+        root=Path(__file__).resolve().parents[1]
+        command='import sys; import native_counter_source; assert not any(v in sys.modules for v in ("native_api_shadow","native_rc5_acceptance","adaptive_sqm"))'
+        p=subprocess.run([sys.executable,'-E','-s','-B','-c',command],
+                         cwd=root/'contrib/experimental',capture_output=True,timeout=10)
+        self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
