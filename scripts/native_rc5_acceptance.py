@@ -349,7 +349,7 @@ def compact_report(row):
               'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
               'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile',
               'samples','native_replies','cli_replies','native_quorum_samples','cli_quorum_samples',
-              'matching_quorum_samples','paired_replies','median_absolute_rtt_difference_ms',
+              'matching_quorum_samples','quorum_comparison','pair_timing','paired_replies','median_absolute_rtt_difference_ms',
               'max_absolute_rtt_difference_ms','target_comparison','idle_cadence','accepted_headers',
               'windows_with_rtt','windows_with_fresh_coverage','reference_rounds',
               'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
