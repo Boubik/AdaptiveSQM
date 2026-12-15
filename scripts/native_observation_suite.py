@@ -16,6 +16,8 @@ STAGES=(
     ('addresses','native_address_shadow.py',5),
     ('bandwidth','native_bandwidth_shadow.py',5),
     ('topology','native_topology_shadow.py',5),
+    ('fq_codel','native_fq_shadow.py',5),
+    ('combined','native_combined_shadow.py',5),
     ('original_probe','native_api_shadow.py',5),
 )
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
