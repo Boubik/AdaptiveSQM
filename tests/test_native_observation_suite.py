@@ -25,6 +25,10 @@ class ObservationSuiteTests(unittest.TestCase):
                 pair_timing=dict(pairs=10,median_gap_ms=20.,max_gap_ms=30.,median_span_ms=80.,max_span_ms=100.))
         if count==40:
             row.update(reference_rounds=10,reference_quorum_rounds=10,paired_fresh_windows=0,
+                cadence=dict(period_ms=250,reference_stride=4,empty_header_windows=40,
+                    cycles_over_period=0,median_start_gap_ms=270.,max_start_gap_ms=280.,
+                    cpu_percent_of_one_core=2.),collection_commands=dict(route=100,ifconfig=100,ping=30),
+                collection_guard_calls=100,reference_echo_requests=30,
                 windows_with_rtt=0,windows_with_recent_rtt=0,stale_only_windows=0,
                 windows_with_fresh_coverage=0,fresh_coverage_percent=0.,
                 coverage_breakdown=dict(empty=40,stale_only=0,sparse=0,aged=0,fresh=0),
@@ -423,3 +427,15 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertIsNotNone(suite.passive_coverage_projection(valid,40))
         valid['fresh_rtt_summary']['median_of_p90_ms']=1.
         self.assertIsNone(suite.passive_coverage_projection(valid,40))
+
+
+    def test_passive_cost_projection_checks_bounded_counts_and_command_scope(self):
+        base=json.loads(self.child(40).stdout)
+        self.assertIsNotNone(suite.passive_cost_projection(base,40))
+        for change in (dict(collection_guard_calls=79),
+                       dict(collection_commands=dict(ping=29)),
+                       dict(collection_commands=dict(ping=30,private=1)),
+                       dict(cadence=dict(base['cadence'],reference_stride=2)),
+                       dict(cadence=dict(base['cadence'],empty_header_windows=True)),
+                       dict(cadence=dict(base['cadence'],max_start_gap_ms=100.))):
+            self.assertIsNone(suite.passive_cost_projection(dict(base,**change),40))
