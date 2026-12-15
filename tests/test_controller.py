@@ -280,4 +280,23 @@ class LearnedCooldownTests(unittest.TestCase):
         self.assertEqual(s.results[-1]['outcome'],'no_confirmed_gain')
         self.assertIsNone(s.ctl.learned_hint[1])
 
+    def test_clean_trusted_rollback_defers_hint_revocation_only_with_ceiling(self):
+        for ceiling,raw,traffic,expected in (
+                (True,2.,(.1,.1),220.),
+                (False,2.,(.1,.1),None),
+                (True,31.,(.1,.1),None),
+                (True,2.,(150.,.1),None),
+                (True,2.,(.1,30.),None)):
+            with self.subTest(ceiling=ceiling,raw=raw,traffic=traffic):
+                ctl=sqm.Controller((40.,8.),(None,None))
+                ctl.learned_hint[0]=220.
+                ctl.probe=dict(i=0,old=200.,new=205.,before=195.,samples=[200.])
+                decision=ctl.step(10.,(205.,41.),traffic,2.,raw=raw,
+                                  trusted_gain='rollback',trusted_hint_ceiling=ceiling)
+                self.assertEqual(decision,(0,200.,'rollback_probe_trusted_evidence_lost'))
+                self.assertEqual(ctl.learned_hint[0],expected)
+                self.assertEqual(ctl.blocked_until[0],40.)
+                self.assertEqual(ctl.increase_scale[0],.5)
+                self.assertIsNone(ctl.probe)
+
 if __name__=='__main__': unittest.main(verbosity=2)
