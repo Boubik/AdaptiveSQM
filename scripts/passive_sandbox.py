@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 import native_api_shadow as shadow
-from native_passive_reader import NativeReader,CaptureOpenError
+from native_passive_reader import NativeReader,CaptureOpenError,CaptureReadError
 from hybrid_probe_shadow import freshness,number
 import broker_ipc
 import controller_channel as channel
@@ -58,7 +58,7 @@ for kind,maximum in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
     resource.setrlimit(kind,(value,value))
 phase=42
 sys.path.insert(0,stage)
-from native_passive_reader import NativeReader,Pair
+from native_passive_reader import NativeReader,Pair,CaptureReadError
 sys.path.pop(0)
 local=bytes.fromhex(local)
 phase=43
@@ -101,9 +101,13 @@ try:
         s.settimeout(10.)
         if s.recv(1)!=b"R":
             raise ValueError("Invalid fixed capture request")
-        row=pair.collect()
-        if row.get("ok") is not True or pair.closed:
-            raise ValueError("Capture epoch invalid")
+        try:
+            row=pair.collect()
+            if row.get("ok") is not True or pair.closed:
+                raise CaptureReadError("capture_merge")
+        except CaptureReadError as exc:
+            send(dict(schema=1,ok=False,sequence=sequence,failure_code=exc.code))
+            raise SystemExit(2)
         row["sequence"]=sequence
         send(row)
 finally:
@@ -183,6 +187,9 @@ class Client:
         self.datalink=datalink
         self.closed=False
 
+    def retire(self):
+        self.closed=True
+
     def collect(self):
         if self.closed or self.sequence>=self.count:
             raise ValueError('Capture sandbox closed')
@@ -192,7 +199,13 @@ class Client:
                 raise ValueError('Capture sandbox exited')
             self.sock.settimeout(1.)
             self.sock.sendall(b'R')
-            row=aggregate(channel.decode(broker_ipc.read_frame(self.sock)),self.sequence+1)
+            raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
+            if (type(raw) is dict and set(raw)=={'schema','ok','sequence','failure_code'} and
+                    type(raw['schema']) is int and raw['schema']==1 and raw['ok'] is False and
+                    type(raw['sequence']) is int and raw['sequence']==self.sequence+1):
+                self.guard()
+                raise CaptureReadError(raw['failure_code'])
+            row=aggregate(raw,self.sequence+1)
             self.guard()
             self.sequence+=1
             if self.sequence==self.count:
@@ -253,7 +266,7 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                 fd,_,_=handles.pop()
                 os.close(fd)
             phase='sandbox_ready'
-            row=channel.decode(broker_ipc.read_frame(parent,timeout=2))
+            row=channel.decode(broker_ipc.read_frame(parent,timeout=2,max_size=512))
             if (type(row) is not dict or set(row)!={'schema','ready','capsicum'} or
                     type(row['schema']) is not int or row['schema']!=1 or
                     row['ready'] is not True or row['capsicum'] is not True or proc.poll() is not None):
@@ -261,7 +274,11 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             phase='sandbox_guard'
             guard()
             entered=True
-            yield Client(parent,proc,guard,count,datalink=datalink)
+            client=Client(parent,proc,guard,count,datalink=datalink)
+            try:
+                yield client
+            finally:
+                client.retire()
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,EOFError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         if entered or isinstance(exc,CaptureOpenError):
