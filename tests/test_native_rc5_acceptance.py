@@ -143,9 +143,10 @@ class AcceptanceTests(unittest.TestCase):
             self.assertTrue(result['core_ok'])
             self.assertFalse(result['experimental_ok'])
             self.assertEqual(result['summary']['core']['not_run'],0)
-            self.assertEqual(result['summary']['experimental']['not_run'],12)
+            self.assertEqual(result['summary']['experimental']['not_run'],14)
             self.assertFalse(result['production_authorization'])
             self.assertTrue(shadow.call_args.kwargs['include_latency'])
+            self.assertTrue(shadow.call_args.kwargs['include_profiles'])
             self.assertTrue(shadow.call_args.kwargs['continue_on_failure'])
             self.assertEqual(shadow.call_args.kwargs['sandbox_user'],'nobody')
 
@@ -213,14 +214,14 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(result['core_ok'])
         self.assertIsNone(result['experimental_ok'])
         self.assertTrue(result['native_shadows']['intentionally_omitted'])
-        self.assertEqual(result['summary']['experimental']['not_run'],12)
+        self.assertEqual(result['summary']['experimental']['not_run'],14)
         self.assertEqual(run.call_count,result['summary']['core']['passed'])
         self.assertEqual(run.call_count,len(list(gate.commands('nobody',True,True,True))))
         shadow.assert_not_called()
 
     def test_full_suite_requires_every_experimental_stage(self):
         initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
-        stages=[dict(stage=name,ok=True) for name,_,_ in gate.shadows.STAGES+gate.shadows.LATENCY_STAGES]
+        stages=[dict(stage=name,ok=True) for name,_,_ in gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES]
         for rows,expected in ((stages,True),(stages[:-1],False),
                               (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=False)],False)):
             with patch.object(gate.native_integrity,'collect',return_value={}), \
