@@ -45,14 +45,14 @@ class NativeReader:
         self.library=library
         library.asqm_bpf_abi.argtypes=[]
         library.asqm_bpf_abi.restype=ctypes.c_uint32
-        if library.asqm_bpf_abi()!=1:
+        if library.asqm_bpf_abi()!=2:
             raise ValueError('BPF reader ABI mismatch')
         self.open=library.asqm_bpf_open
         self.open.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint,
-                            ctypes.POINTER(ctypes.c_uint32)]
+                            ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint32)]
         self.open.restype=ctypes.c_int
         self.read=library.asqm_bpf_read
-        self.read.argtypes=[ctypes.c_int,ctypes.c_uint32,ctypes.c_char_p,ctypes.c_uint,
+        self.read.argtypes=[ctypes.c_int,ctypes.c_uint32,ctypes.c_char_p,ctypes.c_uint,ctypes.c_uint,
                             ctypes.POINTER(Record),ctypes.c_size_t,
                             ctypes.POINTER(ctypes.c_uint32)]
         self.read.restype=ctypes.c_int
@@ -61,19 +61,20 @@ class NativeReader:
         if type(out) is not int or out not in (0,1):
             raise ValueError('Invalid capture direction')
         size=ctypes.c_uint32()
-        fd=self.open(self.interface.encode('ascii'),self.local,out,ctypes.byref(size))
+        layout=ctypes.c_uint32(0xffffffff)
+        fd=self.open(self.interface.encode('ascii'),self.local,out,ctypes.byref(size),ctypes.byref(layout))
         if fd<0:
             raise CaptureOpenError(fd)
-        if not 0<size.value<=MAX_BUFFER:
+        if not 0<size.value<=MAX_BUFFER or layout.value not in (0,4):
             os.close(fd)
             raise ValueError('Invalid BPF buffer size')
-        return fd,size.value
+        return fd,size.value,layout.value
 
     def collect(self,handle,out):
-        fd,size=handle
+        fd,size,layout=handle
         rows=(Record*MAX_PENDING)()
         drops=ctypes.c_uint32()
-        n=self.read(fd,size,self.local,out,rows,MAX_PENDING,ctypes.byref(drops))
+        n=self.read(fd,size,self.local,out,layout,rows,MAX_PENDING,ctypes.byref(drops))
         if not 0<=n<=MAX_PENDING:
             raise ValueError('Native BPF read refused')
         result=[]
@@ -102,7 +103,7 @@ class Pair:
         if not self.closed:
             self.closed=True
             error=None
-            for fd,_ in self.handles:
+            for fd,_,_ in self.handles:
                 try:
                     self._close(fd)
                 except OSError as exc:
@@ -174,6 +175,8 @@ def open_pair(library,interface,local,guard,*,clock=time.monotonic_ns):
             if any(handle[0]==old[0] for old in handles):
                 raise ValueError('Duplicate capture descriptor')
             handles.append(handle)
+        if handles[0][2]!=handles[1][2]:
+            raise ValueError('Capture datalink changed')
         guard()
         pair=Pair(reader,tuple(handles),local,guard,clock=clock,close=os.close)
         yield pair
@@ -184,7 +187,7 @@ def open_pair(library,interface,local,guard,*,clock=time.monotonic_ns):
             # Close every successfully acquired descriptor, even if a
             # subsequent allocation or source check failed.
             error=None
-            for fd,_ in handles:
+            for fd,_,_ in handles:
                 try:
                     os.close(fd)
                 except OSError as exc:
