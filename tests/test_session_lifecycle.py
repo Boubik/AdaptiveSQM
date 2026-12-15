@@ -144,6 +144,40 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.v.journal()['allowed'],[[205.,40.],[200.,40.]])
 
 
+    def test_native_counter_fault_never_falls_back_or_replays_pending_write(self):
+        from unittest.mock import Mock
+        from native_counter_source import PinnedCounter,CounterEpochFault
+        import trusted_measurements
+        for pending in (False,True):
+            with self.subTest(pending=pending), tempfile.TemporaryDirectory() as directory:
+                v=Virtual(directory)
+                client=LocalClient()
+                index=[7]
+                native=Mock()
+                native.collect.side_effect=lambda _:dict(schema=1,ifindex=index[0],counters=list(v.counts))
+                cli=Mock(side_effect=lambda:v.counts)
+                source=PinnedCounter(native,'pppoe0',cli,parity_interval=1)
+                with trusted_measurements.owned_sources(source,lambda:v.rtts) as pair:
+                    collector=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                    cycle=v.cycle(client,lambda:None)
+                    cycle.collector=collector
+                    def wait():
+                        v.advance((.5,.5) if v.now<16 else (195.,1.))
+                        if (pending and v.writes) or (not pending and v.now>=3):
+                            index[0]=8
+                    with self.assertRaises(CounterEpochFault):
+                        session_lifecycle.run(cycle,count=32,stopping=lambda:False,
+                            wait=wait,publish=lambda row:None,progress=lambda:None)
+                    self.assertTrue(source.closed and client.closed and v.policy.closed)
+                    self.assertEqual(v.writes,[(0,205.)] if pending else [])
+                    self.assertEqual('unconfirmed_increase' in v.journal(),pending)
+                    previous=cli.call_count
+                    with self.assertRaises(ValueError):
+                        source()
+                    self.assertEqual(cli.call_count,previous)
+                self.assertTrue(collector.retired)
+
+
 class InheritedLeaseTests(unittest.TestCase):
     def test_held_descriptor_and_parent_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
