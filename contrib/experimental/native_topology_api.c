@@ -148,9 +148,11 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
 
 /* Independent queue dump covers all user-visible flowsets, not just the
  * two expected ones. Reject an additional attachment to a selected scheduler. */
+#define QUEUE_WIDTH 7u
+
 static int
 queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
-    const uint32_t queues[2])
+    const uint32_t queues[2],int64_t *parameters)
 {
     if (header(buf,len,DN_FS)!=0)
         return -1;
@@ -171,6 +173,22 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             int s=selected(fs.sched_nr,ids);
             if (q!=s || (q>=0 && ++seen[q]!=1))
                 return -1;
+            if (q>=0 && parameters) {
+                if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
+                    fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
+                    return -1;
+                for (unsigned i=0;i<4;++i)
+                    if (fs.plr[i]!=0)
+                        return -1;
+                int64_t *r=parameters+q*QUEUE_WIDTH;
+                r[0]=fs.qsize;
+                r[1]=!!(fs.flags&DN_QSIZE_BYTES);
+                r[2]=fs.buckets;
+                r[3]=fs.par[0];
+                r[4]=fs.par[1];
+                r[5]=fs.par[2];
+                r[6]=fs.flags;
+            }
             have_fs=1;
         } else if (h.type!=DN_FLOW || !have_fs || h.len!=sizeof(struct dn_flow))
             return -1;
@@ -181,15 +199,18 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
 
 static int
 decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fslen,
-    const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2])
+    const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2],int64_t *parameters)
 {
     uint64_t rates[2];
+    int64_t rows[2*QUEUE_WIDTH]={0};
     if (!out || !valid_ids(ids) || !valid_ids(queues) ||
         scheduler_dump(sch,schlen,ids,queues,rates)!=0 ||
-        queue_dump(fs,fslen,ids,queues)!=0)
+        queue_dump(fs,fslen,ids,queues,parameters?rows:NULL)!=0)
         return -1;
     out[0]=rates[0];
     out[1]=rates[1];
+    if (parameters)
+        memcpy(parameters,rows,sizeof(rows));
     return 0;
 }
 
@@ -200,7 +221,15 @@ EXPORT int fixture_topology(const unsigned char *sch,size_t sl,
     const unsigned char *fs,size_t fl,const uint32_t ids[2],
     const uint32_t queues[2],uint64_t out[2])
 {
-    return decode(sch,sl,fs,fl,ids,queues,out);
+    return decode(sch,sl,fs,fl,ids,queues,out,NULL);
+}
+EXPORT int fixture_shaper(const unsigned char *sch,size_t sl,
+    const unsigned char *fs,size_t fl,const uint32_t ids[2],
+    const uint32_t queues[2],uint64_t out[2],int64_t parameters[2*QUEUE_WIDTH])
+{
+    if (!parameters)
+        return -1;
+    return decode(sch,sl,fs,fl,ids,queues,out,parameters);
 }
 #else
 static int
@@ -214,8 +243,8 @@ get_dump(int fd,uint8_t subtype,unsigned char *buf,socklen_t *len)
         *len>sizeof(req) && *len<LIMIT-4096 ? 0:-1;
 }
 
-EXPORT int
-asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2])
+static int
+read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],int64_t *parameters)
 {
     const uint32_t ids[2]={down,up},queues[2]={dq,uq};
     if (!out || !valid_ids(ids) || !valid_ids(queues))
@@ -227,12 +256,29 @@ asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t ou
         if (fd>=0) {
             socklen_t sl,fl;
             if (get_dump(fd,DN_SCH,sch,&sl)==0 && get_dump(fd,DN_FS,fs,&fl)==0)
-                result=decode(sch,sl,fs,fl,ids,queues,out);
+                result=decode(sch,sl,fs,fl,ids,queues,out,parameters);
             close(fd);
         }
     }
     free(sch);
     free(fs);
     return result;
+}
+
+EXPORT int
+asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2])
+{
+    return read_shaper(down,up,dq,uq,out,NULL);
+}
+
+EXPORT uint32_t asqm_shaper_abi(void) { return 1; }
+
+EXPORT int
+asqm_read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,
+    uint64_t out[2],int64_t parameters[2*QUEUE_WIDTH])
+{
+    if (!parameters)
+        return -1;
+    return read_shaper(down,up,dq,uq,out,parameters);
 }
 #endif
