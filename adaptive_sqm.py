@@ -2305,7 +2305,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row) not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+    if (type(row) is not dict or set(row)-{'observation'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
                 keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
@@ -2321,6 +2321,16 @@ def isolated_metrics(state,status,now):
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
         return None
+    if 'observation' in row:
+        obs=row['observation']
+        if (type(obs) is not dict or set(obs)!={'full_samples','idle_samples','last_full'} or
+                type(obs['last_full']) is not bool or
+                any(type(obs[k]) is not int or not 0<=obs[k]<=ISOLATED_COUNTER_MAX
+                    for k in ('full_samples','idle_samples')) or
+                obs['full_samples']+obs['idle_samples']!=row['samples_total'] or
+                obs['full_samples']<row['writes_total'] or
+                obs['full_samples' if obs['last_full'] else 'idle_samples']<1):
+            return None
     if 'subprocess_calls_total' in row:
         calls=row['subprocess_calls_total']
         if (type(calls) is not dict or set(calls)!={'route','ifconfig','netstat','ping','ipfw'} or
