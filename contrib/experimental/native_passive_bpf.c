@@ -76,7 +76,9 @@ asqm_bpf_filter(const uint8_t local[4], unsigned out, struct bpf_insn *result,
     OP(0x30,rem); REJECT(0x15,0); REJECT(0x15,127); REJECT(0x35,224);
     OP(0xb1,0); OP(0x48,0); REJECT(0x15,0); OP(0x48,2); REJECT(0x15,0);
     if (out) { OP(0x40,8); CHECK(0x15,0); }
-    OP(0x50,13); CHECK(0x15,out?2:18); OP(0x50,12); REJECT(0x45,15);
+    /* Exact plain or classic ECN setup flags; no other flag combinations. */
+    OP(0x50,13); p[n++]=(struct bpf_insn){0x15,1,0,out?2:18};
+    CHECK(0x15,out?194:82); OP(0x50,12); REJECT(0x45,15);
     OP(0x74,4); CHECK(0x35,5); OP(0x64,2); OP(0x0c,0);
     OP(0x61,0); CHECK(0x1d,0); OP(0x16,0);
     OP(0x06,0);
@@ -124,8 +126,10 @@ asqm_bpf_filter_layout(const uint8_t local[4], unsigned out,unsigned layout,
         if (v.code==0x20 || v.code==0x28 || v.code==0x30 ||
             v.code==0x40 || v.code==0x48 || v.code==0x50 || v.code==0xb1)
             v.k+=4;
-        if (v.jt) v.jt=255;
-        if (v.jf) v.jf=255;
+        /* Only branches to the final reject are relocated. The local
+         * ECN accept branch skips one comparison, before RET expansion. */
+        if (v.jt && i+1+v.jt==n-1) v.jt=255;
+        if (v.jf && i+1+v.jf==n-1) v.jf=255;
         if (v.code==0x16) p[k++]=(struct bpf_insn){0x04,0,0,4};
         p[k++]=v;
     }
@@ -151,7 +155,7 @@ header_only(const uint8_t *p, size_t len, const uint8_t local[4], unsigned out)
     size_t tcp=(p[ip+12]>>4)*4u;
     const uint8_t *remote=p+(out?16:12);
     return tcp>=20 && ip+tcp==len && !(p[ip+12]&15) &&
-        p[ip+13]==(out?2:18) && memcmp(p+(out?12:16),local,4)==0 &&
+        (p[ip+13]==(out?2:18) || p[ip+13]==(out?194:82)) && memcmp(p+(out?12:16),local,4)==0 &&
         memcmp(remote,local,4)!=0 && remote[0]!=0 && remote[0]!=127 &&
         remote[0]<224 && (p[ip]||p[ip+1]) && (p[ip+2]||p[ip+3]) &&
         (!out || !(p[ip+8]||p[ip+9]||p[ip+10]||p[ip+11]));
