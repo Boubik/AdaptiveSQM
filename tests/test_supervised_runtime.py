@@ -695,3 +695,70 @@ class PreparedCounterTests(unittest.TestCase):
                         self.assertEqual(entered,[])
                     elif fault!='source':
                         self.assertEqual(retired,[True])
+
+
+    def test_run_wires_prepared_source_and_never_journals_failed_preparation(self):
+        from contextlib import ExitStack,contextmanager,nullcontext
+        from types import SimpleNamespace
+        evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
+        for fault in (False,True):
+            with self.subTest(fault=fault), ExitStack() as patches:
+                reader=Mock()
+                reader.collect.return_value=evidence
+                events=[]
+                counter=Mock(return_value=(100,200))
+                if fault:
+                    counter.side_effect=ValueError('fixture native read')
+                @contextmanager
+                def factory(interface,cli,guard):
+                    self.assertEqual(interface,'pppoe0')
+                    guard()
+                    events.append('source_enter')
+                    try:
+                        yield counter
+                    finally:
+                        events.append('source_exit')
+                @contextmanager
+                def backend(*_args,**_kwargs):
+                    self.assertEqual(counter.call_count,1)
+                    events.append('journal')
+                    yield Mock()
+                def drive(cycle,**_kwargs):
+                    events.append('drive')
+                    self.assertEqual(cycle.collector.read_counters(),(100,200))
+                    return dict(ok=True)
+                def cycle(_client,_policy,_backend,collector,_alive):
+                    return SimpleNamespace(collector=collector)
+                for obj,name,kw in (
+                    (runtime.native_backend,'native_preflight',{}),
+                    (runtime.native_backend,'inherited_supervisor',dict(return_value=Mock())),
+                    (runtime.native_backend,'lifecycle_guard',{}),
+                    (runtime.native_backend,'supervised_lease',dict(return_value=nullcontext(Mock()))),
+                    (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
+                    (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
+                    (runtime.broker_evidence,'Reader',dict(return_value=reader)),
+                    (runtime,'startup_observation',dict(return_value=nullcontext((None,evidence)))),
+                    (runtime.sqm,'configure_targets',{}),
+                    (runtime.sqm,'configure_binding',{}),
+                    (runtime.sqm,'IFACE',dict(new='fixture')),
+                    (runtime.sqm,'emit',{}),
+                    (runtime.sqm,'run',dict(side_effect=AssertionError('unexpected CLI counter read'))),
+                    (runtime.os.path,'lexists',dict(return_value=False)),
+                    (runtime.worker_runtime,'session',dict(return_value=nullcontext((Mock(),Mock())))),
+                    (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
+                    (runtime.session_lifecycle,'run',dict(side_effect=drive))):
+                    patches.enter_context(patch.object(obj,name,**kw))
+                def run():
+                    return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),
+                        counter_source_factory=factory)
+                if fault:
+                    with self.assertRaisesRegex(ValueError,'fixture native read'):
+                        run()
+                    runtime.native_backend.begin_backend.assert_not_called()
+                    runtime.worker_runtime.session.assert_not_called()
+                    self.assertEqual(events,['source_enter','source_exit'])
+                else:
+                    self.assertTrue(run()['ok'])
+                    self.assertEqual(events,['source_enter','journal','drive','source_exit'])
+                    self.assertEqual(counter.call_count,2)
