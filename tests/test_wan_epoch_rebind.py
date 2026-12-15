@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sys
 import tempfile
+import hashlib
 import unittest
 from unittest.mock import Mock,patch
 
@@ -30,7 +31,8 @@ class WanEpochTests(unittest.TestCase):
                                   (None,None),(300.,60.),(20.,30.,50.),None)
         self.configured=dict(binding_token=BINDING,interface='pppoe0',
                              probe_targets=list(sqm.DEFAULT_TARGETS),
-                             rates_mbps=[200.,40.],route=NEW_ROUTE)
+                             rates_mbps=[200.,40.],route=NEW_ROUTE,
+                             config_sha256=hashlib.sha256(b'fixture').hexdigest())
         self.v.policy.close()
         self.v.route=NEW_ROUTE
         for key,value in (('config_bytes',b'fixture'),('binding_rules',('a','b')),
@@ -71,7 +73,7 @@ class WanEpochTests(unittest.TestCase):
         self.assertTrue(archive['automatic'])
         self.assertEqual(self.v.writes,[])
 
-    def test_refuses_open_policy_adapted_rate_pending_or_changed_source(self):
+    def test_refuses_open_policy_unverified_rate_pending_or_changed_source(self):
         p=self.v.policy
         for field,value in (('closed',False),('rates',(205000,40000)),
                             ('pending',object())):
@@ -84,6 +86,81 @@ class WanEpochTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.settle()
         self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def adapted(self,rates=(205000,39000)):
+        self.v.policy.rates=rates
+        self.v.live=(self.v.live[0],tuple(v/1000 for v in rates),self.v.live[2])
+        row=self.v.journal()
+        row['allowed']=[list(self.v.live[1])]
+        sqm.atomic_json(self.v.path,row)
+        patcher=patch.object(sqm,'BINDING_TOKEN',BINDING)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return row
+
+    def test_adapted_pair_restores_original_under_new_route_receipt(self):
+        old=self.adapted()
+        write=self.v.write
+        receipts=[]
+        def checked_write(live,i,rate):
+            self.assertTrue(self.held)
+            row=self.v.journal()
+            self.assertEqual(row['route'],NEW_ROUTE)
+            self.assertEqual(row['initial'],[200.,40.])
+            self.assertIn(list(live[1]),row['allowed'])
+            receipts.append(row)
+            return write(live,i,rate)
+        self.v.write=checked_write
+        self.assertEqual(self.settle(),NEW_ROUTE)
+        self.assertEqual(self.v.writes,[(0,200.),(1,40.)])
+        self.assertEqual(len(receipts),2)
+        self.assertEqual(self.v.live[1],(200.,40.))
+        self.assertFalse(self.v.path.exists())
+        archive=sqm.bounded_private_json(self.v.path.parent/'last-wan-adapted-recovery.json',131072)
+        self.assertEqual(archive['journal'],old)
+
+    def test_replacement_failure_preserves_old_receipt(self):
+        old=self.adapted()
+        atomic=sqm.atomic_json
+        def fail(path,row):
+            if Path(path)==self.v.path:
+                raise OSError('fixture replacement failed')
+            atomic(path,row)
+        with patch.object(sqm,'atomic_json',side_effect=fail):
+            with self.assertRaises(OSError):
+                self.settle()
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
+    def test_interrupted_restore_retains_new_route_receipt(self):
+        self.adapted()
+        original=self.v.write
+        def fail_second(live,i,rate):
+            if i==1:
+                raise OSError('fixture write interrupted')
+            return original(live,i,rate)
+        self.v.write=fail_second
+        with self.assertRaises(OSError):
+            self.settle()
+        row=self.v.journal()
+        self.assertEqual(row['route'],NEW_ROUTE)
+        self.assertEqual(row['initial'],[200.,40.])
+        self.assertEqual(row['allowed'],[[200.,39.],[200.,40.]])
+        self.assertEqual(self.v.writes,[(0,200.)])
+        # Original recovery routine can still complete on the new route.
+        self.v.write=original
+        self.assertEqual(self.v.restore(self.v.path),(200.,40.))
+        self.assertFalse(self.v.path.exists())
+
+    def test_unresolved_or_externally_changed_pair_never_rebinds(self):
+        self.adapted()
+        row=self.v.journal()
+        row['allowed'].append([200.,40.])
+        sqm.atomic_json(self.v.path,row)
+        with self.assertRaises(ValueError):
+            self.settle()
+        self.assertEqual(self.v.journal(),row)
         self.assertEqual(self.v.writes,[])
 
     def test_refuses_changed_native_configuration_or_pending_gain(self):
