@@ -24,13 +24,37 @@ import native_fq_shadow as fq
 import native_rule_shadow as rules
 import native_queue_shadow as queue
 
+class ShaperReader:
+    """One scheduler dump and one queue dump, with no partial publication."""
+    def __init__(self,library):
+        self.library=library
+        abi=library.asqm_shaper_abi
+        abi.argtypes=[]
+        abi.restype=ctypes.c_uint32
+        if abi()!=1:
+            raise ValueError('Combined shaper ABI mismatch')
+        self.read=library.asqm_read_shaper
+        self.read.argtypes=[ctypes.c_uint32]*4+[
+            ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_int64)]
+        self.read.restype=ctypes.c_int
+
+    def collect(self,ids,queues):
+        if not topology.valid_pair(ids) or not topology.valid_pair(queues):
+            raise ValueError('Invalid selected shaper')
+        rates=(ctypes.c_uint64*2)()
+        parameters=(ctypes.c_int64*14)()
+        if self.read(*ids,*queues,rates,parameters)!=0 or not all(0<v<2**32 for v in rates):
+            raise ValueError('Combined shaper observation refused')
+        return (dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
+                (queue.checked(parameters[:7]),queue.checked(parameters[7:])))
+
+
 READERS=(('counter',counter.SOURCE,counter.CounterReader),
          ('route',route.SOURCE,route.RouteReader),
          ('address',address.SOURCE,address.AddressReader),
-         ('topology',topology.SOURCE,topology.TopologyReader),
+         ('shaper',topology.SOURCE,ShaperReader),
          ('fq',fq.SOURCE,fq.FqReader),
-         ('rules',rules.SOURCE,rules.RuleReader),
-         ('queues',queue.SOURCE,queue.QueueReader))
+         ('rules',rules.SOURCE,rules.RuleReader))
 
 
 def build(directory):
@@ -57,13 +81,14 @@ def cli(iface,targets):
 
 
 def native(readers,iface,targets,live):
+    rates,parameters=readers['shaper'].collect(live[0],topology.selected_queues(live))
     return dict(routes=tuple(readers['route'].collect(t) for t in targets),
                 addresses=readers['address'].collect(iface),
                 counters=readers['counter'].collect(iface),
-                rates=readers['topology'].collect(live[0],topology.selected_queues(live)),
+                rates=rates,
                 fq=readers['fq'].collect(live[0]),
                 rules=readers['rules'].collect(),
-                queues=readers['queues'].collect(live[0],topology.selected_queues(live)))
+                queues=parameters)
 
 
 def compare(first,observed,last,live,iface):
@@ -144,7 +169,7 @@ def collect(count):
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,samples=count,maximum_rounding_bps=rounding,
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
-                        subprocesses_per_native_read=0,
+                        subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
                         note='Native batch excludes full IPFW rule semantics and unsupported queue configurations.')
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError):
