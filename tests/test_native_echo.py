@@ -162,5 +162,5 @@ class EchoTests(unittest.TestCase):
         with patch.object(echo.select,'select',return_value=(list(sockets),[],[])):
             self.assertEqual([transport.receive(.1)[0] for _ in range(6)],[0,1,2,0,1,2])
             sockets[0].recv.side_effect=BlockingIOError()
-            self.assertEqual(transport.receive(.1),(1,b'\\x01'))
-            self.assertEqual(transport.receive(.1),(2,b'\\x02'))
+            self.assertEqual(transport.receive(.1),(1,bytes([1])))
+            self.assertEqual(transport.receive(.1),(2,bytes([2])))

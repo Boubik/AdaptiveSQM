@@ -103,6 +103,30 @@ class WanEpochTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[(0,200.),(1,40.)])
         self.assertFalse(self.v.path.exists())
 
+    def test_concurrent_configured_reset_and_new_route_archives_without_writes(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        self.assertEqual(self.follow_generation(),('new',NEW_ROUTE))
+        self.assertGreaterEqual(self.v.now,15.)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+        archive=sqm.bounded_private_json(self.v.path.parent/'last-wan-recovery.json',131072)
+        self.assertEqual(archive['journal'],old)
+        self.assertEqual(archive['evidence']['rates_mbps'],[200.,40.])
+        self.assertEqual(archive['evidence']['route'],NEW_ROUTE)
+
+    def test_configured_reset_requires_changed_generation_and_full_pair(self):
+        for generation,pair in (('epoch',(200.,40.)),('new',(200.,39.))):
+            with self.subTest(generation=generation,pair=pair):
+                old=self.adapted()
+                self.v.live=(self.v.live[0],pair,self.v.live[2])
+                self.generation_gate(lambda:generation)
+                with self.assertRaisesRegex(ValueError,'WAN rebind evidence mismatch'):
+                    self.follow_generation()
+                self.assertEqual(self.v.journal(),old)
+                self.assertEqual(self.v.writes,[])
+
     def test_generation_churn_is_bounded_and_preserves_receipt(self):
         old=self.adapted()
         self.generation_gate(lambda:str(int(self.v.now//15)))

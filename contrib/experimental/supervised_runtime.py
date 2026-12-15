@@ -284,12 +284,18 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
     return broker_evidence.fingerprint([reader.source,signature]),first[1]['route'],rates
 
 
-def route_rebind_observation(backend,config,initial,*,allow_original_route=False):
+def route_rebind_observation(backend,config,initial,*,allow_original_route=False,
+                             allow_configured_reset=False):
     """Read-only new WAN epoch proof; never authorize old-route restoration.
 
     Old policy must be closed and completely settled, with no pending gain.
     Preserve the original recovery target even when the live pair is adapted.
+    A caller holding a verified changed vendor generation may also prove
+    that the entire pair has already reset to its original configured rates.
+    This is an archival path only, never a new write permission.
     """
+    if type(allow_configured_reset) is not bool:
+        raise ValueError('Invalid configured reset policy')
     p=backend.policy
     if (not p.closed or p.pending is not None or backend.prepared is not None or
             backend.gain.probe is not None or
@@ -297,11 +303,12 @@ def route_rebind_observation(backend,config,initial,*,allow_original_route=False
         raise ValueError('WAN rebind requires settled policy')
     backend.guard()
     evidence=backend.reader.collect()
+    reset=(allow_configured_reset and p.rates!=initial and evidence.rates==initial)
     if (evidence.identity!=p.identity or (evidence.route==p.route and not allow_original_route) or
-            not broker_policy.token(evidence.route) or evidence.rates!=p.rates or
+            not broker_policy.token(evidence.route) or (evidence.rates!=p.rates and not reset) or
             evidence.quorum is not True or not 0<=p.clock()-evidence.measured_at<=2):
         raise ValueError('WAN rebind evidence mismatch')
-    live=backend.snapshot(p.rates)
+    live=backend.snapshot(evidence.rates)
     journal=backend.journal(live)
     required={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
     if (not required<=set(journal) or set(journal)-required-{'suspended','boot_epoch'} or
@@ -314,7 +321,7 @@ def route_rebind_observation(backend,config,initial,*,allow_original_route=False
     data=sqm.config_bytes()
     inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
     configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route,
-        authorized_live_rates=tuple(v/1000 for v in p.rates))
+        authorized_live_rates=tuple(v/1000 for v in evidence.rates))
     if (configured['binding_token']!=config.binding or
             configured['route']!=evidence.route or
             configured['interface']!=config.interface or
@@ -385,7 +392,8 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
 
     def read():
         check_time()
-        return route_rebind_observation(backend,config,initial,allow_original_route=continuous)
+        return route_rebind_observation(backend,config,initial,allow_original_route=continuous,
+            allow_configured_reset=follow_generation and observed_generation!=epoch)
 
     def retryable(exc):
         if isinstance(exc,broker_evidence.RouteObservationChanged):
@@ -434,7 +442,11 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
             committing=True
             if continuous:
                 deadline=clock()+120.
-            if backend.policy.rates==initial:
+            if broker_evidence.snapshot_fields(first[2])[1]==initial:
+                # Exact original pair is already live, independently proved
+                # against persistent config and unchanged settled receipt.
+                # No restoration writes are needed (even if the old
+                # broker's final adapted pair was different).
                 archive_reset(backend,first,read,wan=True)
             else:
                 restore_rebound_pair(backend,first,read,allow_original_route=continuous,

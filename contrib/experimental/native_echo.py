@@ -176,8 +176,9 @@ class ConnectedEchoTransport:
             return None
         # Round-robin among ready sockets. A noisy target must not starve
         # other targets merely because its socket appears first in select().
+        start=self.next_read
         for offset in range(3):
-            i=(self.next_read+offset)%3
+            i=(start+offset)%3
             sock=self.sockets[i]
             if sock not in ready:
                 continue

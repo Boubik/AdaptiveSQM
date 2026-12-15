@@ -90,8 +90,12 @@ regulation or safety benefit.
 - [x] Reconcile unchanged owned shaper during continuous no-write pauses.
   Two fresh quorums within one generation, original receipt and bounded
   generation churn; do not advance the accepted epoch until replacement.
-- [ ] Reconcile combined configured-rate reset plus WAN renewal. Verify
-  native ambiguous edits. Do not adopt unexplained rates.
+- [x] WAN-first reconciliation: a changed vendor generation and new WAN
+  may prove the exact original configured pair is already live. Archive
+  settled old receipt only, no restoration write; partial pair and
+  unchanged generation refused. Native pending.
+- [ ] Reconcile reset-first boundary with simultaneous WAN renewal and
+  verify native ambiguous edits. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [x] Light idle samples request earlier strict baseline refresh after two
