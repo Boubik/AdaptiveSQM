@@ -9,7 +9,7 @@ from contextlib import nullcontext
 import controller_bridge
 from broker_policy import DIRECTIONS
 from sqm_controller import NO_GAIN_RETRY_MAX
-from trusted_measurements import CounterTimingFault,ProbeQuorumFault
+from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
 
@@ -22,6 +22,10 @@ def config_lock_busy(exc):
 def wan_route_missing(exc):
     return type(exc) is RouteUnavailable and exc.reason in (
         'wan_no_ipv4','probe_route_mismatch','wan_interface_missing')
+
+
+class RouteRebindBoundary(ValueError):
+    """Only trusted pre-dispatch measurement or a no-write WAN pause."""
 
 
 class Cycle:
@@ -179,6 +183,10 @@ class Cycle:
                     self.check()
                     p=self.policy
                     sample=self.collector.poll(p.rates)
+                except RouteEpochChanged as exc:
+                    # Only this pre-dispatch observation may request a new
+                    # epoch. A route error during ACK, commit or prime cannot.
+                    raise RouteRebindBoundary('Verified WAN epoch changed') from exc
                 except RouteUnavailable as exc:
                     local_wan_fault=wan_route_missing(exc)
                     raise
