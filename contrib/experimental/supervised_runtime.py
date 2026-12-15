@@ -4,7 +4,7 @@ No CLI, no automatic activation, no account provisioning. Effective settings
 are passed by the trusted supervisor, not reconstructed from GUI telemetry.
 """
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import os
 from dataclasses import dataclass,asdict
 import json
@@ -133,6 +133,47 @@ def reset_observation(backend,config,initial):
     config.bounds(evidence.rates)
     backend.guard()
     return journal,configured,live
+
+
+@contextmanager
+def startup_observation(gate,epoch,reader,*,stopping,progress,retry=False,
+                        clock=time.monotonic,sleep=time.sleep):
+    """Retry only read-only startup readiness; never retry a body mutation."""
+    started=clock()
+    while not stopping():
+        progress()
+        with ExitStack() as stack:
+            try:
+                stamp=stack.enter_context(gate.hold(epoch,stopping=stopping)
+                                          if gate else nullcontext())
+            except FileNotFoundError as exc:
+                if not retry or gate is None or exc.filename!=os.fspath(gate.path):
+                    raise
+            except ValueError as exc:
+                if not retry or str(exc) not in ('Vendor reload lock busy','Stop requested before vendor lease'):
+                    raise
+                if str(exc)=='Stop requested before vendor lease' and not stopping():
+                    raise
+            else:
+                try:
+                    evidence=reader.collect()
+                except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+                    if not retry or (not isinstance(exc,broker_evidence.RouteObservationChanged)
+                            and exc.reason not in ('wan_interface_missing','wan_no_ipv4',
+                                'probe_route_mismatch','probe_quorum_lost','route_changed')):
+                        raise
+                else:
+                    if stopping():
+                        break
+                    # Yield outside the catches above: the caller's journal
+                    # mutation or worker-start exception cannot enter retry.
+                    yield stamp,evidence
+                    return
+        delay=2. if clock()-started<60. else 5.
+        deadline=clock()+delay
+        while not stopping() and clock()<deadline:
+            sleep(min(.25,max(0.,deadline-clock())))
+    yield None,None
 
 
 def kernel_boot_token():
@@ -682,13 +723,19 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
                 if stopping():
+                    if config.count is None and not os.path.lexists(STATE/'recovery.json'):
+                        return dict(schema=1,ok=True,reason='stopped',samples=sequence,restored=True)
                     raise ValueError('Stop requested before native epoch')
-                context=gate.hold(epoch,stopping=stopping) if gate else nullcontext()
+                context=startup_observation(gate,epoch,reader,stopping=stopping,
+                    progress=progress,retry=config.count is None and epoch is None)
                 # Keep the vendor shared lock until the initial journal is
                 # durable. Do not hold it across worker waits.
                 with ExitStack() as stack:
-                    with context as stamp:
-                        evidence=reader.collect()
+                    with context as (stamp,evidence):
+                        if evidence is None:
+                            if config.count is None and not os.path.lexists(STATE/'recovery.json'):
+                                return dict(schema=1,ok=True,reason='stopped',samples=sequence,restored=True)
+                            raise ValueError('Stop requested before native epoch')
                         if expected_restart is not None and (evidence.identity,evidence.route,evidence.rates)!=expected_restart:
                             raise ValueError('Reload restart evidence changed')
                         if epoch is None:
