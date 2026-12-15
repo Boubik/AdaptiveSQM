@@ -15,7 +15,7 @@ LOG=Path('/var/log/adaptive_sqm/service.jsonl')
 MAX_BYTES=512*1024
 MAX_EVENTS=200
 EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_finished',
-    'supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
+    'supervisor_stop_requested','supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
     'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored','wan_readiness_restored',
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
@@ -39,6 +39,31 @@ def project_event(row):
     if not isinstance(ts,str) or not STAMP.fullmatch(ts):
         return None
     out=dict(ts=ts,event=row['event'])
+    if row['event']=='supervisor_stop_requested':
+        reason=row.get('reason')
+        if reason not in ('sigterm','sigint','stop_requested'):
+            return None
+        return dict(out,reason=reason)
+    if row['event']=='supervisor_finished' and 'runtime_session' in row:
+        # Project fixed lifecycle evidence only; never export session tokens,
+        # process identifiers, raw exception data or signal sender guesses.
+        reason,outcome,received,requested,fault,code=(row.get(k) for k in
+            ('reason','outcome','stop_signal','requested_stop','fault','worker_status'))
+        clean=('sigterm','sigint','stop_requested','finite_completed')
+        failures=('watchdog_timeout','finite_budget_timeout','forced_kill',
+                  'unresolved_recovery','broker_exit_nonzero','unexpected_broker_exit')
+        if (type(fault) is not bool or type(requested) is not bool or
+                outcome!=('fault' if fault else 'stopped') or
+                reason not in (failures if fault else clean) or
+                received not in (None,'sigterm','sigint') or
+                (received is not None and not requested) or
+                type(code) is not int or not -128<=code<=255 or
+                (not fault and (code!=0 or
+                 (reason=='finite_completed' and requested) or
+                 (reason!='finite_completed' and (not requested or reason!=(received or 'stop_requested')))))):
+            return None
+        return dict(out,reason=reason,outcome=outcome,stop_signal=received,
+                    requested_stop=requested,fault=fault,worker_status=code)
     if row['event']=='isolated_learned_decision':
         outcomes={'retained':('rollback_clean_load_ended',),
                   'revoked':('verified_reduction','advice_expired_or_out_of_bounds',
