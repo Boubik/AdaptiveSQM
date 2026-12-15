@@ -134,6 +134,69 @@ def reset_observation(backend,config,initial):
     return journal,configured,live
 
 
+def route_rebind_observation(backend,config,initial):
+    """Read-only new WAN epoch proof; never authorize old-route restoration.
+
+    Initially support only the original configured pair, not adapted rates.
+    Old policy must be closed and completely settled, with no pending gain.
+    """
+    p=backend.policy
+    if (not p.closed or p.pending is not None or backend.prepared is not None or
+            backend.gain.probe is not None or p.rates!=initial or
+            not broker_policy.token(config.binding)):
+        raise ValueError('WAN rebind requires settled original rates')
+    backend.guard()
+    evidence=backend.reader.collect()
+    if (evidence.identity!=p.identity or evidence.route==p.route or
+            not broker_policy.token(evidence.route) or evidence.rates!=initial or
+            evidence.quorum is not True or not 0<=p.clock()-evidence.measured_at<=2):
+        raise ValueError('WAN rebind evidence mismatch')
+    live=backend.snapshot(initial)
+    journal=backend.journal(live)
+    required={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+    if (not required<=set(journal) or set(journal)-required-{'suspended'} or
+            journal.get('suspended',False) is not False or
+            journal['initial']!=[v/1000 for v in initial] or
+            journal['allowed']!=[journal['initial']] or
+            journal['binding_token']!=config.binding or
+            tuple(journal['probe_targets'])!=config.targets):
+        raise ValueError('WAN rebind receipt not settled')
+    data=sqm.config_bytes()
+    inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
+    configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route)
+    if (configured['binding_token']!=config.binding or
+            configured['interface']!=config.interface or
+            configured['probe_targets']!=list(config.targets) or
+            tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=initial or
+            sqm.config_bytes()!=data or backend.reader.sources()!=backend.reader.source or
+            backend.reader.route()!=evidence.route or backend.ops.read_recovery(backend.path)!=journal):
+        raise ValueError('WAN rebind configured pair or source changed')
+    config.bounds(initial)
+    backend.guard()
+    return journal,configured,live
+
+
+def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
+                        clock=time.monotonic,sleep=time.sleep):
+    """Two separated fresh quorums under the unchanged vendor generation."""
+    deadline=clock()+120.
+    def read():
+        if stopping() or clock()>=deadline:
+            raise ValueError('WAN rebind interrupted or expired')
+        return route_rebind_observation(backend,config,initial)
+    with gate.hold(epoch,stopping=stopping):
+        first=read()
+    quiet=clock()+15.
+    while not stopping() and clock()<quiet and clock()<deadline:
+        progress()
+        sleep(min(1.,max(0.,quiet-clock())))
+    with gate.hold(epoch,stopping=stopping):
+        if read()!=first:
+            raise ValueError('WAN rebind evidence changed during quiet interval')
+        archive_reset(backend,first,read,wan=True)
+    return first[1]['route']
+
+
 def sync_dir(path):
     fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
@@ -142,7 +205,7 @@ def sync_dir(path):
         os.close(fd)
 
 
-def archive_reset(backend,observation,read):
+def archive_reset(backend,observation,read,*,wan=False):
     """Archive the old settled receipt durably, with no kernel writes."""
     journal,configured,_=observation
     if read()!=observation:
@@ -151,15 +214,17 @@ def archive_reset(backend,observation,read):
     # Bound automatic disk use: retain the most recent verified automatic
     # archive only. Administrator-created recovery-retired-* archives are
     # never touched. Never adopt or overwrite an unrecognized file.
-    archive=state/'last-reload-recovery.json'
+    archive=state/('last-wan-recovery.json' if wan else 'last-reload-recovery.json')
+    reason=('configured_initial_after_wan_epoch_change' if wan else
+            'configured_reset_after_vendor_generation_change')
     if archive.exists() or archive.is_symlink():
         previous=sqm.bounded_private_json(archive,131072)
         if (type(previous) is not dict or
                 set(previous)!={'schema','reason','automatic','evidence','retired_at','journal'} or
                 previous['schema']!=1 or previous['automatic'] is not True or
-                previous['reason']!='configured_reset_after_vendor_generation_change'):
+                previous['reason']!=reason):
             raise ValueError('Unrecognized automatic reload archive')
-    record=dict(schema=1,reason='configured_reset_after_vendor_generation_change',
+    record=dict(schema=1,reason=reason,
                 automatic=True,evidence=configured,retired_at=time.time(),journal=journal)
     sqm.atomic_json(archive,record)
     if sqm.bounded_private_json(archive,131072)!=record:
@@ -462,6 +527,19 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 observation=verify_identity.observation if config.count is None else nullcontext,
                                 config_wait=quorum_wait if config.count is None else None,
                                 wan_wait=quorum_wait if config.count is None else None)
+                        except regulation_cycle.RouteRebindBoundary:
+                            if config.count is not None or stopping():
+                                raise
+                            now=time.monotonic()
+                            reset_times=[t for t in reset_times if now-t<300.]
+                            if len(reset_times)>=3:
+                                raise ValueError('WAN rebind budget exhausted')
+                            rebase()
+                            new_route=settle_route_rebind(gate,epoch,backend,config,initial,
+                                stopping=stopping,progress=progress)
+                            expected_restart=(policy.identity,new_route,initial)
+                            reset_times.append(time.monotonic())
+                            sqm.emit(event='isolated_wan_rebind',automatic=True,outcome='completed')
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
