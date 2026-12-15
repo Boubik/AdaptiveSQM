@@ -112,6 +112,20 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
+            changes=row.get('paired_changes')
+            if name=='passive' and type(changes) is dict:
+                keys=('pairs','overlapping_pairs','discontinuities','disjoint_changes',
+                      'active_rises','passive_rises','both_rises','active_only_rises','passive_only_rises')
+                error=changes.get('median_absolute_change_difference_ms')
+                if (set(changes)==set(keys)|{'median_absolute_change_difference_ms'} and
+                        all(type(changes[k]) is int and 0<=changes[k]<=60 for k in keys) and
+                        changes['disjoint_changes']+changes['overlapping_pairs']<=changes['pairs'] and
+                        changes['active_rises']==changes['both_rises']+changes['active_only_rises'] and
+                        changes['passive_rises']==changes['both_rises']+changes['passive_only_rises'] and
+                        changes['both_rises']+changes['active_only_rises']+changes['passive_only_rises']<=changes['disjoint_changes'] and
+                        (error is None if not changes['disjoint_changes'] else
+                         type(error) in (int,float) and 0<=error<=62000)):
+                    item['paired_changes']=changes
             timing=row.get('timing')
             if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
                     all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
