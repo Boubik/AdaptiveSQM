@@ -132,4 +132,13 @@ adaptive_sqm_start() {
     "$command" -P "$pidfile" -H -o /var/log/adaptive_sqm/service.jsonl \
         "$adaptive_sqm_python" -E -s -u /usr/local/opnsense/scripts/adaptive_sqm/supervise.py "$@"
 }
-run_rc_command "$1"
+# rc.shutdown uses faststop. A manually started service can be running
+# while its persistent boot flag is NO. Check the real daemon pid and use
+# the normal stop path without changing that persistent flag.
+if [ "$1" = faststop ]; then
+    if [ -n "$(check_pidfile "$pidfile" "$command")" ]; then
+        run_rc_command onestop
+    fi
+else
+    run_rc_command "$1"
+fi
