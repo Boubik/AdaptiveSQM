@@ -1515,6 +1515,12 @@ def normalized(value):
     return json.loads(json.dumps(value))
 
 
+def valid_boot_epoch(row):
+    return (type(row) is dict and set(row)=={'boot','source'} and
+            all(type(row[k]) is str and re.fullmatch(r'[a-f0-9]{64}',row[k])
+                for k in ('boot','source')))
+
+
 def read_recovery(path):
     """Private bounded recovery journal. Validate before allowing any write."""
     def unique(pairs):
@@ -1547,7 +1553,8 @@ def read_recovery(path):
                 not isinstance(j.get('identity'),list) or len(j['identity'])!=2 or
                 not pair(j.get('initial')) or not isinstance(j.get('allowed'),list) or
                 not 1<=len(j['allowed'])<=2 or not all(pair(v) for v in j['allowed']) or
-                ('suspended' in j and type(j['suspended']) is not bool)):
+                ('suspended' in j and type(j['suspended']) is not bool) or
+                ('boot_epoch' in j and not valid_boot_epoch(j['boot_epoch']))):
             raise ValueError('Invalid recovery journal')
         return j
     except (TypeError,KeyError,OverflowError,RecursionError) as exc:
@@ -1700,8 +1707,10 @@ def journal_suspended(path):
     return j.get('schema') == 1 and j.get('suspended') is True
 
 
-def begin_journal(path, route, live, resume=False):
+def begin_journal(path, route, live, resume=False, *, boot_epoch=None):
     """Start a fresh verified session; never write rates from an old route."""
+    if boot_epoch is not None and (resume or not valid_boot_epoch(boot_epoch)):
+        raise ValueError('Invalid boot epoch provenance')
     identity = normalized((live[0], live[2]))
     initial = list(live[1])
     if path.exists() or path.is_symlink():
@@ -1721,8 +1730,11 @@ def begin_journal(path, route, live, resume=False):
         if old['route'] == route:
             initial = old['initial']
         atomic_json(path.with_name('last-wan-recovery.json'), old)
-    atomic_json(path, {'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
-        'initial':initial,'allowed':[list(live[1])],'probe_targets':TARGETS})
+    row={'schema':1,'route':route,'identity':identity,'binding_token':BINDING_TOKEN,
+        'initial':initial,'allowed':[list(live[1])],'probe_targets':TARGETS}
+    if boot_epoch is not None:
+        row['boot_epoch']=boot_epoch
+    atomic_json(path,row)
     return initial
 
 
