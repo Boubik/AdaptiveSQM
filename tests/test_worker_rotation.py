@@ -1257,3 +1257,33 @@ class RotationTests(unittest.TestCase):
             self.run_cycle(count=5,wan_wait=lambda _:self.fail('unexpected wait'),resync_notice=lambda *r:None)
         self.assertEqual(self.v.writes,[])
         self.assertTrue(self.v.path.exists())
+
+
+    def test_planned_rotation_after_confirmed_gain_does_not_block_for_thirty_minutes(self):
+        def wait():
+            rate=self.v.live[1][0]
+            self.v.advance((.5,.5) if self.v.now<16 else (rate*.98,.5))
+        self.wait=wait
+        result=self.run_cycle(count=85,shorten_confirmed_rotation_hold=True)
+        self.assertGreaterEqual(result['gain_confirmations'],2)
+        self.assertGreaterEqual(result['rotations'],2)
+        self.assertLess(self.starts[1][2][0],100.)
+        self.assertGreaterEqual(self.starts[1][2][0],self.starts[1][0]+29.)
+        self.assertTrue(result['restored'])
+        self.assertFalse(self.v.path.exists())
+
+    def test_planned_rotation_preserves_adverse_and_unknown_holds(self):
+        client=LocalClient()
+        cycle=self.v.cycle(client,lambda:None)
+        self.v.now=100.
+        self.v.policy.last_write=90.
+        self.assertEqual(cycle.rotation_holds(planned=True),(1890.,120.))
+        cycle.confirmed_rotation_write=90.
+        cycle.confirmed_rotation_at=94.
+        self.assertEqual(cycle.rotation_holds(planned=True),(124.,120.))
+        self.assertEqual(cycle.rotation_holds(),(1890.,120.))
+        cycle.adverse_rotation_until=1850.
+        self.assertEqual(cycle.rotation_holds(planned=True),(1850.,120.))
+        cycle.holds=(1900.,130.)
+        self.assertEqual(cycle.rotation_holds(planned=True),(1900.,130.))
+        cycle.close()
