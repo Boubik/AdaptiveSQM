@@ -106,11 +106,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     at a settled boundary. Unknown faults and ambiguous worker exits stay terminal. An opt-in
     kernel-observed SIGKILL before dispatch may use the settled proof.
     """
-    from regulation_cycle import Cycle,config_lock_busy,wan_route_missing
+    from regulation_cycle import Cycle,config_lock_busy,wan_route_missing,RouteRebindBoundary
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
-    from trusted_measurements import CounterTimingFault,ProbeQuorumFault
+    from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
@@ -240,6 +240,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     available,counters=collector.quorum_check(policy.rates,counters)
                     if cycle.pause_receipt(initial)!=receipt:
                         raise ValueError('WAN pause journal changed')
+                except RouteEpochChanged as exc:
+                    raise RouteRebindBoundary('Verified WAN epoch changed') from exc
                 except RouteUnavailable as exc:
                     if not wan_route_missing(exc):
                         raise
