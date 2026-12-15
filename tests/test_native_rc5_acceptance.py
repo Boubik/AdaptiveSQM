@@ -138,7 +138,10 @@ class AcceptanceTests(unittest.TestCase):
                     patch.object(gate.shadows,'run',return_value={'ok':passed,'stages':[]}) as shadow:
                 result=gate.collect('nobody',True,True,True,development=True)
                 self.assertTrue(shadow.call_args.kwargs['guard']())
-            self.assertEqual(result['ok'],passed)
+            # A nominal success without actual stage results must fail.
+            self.assertFalse(result['ok'])
+            self.assertTrue(result['core_ok'])
+            self.assertFalse(result['experimental_ok'])
             self.assertEqual(result['summary']['core']['not_run'],0)
             self.assertEqual(result['summary']['experimental']['not_run'],12)
             self.assertFalse(result['production_authorization'])
@@ -197,3 +200,46 @@ class AcceptanceTests(unittest.TestCase):
                 with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
                         [],0,json.dumps(data).encode(),b'')):
                     self.assertFalse(gate.run_one(('fixture',),True,1)['ok'])
+
+    def test_candidate_suite_runs_all_core_but_no_live_research(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                patch.object(gate,'stopped_state',return_value=initial), \
+                patch.object(gate,'run_one',return_value={'ok':True}) as run, \
+                patch.object(gate.shadows,'run') as shadow:
+            result=gate.collect('nobody',True,True,True,development=True,candidate_only=True)
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['core_ok'])
+        self.assertIsNone(result['experimental_ok'])
+        self.assertTrue(result['native_shadows']['intentionally_omitted'])
+        self.assertEqual(result['summary']['experimental']['not_run'],12)
+        self.assertEqual(run.call_count,result['summary']['core']['passed'])
+        self.assertEqual(run.call_count,len(list(gate.commands('nobody',True,True,True))))
+        shadow.assert_not_called()
+
+    def test_full_suite_requires_every_experimental_stage(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        stages=[dict(stage=name,ok=True) for name,_,_ in gate.shadows.STAGES+gate.shadows.LATENCY_STAGES]
+        for rows,expected in ((stages,True),(stages[:-1],False),
+                              (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=False)],False)):
+            with patch.object(gate.native_integrity,'collect',return_value={}), \
+                    patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                    patch.object(gate,'stopped_state',return_value=initial), \
+                    patch.object(gate,'run_one',return_value={'ok':True}), \
+                    patch.object(gate.shadows,'run',return_value=dict(ok=True,stages=rows)):
+                result=gate.collect('nobody',True,True,True,development=True)
+            self.assertEqual(result['ok'],expected)
+            self.assertEqual(result['experimental_ok'],expected)
+            self.assertTrue(result['core_ok'])
+
+    def test_candidate_suite_never_bypasses_integrity_or_failed_core(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        for passed,delta in ((False,[]),(True,['pf_rules'])):
+            with patch.object(gate.native_integrity,'collect',return_value={}), \
+                    patch.object(gate.native_integrity,'compare',return_value={'changed':delta}), \
+                    patch.object(gate,'stopped_state',return_value=initial), \
+                    patch.object(gate,'run_one',return_value={'ok':passed}):
+                result=gate.collect('nobody',True,True,True,development=True,candidate_only=True)
+            self.assertFalse(result['ok'])
+            self.assertFalse(result['core_ok'])

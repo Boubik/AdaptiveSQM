@@ -11,15 +11,16 @@ regulation or safety benefit.
   target stopped acceptance 49/49 passed, boot token supported, exact commit.
 - [x] GUI-only fix in fix/rc6-settings-ui: single contextual Apply action,
   usable select widths, collapsed extra information; offline CI passed.
-- [ ] Complete target soak: exceed previous 10758-sample failure point, multiple
-  worker rotations, active download/upload, ordinary unrelated configuration saves.
-  Latest report 2026-12-15 07:37:24 CET: exact candidate, 8278 samples,
-  22 writes, 10 gains, 186.9/31 Mbps, ready, 13.38% one-core average CPU,
-  17.37 commands/s. Two completed 3500-sample worker rotations; config.xml
-  modified 05:42 CET during this session. Journal settled, no pending gain,
-  boot provenance present; compact log tail does not prove entire uptime.
-  Broker RSS 62340 KiB, worker 22276 KiB, supervisor 27948 KiB; single point.
-  Prior failure threshold not yet exceeded; continue soak.
+- [x] Exceed previous 10758-sample failure point in continuous target soak.
+  Report 2026-12-15 08:24:29 CET: exact candidate, 10949 samples, 30 writes,
+  10 gains, 186.9/31 Mbps, ready, 13.32% one-core average CPU, 17.37 commands/s.
+  Third 3500-sample rotation completed; verified upload increase and rollback.
+  config.xml modified 07:54 CET during same session. Settled journal,
+  no pending gain, boot provenance present. Broker RSS 61968 KiB,
+  worker 22360 KiB, supervisor 27912 KiB (previous 62340/22276/27948 KiB).
+  Two points do not prove absence of leaks; bounded tail does not prove uptime.
+- [ ] Continue soak and verify 24–48 h behavior or record explicit test-candidate
+  transition; previous failure threshold is passed, full stable release gate is not.
 - [ ] Verify controlled WAN disconnect/reconnect, clean stop/restore, explicit
   restart, startup with delayed connectivity, boot behavior and VM-only abrupt
   power loss. Keep console access and verify exact recovery evidence.
@@ -190,6 +191,10 @@ regulation or safety benefit.
   only while stopped state AND integrity evidence remain unchanged. Bounded
   report includes core/experimental planned, passed, failed and unrun counts.
   No installation or activation.
+- [x] Separate candidate-only stopped acceptance (same extended core and
+  offline tests, no live non-installed research) from full development suite.
+  Missing planned checks cannot count as a successful suite. Report core
+  and experimental outcomes separately; neither authorizes deployment.
 - [ ] Freeze and test 1.17 candidate separately from 1.16; native target
   acceptance and release packaging before stable release.
 

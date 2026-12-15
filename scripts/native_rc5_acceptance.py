@@ -183,9 +183,12 @@ def stopped_state():
         return dict(ok=False,error='stopped_state_not_verified')
 
 
-def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False):
-    if type(development) is not bool or (development and not (live and stopped and require_boot_recovery)):
-        raise ValueError('Development suite requires stopped service, live measurements and boot capability')
+def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False,
+            candidate_only=False):
+    if (type(development) is not bool or type(candidate_only) is not bool or
+            (candidate_only and not development) or
+            (development and not (live and stopped and require_boot_recovery))):
+        raise ValueError('Extended suite requires stopped service, live measurements and boot capability')
     result=dict(schema=1,ok=False,production_authorization=False,
                 live_measurements=live,require_boot_recovery=require_boot_recovery,service_mode='stopped' if stopped else 'running',checks={})
     try:
@@ -203,8 +206,10 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         return result
     plan=list(commands(user,live,require_boot_recovery,development))
     if development:
-        result['development_suite']=True
-        result['native_shadows']=dict(ok=False,stages=[],not_run=True)
+        result['development_suite']=not candidate_only
+        result['candidate_suite']=candidate_only
+        result['native_shadows']=dict(ok=False,stages=[],not_run=True,
+                                     intentionally_omitted=candidate_only)
     def shadow_guard():
         try:
             return check()==initial and not any(native_integrity.compare(
@@ -220,7 +225,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
             if not result['checks'][name]['ok']:
                 break
         else:
-            if development:
+            if development and not candidate_only:
                 result['native_shadows']=shadows.run(include_latency=True,
                     guard=shadow_guard,continue_on_failure=True,sandbox_user=user)
     finally:
@@ -234,11 +239,14 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
             result['integrity']=dict(unchanged=not any(delta.values()),**delta)
         except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
             result['integrity']=dict(unchanged=False,error='final_capture_failed')
-    result['ok']=bool(all(row['ok'] for row in result['checks'].values()) and
-                      result['integrity']['unchanged'] and
-                      (not development or result['native_shadows']['ok']))
+    planned=[name for name,_,_,_ in plan]
+    core_ok=(all(name in result['checks'] and result['checks'][name]['ok'] is True
+                 for name in planned) and
+             all(row['ok'] is True for row in result['checks'].values()) and
+             result['integrity']['unchanged'] is True)
+    result['ok']=bool(core_ok and
+                      (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
-        planned=[name for name,_,_,_ in plan]
         native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES]
         native_results={r['stage']:r for r in result['native_shadows']['stages']}
         def counts(names,rows):
@@ -247,6 +255,12 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                         not_run=sum(n not in rows for n in names))
         result['summary']=dict(core=counts(planned,result['checks']),
                                experimental=counts(native_planned,native_results))
+        result['core_ok']=core_ok
+        result['experimental_ok']=None if candidate_only or result['native_shadows'].get('not_run') else (
+            result['native_shadows']['ok'] is True and
+            result['summary']['experimental']['passed']==len(native_planned))
+        if not candidate_only:
+            result['ok']=bool(core_ok and result['experimental_ok'] is True)
     result['note']='Non-deployment checks only; migration blockers remain advisory. External configuration changes may invalidate comparison. No real isolated IPFW write, installation, account creation or soak test.'
     return result
 
@@ -259,16 +273,20 @@ def main():
                         help='require stopped clean service and unchanged configured shaper')
     parser.add_argument('--require-boot-recovery',action='store_true',
                         help='require stable native kernel boot ID support')
-    parser.add_argument('--development-suite',action='store_true',
+    suites=parser.add_mutually_exclusive_group()
+    suites.add_argument('--development-suite',action='store_true',
                         help='full stopped acceptance plus experimental observation suite; extra probes')
+    suites.add_argument('--candidate-suite',action='store_true',
+                        help='same core and offline regressions, omit non-installed native research backends')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
-    if args.development_suite and not args.stopped_service:
-        parser.error('Development suite requires explicit --stopped-service')
-    row=collect(args.fixture_user,args.live_measurements or args.development_suite,
-                args.stopped_service,args.require_boot_recovery or args.development_suite,
-                development=args.development_suite)
+    extended=args.development_suite or args.candidate_suite
+    if extended and not args.stopped_service:
+        parser.error('Extended suite requires explicit --stopped-service')
+    row=collect(args.fixture_user,args.live_measurements or extended,
+                args.stopped_service,args.require_boot_recovery or extended,
+                development=extended,candidate_only=args.candidate_suite)
     print(json.dumps(row,sort_keys=True,indent=2,allow_nan=False))
     return 0 if row['ok'] else 2
 

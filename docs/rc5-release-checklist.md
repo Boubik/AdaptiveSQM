@@ -88,3 +88,14 @@ repeat affected tests before tagging. Multi-WAN, native replacement of CLI
 measurements, limits above 2 Gbit/s and additional dashboard redesign are
 post-release candidates; they are not blockers to a reliable single-WAN
 release. Existing branch remains unmerged until acceptance.
+
+## F. 1.17 candidate vs optional research
+
+`--candidate-suite` runs the same extended core, offline regression
+modules, boot capability and strict/compact/lean trusted CLI measurement
+checks as `--development-suite`, but omits live experimental native
+decoders, raw echo and passive capture. The full development suite adds
+those 12 independent stages. Inspect `core_ok`, `experimental_ok`,
+`integrity.unchanged` and all planned/passed/failed/not_run counts.
+Candidate-only reports mark experimental outcome unknown, not passed.
+Neither mode authorizes deployment.
