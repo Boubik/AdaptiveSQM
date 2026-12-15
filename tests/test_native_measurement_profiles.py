@@ -136,7 +136,8 @@ class MeasurementProfileTests(unittest.TestCase):
         import native_api_shadow as shadow
         sqm=measurement.sqm
         state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
-        for counter_native,echo_native in ((False,False),(True,False),(False,True),(True,True)):
+        for counter_native,echo_native,verify_full in ((False,False,False),(True,False,False),
+                (False,True,False),(True,True,False),(True,False,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -154,13 +155,14 @@ class MeasurementProfileTests(unittest.TestCase):
             def fixture_collect(**options):
                 self.assertTrue(options['lean_poll'])
                 self.assertTrue(options['compact_poll'])
+                counter=options['verified_counter_source'] if verify_full else options['counter_source']
                 with options['cycle_boundary']():
                     self.assertTrue(held)
-                    self.assertEqual(options['counter_source'](),(100,200))
+                    self.assertEqual(counter(),(100,200))
                 for _ in range(20):
                     with options['cycle_boundary']():
                         self.assertTrue(held)
-                        self.assertEqual(options['counter_source'](),(100,200))
+                        self.assertEqual(counter(),(100,200))
                         self.assertEqual(options['probe_source'](),(10.,12.,14.))
                 return dict(schema=1,ok=True,samples=20)
             rounds=Mock()
@@ -187,8 +189,8 @@ class MeasurementProfileTests(unittest.TestCase):
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
                     stack.enter_context(patch.object(obj,name,**kw))
-                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native)
-                self.assertEqual(result['measurement_mode'],{(False,False):'guarded_cli',
+                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full)
+                self.assertEqual(result['measurement_mode'],'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
@@ -196,7 +198,7 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertFalse(result['native_backend_active'])
                 self.assertEqual(result['probe_rounds'],20)
                 self.assertEqual(result['native_counter_reads_including_final'],22 if counter_native else 0)
-                self.assertEqual(result['counter_cli_parity_checks'],4 if counter_native else 0)
+                self.assertEqual(result['counter_cli_parity_checks'],22 if verify_full else 4 if counter_native else 0)
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
                 self.assertEqual(echo.freebsd_echo_transport.call_count,int(echo_native))
                 self.assertEqual(native_library.counter_library.call_count,int(counter_native))
@@ -339,9 +341,9 @@ class MeasurementProfileTests(unittest.TestCase):
         for kind in ('idle','full','full','low_demand','idle'):
             coverage.observe(kind)
         self.assertEqual(coverage.report(),dict(
-            full=dict(both=1,one=1,neither=0),
-            idle=dict(both=0,one=1,neither=1),
-            low_demand=dict(both=0,one=1,neither=0)))
+            full=dict(both=1,previous_only=0,current_only=1,neither=0),
+            idle=dict(both=0,previous_only=1,current_only=0,neither=1),
+            low_demand=dict(both=0,previous_only=1,current_only=0,neither=0)))
         snapshot=coverage.report()
         snapshot['full']['both']=999
         self.assertEqual(coverage.report()['full']['both'],1)
