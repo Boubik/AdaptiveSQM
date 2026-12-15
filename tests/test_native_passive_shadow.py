@@ -230,3 +230,60 @@ class PassiveShadowTests(unittest.TestCase):
         self.assertEqual(result['cadence']['cycles_over_period'],3)
         self.assertEqual(result['cadence']['max_start_gap_ms'],550.)
         self.assertEqual(result['cadence']['empty_header_windows'],0)
+
+
+    def test_native_scope_guard_brackets_first_count_time_and_final(self):
+        from passive_scope_shadow import ScopeGuard
+        now=[0.]
+        native=Mock(return_value=(7,('address',),('route',)))
+        cli=Mock(return_value=native.return_value)
+        scope=ScopeGuard(native,cli,clock=lambda:now[0])
+        for _ in range(11):
+            scope()
+        self.assertEqual((scope.checks,scope.parity_checks,cli.call_count),(11,2,4))
+        now[0]=2.
+        scope()
+        self.assertEqual(scope.parity_checks,3)
+        scope(force=True)
+        self.assertEqual((scope.checks,scope.parity_checks,cli.call_count),(13,4,8))
+
+    def test_native_scope_fault_is_terminal_and_never_retries(self):
+        from passive_scope_shadow import ScopeGuard
+        for failure in ('native','cli','clock','deadline','first'):
+            now=[0.]
+            native=Mock(return_value=(7,('address',),('route',)))
+            cli=Mock(return_value=native.return_value)
+            scope=ScopeGuard(native,cli,clock=lambda:now[0])
+            if failure=='first':
+                cli.return_value=(8,(),())
+            else:
+                scope()
+                if failure=='native':
+                    native.return_value=(8,(),())
+                elif failure=='cli':
+                    now[0]=2.
+                    cli.return_value=(8,(),())
+                elif failure=='clock':
+                    now[0]=-1.
+                elif failure=='deadline':
+                    now[0]=1.9
+                    def slow():
+                        now[0]=2.
+                        return scope.pinned
+                    native.side_effect=slow
+            with self.assertRaises(ValueError):
+                scope()
+            self.assertTrue(scope.closed)
+            calls=(native.call_count,cli.call_count)
+            with self.assertRaises(ValueError):
+                scope(force=True)
+            self.assertEqual((native.call_count,cli.call_count),calls)
+
+    def test_native_scope_requires_explicit_sandbox_before_target_access(self):
+        with patch.object(shadow.acceptance,'stopped_lease') as lease:
+            for invalid in (1,'yes',None):
+                with self.assertRaises(ValueError):
+                    shadow.collect(1,native_scope_guard=invalid)
+            with self.assertRaises(ValueError):
+                shadow.collect(1,native_scope_guard=True)
+            lease.assert_not_called()
