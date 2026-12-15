@@ -22,6 +22,41 @@ class CounterShadowTests(unittest.TestCase):
         library.asqm_read_counters.side_effect=read
         return library
 
+    def test_compiled_c_fixture_refuses_invalid_kernel_rows_without_partial_output(self):
+        import shutil
+        import subprocess
+        import tempfile
+        compiler=shutil.which('cc')
+        if compiler is None:
+            self.skipTest('C compiler unavailable')
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            lib=Path(tmp)/'fixture.so'
+            subprocess.run([compiler,'-std=c11','-Wall','-Wextra','-Werror',
+                '-fPIC','-shared','-fvisibility=hidden','-DASQM_COUNTER_FIXTURE',
+                '-I',str(root/'tests/fixtures'),str(shadow.SOURCE),'-o',str(lib)],
+                capture_output=True,check=True,timeout=30)
+            handle=ctypes.CDLL(str(lib))
+            handle.fixture_mode.argtypes=[ctypes.c_uint]
+            handle.fixture_mode.restype=None
+            handle.fixture_frees.argtypes=[]
+            handle.fixture_frees.restype=ctypes.c_uint
+            reader=shadow.CounterReader(handle)
+            handle.fixture_mode(0)
+            self.assertEqual(reader.collect('pppoe0'),dict(schema=1,ifindex=7,
+                counters=[2**64-1,2**63]))
+            self.assertEqual(handle.fixture_frees(),1)
+            for mode in range(1,10):
+                with self.subTest(mode=mode):
+                    handle.fixture_mode(mode)
+                    index=ctypes.c_uint32(19)
+                    rx=ctypes.c_uint64(23)
+                    tx=ctypes.c_uint64(29)
+                    self.assertNotEqual(reader.read(b'pppoe0',ctypes.byref(index),
+                        ctypes.byref(rx),ctypes.byref(tx)),0)
+                    self.assertEqual((index.value,rx.value,tx.value),(19,23,29))
+                    self.assertEqual(handle.fixture_frees(),0 if mode in (1,2) else 1)
+
     def test_fixed_width_abi_and_unsigned_values(self):
         lib=self.library(rx=2**64-1)
         reader=shadow.CounterReader(lib)
