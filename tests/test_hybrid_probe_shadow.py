@@ -5,7 +5,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
-from native_probe_cadence_shadow import workload
+from native_probe_cadence_shadow import workload,fault_matrix
 from hybrid_probe_shadow import plan,compare,CadenceTracker,PairedChanges
 
 
@@ -186,3 +186,40 @@ class HybridProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tracker.observe(*args)
         self.assertEqual(tracker.report()['pairs'],1)
+
+
+    def test_cautious_cadence_requalifies_after_partial_or_high_rtt(self):
+        tracker=CadenceTracker(cautious=True,idle_seconds=5)
+        fields=context(mode='idle')
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        self.assertEqual(tracker.begin(0.,**fields),'no_active_quorum')
+        tracker.complete(0.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(1.,**fields),'active_requalification')
+        tracker.complete(1.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(2.,**fields),'skip_idle')
+        self.assertEqual(tracker.begin(3.,**dict(fields,strict=True)),'strict')
+        tracker.complete(3.,2,excess_ms=1.)
+        self.assertEqual(tracker.begin(4.,**fields),'active_requalification')
+        tracker.complete(4.,3,excess_ms=40.)
+        self.assertEqual(tracker.begin(5.,**fields),'active_requalification')
+        tracker.complete(5.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(6.,**fields),'active_requalification')
+        tracker.complete(6.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(7.,**fields),'skip_idle')
+        tracker.reset()
+        self.assertEqual(tracker.begin(8.,**fields),'no_active_quorum')
+
+    def test_fault_matrix_exposes_short_blind_spots_and_bounds(self):
+        for cautious in (False,True):
+            full=fault_matrix(idle_seconds=1,low_seconds=1,cautious=cautious)
+            self.assertEqual(full['cases'],100)
+            self.assertTrue(all(r['detected']==5 and r['missed']==0 and
+                r['max_detection_delay_seconds']==0 for r in full['groups']))
+            relaxed=fault_matrix(idle_seconds=5,low_seconds=3,cautious=cautious)
+            self.assertTrue(any(r['missed'] for r in relaxed['groups'] if r['duration_seconds']==1))
+            for row in relaxed['groups']:
+                self.assertEqual(row['detected']+row['missed'],row['cases'])
+                if row['max_detection_delay_seconds'] is not None:
+                    self.assertLess(row['max_detection_delay_seconds'],5)
+            self.assertTrue(all(r['missed']==0 for r in relaxed['groups'] if r['duration_seconds']==5))
