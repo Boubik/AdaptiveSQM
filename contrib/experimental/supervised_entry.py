@@ -23,7 +23,8 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'launch_identity.py','native_backend.py','regulation_cycle.py',
          'session_lifecycle.py','supervised_runtime.py','trusted_measurements.py',
          'worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
-    'migration_coordinator.py','supervised_entry.py')
+    'migration_coordinator.py','supervised_entry.py','native_counter_source.py','native_echo.py','native_library.py')
+ASSETS=('native_counter_api.c',)
 
 
 def protected(path,directory):
@@ -62,7 +63,7 @@ def unique(pairs):
 
 
 def pinned_sources(base,uid=0):
-    paths=CORE+tuple('contrib/experimental/'+name for name in MODULES)
+    paths=CORE+tuple('contrib/experimental/'+name for name in MODULES+ASSETS)
     manifest=read_pinned(base/'isolated-bundle.json',uid,0o600,16384)
     row=json.loads(manifest,object_pairs_hook=unique)
     if (type(row) is not dict or set(row)!={'schema','files'} or
@@ -90,6 +91,8 @@ class PinnedLoader(importlib.abc.MetaPathFinder,importlib.abc.Loader):
         if fullname not in self.sources:
             return None
         file,_=self.sources[fullname]
+        if file.suffix!='.py':
+            return None
         return importlib.util.spec_from_file_location(fullname,file,loader=self)
 
     def create_module(self,spec):
@@ -97,6 +100,8 @@ class PinnedLoader(importlib.abc.MetaPathFinder,importlib.abc.Loader):
 
     def exec_module(self,module):
         file,data=self.sources[module.__name__]
+        if file.suffix!='.py':
+            raise ValueError('Bundle asset is not Python source')
         exec(compile(data,str(file),'exec'),module.__dict__)  # nosec B102: verified fixed sources
 
 
