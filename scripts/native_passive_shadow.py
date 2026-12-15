@@ -19,7 +19,7 @@ import native_api_shadow as shadow
 import adaptive_sqm as sqm
 from native_backend import FirewallEpoch
 from native_echo_shadow import local_address,cpu,valid_replies
-from native_passive_reader import open_pair
+from native_passive_reader import open_pair,CaptureOpenError
 from hybrid_probe_shadow import freshness
 import passive_sandbox
 
@@ -187,6 +187,8 @@ def collect(count,*,compare_active=False,sandbox_user=None):
         failure=dict(result,error='passive_shadow_refused_or_incomplete',failed_stage=stage)
         if stage=='compile':
             failure['failure_code']=shadow.compile_failure(exc)
+        elif stage=='capture_open' and isinstance(exc,CaptureOpenError):
+            failure['failure_code']=exc.code
         return failure
 
 
