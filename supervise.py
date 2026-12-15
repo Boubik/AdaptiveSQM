@@ -178,11 +178,21 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
             ('broker_exit_nonzero' if child.returncode!=0 else None) or
             ('unexpected_broker_exit' if count is None and not requested_stop else None) or
             (received_signal or 'stop_requested' if requested_stop else 'finite_completed'))
-    status(phase,runtime='isolated',runtime_session=session,reason=reason)
-    monitor_event(event='supervisor_finished',reason=reason,outcome=phase,
+    terminal=dict(event='supervisor_finished',reason=reason,outcome=phase,
                   runtime_session=session,supervisor_pid=os.getpid(),
                   worker_status=child.returncode,stop_signal=received_signal,
                   requested_stop=requested_stop,fault=bool(fault))
+    # Historical diagnostics only. This record never authorizes recovery,
+    # startup or restart. Preserve it across subsequent service starts.
+    from datetime import datetime, timezone
+    try:
+        sqm.atomic_json(state/'last-isolated-stop.json',
+                        dict(terminal,schema=1,version=sqm.VERSION,
+                             ts=datetime.now(timezone.utc).isoformat(timespec='seconds')))
+    except (OSError,ValueError):
+        monitor_event(event='supervisor_stop_record_error',reason='write_failed')
+    status(phase,runtime='isolated',runtime_session=session,reason=reason)
+    monitor_event(**terminal)
     return int(fault)
 
 
