@@ -872,6 +872,8 @@ class LearnedRates:
                             'rollback_demand_or_traffic_uncertain' if clean else
                             'rollback_uncertain_or_congested')
                     return self.decision(i,'revoked',reason,entry,after[i])
+                if recent is not None and self.scope is not None:
+                    self.save()
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
@@ -883,7 +885,8 @@ class LearnedRates:
                 # Preserve a higher valid target during successful retracing.
                 # Never renew its age with a lower confirmed step.
                 if self.valid(i,prior) and prior['rate_kbit']>rate:
-                    self.save()
+                    if self.scope is not None:
+                        self.save()
                     return
                 self.entries[i]=confirmed
                 self.provenance[i]=(self.policy.identity,self.policy.route)
