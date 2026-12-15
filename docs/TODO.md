@@ -62,8 +62,12 @@ regulation or safety benefit.
   on native target. Do not adopt unexplained rates.
 - [ ] Simplify WAN handling: normal IP/gateway churn is not a security incident;
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
-- [ ] Review baseline refresh during light samples, demand transition timing,
-  probe cooldown and worker rotations under mixed traffic; avoid regression.
+- [x] Light idle samples request earlier strict baseline refresh after two
+  same-target hints for recovered calibration or lower RTT (10 s minimum).
+  Never learn baseline from unverified telemetry. Test fast severe upload
+  response after sub-threshold traffic; CI/native acceptance pending.
+- [ ] Benchmark baseline convergence and mixed traffic/rotation/cooldown on
+  native target; keep strict write evidence.
 - [x] Add read-only trial report idle share, total native calls per sample and
   average sample cadence for matched-load comparisons; regression tests added.
 - [x] Reuse existing pause projection in trial report; bound retained parsed

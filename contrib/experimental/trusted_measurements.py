@@ -72,6 +72,8 @@ class LowDemandObservation:
 
 
 IDLE_RECHECK_SECONDS=30.
+BASELINE_REFRESH_MIN_SECONDS=10.
+BASELINE_REFRESH_DROP_MS=2.
 
 
 @dataclass(frozen=True)
@@ -168,6 +170,7 @@ class Collector:
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
+        self.baseline_hints=[0,0,0]
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self.clock=reader.clock
@@ -182,6 +185,7 @@ class Collector:
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
+        self.baseline_hints=[0,0,0]
         for baseline in self.baseline:
             baseline.clear()
         self.recent.clear()
@@ -248,6 +252,7 @@ class Collector:
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
+        self.baseline_hints=[0,0,0]
         start=self.clock()
         self.state(rates)
         counters=self.read_counters()
@@ -266,7 +271,11 @@ class Collector:
         old_at,old,rates_before=self.previous
         # Only already calibrated, settled, low-load intervals are eligible.
         # The tentative read is never used as an authoritative busy sample.
-        light=(self.lean_idle and not force_full and (self.was_idle or self.was_low_demand) and
+        refresh=(self.lean_demand and self.was_idle and self.last_full is not None and
+                 start-self.last_full>=BASELINE_REFRESH_MIN_SECONDS and
+                 any(n>=2 for n in self.baseline_hints))
+        light=(self.lean_idle and not force_full and not refresh and
+               (self.was_idle or self.was_low_demand) and
                self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS and
                rates==rates_before)
         if light:
@@ -364,6 +373,17 @@ class Collector:
             for baseline,v in zip(self.baseline,replies):
                 if v is not None and (len(baseline)<5 or v<=self.base(baseline)+15):
                     baseline.append(v)
+        # Light samples can request a stricter subsequent observation,
+        # never mutate a baseline themselves. Require two consecutive
+        # hints for the same target and at least ten seconds since the
+        # last full bracket; higher RTT does not accelerate refresh.
+        if self.lean_demand and idle and light:
+            for i,(baseline,v) in enumerate(zip(self.baseline,replies)):
+                hint=(v is not None and (len(baseline)<15 or
+                       v<=self.base(baseline)-BASELINE_REFRESH_DROP_MS))
+                self.baseline_hints[i]=min(2,self.baseline_hints[i]+1) if hint else 0
+        else:
+            self.baseline_hints=[0,0,0]
         ready=sum(len(b)>=15 and v is not None for b,v in zip(self.baseline,replies))>=2
         deltas=[max(0.,v-self.base(b)) for b,v in zip(self.baseline,replies)
                 if v is not None and len(b)>=(15 if ready else 5)]

@@ -153,6 +153,74 @@ class LeanMeasurementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     Projection().project(dict(row,**change),now=1.)
 
+    def test_light_baseline_hints_only_trigger_strict_verified_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            original=[list(b) for b in v.collector.baseline]
+            v.reader.snapshot.reset_mock()
+            for i in range(1,10):
+                v.advance((.5,.5),(6.,8.,10.))
+                self.assertFalse(cycle.step()['full_observation'])
+                self.assertEqual([list(b) for b in v.collector.baseline],original)
+            self.assertEqual(v.reader.snapshot.call_count,0)
+            v.advance((.5,.5),(6.,8.,10.))
+            self.assertTrue(cycle.step()['full_observation'])
+            self.assertEqual(v.reader.snapshot.call_count,2)
+            self.assertEqual([len(b) for b in v.collector.baseline],[16]*3)
+            self.assertEqual([list(b)[-1] for b in v.collector.baseline],[6.,8.,10.])
+            self.assertEqual(v.writes,[])
+
+    def test_baseline_hints_cannot_refresh_under_load_or_upward_rtt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            original=[list(b) for b in v.collector.baseline]
+            for _ in range(12):
+                v.advance((.5,.5),(30.,32.,34.))
+                self.assertFalse(cycle.step()['full_observation'])
+            for _ in range(12):
+                v.advance((12.,2.),(6.,8.,10.))
+                self.assertFalse(cycle.step()['full_observation'])
+            self.assertEqual([list(b) for b in v.collector.baseline],original)
+            self.assertEqual(v.collector.baseline_hints,[0,0,0])
+            self.assertEqual(v.writes,[])
+
+    def test_recovered_third_probe_gets_earlier_strict_calibration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v=self.fixture(tmp)
+            v.collector.lean_demand=True
+            cycle=v.cycle(LocalClient(),lambda:None)
+            cycle.start()
+            for _ in range(15):
+                v.advance((.5,.5),(10.,12.,None))
+                row=cycle.step()
+            self.assertTrue(row['baseline_ready'])
+            self.assertEqual(len(v.collector.baseline[2]),0)
+            for i in range(1,21):
+                v.advance((.5,.5))
+                row=cycle.step()
+                self.assertEqual(row['full_observation'],i%10==0)
+                self.assertEqual(len(v.collector.baseline[2]),i//10)
+            self.assertEqual(v.writes,[])
+
+    def test_subthreshold_to_severe_upload_keeps_fast_reduction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=self.calibrated(tmp)
+            v.collector.lean_demand=True
+            for _ in range(10):
+                v.advance((12.,2.),(100.,102.,104.))
+                self.assertFalse(cycle.step()['full_observation'])
+            self.assertEqual(v.writes,[])
+            for _ in range(3):
+                v.advance((12.,38.),(100.,102.,104.))
+                self.assertTrue(cycle.step()['full_observation'])
+                if v.writes:
+                    break
+            self.assertTrue(v.writes)
+            self.assertEqual(v.writes[0][0],1)
+            self.assertLess(v.writes[0][1],40.)
+
     def test_calibration_and_pending_probe_keep_double_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             v=self.fixture(tmp)
