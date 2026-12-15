@@ -181,6 +181,7 @@ class Publisher:
         self.command_start,self.command_wall_start=self.command_snapshot()
         self.baseline_state=None
         self.paused=False
+        self.history_faults={}
 
     @staticmethod
     def command_snapshot():
@@ -278,12 +279,25 @@ class Publisher:
                 history.setdefault(key,None)
             self.last_history=at
             try:
-                sqm.append_history(self.state,history)
-                sqm.append_archive(self.state,history)
-            except (OSError,ValueError,TypeError,KeyError,OverflowError):
-                sqm.emit(event='history_error',error='isolated history publication failed')
+                self.write_history('recent',sqm.append_history,history,at)
+                self.write_history('archive',sqm.append_archive,history,at)
             finally:
                 self.aggregate=sqm.HistoryAggregate()
+
+    def write_history(self,kind,writer,row,at):
+        """Independent best-effort sinks; no retry or unbounded log flood."""
+        try:
+            writer(self.state,row)
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
+            last=self.history_faults.get(kind)
+            if last is None or at-last>=900.:
+                self.history_faults[kind]=at
+                sqm.emit(event='history_error',error='isolated history publication failed',
+                         history_kind=kind)
+        else:
+            if kind in self.history_faults:
+                del self.history_faults[kind]
+                sqm.emit(event='history_recovered',history_kind=kind)
 
     def pause_notice(self,outcome,reason='probe_quorum_lost'):
         """Publish a broker-owned pause marker, never a substitute sample."""

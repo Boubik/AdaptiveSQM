@@ -432,3 +432,32 @@ class PublicationTests(unittest.TestCase):
             envelope['metrics']['traffic_sample_sum_milli_mbps']=invalid
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+    def test_corrupt_archive_does_not_stop_live_measurements_or_recent_history(self):
+        with patch.object(sqm,'append_archive',side_effect=RecursionError('corrupt')), \
+                patch.object(sqm,'emit') as emit:
+            self.publish()
+            self.clock=60.
+            self.publish(sample(sequence=2))
+            self.assertEqual(len(sqm.read_history(self.state,10)),2)
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],2)
+            emit.assert_called_once_with(event='history_error',
+                error='isolated history publication failed',history_kind='archive')
+            self.clock=900.
+            self.publish(sample(sequence=3))
+            self.assertEqual(emit.call_count,2)
+        with patch.object(sqm,'append_archive') as archive,patch.object(sqm,'emit') as emit:
+            self.clock=960.
+            self.publish(sample(sequence=4))
+            archive.assert_called_once()
+            emit.assert_called_once_with(event='history_recovered',history_kind='archive')
+            self.assertEqual(self.publisher.history_faults,{})
+
+    def test_recent_history_failure_does_not_skip_archive(self):
+        with patch.object(sqm,'append_history',side_effect=OSError('fixture')), \
+                patch.object(sqm,'append_archive') as archive,patch.object(sqm,'emit') as emit:
+            self.publish()
+            archive.assert_called_once()
+            emit.assert_called_once_with(event='history_error',
+                error='isolated history publication failed',history_kind='recent')
+            self.assertEqual(sqm.load_metrics(self.state,self.now+1)['samples_total'],1)

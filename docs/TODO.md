@@ -140,6 +140,9 @@ regulation or safety benefit.
 - [x] Serialize daily archive once, keep durable atomic file/directory sync;
   read only requested valid recent records in reverse LF order, reject
   duplicate archive keys and isolate malformed deeply nested history.
+- [x] Isolate recent/archive history sink failures independently; corrupted
+  nested archive is nonfatal, repeated identical sink failure logged at most
+  every 15 minutes, recovery logged once. Preserve live heartbeat and writes.
 - [ ] Review remaining runtime log duplication, retention and inexpensive
   publication; consider safe directory scan reduction after measurements.
 - [x] Prioritize connection graphs above technical diagnostics, shorten graph
