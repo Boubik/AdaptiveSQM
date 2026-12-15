@@ -342,3 +342,69 @@ assert CaptureReadError.__module__=='native_passive_reader'
             sock.sendall.assert_called_once_with(b'W')
             self.assertTrue(client.closed)
             self.assertEqual(client.sequence,0)
+
+
+    def test_event_timing_counts_only_completed_valid_cycles(self):
+        sock,proc,guard=Mock(),Mock(),Mock()
+        proc.poll.return_value=None
+        proc.wait.return_value=0
+        client=sandbox.Client(sock,proc,guard,1,event_wait_ms=500)
+        with self.assertRaises(ValueError):
+            client.event_timing()
+        with patch.object(sandbox.broker_ipc,'read_frame',side_effect=[
+                b'{"schema":1,"sequence":1,"readable":false}',json.dumps(row()).encode()]), \
+                patch.object(sandbox.time,'monotonic',side_effect=[0.,.5,.51,.55]):
+            client.collect()
+        self.assertEqual(client.event_timing(),dict(
+            readiness=dict(median_ms=500.,max_ms=500.),
+            lease_acquire=dict(median_ms=10.,max_ms=10.),
+            guarded_drain=dict(median_ms=40.,max_ms=40.)))
+
+    def test_real_socketpair_wait_protocol_never_drains_before_parent_authorizes(self):
+        import socket
+        import struct
+        import threading
+        from contextlib import contextmanager
+        events=[]
+        errors=[]
+        parent,child=socket.socketpair()
+        pair=Mock()
+        pair.closed=False
+        pair.wait_readable.side_effect=lambda timeout:events.append('wait') or True
+        def drain():
+            events.append('drain')
+            return row()
+        pair.collect.side_effect=drain
+        def send(data):
+            payload=json.dumps(data).encode()
+            child.sendall(struct.pack('!H',len(payload))+payload)
+        def run():
+            try:
+                phase=sandbox.BOOT.split('try:\n    send(dict(schema=1,ready=True,capsicum=True))',1)[1]
+                exec('try:\n    send(dict(schema=1,ready=True,capsicum=True))'+phase,
+                     dict(send=send,s=child,count=1,event_wait_ms=500,pair=pair,
+                          CaptureReadError=sandbox.CaptureReadError))
+            except BaseException as exc:
+                errors.append(exc)
+        worker=threading.Thread(target=run,daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(json.loads(sandbox.broker_ipc.read_frame(parent))['ready'])
+            proc=Mock()
+            proc.poll.return_value=None
+            proc.wait.return_value=0
+            client=sandbox.Client(parent,proc,lambda:None,1,event_wait_ms=500)
+            @contextmanager
+            def boundary():
+                self.assertEqual(events,['wait'])
+                pair.collect.assert_not_called()
+                yield
+            self.assertEqual(client.collect(boundary=boundary)['accepted_headers'],6)
+        finally:
+            parent.close()
+            worker.join(timeout=3)
+            child.close()
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors,[])
+        self.assertEqual(events,['wait','drain'])
+        pair.close.assert_called_once()
