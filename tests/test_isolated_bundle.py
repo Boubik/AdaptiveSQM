@@ -134,3 +134,20 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(row['reason'],code)
             self.assertNotIn(message,str(row))
         self.assertEqual(entry.fault_report(ValueError('private config path'))['reason'],'unclassified_fault')
+
+
+    def test_native_assets_are_digest_pinned_but_never_python_modules(self):
+        sources=self.read()
+        path,data=sources['native_counter_api']
+        self.assertEqual(path.suffix,'.c')
+        self.assertIn(b'asqm_read_counters',data)
+        loader=entry.PinnedLoader(sources)
+        self.assertIsNone(loader.find_spec('native_counter_api'))
+        from types import SimpleNamespace
+        with self.assertRaises(ValueError):
+            loader.exec_module(SimpleNamespace(__name__='native_counter_api'))
+        for module in ('native_library','native_counter_source','native_echo'):
+            self.assertIsNotNone(loader.find_spec(module))
+        path.write_bytes(data+b'\n')
+        with self.assertRaises(ValueError):
+            self.read()
