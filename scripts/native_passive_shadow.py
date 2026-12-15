@@ -234,7 +234,7 @@ def collect(count,*,compare_active=False,sandbox_user=None):
         failure=dict(result,error='passive_shadow_refused_or_incomplete',failed_stage=stage)
         if stage=='compile':
             failure['failure_code']=shadow.compile_failure(exc)
-        elif stage=='capture_open' and isinstance(exc,CaptureOpenError):
+        elif stage=='capture_open' and isinstance(exc,(CaptureOpenError,passive_sandbox.SandboxOpenError)):
             failure['failure_code']=exc.code
         return failure
 
