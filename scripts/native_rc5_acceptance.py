@@ -37,7 +37,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_recovery_health.py','test_native_recovery_review.py','test_reload_coordination.py',
        'test_native_config_change_review.py','test_setup.py',
        'test_controller.py','test_worker_runtime.py','test_diagnostics.py','test_management.py','test_native_trial_report.py',
-       'test_native_api_shadow.py','test_virtual_soak.py','test_virtual_capacity.py','test_wan_epoch_rebind.py')
+       'test_native_api_shadow.py','test_virtual_soak.py','test_virtual_capacity.py','test_wan_epoch_rebind.py','test_boot_recovery.py','test_rc_shutdown_lifecycle.py')
 
 
 def commands(user,live):
