@@ -40,6 +40,38 @@ class TrialReportTests(unittest.TestCase):
                 sqm.atomic_json(state/'status.json',dict(status,runtime_session='d'*64))
                 self.assertIsNone(trial.report(state,meta,1000.)['last_sample'])
 
+    def test_report_exposes_only_boot_provenance_presence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            sqm.atomic_json(state/'recovery.json',dict(initial=[155.,30.],
+                allowed=[[155.,30.]],boot_epoch=dict(boot='a'*64,source='b'*64)))
+            sqm.atomic_json(state/'last-boot-recovery.json',dict(secret='private'))
+            with patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                row=trial.report(state,state/'installed.json',1000.)
+            self.assertTrue(row['recovery']['boot_provenance'])
+            self.assertTrue(row['recovery']['boot_archive_present'])
+            self.assertNotIn('a'*64,str(row))
+            self.assertNotIn('b'*64,str(row))
+            self.assertNotIn('private',str(row))
+
+    def test_expected_commit_mismatch_is_nonzero_and_still_reports_json(self):
+        import contextlib
+        import io
+        import json
+        for actual,expected_code in (('a'*40,0),('b'*40,2),(None,2)):
+            with self.subTest(actual=actual),patch.object(trial.platform,'system',return_value='FreeBSD'), \
+                    patch.object(trial.os,'geteuid',return_value=0), \
+                    patch.object(trial.sys,'argv',['report','--compact','--expect-commit','a'*40]), \
+                    patch.object(trial,'report',return_value=dict(installed_commit=actual,note='fixture')), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(trial.main(),expected_code)
+                self.assertEqual(json.loads(out.getvalue())['expected_commit_matches'],expected_code==0)
+
+    def test_oversized_numeric_values_do_not_break_projection(self):
+        self.assertIsNone(trial.age(10**400,1000.))
+        self.assertIsNone(trial.pair([10**400,1]))
+        self.assertIsNone(trial.sample_projection({'excess_rtt_ms':10**400},1000.)['excess_rtt_ms'])
+
     def test_missing_or_invalid_private_files_do_not_claim_health(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
