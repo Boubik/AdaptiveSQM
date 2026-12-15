@@ -1,6 +1,6 @@
 /*
- * Experimental in-process counter reader. Not installed or called by the
- * production broker. No direct raw sockets, kernel writes or privileged settings.
+ * Experimental in-process counter reader. Installed only as pinned source;
+ * not compiled or called by the production broker. No direct raw sockets, kernel writes or privileged settings.
  * Build against the target FreeBSD headers. Fixed-width public ABI.
  */
 #ifdef ASQM_COUNTER_FIXTURE
