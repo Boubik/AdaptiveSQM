@@ -117,6 +117,8 @@ const disclosures=harness();
 disclosures.finish(0);
 disclosures.event("advanced","toggle");
 assert.equal(disclosures.requests.length,1,"opening details redraws existing data without network request");
+assert.ok(view.indexOf("Connection history") < view.indexOf('id="asqm-runtime"'),
+    "primary charts precede technical runtime diagnostics");
 console.log("Native disclosure affordance and no-extra-request tests passed");
 
 const graphs=harness();
@@ -190,9 +192,12 @@ function assertMainColors(){
     assert.deepEqual(chartColors("asqm-chart"),["#428bca","#d16b80"].sort());
 }
 assertMainColors();
+const mainBefore=seriesTest.nodes.get("asqm-down-chart").children.slice();
 seriesTest.nodes.get("asqm-advanced").open=true;
 seriesTest.event("advanced","toggle");
 assertMainColors();
+assert.deepEqual(seriesTest.nodes.get("asqm-down-chart").children,mainBefore,
+    "advanced opening does not rebuild primary charts");
 seriesTest.nodes.get("asqm-advanced").open=false;
 seriesTest.event("advanced","toggle");
 assertMainColors();
@@ -277,3 +282,17 @@ detailReply(2,null);
 assert.equal(details.control("detail-queue").props.hidden,true);
 assert.equal(details.control("detail-reg-writes").props.hidden,true);
 console.log("Runtime diagnostics distinguish missing values from measured zero");
+
+const gaps=harness();
+const t=Date.now()/1000-1;
+gaps.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    {updated_at:t-360,limit_mbps:[155,30],traffic_mbps:[1,1]},
+    {updated_at:t-300,limit_mbps:[155,30],traffic_mbps:[2,1]},
+    {updated_at:t-60,limit_mbps:[155,30],traffic_mbps:[3,1]},
+    {updated_at:t,limit_mbps:[155,30],traffic_mbps:[4,1]}
+]}});
+gaps.requests[0].complete();
+const trafficPath=gaps.nodes.get("asqm-down-chart").children.find(c=>c.attrs.stroke==="#428bca");
+assert.equal((trafficPath.attrs.d.match(/M/g)||[]).length,2,"two separate subpaths across gap");
+assert.equal((trafficPath.attrs.d.match(/L/g)||[]).length,2,"only adjacent observations connected");
+console.log("SVG series paths preserve measurement gaps");

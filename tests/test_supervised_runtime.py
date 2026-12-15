@@ -358,10 +358,20 @@ class LearnedRatesTests(unittest.TestCase):
     def test_legacy_same_identity_new_route_requires_explicit_scope(self):
         self.event((155000,30000),(159650,30000),committed=True)
         self.event((159650,30000),(159650,30000),confirmed=True)
+        legacy=runtime.sqm.bounded_private_json(self.path,4096)
         self.policy.route='f'*64
         restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope='d'*64)
         self.assertEqual(restored.hints(),(159650,None))
+        migrated=runtime.sqm.bounded_private_json(self.path,4096)
+        self.assertEqual(migrated['schema'],2)
+        self.assertEqual(migrated['entries'][0],dict(legacy['entries'][0],
+            identity=legacy['identity'],route=legacy['route']))
         self.policy.identity='e'*64
+        # The migrated source-bound record can survive a changed live
+        # identity, but the original legacy record cannot.
+        self.assertEqual(runtime.LearnedRates(self.path,self.policy,
+            clock=lambda:self.now,scope='d'*64).hints(),(159650,None))
+        runtime.sqm.atomic_json(self.path,legacy)
         restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope='d'*64)
         self.assertEqual(restored.hints(),(None,None))
         self.assertEqual(restored.load_reason,'scope_changed')

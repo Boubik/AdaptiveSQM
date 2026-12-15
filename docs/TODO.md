@@ -91,10 +91,11 @@ regulation or safety benefit.
 - [ ] Review remaining runtime log duplication, retention, inexpensive
   publication and useful distinction between current telemetry and last
   verified shaper limits.
-- [ ] Simplify GUI overview: important connection metrics first, advanced
-  diagnostics collapsed; verify dark/light themes, responsive selects and
-  graph readability. Review screenshot footer overlap in actual browser,
-  not assume screenshot stitching is a UI defect.
+- [x] Prioritize connection graphs above technical diagnostics, shorten graph
+  labels, preserve explicit gaps, consolidate SVG segments into paths and
+  avoid main chart redraws when advanced details toggle. Offline JS tests.
+- [ ] Verify dark/light themes, responsive layout and actual OPNsense footer
+  overlap in a real browser; screenshot stitching is not sufficient proof.
 - [x] Add reproducible virtual strict/lean comparison with rate-relative
   mixed phases, verified writes/gains, clean restore and operation counts.
   Offline CI 49455833992 passed.
