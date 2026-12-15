@@ -28,6 +28,7 @@ class Projection:
         self.previous=None
         self.writes=0
         self.gains=0
+        self.full_observations=0
 
     def project(self,row,now=None):
         if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation'}!=KEYS or
@@ -65,12 +66,17 @@ class Projection:
         self.previous=list(after)
         self.writes+=int(row['committed'])
         self.gains+=int(row['gain_confirmed'])
-        return dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
+        self.full_observations+=int(full)
+        result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
                     limit_mbps=[v/1000 for v in after],traffic_mbps=list(row['traffic_mbps']),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
                     samples_total=self.sequence,writes_total=self.writes,
                     independently_confirmed_gains=self.gains)
+        if 'full_observation' in row:
+            result['observation']=dict(full_samples=self.full_observations,
+                idle_samples=self.sequence-self.full_observations,last_full=full)
+        return result
 
 
 class Publisher:
