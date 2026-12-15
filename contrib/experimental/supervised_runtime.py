@@ -1081,7 +1081,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 rotation_boundary=sample_boundary if config.count is None else None,
                                 stop_boundary=gate.hold if config.count is None else None,
                                 pause_boundary=pause_boundary if config.count is None else None,
-                                accept_pause_generation=accept_pause_generation if config.count is None else None)
+                                accept_pause_generation=accept_pause_generation if config.count is None else None,
+                                shorten_confirmed_rotation_hold=config.count is None)
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
