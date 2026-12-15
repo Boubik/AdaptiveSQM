@@ -310,7 +310,7 @@ def lifecycle_guard():
 
 
 @contextmanager
-def begin_backend(policy,reader,high,verify_lease):
+def begin_backend(policy,reader,high,verify_lease,*,boot_epoch=None):
     def guard():
         verify_lease()
         lifecycle_guard()
@@ -325,7 +325,12 @@ def begin_backend(policy,reader,high,verify_lease):
         live=backend.snapshot(policy.rates)
         sqm.checked_route(policy.route)
         guard()
-        sqm.begin_journal(backend.path,policy.route,live)
+        if boot_epoch is None:
+            sqm.begin_journal(backend.path,policy.route,live)
+        else:
+            if boot_epoch.get('source')!=reader.source:
+                raise ValueError('Invalid boot epoch provenance')
+            sqm.begin_journal(backend.path,policy.route,live,boot_epoch=boot_epoch)
         yield backend
     finally:
         policy.close()
