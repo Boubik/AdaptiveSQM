@@ -702,3 +702,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   writes, unready state, passive warning/saturation or insufficient
   low-demand coverage from the two-clean-round qualification. No
   live probe skipping or change in control authority.
+
+- [x] Measure successful event-cycle readiness round trip, vendor lease
+  acquisition and guarded drain through boundary exit separately (median
+  and maximum). Real socketpair test executes the exact child loop and
+  verifies no drain before parent boundary authorization. Timing includes
+  IPC/guard cost and scheduling; not kernel capture overhead.
