@@ -135,3 +135,14 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertFalse(row['ok'])
             self.assertEqual(row['stages'][0].get('failure_code'),expected)
             self.assertNotIn('/private/path',str(row))
+
+
+    def test_bpf_open_codes_are_stage_scoped_and_allowlisted(self):
+        for code,expected in (('bpf_datalink','bpf_datalink'),('/private/path',None)):
+            replies=[self.child(n) for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+            replies[-1]=self.child(40,ok=False,failed_stage='capture_open',failure_code=code)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run(include_latency=True)
+            self.assertFalse(row['ok'])
+            self.assertEqual(row['stages'][-1].get('failure_code'),expected)
+            self.assertNotIn('/private/path',str(row))
