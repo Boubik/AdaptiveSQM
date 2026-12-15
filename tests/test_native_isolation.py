@@ -60,3 +60,20 @@ class IsolationTests(unittest.TestCase):
         sock=Mock()
         sock.recv.side_effect=(b'{"x":',b'true}',b'')
         self.assertEqual(isolation.read_fixture_report(sock,clock=lambda:0.),{'x':True})
+
+
+    def test_direct_script_launch_without_repository_import_path(self):
+        import subprocess
+        import tempfile
+        root=Path(__file__).resolve().parents[1]
+        # unittest discovery makes the project root importable. The real
+        # acceptance runner invokes a separate script with a clean env.
+        with tempfile.TemporaryDirectory() as cwd:
+            for working in (cwd,str(root)):
+                p=subprocess.run([sys.executable,'-E','-s','-B',
+                    str(root/'scripts/native_isolation.py'),'--help'],
+                    cwd=working,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},
+                    capture_output=True,timeout=10,close_fds=True)
+                self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
+                self.assertIn(b'--fixture-user',p.stdout)
+                self.assertEqual(p.stderr,b'')
