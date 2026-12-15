@@ -26,12 +26,13 @@ MAX_SAMPLES=60
 
 BOOT=r'''
 import ctypes, json, os, resource, socket, struct, sys
-uid,gid,ipc,count,fd0,size0,fd1,size1=map(int,sys.argv[1:9])
-stage,interface,local=sys.argv[9:12]
+uid,gid,ipc,count,fd0,size0,layout0,fd1,size1,layout1=map(int,sys.argv[1:11])
+stage,interface,local=sys.argv[11:14]
 if (uid<=0 or gid<=0 or not 1<=count<=60 or
         os.getresuid()!=(uid,uid,uid) or os.getresgid()!=(gid,gid,gid) or
         set(os.getgroups())-{gid} or len({ipc,fd0,fd1})!=3 or
-        min(ipc,fd0,fd1)<3 or not all(0<n<=16384 for n in (size0,size1))):
+        min(ipc,fd0,fd1)<3 or layout0 not in (0,4) or layout0!=layout1 or
+        not all(0<n<=16384 for n in (size0,size1))):
     raise RuntimeError("Invalid capture worker identity or descriptor budget")
 for kind,maximum in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
         (resource.RLIMIT_AS,256*1024*1024),(resource.RLIMIT_NOFILE,64),
@@ -46,7 +47,7 @@ local=bytes.fromhex(local)
 library=ctypes.CDLL(stage+"/passive.so",mode=os.RTLD_LOCAL|os.RTLD_NOW)
 reader=NativeReader(library,interface,local)
 # Generate epoch and opaque flow salt before entering capability mode.
-pair=Pair(reader,((fd0,size0),(fd1,size1)),local,lambda:None)
+pair=Pair(reader,((fd0,size0,layout0),(fd1,size1,layout1)),local,lambda:None)
 s=socket.socket(fileno=ipc)
 libc=ctypes.CDLL(None,use_errno=True)
 mode=ctypes.c_uint()
@@ -202,6 +203,8 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                     os.close(item[0])
                 raise ValueError('Invalid capture descriptor')
             handles.append(item)
+        if handles[0][2]!=handles[1][2]:
+            raise ValueError('Capture datalink changed')
         guard()
         parent,child=socket.socketpair()
         with parent,child:
@@ -211,11 +214,11 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                 str(stage),interface,local.hex()],
                 user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',
                 env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},close_fds=True,
-                pass_fds=(child.fileno(),*(fd for fd,_ in handles)),
+                pass_fds=(child.fileno(),*(fd for fd,_,_ in handles)),
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             child.close()
             while handles:
-                fd,_=handles.pop()
+                fd,_,_=handles.pop()
                 os.close(fd)
             row=channel.decode(broker_ipc.read_frame(parent,timeout=2))
             if (type(row) is not dict or set(row)!={'schema','ready','capsicum'} or
@@ -232,7 +235,7 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
                 proc.wait(timeout=3)
         finally:
             error=None
-            for fd,_ in handles:
+            for fd,_,_ in handles:
                 try:
                     os.close(fd)
                 except OSError as exc:
