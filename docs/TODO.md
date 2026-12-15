@@ -134,6 +134,10 @@ regulation or safety benefit.
   concurrency, recovery receipts, install/upgrade and untrusted input.
   PF/NAT/listener integrity remains stopped acceptance diagnostics, not
   periodic runtime monitoring.
+- [x] Consolidated opt-in stopped development acceptance: original checks,
+  21 additional regression modules and all 12 native shadow stages, including
+  ICMP and BPF. Core fail-fast; independent experimental failures collected
+  only while stopped state remains unchanged. No installation or activation.
 - [ ] Freeze and test 1.17 candidate separately from 1.16; native target
   acceptance and release packaging before stable release.
 

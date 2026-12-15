@@ -17,6 +17,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import native_integrity
+import native_observation_suite as shadows
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -40,9 +41,18 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
        'test_native_api_shadow.py','test_virtual_soak.py','test_virtual_capacity.py','test_wan_epoch_rebind.py','test_boot_recovery.py','test_rc_shutdown_lifecycle.py')
 
 
-def commands(user,live,require_boot_recovery=False):
+DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py',
+    'test_virtual_worker_budget.py','test_publication_probe_window.py','test_congestion_parity.py',
+    'test_native_observation_suite.py','test_native_echo.py','test_native_echo_shadow.py',
+    'test_native_passive_bpf.py','test_native_passive_reader.py','test_native_passive_shadow.py',
+    'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
+    'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
+    'test_security_contract.py','test_broker_policy.py','test_broker_journal.py')
+
+
+def commands(user,live,require_boot_recovery=False,development=False):
     py=(sys.executable,'-B')
-    for pattern in TESTS:
+    for pattern in TESTS+(DEVELOPMENT_TESTS if development else ()):
         yield pattern,py+('-m','unittest','discover','-s','tests','-p',pattern),False,90
     yield 'installation_plan',('/bin/sh','install.sh','--check'),False,90
     if require_boot_recovery:
@@ -151,7 +161,9 @@ def stopped_state():
         return dict(ok=False,error='stopped_state_not_verified')
 
 
-def collect(user,live=False,stopped=False,require_boot_recovery=False):
+def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False):
+    if type(development) is not bool or (development and not (live and stopped and require_boot_recovery)):
+        raise ValueError('Development suite requires stopped service, live measurements and boot capability')
     result=dict(schema=1,ok=False,production_authorization=False,
                 live_measurements=live,require_boot_recovery=require_boot_recovery,service_mode='stopped' if stopped else 'running',checks={})
     try:
@@ -167,14 +179,21 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False):
     result['checks'][prefix+'_before']=public(initial)
     if not initial['ok']:
         return result
+    if development:
+        result['development_suite']=True
+        result['native_shadows']=dict(ok=False,stages=[],not_run=True)
     try:
-        for name,argv,report_json,timeout in commands(user,live,require_boot_recovery):
+        for name,argv,report_json,timeout in commands(user,live,require_boot_recovery,development):
             if stopped and check()!=initial:
                 result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed')
                 break
             result['checks'][name]=run_one(argv,report_json,timeout)
             if not result['checks'][name]['ok']:
                 break
+        else:
+            if development:
+                result['native_shadows']=shadows.run(include_latency=True,
+                    guard=lambda:check()==initial,continue_on_failure=True)
     finally:
         final=check()
         result['checks'][prefix+'_after']=public(final)
@@ -187,7 +206,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False):
         except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
             result['integrity']=dict(unchanged=False,error='final_capture_failed')
     result['ok']=bool(all(row['ok'] for row in result['checks'].values()) and
-                      result['integrity']['unchanged'])
+                      result['integrity']['unchanged'] and
+                      (not development or result['native_shadows']['ok']))
     result['note']='Non-deployment checks only; migration blockers remain advisory. External configuration changes may invalidate comparison. No real isolated IPFW write, installation, account creation or soak test.'
     return result
 
@@ -200,10 +220,16 @@ def main():
                         help='require stopped clean service and unchanged configured shaper')
     parser.add_argument('--require-boot-recovery',action='store_true',
                         help='require stable native kernel boot ID support')
+    parser.add_argument('--development-suite',action='store_true',
+                        help='full stopped acceptance plus experimental observation suite; extra probes')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
-    row=collect(args.fixture_user,args.live_measurements,args.stopped_service,args.require_boot_recovery)
+    if args.development_suite and not args.stopped_service:
+        parser.error('Development suite requires explicit --stopped-service')
+    row=collect(args.fixture_user,args.live_measurements or args.development_suite,
+                args.stopped_service,args.require_boot_recovery or args.development_suite,
+                development=args.development_suite)
     print(json.dumps(row,sort_keys=True,indent=2))
     return 0 if row['ok'] else 2
 

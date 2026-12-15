@@ -54,3 +54,28 @@ class ObservationSuiteTests(unittest.TestCase):
                         stdin=subprocess.DEVNULL,capture_output=True,timeout=15)
                     self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
                     self.assertIn(b'--samples',result.stdout)
+
+    def test_extended_suite_keeps_independent_failures_and_checks_stopped_state(self):
+        stages=suite.STAGES+suite.LATENCY_STAGES
+        replies=[self.child(n,ok=name!='echo',accepted_headers=4,
+            timing={'native':dict(median_wall_ms=1.,max_wall_ms=2.,cpu_seconds=.1),
+                    'cli':dict(median_wall_ms=2.,max_wall_ms=3.,cpu_seconds=.2)})
+            for name,_,n in stages]
+        with patch.object(suite.subprocess,'run',side_effect=replies) as run:
+            row=suite.run(include_latency=True,guard=lambda:True,continue_on_failure=True)
+        self.assertFalse(row['ok'])
+        self.assertEqual(run.call_count,len(stages))
+        self.assertEqual(row['stages'][-2]['stage'],'echo')
+        self.assertEqual(row['stages'][-2]['timing']['native']['cpu_seconds'],.1)
+        self.assertTrue(row['stages'][-1]['ok'])
+        self.assertEqual(row['stages'][-1]['accepted_headers'],4)
+        with patch.object(suite.subprocess,'run',return_value=self.child(20)) as run:
+            guards=iter((True,False))
+            row=suite.run(include_latency=True,guard=lambda:next(guards),continue_on_failure=True)
+        self.assertFalse(row['ok'])
+        self.assertEqual(run.call_count,1)
+        self.assertEqual(row['stages'][-1]['error'],'stopped_state_changed')
+
+    def test_continue_requires_guard(self):
+        with self.assertRaises(ValueError):
+            suite.run(continue_on_failure=True)

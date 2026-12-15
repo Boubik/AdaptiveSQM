@@ -22,6 +22,7 @@ STAGES=(
     ('combined','native_combined_shadow.py',5),
     ('original_probe','native_api_shadow.py',5),
 )
+LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
@@ -38,12 +39,21 @@ def invalid_constant(value):
     raise ValueError('Non-finite report field')
 
 
-def run():
+def run(*,include_latency=False,guard=None,continue_on_failure=False):
+    if type(include_latency) is not bool or type(continue_on_failure) is not bool or (
+            guard is not None and not callable(guard)) or (continue_on_failure and guard is None):
+        raise ValueError('Invalid observation suite policy')
     results=[]
     report=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False,stages=results,
                 note='Independent stopped-service checks; not a continuous lease or production authorization.')
-    for name,script,count in STAGES:
+    stages=STAGES+(LATENCY_STAGES if include_latency else ())
+    for name,script,count in stages:
+        # A failed experimental decoder need not prevent the next independent
+        # experiment, but changed stopped state always does.
+        if guard is not None and guard() is not True:
+            results.append(dict(stage=name,ok=False,error='stopped_state_changed'))
+            return report
         started=time.monotonic()
         item=dict(stage=name,ok=False)
         results.append(item)
@@ -60,11 +70,17 @@ def run():
                 raise ValueError('Invalid report schema')
             # Child output is produced by these exact fixed scripts. Still
             # expose only expected stage/failure labels and numeric metrics.
-            item['ok']=proc.returncode==0 and row['ok'] is True and row.get('samples')==count
+            item['ok']=(proc.returncode==0 and row['ok'] is True and
+                        type(row.get('samples')) is int and row['samples']==count)
             for key in ('samples','address_count','bandwidth_bits','maximum_rounding_bps',
                         'lookups_per_sample','subprocesses_per_native_lookup','subprocesses_per_native_read',
                         'dummynet_inventory_dumps_per_batch',
-                        'counter_mean_ms','cli_counter_mean_ms','bandwidth_mean_ms'):
+                        'counter_mean_ms','cli_counter_mean_ms','bandwidth_mean_ms',
+                        'native_replies','cli_replies','native_quorum_samples','cli_quorum_samples',
+                        'matching_quorum_samples','paired_replies','median_absolute_rtt_difference_ms',
+                        'max_absolute_rtt_difference_ms','accepted_headers','windows_with_rtt',
+                        'windows_with_fresh_coverage','last_window_median_ms','cpu_seconds',
+                        'median_collect_wall_ms','max_collect_wall_ms'):
                 value=row.get(key)
                 if type(value) in (int,float) and 0<=value<=10**12:
                     item[key]=value
@@ -73,23 +89,35 @@ def run():
                 if type(value) is dict and set(value)=={'median_ms','max_ms'} and all(
                         type(v) in (int,float) and 0<=v<=10**9 for v in value.values()):
                     item[key]=value
-            if row.get('failed_stage') in ('lease','initial_state','source','compile','load',
-                    'observation','decoder_selftest','counter_observation','bandwidth_observation','final_state'):
+            timing=row.get('timing')
+            if (name=='echo' and type(timing) is dict and set(timing)=={'native','cli'} and
+                    all(type(v) is dict and set(v)=={'median_wall_ms','max_wall_ms','cpu_seconds'} and
+                        all(type(x) in (int,float) and 0<=x<=10**9 for x in v.values())
+                        for v in timing.values())):
+                item['timing']=timing
+            if row.get('failed_stage') in ('platform','lease','initial_state','source','compile','load',
+                    'observation','decoder_selftest','counter_observation','bandwidth_observation',
+                    'capture_open','capture_read','final_state'):
                 item['failed_stage']=row['failed_stage']
         except (OSError,ValueError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError):
             item['error']='shadow_failed_or_invalid_report'
         item['elapsed_seconds']=round(time.monotonic()-started,3)
-        if not item['ok']:
+        if not item['ok'] and not continue_on_failure:
             return report
-    return dict(report,ok=True)
+    if guard is not None and guard() is not True:
+        results.append(dict(stage='final_state',ok=False,error='stopped_state_changed'))
+        return report
+    return dict(report,ok=all(item['ok'] for item in results))
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument('--include-latency',action='store_true',
+                        help='also run native echo and passive BPF diagnostics')
+    args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD and a clean stopped service')
-    row=run()
+    row=run(include_latency=args.include_latency)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

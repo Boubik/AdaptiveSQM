@@ -116,3 +116,40 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(live['measurement_profile_compact'][-1],'--compact-poll')
         self.assertNotIn('--compact-poll',live['measurement_profile'])
         self.assertIn('--projection-only',default['measurement_profile'])
+
+    def test_development_plan_is_explicit_and_includes_new_regressions(self):
+        self.assertNotIn('test_virtual_restart_learning.py',
+            {r[0] for r in gate.commands('nobody',False)})
+        plan={r[0] for r in gate.commands('nobody',True,True,True)}
+        self.assertTrue(set(gate.DEVELOPMENT_TESTS)<=plan)
+        self.assertIn('measurement_profile_compact',plan)
+        self.assertIn('boot_recovery_capability',plan)
+        with self.assertRaises(ValueError):
+            gate.collect('nobody',development=True)
+
+    def test_development_suite_never_authorizes_and_propagates_shadow_failure(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        for passed in (True,False):
+            with patch.object(gate.native_integrity,'collect',return_value={}), \
+                    patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                    patch.object(gate,'stopped_state',return_value=initial), \
+                    patch.object(gate,'run_one',return_value={'ok':True}), \
+                    patch.object(gate.shadows,'run',return_value={'ok':passed,'stages':[]}) as shadow:
+                result=gate.collect('nobody',True,True,True,development=True)
+            self.assertEqual(result['ok'],passed)
+            self.assertFalse(result['production_authorization'])
+            self.assertTrue(shadow.call_args.kwargs['include_latency'])
+            self.assertTrue(shadow.call_args.kwargs['continue_on_failure'])
+            self.assertTrue(shadow.call_args.kwargs['guard']())
+
+    def test_core_failure_skips_experimental_suite(self):
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        with patch.object(gate.native_integrity,'collect',return_value={}), \
+                patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                patch.object(gate,'stopped_state',return_value=initial), \
+                patch.object(gate,'run_one',return_value={'ok':False}), \
+                patch.object(gate.shadows,'run') as shadow:
+            result=gate.collect('nobody',True,True,True,development=True)
+        self.assertFalse(result['ok'])
+        self.assertTrue(result['native_shadows']['not_run'])
+        shadow.assert_not_called()
