@@ -109,6 +109,8 @@ class TrialReportTests(unittest.TestCase):
                      netstat=1.,ping=30.,ipfw=12.))
         result=trial.performance_projection(row)
         self.assertEqual(result['native_calls_per_sample']['route'],8.)
+        self.assertEqual(result['native_total_calls_per_sample'],20.)
+        self.assertEqual(result['average_samples_per_minute'],60.)
         self.assertEqual(result['native_mean_command_ms']['ping'],100.)
         self.assertEqual(result['native_mean_command_ms']['ipfw'],20.)
         self.assertEqual(result['native_command_wall_seconds']['route'],4.)
@@ -122,6 +124,18 @@ class TrialReportTests(unittest.TestCase):
             self.assertNotIn('private',str(result))
         row['samples_total']=True
         self.assertIsNone(trial.performance_projection(row)['native_calls_per_sample'])
+        self.assertIsNone(trial.performance_projection(row)['native_total_calls_per_sample'])
+        self.assertIsNone(trial.performance_projection(row)['average_samples_per_minute'])
+
+    def test_observation_share_uses_only_consistent_valid_counts(self):
+        row=dict(samples_total=120,observation=dict(full_samples=4,idle_samples=116,last_full=False))
+        result=trial.sample_projection(row,1000.)
+        self.assertEqual(result['observation']['idle_share_percent'],96.67)
+        for obs in (dict(full_samples=4,idle_samples=115,last_full=False),
+                    dict(full_samples=0,idle_samples=120,last_full=True),
+                    dict(full_samples=True,idle_samples=119,last_full=False)):
+            row['observation']=obs
+            self.assertNotIn('observation',trial.sample_projection(row,1000.))
 
     def test_compact_keeps_fault_and_rotation_amid_routine_events(self):
         rows=[dict(event='isolated_runtime_fault',ts='old',reason='fixture'),

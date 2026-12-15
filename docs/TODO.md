@@ -33,9 +33,13 @@ regulation or safety benefit.
 - [x] Add full/idle observation counters and read-only diagnostic report.
 - [x] Reduce repeated NSS enumeration inside a single read-only measurement.
   CI 49453958765 passed. No reuse across IPC or writes.
-- [ ] Measure remaining identity overhead; eliminate redundant local account
-  reads if feasible without retaining unverified privileges or stale binding
-  proof. Full checks at worker launch, privileged transactions and recovery.
+- [x] Avoid duplicate local account byte reads in each read-only identity
+  bracket if the freshly reopened, validated descriptor/path stamp is unchanged.
+  Still read fresh bytes at the start of every identity check; retain no raw
+  account snapshots on System. Strict launch/write/recovery paths unchanged.
+  Regression tests added; CI and native validation pending.
+- [ ] Measure remaining identity overhead and actual CPU savings on target.
+  Full checks at worker launch, privileged transactions and recovery.
 - [ ] Review periodic checks of own configuration and source scope. Avoid
   reparsing unrelated plugin data; keep selected UUIDs, references, source
   and ownership checks. Do not turn config.xml into a general monitoring feed.
@@ -51,6 +55,8 @@ regulation or safety benefit.
   still measure correct WAN and refuse ambiguous/multi-WAN write ownership.
 - [ ] Review baseline refresh during light samples, demand transition timing,
   probe cooldown and worker rotations under mixed traffic; avoid regression.
+- [x] Add read-only trial report idle share, total native calls per sample and
+  average sample cadence for matched-load comparisons; regression tests added.
 - [ ] Review diagnostics and logs for duplicate checks/messages, bounded
   retention, inexpensive publication and useful distinction between current
   telemetry and last verified shaper limits.

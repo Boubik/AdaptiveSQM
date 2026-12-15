@@ -362,12 +362,83 @@ class SystemIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(s.IdentitySourceError,'unsafe_mode'):
                 s.read_fixed(path,shared_lock=True,snapshot=True,cached=third)
 
+    def test_account_snapshot_recheck_validates_stamp_path_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'master.passwd'
+            path.write_bytes(b'fixture')
+            path.chmod(0o600)
+            with patch.object(s,'MASTER',path):
+                first=s.read_fixed(path,private=True,snapshot=True,account_snapshot=True)
+                second=s.read_fixed(path,private=True,snapshot=True,account_snapshot=True,cached=first)
+                self.assertIs(second[1],first[1])
+                path.write_bytes(b'changed')
+                third=s.read_fixed(path,private=True,snapshot=True,account_snapshot=True,cached=first)
+                self.assertNotEqual(third[0],first[0])
+                self.assertEqual(third[1],b'changed')
+                path.chmod(0o644)
+                with self.assertRaisesRegex(s.IdentitySourceError,'unsafe_mode'):
+                    s.read_fixed(path,private=True,snapshot=True,account_snapshot=True,cached=third)
+                with self.assertRaisesRegex(ValueError,'Invalid account snapshot'):
+                    s.read_fixed(path,snapshot=True,account_snapshot=True)
+                replacement=Path(tmp)/'replacement'
+                replacement.write_bytes(b'changed')
+                replacement.chmod(0o600)
+                replacement.replace(path)
+                new=s.read_fixed(path,private=True,snapshot=True,account_snapshot=True,cached=third)
+                self.assertNotEqual(new[0],third[0])
+                path.unlink()
+                path.symlink_to(Path(tmp)/'missing')
+                with self.assertRaises(OSError):
+                    s.read_fixed(path,private=True,snapshot=True,account_snapshot=True,cached=new)
+            with self.assertRaisesRegex(ValueError,'Invalid account snapshot'):
+                s.read_fixed(path,private=True,snapshot=True,account_snapshot=True)
+
+    def test_account_snapshot_only_reuses_postcheck_inside_observation(self):
+        data=b'<opnsense><system/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        def account_read(*args,**kwargs):
+            return ((1,),b'fixture') if kwargs.get('account_snapshot') else b'fixture'
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',side_effect=account_read) as read, \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',return_value=((1,),data)), \
+                patch.object(s,'read_config',return_value=data), \
+                patch.object(s.identity,'system_records',return_value=([],[],None)):
+            with system.observation():
+                system.records()
+                system.records()
+            self.assertEqual([bool(c.kwargs.get('cached')) for c in read.call_args_list],
+                             [False,False,True,True]*2)
+            read.reset_mock()
+            system.records()
+            self.assertEqual(read.call_count,4)
+            self.assertTrue(all(not c.kwargs.get('account_snapshot') for c in read.call_args_list))
+
+    def test_account_snapshot_changed_stamp_invalidates_nss_before_retry(self):
+        data=b'<opnsense><system/></opnsense>'
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        reads=[((1,),b'fixture')]*4
+        reads.extend([((1,),b'fixture'),((1,),b'fixture'),((2,),b'fixture')])
+        reads.extend([((2,),b'fixture'),((1,),b'fixture'),((2,),b'fixture'),((1,),b'fixture')])
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',side_effect=reads), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',return_value=((1,),data)), \
+                patch.object(s.identity,'system_records',return_value=([],[],None)) as nss, \
+                patch.object(s.time,'sleep') as sleep:
+            with system.observation():
+                system.records()
+                system.records()
+            self.assertEqual(nss.call_count,2)
+            sleep.assert_called_once_with(.05)
+            self.assertIsNone(system._account_observation)
+
     def test_observation_cache_is_local_to_sample_and_strict_reads_remain(self):
         data=b'<opnsense><system/></opnsense>'
         system=s.System(configuration_scope=lambda b:('a'*64,{}))
         stamp=(1,2,3)
         with patch.object(s.os.path,'lexists',return_value=False), \
-                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'read_fixed',side_effect=lambda *a,**kw: ((1,),b'fixture') if kw.get('account_snapshot') else b'fixture'), \
                 patch.object(s,'local_records',return_value=([],[])), \
                 patch.object(s,'read_config',return_value=data) as strict, \
                 patch.object(s,'read_config_snapshot',return_value=(stamp,data)) as observed, \
@@ -396,8 +467,9 @@ class SystemIdentityTests(unittest.TestCase):
         changed=b'<opnsense><system/><revision/></opnsense>'
         system=s.System(configuration_scope=lambda b:('a'*64,{}))
         records=([],[],None)
+        account_bytes=[b'fixture']
         with patch.object(s.os.path,'lexists',return_value=False), \
-                patch.object(s,'read_fixed',return_value=b'fixture') as read, \
+                patch.object(s,'read_fixed',side_effect=lambda *a,**kw: ((1,),account_bytes[0]) if kw.get('account_snapshot') else account_bytes[0]) as read, \
                 patch.object(s,'local_records',return_value=([],[])), \
                 patch.object(s,'read_config_snapshot',return_value=((1,),data)) as config, \
                 patch.object(s,'read_config',return_value=changed), \
@@ -406,7 +478,7 @@ class SystemIdentityTests(unittest.TestCase):
                 system.records()[0].append(('fixture',1))
                 self.assertEqual(system.records(),records)
                 self.assertEqual(nss.call_count,1)
-                read.return_value=b'changed accounts'
+                account_bytes[0]=b'changed accounts'
                 system.records()
                 self.assertEqual(nss.call_count,2)
                 config.return_value=((2,),changed)
@@ -423,7 +495,7 @@ class SystemIdentityTests(unittest.TestCase):
         data=b'<opnsense><system/></opnsense>'
         system=s.System(configuration_scope=lambda b:('a'*64,{}))
         with patch.object(s.os.path,'lexists',return_value=False), \
-                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'read_fixed',side_effect=lambda *a,**kw: ((1,),b'fixture') if kw.get('account_snapshot') else b'fixture'), \
                 patch.object(s,'local_records',return_value=([],[])), \
                 patch.object(s,'read_config_snapshot',side_effect=[
                     ((1,),data),((1,),data),s.IdentitySourceError('config_lock_busy'),
@@ -441,7 +513,7 @@ class SystemIdentityTests(unittest.TestCase):
         changed=data.replace(b'<system/>',b'<system></system>')
         system=s.System(configuration_scope=lambda b:('a'*64 if b==data else 'b'*64,{}))
         with patch.object(s.os.path,'lexists',return_value=False), \
-                patch.object(s,'read_fixed',return_value=b'fixture'), \
+                patch.object(s,'read_fixed',side_effect=lambda *a,**kw: ((1,),b'fixture') if kw.get('account_snapshot') else b'fixture'), \
                 patch.object(s,'local_records',return_value=([],[])), \
                 patch.object(s,'read_config_snapshot',side_effect=[
                     ((1,),data),((1,),data),((2,),changed)]), \

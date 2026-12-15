@@ -74,6 +74,10 @@ def performance_projection(row):
                     if counts is not None and elapsed and elapsed>=1 else None,
                 native_calls_per_sample={k:round(counts[k]/samples,3) for k in COMMANDS}
                     if counts is not None and valid_samples else None,
+                native_total_calls_per_sample=round(sum(counts.values())/samples,3)
+                    if counts is not None and valid_samples else None,
+                average_samples_per_minute=round(samples*60/elapsed,2)
+                    if valid_samples and elapsed and elapsed>=1 else None,
                 native_command_wall_seconds=wall,
                 native_mean_command_ms={k:round(durations[k]*1000/counts[k],3) if counts[k] else None
                                         for k in COMMANDS} if wall is not None else None,
@@ -99,7 +103,9 @@ def sample_projection(row,now):
                 0<=obs[k]<=2**53-1 for k in ('full_samples','idle_samples')) and
             obs['full_samples']+obs['idle_samples']==result['samples_total'] and
             obs['full_samples' if obs['last_full'] else 'idle_samples']>0):
-        result['observation']=dict(obs,scope='last verified rates; idle sample has no fresh full native snapshot')
+        result['observation']=dict(obs,
+            idle_share_percent=round(100*obs['idle_samples']/result['samples_total'],2),
+            scope='last verified rates; idle sample has no fresh full native snapshot')
     replies=row.get('probe_replies')
     result['probe_replies']=replies if type(replies) is int and 2<=replies<=3 else None
     return result

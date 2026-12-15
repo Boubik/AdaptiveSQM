@@ -54,8 +54,14 @@ def file_stamp(st):
 
 
 def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=False,
-               snapshot=False,cached=None):
-    if (snapshot or cached is not None) and not shared_lock:
+               snapshot=False,cached=None,account_snapshot=False):
+    # Account snapshots are only for the trusted read-only observation's
+    # local bracket; never accept this mode for arbitrary paths or owners.
+    if account_snapshot:
+        if (path not in (MASTER,GROUP) or shared_lock or owner_check is not None
+                or not snapshot or (path==MASTER and not private)):
+            raise ValueError('Invalid account snapshot')
+    elif (snapshot or cached is not None) and not shared_lock:
         raise ValueError('Configuration snapshot requires shared lock')
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as stream:
@@ -84,8 +90,9 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
         if st.st_size>limit:
             raise IdentitySourceError('size_limit')
         stamp=file_stamp(st)
-        # Only the private, read-only observation context supplies a cached
-        # snapshot. Even a cache hit opens, locks and validates the file.
+        # A cache hit still opens and validates the file and its path.
+        # Configuration reads also hold the vendor shared lock; local account
+        # files have no cooperating vendor lock and use the full stat bracket.
         data=cached[1] if cached is not None and cached[0]==stamp else stream.read(limit+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
@@ -384,10 +391,19 @@ class System:
     def _records(self):
         if os.path.lexists(identity.HOME):
             raise IdentitySourceError('service_home_exists')
-        master=source_step('master_read',read_fixed,MASTER,private=True)
-        group=source_step('group_read',read_fixed,GROUP)
-        # Cache parsing by content digest only, never retain raw password files.
-        # Fresh local reads remain mandatory; NSS may be reused within one sample.
+        if self._observing:
+            master_snapshot=source_step('master_read',read_fixed,MASTER,private=True,
+                                        snapshot=True,account_snapshot=True)
+            group_snapshot=source_step('group_read',read_fixed,GROUP,
+                                       snapshot=True,account_snapshot=True)
+            master,group=master_snapshot[1],group_snapshot[1]
+        else:
+            master=source_step('master_read',read_fixed,MASTER,private=True)
+            group=source_step('group_read',read_fixed,GROUP)
+        # Cache parsing by content digest only, never retain raw password files
+        # on System. Every records() starts with fresh local bytes; NSS may be
+        # reused inside one sample. Only the read-only post-check can skip
+        # rereading bytes when the complete descriptor/path stamp is unchanged.
         # Scope mode is read-only and never mutates the cached records.
         source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
         if self.configuration_scope is not None and self._local_digest==source:
@@ -425,7 +441,13 @@ class System:
         else:
             nss=source_step('nss_lookup',identity.system_records)
             result=source_step('local_nss_reconcile',reconcile,local,nss)
-        if (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
+        if self._observing:
+            if (source_step('master_recheck',read_fixed,MASTER,private=True,
+                            snapshot=True,account_snapshot=True,cached=master_snapshot)!=master_snapshot or
+                    source_step('group_recheck',read_fixed,GROUP,
+                                snapshot=True,account_snapshot=True,cached=group_snapshot)!=group_snapshot):
+                raise IdentitySourceError('account_sources_changed')
+        elif (source_step('master_recheck',read_fixed,MASTER,private=True)!=master or
                 source_step('group_recheck',read_fixed,GROUP)!=group):
             raise IdentitySourceError('account_sources_changed')
         if self._observing:
