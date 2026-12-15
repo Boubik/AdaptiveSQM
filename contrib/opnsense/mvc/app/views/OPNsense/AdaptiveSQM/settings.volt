@@ -1,5 +1,22 @@
 <style>
 #asqm-service-actions .btn-success[disabled], #asqm-service-actions .btn-danger[disabled] { opacity: 1; }
+/* Match the text inputs instead of deriving a button width from an
+   initially disabled selection. Keep the label and caret fully visible. */
+#asqm-settings .asqm-setting-control,
+#asqm-settings .bootstrap-select.asqm-setting-control {
+    width: 100% !important;
+    max-width: 300px;
+    box-sizing: border-box;
+}
+#asqm-settings .bootstrap-select.asqm-setting-control > .dropdown-toggle {
+    width: 100%;
+    min-height: 34px;
+    padding-right: 28px;
+}
+#asqm-settings .bootstrap-select.asqm-setting-control .filter-option {
+    text-align: left;
+}
+#asqm-settings .help-block[hidden] { display: none !important; }
 </style>
 <script>
 $(function () {
@@ -44,7 +61,7 @@ $(function () {
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-load").prop("disabled",busy);
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || !revision || (running!==false && !canApply()));});
-        $(".selectpicker").selectpicker("refresh");
+        $("#asqm-settings select.selectpicker").selectpicker("refresh");
     }
     function load(){
         if(busy){return;}
@@ -110,7 +127,7 @@ $(function () {
     buttons();load();
 });
 </script>
-<div class="tab-content content-box __mb">
+<div id="asqm-settings" class="tab-content content-box __mb">
     <div class="table-responsive">
         <table class="table table-striped opnsense_standard_table_form">
             <thead><tr><th colspan="2">Service management</th></tr></thead>
@@ -129,19 +146,19 @@ $(function () {
             </tbody>
             <thead><tr><th colspan="2">General settings</th></tr></thead>
             <tbody>
-                <tr><td><label for="asqm-setting-enable">Autostart</label></td><td><select id="asqm-setting-enable" class="selectpicker" data-width="auto"><option value="YES">Enabled</option><option value="NO">Disabled</option></select></td></tr>
-                <tr><td><label for="asqm-setting-active">Operating mode</label></td><td><select id="asqm-setting-active" class="selectpicker" data-width="auto"><option value="YES">Active</option><option value="NO">Observe only</option></select></td></tr>
-                <tr><td><label for="asqm-setting-profile">Profile</label></td><td><select id="asqm-setting-profile" class="selectpicker" data-width="auto"><option value="low-latency">Low latency</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="throughput">Throughput</option></select></td></tr>
-                <tr><td><label for="asqm-setting-interface">WAN interface</label></td><td><input id="asqm-setting-interface" class="form-control" type="text" maxlength="15" placeholder="Automatic"><p class="help-block">Leave empty for automatic detection, or enter a runtime interface name (e.g. pppoe0).</p></td></tr>
-                <tr><td><label for="asqm-setting-probe_targets">ICMP targets</label></td><td><input id="asqm-setting-probe_targets" class="form-control" type="text" maxlength="60"><p class="help-block">Exactly three distinct IPv4 addresses separated by commas.</p></td></tr>
-                <tr><td><label for="asqm-setting-snapshot_interval">Shaper check interval</label></td><td><select id="asqm-setting-snapshot_interval" class="selectpicker" data-width="auto"><option value="1">1 second</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="4">4 seconds</option><option value="5">5 seconds</option></select></td></tr>
+                <tr><td><label for="asqm-setting-enable">Autostart</label></td><td><select id="asqm-setting-enable" class="selectpicker asqm-setting-control" data-width="300px" data-style="btn-default"><option value="YES">Enabled</option><option value="NO">Disabled</option></select></td></tr>
+                <tr><td><label for="asqm-setting-active">Operating mode</label></td><td><select id="asqm-setting-active" class="selectpicker asqm-setting-control" data-width="300px" data-style="btn-default"><option value="YES">Active</option><option value="NO">Observe only</option></select></td></tr>
+                <tr><td><label for="asqm-setting-profile">Profile</label></td><td><select id="asqm-setting-profile" class="selectpicker asqm-setting-control" data-width="300px" data-style="btn-default"><option value="low-latency">Low latency</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="throughput">Throughput</option></select></td></tr>
+                <tr><td><label for="asqm-setting-interface">WAN interface</label></td><td><input id="asqm-setting-interface" class="form-control asqm-setting-control" type="text" maxlength="15" placeholder="Automatic"><p class="help-block">Leave empty for automatic detection, or enter a runtime interface name (e.g. pppoe0).</p></td></tr>
+                <tr><td><label for="asqm-setting-probe_targets">ICMP targets</label></td><td><input id="asqm-setting-probe_targets" class="form-control asqm-setting-control" type="text" maxlength="60"><p class="help-block">Exactly three distinct IPv4 addresses separated by commas.</p></td></tr>
+                <tr><td><label for="asqm-setting-snapshot_interval">Shaper check interval</label></td><td><select id="asqm-setting-snapshot_interval" class="selectpicker asqm-setting-control" data-width="300px" data-style="btn-default"><option value="1">1 second</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="4">4 seconds</option><option value="5">5 seconds</option></select></td></tr>
             </tbody>
             <thead><tr><th colspan="2">Bandwidth bounds (Mbit/s)</th></tr></thead>
             <tbody>
-                <tr><td><label for="asqm-setting-min_down">Minimum download</label></td><td><input id="asqm-setting-min_down" class="form-control" type="text" maxlength="9" placeholder="Automatic"></td></tr>
-                <tr><td><label for="asqm-setting-min_up">Minimum upload</label></td><td><input id="asqm-setting-min_up" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p class="help-block">Leave empty for automatic minimum, or enter a positive decimal rate.</p></td></tr>
-                <tr><td><label for="asqm-setting-max_down">Maximum download</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum download information" aria-expanded="false" aria-controls="asqm-max-down-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_down" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-down-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
-                <tr><td><label for="asqm-setting-max_up">Maximum upload</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum upload information" aria-expanded="false" aria-controls="asqm-max-up-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_up" class="form-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-up-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
+                <tr><td><label for="asqm-setting-min_down">Minimum download</label></td><td><input id="asqm-setting-min_down" class="form-control asqm-setting-control" type="text" maxlength="9" placeholder="Automatic"></td></tr>
+                <tr><td><label for="asqm-setting-min_up">Minimum upload</label></td><td><input id="asqm-setting-min_up" class="form-control asqm-setting-control" type="text" maxlength="9" placeholder="Automatic"><p class="help-block">Leave empty for automatic minimum, or enter a positive decimal rate.</p></td></tr>
+                <tr><td><label for="asqm-setting-max_down">Maximum download</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum download information" aria-expanded="false" aria-controls="asqm-max-down-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_down" class="form-control asqm-setting-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-down-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
+                <tr><td><label for="asqm-setting-max_up">Maximum upload</label> <button type="button" class="btn btn-link btn-xs asqm-rate-policy-info" aria-label="Maximum upload information" aria-expanded="false" aria-controls="asqm-max-up-info"><i class="fa fa-info-circle"></i></button></td><td><input id="asqm-setting-max_up" class="form-control asqm-setting-control" type="text" maxlength="9" placeholder="Automatic"><p id="asqm-max-up-info" class="help-block asqm-rate-policy-text" hidden></p></td></tr>
                 <tr><td></td><td><button id="asqm-apply" class="btn btn-primary" disabled>Apply</button>
                 <p class="help-block">Apply saves settings while stopped. While running, Apply &amp; Restart requires confirmation.</p><p id="asqm-settings-message" role="status"></p></td></tr>
             </tbody>
