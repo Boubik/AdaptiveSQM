@@ -23,9 +23,24 @@ import controller_channel as channel
 MODULES=('native_passive_reader','passive_stream_merge','passive_capture_batch',
          'passive_ipv4','passive_rtt')
 MAX_SAMPLES=60
+OPEN_CODES=('sandbox_stage','sandbox_reader','sandbox_guard','sandbox_descriptor',
+            'sandbox_spawn','sandbox_ready','sandbox_child_identity','sandbox_child_limits',
+            'sandbox_child_import','sandbox_child_library','sandbox_child_pair',
+            'sandbox_child_capsicum','sandbox_child_rights','sandbox_child_namespace')
+CHILD_CODES=dict(enumerate(OPEN_CODES[6:],40))
+
+
+class SandboxOpenError(ValueError):
+    def __init__(self,code):
+        self.code=code if code in OPEN_CODES else 'sandbox_ready'
+        super().__init__(self.code)
 
 BOOT=r'''
 import ctypes, json, os, resource, socket, struct, sys
+phase=40
+def startup_error(*_args):
+    os._exit(phase)
+sys.excepthook=startup_error
 uid,gid,ipc,count,fd0,size0,layout0,fd1,size1,layout1=map(int,sys.argv[1:11])
 stage,interface,local=sys.argv[11:14]
 if (uid<=0 or gid<=0 or not 1<=count<=60 or
@@ -34,31 +49,38 @@ if (uid<=0 or gid<=0 or not 1<=count<=60 or
         min(ipc,fd0,fd1)<3 or layout0 not in (0,4) or layout0!=layout1 or
         not all(0<n<=16384 for n in (size0,size1))):
     raise RuntimeError("Invalid capture worker identity or descriptor budget")
+phase=41
 for kind,maximum in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,0),
         (resource.RLIMIT_AS,256*1024*1024),(resource.RLIMIT_NOFILE,64),
         (resource.RLIMIT_CPU,5)):
     soft,hard=resource.getrlimit(kind)
     value=min([maximum]+[v for v in (soft,hard) if v!=resource.RLIM_INFINITY])
     resource.setrlimit(kind,(value,value))
+phase=42
 sys.path.insert(0,stage)
 from native_passive_reader import NativeReader,Pair
 sys.path.pop(0)
 local=bytes.fromhex(local)
+phase=43
 library=ctypes.CDLL(stage+"/passive.so",mode=os.RTLD_LOCAL|os.RTLD_NOW)
 reader=NativeReader(library,interface,local)
 # Generate epoch and opaque flow salt before entering capability mode.
+phase=44
 pair=Pair(reader,((fd0,size0,layout0),(fd1,size1,layout1)),local,lambda:None)
 s=socket.socket(fileno=ipc)
+phase=45
 libc=ctypes.CDLL(None,use_errno=True)
 mode=ctypes.c_uint()
 if libc.cap_enter()!=0 or libc.cap_getmode(ctypes.byref(mode))!=0 or mode.value!=1:
     raise RuntimeError("Capsicum required")
+phase=46
 verify=library.asqm_bpf_verify
 verify.argtypes=[ctypes.c_int]
 verify.restype=ctypes.c_int
 if verify(fd0)!=0 or verify(fd1)!=0:
     raise RuntimeError("Capture capability rights not verified")
 # Harmless negative namespace check: no access even to a new /dev/null.
+phase=47
 try:
     unexpected=os.open("/dev/null",os.O_RDONLY)
 except OSError:
@@ -72,6 +94,7 @@ def send(row):
         raise ValueError("Invalid aggregate frame")
     s.settimeout(2.)
     s.sendall(struct.pack("!H",len(data))+data)
+sys.excepthook=sys.__excepthook__
 try:
     send(dict(schema=1,ready=True,capsicum=True))
     for sequence in range(1,count+1):
@@ -191,12 +214,17 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             type(gid) is not int or not 0<gid<2**32-1 or
             type(count) is not int or not 1<=count<=MAX_SAMPLES):
         raise ValueError('Invalid stopped capture sandbox launch')
-    stage_sources(stage)
-    reader=NativeReader(library,interface,local)
+    phase='sandbox_stage'
     handles=[]
     proc=None
+    entered=False
     try:
+        stage_sources(stage)
+        phase='sandbox_reader'
+        reader=NativeReader(library,interface,local)
+        phase='sandbox_guard'
         guard()
+        phase='sandbox_descriptor'
         for direction in (0,1):
             item=reader.acquire(direction)
             if item[0]<3 or any(item[0]==v[0] for v in handles):
@@ -206,8 +234,10 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             handles.append(item)
         if handles[0][2]!=handles[1][2]:
             raise CaptureOpenError(-11)
+        phase='sandbox_guard'
         guard()
         datalink='null' if handles[0][2]==4 else 'raw'
+        phase='sandbox_spawn'
         parent,child=socket.socketpair()
         with parent,child:
             proc=subprocess.Popen([sys.executable,'-I','-S','-B','-c',BOOT,
@@ -222,13 +252,29 @@ def open_sandbox(library,stage,interface,local,guard,uid,gid,count):
             while handles:
                 fd,_,_=handles.pop()
                 os.close(fd)
+            phase='sandbox_ready'
             row=channel.decode(broker_ipc.read_frame(parent,timeout=2))
             if (type(row) is not dict or set(row)!={'schema','ready','capsicum'} or
                     type(row['schema']) is not int or row['schema']!=1 or
                     row['ready'] is not True or row['capsicum'] is not True or proc.poll() is not None):
                 raise ValueError('Capture sandbox not ready')
+            phase='sandbox_guard'
             guard()
+            entered=True
             yield Client(parent,proc,guard,count,datalink=datalink)
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,EOFError,
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        if entered or isinstance(exc,CaptureOpenError):
+            raise
+        if phase=='sandbox_ready' and proc is not None:
+            # EOF may arrive just before waitpid reports the child's exit.
+            try:
+                code=proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                code=None
+            if type(code) is int:
+                phase=CHILD_CODES.get(code,phase)
+        raise SandboxOpenError(phase) from exc
     finally:
         try:
             if proc is not None:
