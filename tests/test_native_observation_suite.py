@@ -19,7 +19,10 @@ class ObservationSuiteTests(unittest.TestCase):
         if count==10:
             row.update(target_comparison=[dict(slot=i,paired=10,native_only=0,cli_only=0,
                 neither=0,median_difference_ms=.5,max_difference_ms=1.) for i in (1,2,3)],
-                paired_replies=30,native_replies=30,cli_replies=30)
+                paired_replies=30,native_replies=30,cli_replies=30,
+                native_quorum_samples=10,cli_quorum_samples=10,matching_quorum_samples=10,
+                quorum_comparison=dict(both=10,native_only=0,cli_only=0,neither=0),
+                pair_timing=dict(pairs=10,median_gap_ms=20.,max_gap_ms=30.,median_span_ms=80.,max_span_ms=100.))
         if count==40:
             row.update(reference_rounds=10,reference_quorum_rounds=10,paired_fresh_windows=0,
                 reference_quorum_without_fresh_pair=10,reference_exclusions=dict(no_quorum=0,
@@ -368,3 +371,18 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual(row['stages'][-1].get('probe_failure'),
                 reason if reason.startswith('echo_') else None)
             self.assertNotIn('/private/path',str(row))
+
+
+    def test_echo_pair_projection_reconciles_quorum_and_pair_timing(self):
+        from copy import deepcopy
+        base=json.loads(self.child(10).stdout)
+        self.assertIsNotNone(suite.echo_pair_projection(base,10))
+        for change in (dict(native_quorum_samples=9),dict(matching_quorum_samples=True),
+                dict(quorum_comparison=dict(both=9,native_only=0,cli_only=0,neither=0)),
+                dict(pair_timing=dict(base['pair_timing'],max_gap_ms=101.)),
+                dict(pair_timing=dict(base['pair_timing'],private='/private/path'))):
+            self.assertIsNone(suite.echo_pair_projection(dict(base,**change),10))
+        row=deepcopy(base)
+        row.update(native_quorum_samples=9,cli_quorum_samples=8,matching_quorum_samples=7,
+                   quorum_comparison=dict(both=7,native_only=2,cli_only=1,neither=0))
+        self.assertIsNotNone(suite.echo_pair_projection(row,10))
