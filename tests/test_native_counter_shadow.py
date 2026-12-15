@@ -190,3 +190,26 @@ class CounterShadowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pinned()
         self.assertTrue(pinned.closed)
+
+
+    def test_counter_fault_categories_are_terminal_and_do_not_export_values(self):
+        first=dict(schema=1,ifindex=7,counters=[110,210])
+        for rows,cli_values,reason in (
+                ([first,dict(first,ifindex=8)],[(100,200),(120,220)],'native_epoch'),
+                ([first,dict(first,counters=[True,220])],[(100,200),(120,220)],'native_schema'),
+                ([first,OSError('/private/path')],[(100,200),(120,220)],'native_read'),
+                ([first,dict(first,counters=[150,250])],[(100,200),(120,220),(140,240),(149,260)],'cli_parity'),
+                ([first],[(100,200),(120,220),OSError('/private/path')],'cli_before'),
+                ([first,dict(first,counters=[150,250])],[(100,200),(120,220),(140,240),OSError('/private/path')],'cli_after')):
+            reader=Mock()
+            reader.collect.side_effect=rows
+            pinned=shadow.PinnedCounter(reader,'pppoe0',Mock(side_effect=cli_values))
+            pinned()
+            with self.assertRaises(shadow.CounterEpochFault) as caught:
+                pinned.read(verify=reason.startswith('cli_'))
+            self.assertEqual(caught.exception.reason,reason)
+            self.assertEqual(str(caught.exception),reason)
+            self.assertEqual(pinned.failure,reason)
+            self.assertTrue(pinned.closed)
+            with self.assertRaises(ValueError):
+                pinned.read()
