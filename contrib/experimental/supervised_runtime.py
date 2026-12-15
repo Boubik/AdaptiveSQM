@@ -134,7 +134,7 @@ def reset_observation(backend,config,initial):
     return journal,configured,live
 
 
-def route_rebind_observation(backend,config,initial):
+def route_rebind_observation(backend,config,initial,*,allow_original_route=False):
     """Read-only new WAN epoch proof; never authorize old-route restoration.
 
     Old policy must be closed and completely settled, with no pending gain.
@@ -147,7 +147,7 @@ def route_rebind_observation(backend,config,initial):
         raise ValueError('WAN rebind requires settled policy')
     backend.guard()
     evidence=backend.reader.collect()
-    if (evidence.identity!=p.identity or evidence.route==p.route or
+    if (evidence.identity!=p.identity or (evidence.route==p.route and not allow_original_route) or
             not broker_policy.token(evidence.route) or evidence.rates!=p.rates or
             evidence.quorum is not True or not 0<=p.clock()-evidence.measured_at<=2):
         raise ValueError('WAN rebind evidence mismatch')
@@ -171,8 +171,13 @@ def route_rebind_observation(backend,config,initial):
             configured['probe_targets']!=list(config.targets) or
             tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=initial or
             sqm.config_bytes()!=data or backend.reader.sources()!=backend.reader.source or
-            backend.reader.route()!=evidence.route or backend.ops.read_recovery(backend.path)!=journal):
+            backend.ops.read_recovery(backend.path)!=journal):
         raise ValueError('WAN rebind configured pair or source changed')
+    observed_route=backend.reader.route()
+    if observed_route!=evidence.route:
+        if broker_policy.token(observed_route):
+            raise broker_evidence.RouteObservationChanged('WAN rebind route changed during observation')
+        raise ValueError('Invalid route evidence')
     floors,caps=config.bounds(initial)
     if not all(lo<=v<=hi for lo,v,hi in zip(floors,p.rates,caps)):
         raise ValueError('WAN rebind settled pair outside original bounds')
@@ -180,44 +185,88 @@ def route_rebind_observation(backend,config,initial):
     return journal,configured,live
 
 
+class WanRenewalStopped(Exception):
+    """Requested stop before any journal replacement or restoration."""
+
+
+def same_rebind_scope(first,second):
+    """Only route token may differ; never excuse changes to shaper or config."""
+    return (first[0]==second[0] and first[2]==second[2] and
+            dict(first[1],route=second[1]['route'])==second[1])
+
+
 def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
-                        clock=time.monotonic,sleep=time.sleep):
-    """Two separated fresh quorums under the unchanged vendor generation."""
-    deadline=clock()+120.
-    def read():
-        if stopping() or clock()>=deadline:
+                        clock=time.monotonic,sleep=time.sleep,continuous=False):
+    """Fresh stable route proof under an unchanged vendor generation.
+
+    Continuous service waits without writes for ordinary network churn.
+    A finite fixture retains the original 120-second/60-attempt budget.
+    Once mutation begins, no error can restart this procedure.
+    """
+    started=clock()
+    deadline=started+120.
+    committing=False
+    def check_time():
+        if stopping():
+            if continuous and not committing:
+                raise WanRenewalStopped()
             raise ValueError('WAN rebind interrupted or expired')
-        return route_rebind_observation(backend,config,initial)
-    # A new address may precede usable Internet access. Retry only typed,
-    # known network unavailability before the first accepted proof.
-    for _ in range(60):
+        if (not continuous or committing) and clock()>=deadline:
+            raise ValueError('WAN rebind interrupted or expired')
+
+    def read():
+        check_time()
+        return route_rebind_observation(backend,config,initial,allow_original_route=continuous)
+
+    def retryable(exc):
+        if isinstance(exc,broker_evidence.RouteObservationChanged):
+            return continuous
+        return exc.reason in ('wan_interface_missing','wan_no_ipv4',
+                              'probe_route_mismatch','probe_quorum_lost') or (
+                              continuous and exc.reason=='route_changed')
+
+    attempts=0
+    while continuous or attempts<60:
+        attempts+=1
+        check_time()
         try:
             with gate.hold(epoch,stopping=stopping):
                 first=read()
-            break
-        except (sqm.RouteUnavailable,sqm.WANInterrupted) as exc:
-            if exc.reason not in ('wan_interface_missing','wan_no_ipv4',
-                                  'probe_route_mismatch','probe_quorum_lost'):
+        except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+            if not retryable(exc):
                 raise
-            if stopping() or clock()>=deadline:
-                raise ValueError('WAN rebind interrupted or expired') from exc
+            check_time()
             progress()
-            sleep(min(2.,max(0.,deadline-clock())))
-    else:
-        raise ValueError('WAN rebind interrupted or expired')
-    quiet=clock()+15.
-    while not stopping() and clock()<quiet and clock()<deadline:
-        progress()
-        sleep(min(1.,max(0.,quiet-clock())))
-    with gate.hold(epoch,stopping=stopping):
-        if read()!=first:
-            raise ValueError('WAN rebind evidence changed during quiet interval')
-        if backend.policy.rates==initial:
-            archive_reset(backend,first,read,wan=True)
-        else:
-            restore_rebound_pair(backend,first,read,
-                stopping=lambda:stopping() or clock()>=deadline)
-    return first[1]['route']
+            interval=5. if continuous and clock()-started>=60. else 2.
+            sleep(interval if continuous else min(interval,max(0.,deadline-clock())))
+            continue
+        quiet=clock()+15.
+        while clock()<quiet:
+            check_time()
+            progress()
+            sleep(min(1.,max(0.,quiet-clock())))
+        check_time()
+        with gate.hold(epoch,stopping=stopping):
+            try:
+                second=read()
+            except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
+                if not continuous or not retryable(exc):
+                    raise
+                continue
+            if second!=first:
+                if continuous and same_rebind_scope(first,second):
+                    continue
+                raise ValueError('WAN rebind evidence changed during quiet interval')
+            committing=True
+            if continuous:
+                deadline=clock()+120.
+            if backend.policy.rates==initial:
+                archive_reset(backend,first,read,wan=True)
+            else:
+                restore_rebound_pair(backend,first,read,allow_original_route=continuous,
+                    stopping=lambda:stopping() or clock()>=deadline)
+            return first[1]['route']
+    raise ValueError('WAN rebind interrupted or expired')
 
 
 def sync_dir(path):
@@ -262,7 +311,7 @@ def archive_reset(backend,observation,read,*,wan=False,adapted=False):
         sync_dir(state)
 
 
-def restore_rebound_pair(backend,observation,read,*,stopping):
+def restore_rebound_pair(backend,observation,read,*,stopping,allow_original_route=False):
     """Durable route-only journal replacement, then guarded original-pair restore.
 
     Never remove an adapted receipt before its successor is durable. A crash
@@ -273,7 +322,7 @@ def restore_rebound_pair(backend,observation,read,*,stopping):
     p=backend.policy
     if (not p.closed or p.pending is not None or backend.prepared is not None or
             backend.gain.probe is not None or stopping() or
-            journal['route']==configured['route'] or
+            (journal['route']==configured['route'] and not allow_original_route) or
             journal['allowed']!=[list(live[1])] or
             configured['rates_mbps']!=journal['initial'] or
             journal['initial']==list(live[1])):
@@ -598,17 +647,26 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 local_shutdown=config.count is None,
                                 continuous_wan_wait=config.count is None)
                         except regulation_cycle.RouteRebindBoundary:
-                            if config.count is not None or stopping():
+                            if config.count is not None:
                                 raise
-                            now=time.monotonic()
-                            reset_times=[t for t in reset_times if now-t<300.]
-                            if len(reset_times)>=3:
-                                raise ValueError('WAN rebind budget exhausted')
                             rebase()
-                            new_route=settle_route_rebind(gate,epoch,backend,config,initial,
-                                stopping=stopping,progress=progress)
+                            pause_notice('started','wan_route_unavailable')
+                            try:
+                                new_route=settle_route_rebind(gate,epoch,backend,config,initial,
+                                    stopping=stopping,progress=progress,continuous=True)
+                            except WanRenewalStopped:
+                                # Only raised before replacement; old worker
+                                # reaped and original journal still active.
+                                with gate.hold(epoch):
+                                    session_lifecycle.restore_clean(backend,initial,
+                                        local_stop=True,closed_epoch=True)
+                                pause_notice('completed','wan_route_unavailable')
+                                sqm.emit(event='restored',reason='isolated_clean_stop',
+                                         limit_mbps=[v/1000 for v in initial])
+                                return dict(schema=1,ok=True,reason='stopped',
+                                            samples=sequence,restored=True)
+                            pause_notice('completed','wan_route_unavailable')
                             expected_restart=(policy.identity,new_route,initial)
-                            reset_times.append(time.monotonic())
                             sqm.emit(event='isolated_wan_rebind',automatic=True,outcome='completed')
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
