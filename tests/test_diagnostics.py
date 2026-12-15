@@ -20,6 +20,27 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(d.project_event(dict(ts=STAMP,mode='apply_service')))
         self.assertIsNone(d.project_event(dict(ts='<script>',event='applied')))
         self.assertNotIn('reason',d.project_event(dict(ts=STAMP,event='fatal',reason='<script>')))
+    def test_supervisor_stop_projection_is_bounded(self):
+        row=dict(ts=STAMP,event='supervisor_stop_requested',reason='sigterm',
+                 supervisor_pid=1234,runtime_session='private',sender='private')
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event=row['event'],reason='sigterm'))
+        self.assertIsNone(d.project_event(dict(row,reason='unverified_sender')))
+
+    def test_supervisor_terminal_projection_is_bounded(self):
+        row=dict(ts=STAMP,event='supervisor_finished',reason='sigint',outcome='stopped',
+                 stop_signal='sigint',requested_stop=True,fault=False,worker_status=0,
+                 runtime_session='private',supervisor_pid=1234,error='private')
+        expected={k:v for k,v in row.items() if k not in ('runtime_session','supervisor_pid','error')}
+        self.assertEqual(d.project_event(row),expected)
+        for change in (dict(worker_status=True),dict(worker_status=1),dict(fault=True),
+                       dict(requested_stop=False),dict(stop_signal='sigterm'),
+                       dict(reason='unknown'),dict(outcome='fault')):
+            self.assertIsNone(d.project_event(dict(row,**change)))
+        fault=dict(row,reason='unresolved_recovery',outcome='fault',fault=True)
+        self.assertEqual(d.project_event(fault)['reason'],'unresolved_recovery')
+        legacy=dict(ts=STAMP,event='supervisor_finished',worker_status=0,fault=False)
+        self.assertEqual(d.project_event(legacy),dict(ts=STAMP,event='supervisor_finished'))
+
     def test_bounded_tail_and_partial_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'service.jsonl'
