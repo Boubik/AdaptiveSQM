@@ -181,14 +181,48 @@ def cadence_summary(rows):
         note='Counterfactual on successful native reference cycles; always-probe collector still sent all pings. Full brackets active; no passive equivalence, outage coverage or control parity claimed.')
 
 
+class CounterCoverage:
+    """Offline accounting of both endpoints, never write eligibility."""
+    def __init__(self,bracketed):
+        if not callable(bracketed):
+            raise ValueError('Invalid counter coverage source')
+        self.bracketed=bracketed
+        self.previous=None
+        self.counts={kind:dict(both=0,one=0,neither=0)
+                     for kind in ('full','idle','low_demand')}
+
+    def endpoint(self):
+        value=self.bracketed()
+        if type(value) is not bool:
+            raise ValueError('Invalid counter bracket provenance')
+        return value
+
+    def prime(self):
+        self.previous=self.endpoint()
+
+    def observe(self,kind):
+        if kind not in self.counts or self.previous is None:
+            raise ValueError('Invalid counter coverage interval')
+        current=self.endpoint()
+        category=('neither','one','both')[int(self.previous)+int(current)]
+        self.counts[kind][category]+=1
+        self.previous=current
+
+    def report(self):
+        return {kind:dict(counts) for kind,counts in self.counts.items()}
+
+
 def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_source=None,
-            cycle_boundary=nullcontext):
+            cycle_boundary=nullcontext,counter_bracketed=None):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
     if ((counter_source is None)!=(probe_source is None) or
             (counter_source is not None and (not lean_poll or not callable(counter_source) or
                                              not callable(probe_source))) or not callable(cycle_boundary)):
         raise ValueError('Invalid experimental measurement sources')
+    if counter_bracketed is not None and (counter_source is None or not callable(counter_bracketed)):
+        raise ValueError('Invalid counter coverage policy')
+    coverage=CounterCoverage(counter_bracketed) if counter_bracketed is not None else None
     stage='trusted_state'
     result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
                 samples=0,baseline_ready_samples=0,
@@ -261,6 +295,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
                 compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll)
             with cycle_boundary():
                 collector.prime(evidence.rates)
+                if coverage is not None:
+                    coverage.prime()
             next_at=time.monotonic()+1.
             for _ in range(COUNT):
                 time.sleep(max(0,next_at-time.monotonic()))
@@ -275,6 +311,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
                 kind=('idle' if isinstance(sample.evidence,trusted_measurements.IdleObservation) else
                       'low_demand' if isinstance(sample.evidence,trusted_measurements.LowDemandObservation) else 'full')
                 observations[kind]+=1
+                if coverage is not None:
+                    coverage.observe(kind)
                 if lean_poll:
                     reference=cadence_reference_row(sample,previous_cadence)
                     cadence_rows.append(reference)
@@ -289,6 +327,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
             with cycle_boundary():
                 collector.state(evidence.rates)
         result['observations']=observations
+        if coverage is not None:
+            result['counter_endpoint_coverage']=coverage.report()
         if lean_poll:
             result['idle_cadence_shadow']=cadence_summary(cadence_rows)
         result['traffic_mean_mbps']=[round(v/COUNT,3) for v in traffic_sum]
@@ -396,7 +436,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
                 data=shadow.read_source(counters.SOURCE)
                 library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
                 stage='load'
-                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10)
+                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10,max_parity_seconds=10)
                 stack.callback(pinned.retire)
             if not echo_native:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
@@ -424,7 +464,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None):
                 return values
             stage='measurement'
             measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
-                             probe_source=probe,cycle_boundary=boundary)
+                             probe_source=probe,cycle_boundary=boundary,
+                             counter_bracketed=(lambda:pinned.last_bracketed) if counter_native else None)
             if measured.get('ok') is not True:
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
                 if counter_native and pinned.failure is not None:
