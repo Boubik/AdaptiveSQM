@@ -132,3 +132,10 @@ safe reboot recovery. No general firewall monitoring in the hot path.
 Detailed rationale: [lean measurement](1.17-lean-measurement.md),
 [native experiments](1.17-native-observation.md),
 [1.16 acceptance](rc5-release-checklist.md).
+
+Security CI note: run 49456630392 passed Python 3.11/3.12/3.13 but
+reported one reachable-history Gitleaks finding without file/commit metadata.
+The failure remains blocking. Added strictly redacted, allowlisted location
+metadata to offline CI on failure and included new experimental Python files
+in the existing compilation/security scan lists. No exclusions, history
+rewrite, or change to release security policy.
