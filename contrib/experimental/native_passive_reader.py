@@ -131,8 +131,8 @@ class Pair:
             watermark=self.clock()
             inbound,a=self._drain(0,MAX_PENDING)
             outbound,b=self._drain(1,MAX_PENDING-len(inbound))
-            now=self.clock()
             self.guard()
+            now=self.clock()
             row=self.merge.consume(now_ns=now,watermark_ns=watermark,epoch=self.epoch,
                 inbound=inbound,outbound=outbound,drops=(a,b),drained=(True,True))
             if not row['ok']:
@@ -164,7 +164,7 @@ def open_pair(library,interface,local,guard,*,clock=time.monotonic_ns):
                 raise ValueError('Duplicate capture descriptor')
             handles.append(handle)
         guard()
-        pair=Pair(reader,tuple(handles),local,guard,clock=clock)
+        pair=Pair(reader,tuple(handles),local,guard,clock=clock,close=os.close)
         yield pair
     finally:
         if pair is not None:

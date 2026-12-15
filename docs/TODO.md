@@ -116,14 +116,17 @@ regulation or safety benefit.
   and kernel interpreter parity still pending.
 - [x] Native C BPF descriptor setup and atomic record decoder, fixed filter
   parity and bounded fixture tests. Read-only descriptor, locked filter and
-  restricted statistics ioctl; no service caller or native ABI validation yet.
+  restricted statistics ioctl; offline CI 49461071289 passed.
 - [x] Offline two-direction stream merger: shared drain watermark, bounded
   future records, integer timestamp ordering, permanent invalidation on
   late packets/drops/ambiguous ordering. Real driver watermark contract
-  and descriptor owner remain native validation tasks.
+  and descriptor owner remain native validation tasks; CI 49461186091 passed.
 - [x] Add bounded two-descriptor native reader owner, fixed ABI, drain
   budget, aggregate-only output, cleanup on faults and source guard.
   Offline mocked I/O; no installed caller or process sandbox yet.
+- [x] Add explicit stopped-service passive BPF lab runner: trusted source
+  compilation, bounded collection, route/lease checks, aggregate coverage
+  and timing report. No native target execution yet.
 - [ ] Passive RTT research: verify native WAN capture position, BPF filter,
   packet loss/coverage, destination bias, CPU and privacy on a lab VM.
   Compare against active RTT under load; do not install or reduce probes

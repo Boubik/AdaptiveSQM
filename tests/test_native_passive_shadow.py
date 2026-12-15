@@ -1,0 +1,61 @@
+"""Offline passive lab runner coverage and refusal tests."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import native_passive_shadow as shadow
+
+
+def row(n=0):
+    return dict(ok=True,closed=False,accepted_headers=2*n,
+        freshness=dict(recent_samples=n,latest_age_seconds=.1 if n else None,saturated=False),
+        rtt=dict(samples=n,median_ms=15. if n else None))
+
+
+class PassiveShadowTests(unittest.TestCase):
+    def test_coverage_and_cost_distinguish_empty_windows(self):
+        now=[0.]
+        rows=iter((row(0),row(3),row(1)))
+        def collect():
+            now[0]+=.02
+            return next(rows)
+        result=shadow.measure(3,collect,clock=lambda:now[0],cpu_clock=lambda:now[0]/10,
+                              sleep=lambda v:now.__setitem__(0,now[0]+v))
+        self.assertEqual(result['samples'],3)
+        self.assertEqual(result['windows_with_rtt'],2)
+        self.assertEqual(result['windows_with_fresh_coverage'],1)
+        self.assertEqual(result['accepted_headers'],8)
+        self.assertEqual(result['median_collect_wall_ms'],20.)
+        self.assertEqual(result['elapsed_seconds'],.56)
+
+    def test_invalid_observation_refuses_partial_report(self):
+        for bad in (dict(row(),ok=False),dict(row(),closed=True),
+                    dict(row(),accepted_headers=129),dict(row(),rtt=dict(samples=1,median_ms=float('nan')))):
+            collect=Mock(side_effect=[row(),bad])
+            with self.assertRaises(ValueError):
+                shadow.measure(2,collect,sleep=lambda _:None)
+            self.assertEqual(collect.call_count,2)
+
+    def test_non_freebsd_refused_before_source_or_capture(self):
+        with patch.object(shadow.platform,'system',return_value='Linux'), \
+                patch.object(shadow.acceptance,'stopped_lease') as lease, \
+                patch.object(shadow,'open_pair') as opened:
+            result=shadow.collect(1)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['failed_stage'],'platform')
+        lease.assert_not_called()
+        opened.assert_not_called()
+
+    def test_unverified_stopped_state_does_not_compile(self):
+        from contextlib import nullcontext
+        with patch.object(shadow.platform,'system',return_value='FreeBSD'), \
+                patch.object(shadow.os,'geteuid',return_value=0), \
+                patch.object(shadow.acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                patch.object(shadow.acceptance,'stopped_observation',return_value=dict(ok=False)), \
+                patch.object(shadow.subprocess,'run') as compile:
+            result=shadow.collect(1)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['failed_stage'],'initial_state')
+        compile.assert_not_called()
