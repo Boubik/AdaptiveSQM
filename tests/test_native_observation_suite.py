@@ -25,6 +25,10 @@ class ObservationSuiteTests(unittest.TestCase):
                 pair_timing=dict(pairs=10,median_gap_ms=20.,max_gap_ms=30.,median_span_ms=80.,max_span_ms=100.))
         if count==40:
             row.update(reference_rounds=10,reference_quorum_rounds=10,paired_fresh_windows=0,
+                windows_with_rtt=0,windows_with_recent_rtt=0,stale_only_windows=0,
+                windows_with_fresh_coverage=0,fresh_coverage_percent=0.,
+                coverage_breakdown=dict(empty=40,stale_only=0,sparse=0,aged=0,fresh=0),
+                fresh_rtt_summary=dict(median_of_medians_ms=None,median_of_p90_ms=None,median_p90_spread_ms=None),
                 reference_quorum_without_fresh_pair=10,reference_exclusions=dict(no_quorum=0,
                     insufficient_freshness=10,reference_too_slow=0,capture_too_late=0))
         row.update(extra)
@@ -403,3 +407,19 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             self.assertEqual(result['stages'][-1].get('failure_code'),expected)
             self.assertNotIn('/private/path',str(result))
+
+
+    def test_passive_coverage_projection_rejects_inconsistent_totals_and_fake_rtt(self):
+        base=json.loads(self.child(40).stdout)
+        self.assertIsNotNone(suite.passive_coverage_projection(base,40))
+        for extra in (dict(windows_with_rtt=1),dict(fresh_coverage_percent=10.),
+            dict(coverage_breakdown=dict(base['coverage_breakdown'],fresh=1)),
+            dict(fresh_rtt_summary=dict(base['fresh_rtt_summary'],median_of_medians_ms=1.))):
+            self.assertIsNone(suite.passive_coverage_projection(dict(base,**extra),40))
+        valid=dict(base,coverage_breakdown=dict(empty=10,stale_only=5,sparse=8,aged=7,fresh=10),
+            windows_with_rtt=30,windows_with_recent_rtt=25,stale_only_windows=5,
+            windows_with_fresh_coverage=10,fresh_coverage_percent=25.,
+            fresh_rtt_summary=dict(median_of_medians_ms=15.,median_of_p90_ms=25.,median_p90_spread_ms=8.))
+        self.assertIsNotNone(suite.passive_coverage_projection(valid,40))
+        valid['fresh_rtt_summary']['median_of_p90_ms']=1.
+        self.assertIsNone(suite.passive_coverage_projection(valid,40))
