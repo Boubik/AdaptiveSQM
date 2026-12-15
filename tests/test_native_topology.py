@@ -37,8 +37,8 @@ def children(*ids):
     return record(9,struct.pack('='+str(len(ids))+'I',*ids))
 
 
-def fs(q,s):
-    return record(2,struct.pack('=II',q,s))
+def fs(q,s,flags=0,size=50,loss=0):
+    return record(2,struct.pack('=IIII9i',q,s,flags,0,size,100,0,0,0,loss,0,0,0))
 
 
 def group(s,q,rate=155000000):
