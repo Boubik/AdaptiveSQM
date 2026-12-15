@@ -516,3 +516,57 @@ class LearnedRatesTests(unittest.TestCase):
             outcome='confirmed',reason='independent_gain',prior_hint_mbps=None,hint_mbps=31.,
             verified_rate_mbps=31.,writable=True))
         self.assertIsNone(self.event((155000,31000),(155000,31000)))
+
+
+    def test_clean_ambiguous_rollback_demotes_high_hint_to_exact_confirmed_step(self):
+        for direction in (0,1):
+            for fault in ('none','congestion','epoch','expired','actual_reduction'):
+                with self.subTest(direction=direction,fault=fault):
+                    self.setUp()
+                    scope='d'*64
+                    self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                    initial=(155000,30000)
+                    high=list(initial)
+                    high[direction]=(189300,39000)[direction]
+                    high=tuple(high)
+                    self.event(initial,high,committed=True)
+                    self.event(high,high,confirmed=True)
+                    self.policy.rates=initial
+                    self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                    self.now+=10
+                    lower=list(initial)
+                    lower[direction]=(179300,30900)[direction]
+                    lower=tuple(lower)
+                    self.event(initial,lower,committed=True)
+                    self.event(lower,lower,confirmed=True)
+                    stamp=self.now
+                    self.assertEqual(self.learned.hints()[direction],high[direction])
+                    trial=list(lower)
+                    trial[direction]+=1000
+                    trial=tuple(trial)
+                    clean=dict(full_observation=True,baseline_ready=True,probe_quality=True,
+                        raw_excess_ms=8.,excess_ms=7.,traffic_mbps=[93.,16.])
+                    self.policy.rates=trial
+                    self.learned.observe(dict(clean,observed_rates_kbit=list(lower),
+                        verified_rates_kbit=list(trial),committed=True,gain_confirmed=False))
+                    if fault=='congestion':
+                        self.learned.observe(dict(clean,raw_excess_ms=80.,
+                            observed_rates_kbit=list(trial),verified_rates_kbit=list(trial),
+                            committed=False,gain_confirmed=False))
+                    if fault=='epoch':
+                        self.policy.route='f'*64
+                    if fault=='expired':
+                        self.now+=self.learned.MAX_AGE+1
+                    self.policy.rates=lower
+                    decision=self.learned.observe(dict(clean,observed_rates_kbit=list(trial),
+                        verified_rates_kbit=list(lower),committed=True,gain_confirmed=False,
+                        verified_rollback=fault!='actual_reduction'))
+                    if fault=='none':
+                        self.assertEqual(decision['outcome'],'lowered')
+                        self.assertEqual(self.learned.hints()[direction],lower[direction])
+                        self.assertEqual(self.learned.entries[direction]['confirmed_at'],stamp)
+                        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+                        self.assertEqual(restored.hints()[direction],lower[direction])
+                    else:
+                        self.assertIsNone(self.learned.hints()[direction])
+                    self.assertIsNone(self.learned.hints()[1-direction])
