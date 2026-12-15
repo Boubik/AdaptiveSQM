@@ -11,6 +11,8 @@ import platform
 import pwd
 import socket
 import stat
+import statistics
+import time
 import subprocess
 import sys
 
@@ -205,6 +207,7 @@ class Client:
             raise ValueError('Invalid capture wait budget')
         self.event_wait_ms=event_wait_ms
         self.ready_wakes=self.timeout_wakes=0
+        self._timings={'readiness':[],'lease_acquire':[],'guarded_drain':[]}
         self.sock,self.proc,self.guard,self.count=sock,proc,guard,count
         self.sequence=0
         self.datalink=datalink
@@ -212,6 +215,14 @@ class Client:
 
     def retire(self):
         self.closed=True
+
+    def event_timing(self):
+        if not self.event_wait_ms or self.sequence!=self.count or any(
+                len(v)!=self.sequence for v in self._timings.values()):
+            raise ValueError('Incomplete capture timing')
+        return {name:dict(median_ms=round(statistics.median(values)*1000,3),
+                         max_ms=round(max(values)*1000,3))
+                for name,values in self._timings.items()}
 
     def _receive(self):
         raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
@@ -227,6 +238,7 @@ class Client:
         try:
             readable=None
             if self.event_wait_ms:
+                started=time.monotonic()
                 # Readiness is not a measurement. No drain or aggregate can
                 # occur until the parent acquires the original vendor epoch.
                 if self.proc.poll() is not None:
@@ -240,7 +252,10 @@ class Client:
                         type(hint['readable']) is not bool):
                     raise ValueError('Invalid capture readiness frame')
                 readable=hint['readable']
+                waiting_done=time.monotonic()
             with boundary():
+                if self.event_wait_ms:
+                    acquired=time.monotonic()
                 self.guard()
                 if self.proc.poll() is not None:
                     raise ValueError('Capture sandbox exited')
@@ -260,6 +275,13 @@ class Client:
                         raise ValueError('Capture sandbox did not exit cleanly')
             # Do not publish or advance the sequence until the boundary's
             # exit check also succeeds.
+            if self.event_wait_ms:
+                finished=time.monotonic()
+                times=(waiting_done-started,acquired-waiting_done,finished-acquired)
+                if not all(0<=v<=60 for v in times):
+                    raise ValueError('Invalid capture phase timing')
+                for name,value in zip(self._timings,times):
+                    self._timings[name].append(value)
             self.sequence+=1
             if self.sequence==self.count:
                 self.closed=True
