@@ -1,0 +1,190 @@
+/*
+ * Experimental route lookup, not installed or used by the broker.
+ * Only fixed IPv4 RTM_GET requests. Never accepts arbitrary route messages
+ * from the caller. Target headers define the ABI; synthetic fixtures do not.
+ */
+#ifdef ASQM_ROUTE_FIXTURE
+#include "native_route_fixture.h"
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <net/route.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#endif
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <unistd.h>
+#include <time.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <errno.h>
+
+#define EXPORT __attribute__((visibility("default")))
+#define LIMIT 8192u
+
+/* Return 1 for an unrelated notification, -1 for invalid/unsupported
+ * matching reply, 0 for validated output. No partial output on failure. */
+static int
+decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
+    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
+{
+    struct rt_msghdr h;
+    uint32_t ifindex = 0;
+    unsigned char gw[4] = {0};
+    uint8_t has = 0;
+    if (len < 4 || len > LIMIT)
+        return -1;
+    /* Non-GET notifications may have shorter, different headers. */
+    if (buf[2] != RTM_VERSION)
+        return -1;
+    if (buf[3] != RTM_GET)
+        return 1;
+    if (len < sizeof(h))
+        return -1;
+    memcpy(&h, buf, sizeof(h));
+    if (h.rtm_msglen != len)
+        return -1;
+    if (h.rtm_pid != pid || h.rtm_seq != seq)
+        return 1;
+    if (h.rtm_errno || h.rtm_index == 0 ||
+        !(h.rtm_flags & RTF_UP) ||
+        (h.rtm_flags & (RTF_REJECT | RTF_BLACKHOLE)) ||
+        (h.rtm_addrs & ~((1u << RTAX_MAX)-1u)) ||
+        !(h.rtm_addrs & RTA_DST) || !(h.rtm_addrs & RTA_IFP))
+        return -1;
+    size_t off = sizeof(h);
+    for (unsigned i = 0; i < RTAX_MAX; ++i) {
+        if (!(h.rtm_addrs & (1u << i)))
+            continue;
+        if (len - off < 2)
+            return -1;
+        size_t n = buf[off];
+        unsigned family = buf[off+1];
+        size_t aligned = n ? (n + sizeof(long)-1) & ~(sizeof(long)-1) : sizeof(long);
+        if (aligned > len-off || (n && n < 2))
+            return -1;
+        if (i == RTAX_DST) {
+            if (family != AF_INET || n < offsetof(struct sockaddr_in, sin_addr)+4)
+                return -1;
+        } else if (i == RTAX_IFP) {
+            struct sockaddr_dl dl = {0};
+            size_t base = offsetof(struct sockaddr_dl, sdl_data);
+            if (family != AF_LINK || n < base)
+                return -1;
+            memcpy(&dl, buf+off, base);
+            if (!dl.sdl_index || dl.sdl_index != h.rtm_index ||
+                !dl.sdl_nlen || dl.sdl_nlen >= IFNAMSIZ ||
+                base + dl.sdl_nlen + dl.sdl_alen + dl.sdl_slen > n)
+                return -1;
+            ifindex = dl.sdl_index;
+        } else if (i == RTAX_GATEWAY && (h.rtm_flags & RTF_GATEWAY)) {
+            if (family != AF_INET || n < offsetof(struct sockaddr_in, sin_addr)+4)
+                return -1; /* IPv6 and link-layer gateways not yet supported */
+            memcpy(gw, buf+off+offsetof(struct sockaddr_in, sin_addr), 4);
+            has = 1;
+        }
+        off += aligned;
+    }
+    if (off != len || !ifindex || (!!(h.rtm_flags & RTF_GATEWAY) != has))
+        return -1;
+    *index = ifindex;
+    *has_gateway = has;
+    memcpy(gateway, gw, 4);
+    return 0;
+}
+
+EXPORT uint32_t
+asqm_route_abi(void)
+{
+    return 1;
+}
+
+#ifdef ASQM_ROUTE_FIXTURE
+EXPORT int
+fixture_decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
+    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
+{
+    return decode(buf, len, pid, seq, index, has_gateway, gateway);
+}
+#else
+static int64_t
+millis(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+        return -1;
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Fixed single-host lookup, in the calling process's FIB. No caching.
+ * AF_ROUTE write is a GET request, not a routing-table mutation. */
+EXPORT int
+asqm_route_lookup(const unsigned char target[4], uint32_t *index,
+    uint8_t *has_gateway, unsigned char gateway[4])
+{
+    if (!target || !index || !has_gateway || !gateway)
+        return -1;
+    struct {
+        struct rt_msghdr h;
+        struct sockaddr_in dst;
+        struct sockaddr_dl ifp;
+    } request;
+    memset(&request, 0, sizeof(request));
+    size_t dstlen = (sizeof(request.dst)+sizeof(long)-1) & ~(sizeof(long)-1);
+    size_t ifplen = (sizeof(request.ifp)+sizeof(long)-1) & ~(sizeof(long)-1);
+    unsigned char message[sizeof(struct rt_msghdr)+128] = {0};
+    size_t length = sizeof(request.h)+dstlen+ifplen;
+    if (length > sizeof(message))
+        return -1;
+    request.h.rtm_msglen = (unsigned short)length;
+    request.h.rtm_version = RTM_VERSION;
+    request.h.rtm_type = RTM_GET;
+    request.h.rtm_addrs = RTA_DST | RTA_IFP;
+    request.h.rtm_pid = getpid();
+    request.h.rtm_seq = 1;
+    request.dst.sin_len = sizeof(request.dst);
+    request.dst.sin_family = AF_INET;
+    memcpy(&request.dst.sin_addr, target, 4);
+    request.ifp.sdl_len = sizeof(request.ifp);
+    request.ifp.sdl_family = AF_LINK;
+    memcpy(message, &request.h, sizeof(request.h));
+    memcpy(message+sizeof(request.h), &request.dst, sizeof(request.dst));
+    memcpy(message+sizeof(request.h)+dstlen, &request.ifp, sizeof(request.ifp));
+    int fd = socket(PF_ROUTE, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0)
+        return -1;
+    int result = -1;
+    int64_t start = millis();
+    if (start < 0 || write(fd, message, length) != (ssize_t)length)
+        goto done;
+    for (unsigned attempt=0; attempt<64; ++attempt) {
+        int64_t now=millis();
+        if (now < start || now-start >= 750)
+            break;
+        struct pollfd p = {.fd=fd,.events=POLLIN};
+        if (poll(&p, 1, (int)(750-(now-start))) <= 0 ||
+            !(p.revents & POLLIN) || (p.revents & (POLLERR|POLLHUP|POLLNVAL)))
+            break;
+        unsigned char response[LIMIT];
+        struct iovec io = {.iov_base=response,.iov_len=sizeof(response)};
+        struct msghdr msg = {.msg_iov=&io,.msg_iovlen=1};
+        ssize_t n=recvmsg(fd,&msg,0);
+        if (n <= 0 || (msg.msg_flags & MSG_TRUNC))
+            break;
+        int parsed=decode(response,(size_t)n,request.h.rtm_pid,1,index,has_gateway,gateway);
+        if (parsed==0) {
+            result=0;
+            break;
+        }
+        if (parsed<0)
+            break;
+    }
+done:
+    close(fd);
+    return result;
+}
+#endif
