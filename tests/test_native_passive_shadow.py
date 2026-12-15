@@ -118,3 +118,21 @@ class PassiveShadowTests(unittest.TestCase):
             sample=dict(row(3),recent_rtt=recent)
             with self.assertRaises(ValueError):
                 shadow.measure(1,lambda:sample)
+
+
+    def test_disjoint_recent_changes_are_reported_without_reusing_old_reference(self):
+        now=[0.]
+        reference=Mock(side_effect=[(10.,10.,10.),(20.,20.,20.),
+                                    (30.,30.,30.),(None,None,30.)])
+        def collect():
+            now[0]+=.01
+            return row(3)
+        result=shadow.measure(13,collect,reference=reference,clock=lambda:now[0],
+            cpu_clock=lambda:now[0]/10,sleep=lambda v:now.__setitem__(0,now[0]+v))
+        changes=result['paired_changes']
+        self.assertEqual(changes['pairs'],3)
+        self.assertEqual(changes['overlapping_pairs'],1)
+        self.assertEqual(changes['disjoint_changes'],1)
+        self.assertEqual(changes['active_only_rises'],1)
+        self.assertEqual(changes['discontinuities'],1)
+        self.assertEqual(changes['median_absolute_change_difference_ms'],20.)
