@@ -152,6 +152,13 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn('learned_mbps',d.project_event(dict(row,learned_mbps=invalid)))
 
 
+    def test_wan_rebind_event_redacts_old_and_new_route_identity(self):
+        row=dict(ts=STAMP,event='isolated_wan_rebind',outcome='completed',
+                 automatic=True,old_route='a'*64,new_route='b'*64,
+                 address='192.0.2.4')
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,
+                         event='isolated_wan_rebind',outcome='completed'))
+
     def test_pause_history_pairs_only_same_reason_and_session(self):
         def e(second,event='isolated_measurement_resync',**fields):
             return dict(ts=f'2026-12-13T10:00:{second:02d}+00:00',event=event,**fields)
