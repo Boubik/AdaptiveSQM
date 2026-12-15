@@ -251,6 +251,10 @@ regulation or safety benefit.
   counterfactual from successful always-probe observations, lagged readiness,
   full brackets active and no assumption of passive comparability.
   No actual probes skipped; failed quorum invalidates the measurement run.
+- [x] Add finite stopped lab actual idle-only adaptive CLI echo rounds;
+  counter-derived load, route/vendor lease on each cycle, active fallback
+  on demand/quorum loss and mandatory final probe. Include in development
+  suite, report real skipped rounds separately from the counterfactual.
 - [ ] Native ICMP and adaptive probe cadence: measure process cost and
   preserve fresh multi-target quorum, baseline, write and recovery checks.
   No cached reply may masquerade as a new measurement.

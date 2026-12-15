@@ -61,6 +61,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
         results.append(item)
         try:
             argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
+            if name=='echo' and sandbox_user is not None:
+                argv.append('--idle-cadence')
             if name=='passive':
                 argv.append('--compare-active')
                 if sandbox_user is not None:
@@ -106,6 +108,26 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         all(type(x) in (int,float) and 0<=x<=10**9 for x in v.values())
                         for v in timing.values())):
                 item['timing']=timing
+            if name=='echo' and sandbox_user is not None:
+                lab=row.get('idle_cadence')
+                keys=('samples','idle_samples','active_cycles','skipped_cycles','quorum_cycles',
+                      'nominal_echo_requests','avoided_echo_requests')
+                valid=(type(lab) is dict and all(type(lab.get(k)) is int and 0<=lab[k]<=60 for k in keys)
+                    and lab['samples']==20 and lab['active_cycles']>=1
+                    and lab['active_cycles']+lab['skipped_cycles']==20
+                    and lab['skipped_cycles']<=lab['idle_samples']<=20
+                    and lab['quorum_cycles']<=lab['active_cycles']
+                    and lab['nominal_echo_requests']==3*lab['active_cycles']
+                    and lab['avoided_echo_requests']==3*lab['skipped_cycles']
+                    and all(type(lab.get(k)) in (int,float) and 0<=lab[k]<=360
+                            for k in ('elapsed_seconds','cpu_seconds'))
+                    and 0<lab['elapsed_seconds']<=90
+                    and type(lab.get('traffic_peak_mbps')) is list and len(lab['traffic_peak_mbps'])==2
+                    and all(type(v) in (int,float) and 0<=v<=100000 for v in lab['traffic_peak_mbps']))
+                item['ok']=item['ok'] and valid
+                if valid:
+                    item['idle_cadence']={k:lab[k] for k in keys+(
+                        'elapsed_seconds','cpu_seconds','traffic_peak_mbps')}
             if row.get('failed_stage') in ('platform','identity','lease','initial_state','source','compile','load',
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state'):

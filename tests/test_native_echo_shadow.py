@@ -87,3 +87,41 @@ class EchoShadowTests(unittest.TestCase):
         for row in ((True,2.,3.),(float('nan'),None,3.),(1.,2.)):
             with self.assertRaises(ValueError):
                 shadow.summary([row],[(None,)*3])
+
+    def test_idle_cadence_actually_skips_and_forces_active_on_load_and_loss(self):
+        now=[0.]
+        # First active has quorum; two idle skips; loaded sample forces
+        # active and loses quorum; next idle must probe; last is forced.
+        counters=Mock(side_effect=[(0,0),(0,0),(0,0),(0,0),(1000000,0),
+                                   (1000000,0),(1000000,0)])
+        probes=Mock(side_effect=[(1.,2.,3.),(None,None,3.),(1.,2.,3.),(1.,2.,3.)])
+        guard=Mock()
+        row=shadow.measure_idle_cadence(6,counters,probes,guard,[155.,30.],
+            clock=lambda:now[0],cpu_clock=lambda:now[0]/10,
+            sleep=lambda s:now.__setitem__(0,now[0]+s))
+        self.assertEqual(row['active_cycles'],4)
+        self.assertEqual(row['skipped_cycles'],2)
+        self.assertEqual(row['quorum_cycles'],3)
+        self.assertEqual(row['avoided_echo_requests'],6)
+        self.assertEqual(row['traffic_peak_mbps'],[8.,0.])
+        self.assertEqual(probes.call_count,4)
+        self.assertEqual(guard.call_count,14)
+
+    def test_idle_cadence_refuses_counter_regression_before_probe(self):
+        now=[0.]
+        probe=Mock()
+        with self.assertRaises(ValueError):
+            shadow.measure_idle_cadence(2,Mock(side_effect=[(100,0),(99,0)]),
+                probe,lambda:None,[155.,30.],clock=lambda:now[0],
+                sleep=lambda s:now.__setitem__(0,now[0]+s))
+        probe.assert_not_called()
+
+    def test_idle_cadence_reprobes_periodically_and_at_end(self):
+        now=[0.]
+        probe=Mock(return_value=(1.,2.,3.))
+        row=shadow.measure_idle_cadence(12,lambda:(0,0),probe,lambda:None,[155.,30.],
+            clock=lambda:now[0],cpu_clock=lambda:0.,
+            sleep=lambda s:now.__setitem__(0,now[0]+s))
+        self.assertEqual(row['active_cycles'],4)
+        self.assertEqual(row['skipped_cycles'],8)
+        self.assertEqual(row['quorum_cycles'],4)

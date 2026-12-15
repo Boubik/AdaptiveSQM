@@ -17,6 +17,7 @@ import native_rc5_acceptance as acceptance
 import adaptive_sqm as sqm
 from native_backend import FirewallEpoch
 from native_echo import EchoRounds,freebsd_echo_transport,scope
+from hybrid_probe_shadow import CadenceTracker
 
 
 def budget(count):
@@ -97,8 +98,82 @@ def measure(count,native,cli,guard,*,boundary=nullcontext,clock=time.monotonic,
     return result
 
 
-def collect(count):
+def measure_idle_cadence(count,counters,probe,guard,rates,*,boundary=nullcontext,
+                         clock=time.monotonic,cpu_clock=cpu,sleep=time.sleep):
+    """Actually omit idle lab probes; no controller, Evidence or cached replies.
+
+    Conservative fixed lab threshold, not the runtime's configured idle gate.
+    Keep the final cycle active. Unknown load, mode changes, clock gaps and
+    missing quorum all force an independent probe or refuse the experiment.
+    """
     budget(count)
+    if (type(rates) not in (tuple,list) or len(rates)!=2 or
+            any(type(v) not in (int,float) or not 0<v<=100000 for v in rates)):
+        raise ValueError('Invalid lab rate pair')
+    def read():
+        values=counters()
+        if (type(values) is not tuple or len(values)!=2 or
+                any(type(v) is not int or not 0<=v<=2**64-1 for v in values)):
+            raise ValueError('Invalid lab traffic counters')
+        return values
+    started,usage=clock(),cpu_clock()
+    with boundary():
+        guard()
+        old=read()
+        previous_at=clock()
+        guard()
+    tracker=CadenceTracker()
+    previous_mode=None
+    active=skipped=quorum_rounds=idle=0
+    peak=[0.,0.]
+    for i in range(count):
+        sleep(max(0.,previous_at+1.-clock()))
+        with boundary():
+            guard()
+            current=read()
+            at=clock()
+            gap=at-previous_at
+            if not .5<=gap<=8 or any(a<b for a,b in zip(current,old)):
+                raise ValueError('Invalid lab counter interval')
+            traffic=tuple((a-b)*8/1e6/gap for a,b in zip(current,old))
+            if any(not 0<=v<=100000 for v in traffic):
+                raise ValueError('Invalid lab traffic')
+            peak=[max(a,b) for a,b in zip(peak,traffic)]
+            mode='idle' if all(t<min(.1,.01*r) for t,r in zip(traffic,rates)) else 'loaded'
+            idle+=int(mode=='idle')
+            reason=tracker.begin(at,mode=mode,
+                ready=True,pending=False,transition=mode!=previous_mode,
+                strict=i==count-1 or gap>2.5,passive_comparable=False,passive_warning=False,
+                passive=dict(recent_samples=0,latest_age_seconds=None,saturated=False))
+            if reason.startswith('skip_'):
+                skipped+=1
+            else:
+                replies=probe()
+                valid_replies(replies)
+                if not 0<=clock()-at<=3:
+                    raise ValueError('Lab probe deadline')
+                n=sum(v is not None for v in replies)
+                tracker.complete(at,n)
+                active+=1
+                quorum_rounds+=int(n>=2)
+            guard()
+        old,previous_at,previous_mode=current,at,mode
+        if not 0<=clock()-started<=90:
+            raise ValueError('Lab cadence time budget')
+    elapsed,used=clock()-started,cpu_clock()-usage
+    if not 0<elapsed<=90 or not 0<=used<=360:
+        raise ValueError('Invalid lab cadence accounting')
+    return dict(samples=count,idle_samples=idle,active_cycles=active,skipped_cycles=skipped,
+        quorum_cycles=quorum_rounds,nominal_echo_requests=3*active,
+        avoided_echo_requests=3*skipped,elapsed_seconds=round(elapsed,3),
+        cpu_seconds=round(used,6),traffic_peak_mbps=[round(v,3) for v in peak],
+        note='Stopped lab only. Actual skipped rounds are unobserved, not successful quorum. No passive equivalence or controller authority.')
+
+
+def collect(count,*,idle_cadence=False):
+    budget(count)
+    if type(idle_cadence) is not bool:
+        raise ValueError('Invalid lab cadence mode')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
     try:
@@ -134,6 +209,11 @@ def collect(count):
                 report=measure(count,lambda:rounds.collect(transport),
                     lambda:tuple(pool.map(sqm.ping,names)),guard,
                     boundary=lambda:gate.hold(generation))
+                if idle_cadence:
+                    report['idle_cadence']=measure_idle_cadence(20,
+                        lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
+                        lambda:tuple(pool.map(sqm.ping,names)),guard,before['limit_mbps'],
+                        boundary=lambda:gate.hold(generation))
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
@@ -146,10 +226,12 @@ def collect(count):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=10)
+    parser.add_argument('--idle-cadence',action='store_true',
+                        help='also run 20 bounded idle-adaptive CLI probe cycles')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=30:
         parser.error('Requires root on FreeBSD, stopped service and 1–30 samples')
-    row=collect(args.samples)
+    row=collect(args.samples,idle_cadence=args.idle_cadence)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

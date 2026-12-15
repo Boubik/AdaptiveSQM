@@ -84,9 +84,23 @@ class ObservationSuiteTests(unittest.TestCase):
     def test_extended_suite_requires_sandbox_proof_when_selected(self):
         stages=suite.STAGES+suite.LATENCY_STAGES
         for sandboxed in (True,False):
-            results=[self.child(n,sandboxed=sandboxed) for _,_,n in stages]
+            lab=dict(samples=20,idle_samples=20,active_cycles=5,skipped_cycles=15,
+                quorum_cycles=5,nominal_echo_requests=15,avoided_echo_requests=45,
+                elapsed_seconds=20.,cpu_seconds=.1,traffic_peak_mbps=[0.,0.])
+            results=[self.child(n,sandboxed=sandboxed,idle_cadence=lab) for _,_,n in stages]
             with patch.object(suite.subprocess,'run',side_effect=results) as run:
                 row=suite.run(include_latency=True,guard=lambda:True,sandbox_user='nobody')
             self.assertEqual(row['ok'],sandboxed)
             self.assertEqual(run.call_args.args[0][-1],'--sandbox-user=nobody')
             self.assertEqual(row['stages'][-1]['sandboxed'],sandboxed)
+            self.assertEqual(run.call_args_list[-2].args[0][-1],'--idle-cadence')
+            self.assertEqual(row['stages'][-2]['idle_cadence']['skipped_cycles'],15)
+
+    def test_development_echo_requires_consistent_actual_cadence_report(self):
+        stages=suite.STAGES+suite.LATENCY_STAGES
+        replies=[self.child(n,sandboxed=True,idle_cadence={'samples':20}) for _,_,n in stages]
+        with patch.object(suite.subprocess,'run',side_effect=replies):
+            row=suite.run(include_latency=True,guard=lambda:True,sandbox_user='nobody')
+        self.assertFalse(row['ok'])
+        self.assertFalse(row['stages'][-1]['ok'])
+        self.assertEqual(row['stages'][-1]['stage'],'echo')
