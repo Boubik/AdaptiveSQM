@@ -2120,7 +2120,13 @@ def archive_document(path,day):
         return row
     def invalid_constant(value):
         raise ValueError('Nonfinite archive constant')
-    doc=json.loads(data,object_pairs_hook=unique,parse_constant=invalid_constant)
+    def finite_float(value):
+        parsed=float(value)
+        if not math.isfinite(parsed):
+            raise ValueError('Nonfinite archive number')
+        return parsed
+    doc=json.loads(data,object_pairs_hook=unique,parse_constant=invalid_constant,
+                   parse_float=finite_float)
     if (type(doc) is not dict or type(doc.get('schema')) is not int or doc['schema']!=1 or
             type(doc.get('day')) is not int or doc['day']!=day):
         raise ValueError('Invalid archive day')
@@ -2190,14 +2196,13 @@ def append_archive(state,row):
     for old in expired:
         fd=history_file(old,os.O_RDONLY)
         os.close(fd)
-    # Trim before creating a new document to keep the number of files bounded.
-    for old in expired:
-        old.unlink(missing_ok=True)
+    # Validate and serialize the replacement before removing any history.
+    # Keep one projection of the sample for both resolutions.
+    projected=history_record(row)
     for step in ARCHIVE_STEPS:
         rows=doc['tiers'][str(step)]
         bucket=int(ts//step)*step
-        item=history_record(row)
-        item['bucket_start']=bucket
+        item=dict(projected,bucket_start=bucket)
         if rows and rows[-1]['bucket_start']==bucket:
             item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
             rows[-1]=item
@@ -2206,6 +2211,9 @@ def append_archive(state,row):
     data=json.dumps(doc,separators=(',',':'),allow_nan=False).encode('utf-8')
     if len(data)>ARCHIVE_BYTES:
         raise ValueError('Archive day exceeds size bound')
+    # Trim before creating a new document to keep the file count bounded.
+    for old in expired:
+        old.unlink(missing_ok=True)
     _atomic_json_bytes(path,data,durable=True)
 
 
