@@ -56,7 +56,7 @@ class PinnedCounter:
                 or not callable(cli)):
             raise ValueError('Invalid counter scope')
         self.reader,self.interface,self.cli=reader,interface,cli
-        self.index=self.previous=None
+        self.index=self.previous=self.minimum=None
         self.closed=False
         self.native_reads=self.parity_checks=0
 
@@ -74,18 +74,21 @@ class PinnedCounter:
                 raise ValueError('Invalid native counters')
             current=tuple(row['counters'])
             if (self.index is not None and row['ifindex']!=self.index or
-                    self.previous is not None and any(a<b for a,b in zip(current,self.previous))):
+                    self.minimum is not None and any(a<b for a,b in zip(current,self.minimum))):
                 raise ValueError('Native counter epoch changed')
             if verify:
                 if self.previous is not None and (type(first) is not tuple or len(first)!=2 or
                         not all(shadow.integer(v,0,2**64-1) for v in first) or
-                        any(a<b for a,b in zip(first,self.previous))):
+                        any(a<b for a,b in zip(first,self.minimum))):
                     raise ValueError('CLI counter epoch changed')
                 last=self.cli()
                 shadow.counters(row,first,last)
                 self.parity_checks+=1
             self.index=row['ifindex']
             self.previous=current
+            # A trailing independent CLI read is newer than the native read.
+            # Preserve its high-water mark across subsequent native-only reads.
+            self.minimum=last if verify else current
             self.native_reads+=1
             return current
         except BaseException:
