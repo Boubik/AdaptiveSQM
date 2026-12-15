@@ -346,7 +346,7 @@ def compact_report(row):
             {k:v for k,v in stage.items() if k in
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
               'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
-              'stale_only_windows','fresh_coverage_percent','reference_fresh_pair_percent',
+              'stale_only_windows','fresh_coverage_percent','coverage_breakdown','fresh_rtt_summary','reference_fresh_pair_percent',
               'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile',
               'samples','native_replies','cli_replies','native_quorum_samples','cli_quorum_samples',
               'matching_quorum_samples','quorum_comparison','pair_timing','paired_replies','median_absolute_rtt_difference_ms',
