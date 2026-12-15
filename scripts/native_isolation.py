@@ -2,6 +2,7 @@
 """Disposable native privilege-drop test; no service account or firewall changes."""
 import argparse
 import json
+import math
 import os
 import pwd
 import platform
@@ -17,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'contrib/experiment
 import broker_ipc
 import broker_journal
 import broker_policy
-import controller_channel
 
 
 # This code runs as the selected unprivileged account, not as root.
@@ -229,9 +229,18 @@ def read_fixture_report(sock, *, clock=time.monotonic, timeout=3.):
         data.extend(chunk)
         if len(data)>2048:
             raise ValueError("Oversized fixture response")
-    return json.loads(data.decode('ascii'),object_pairs_hook=controller_channel.unique,
-                      parse_constant=controller_channel.reject_constant,
-                      parse_float=controller_channel.finite_float)
+    # This fixture intentionally imports only the independent broker
+    # modules. Direct script execution does not put the repository root
+    # (and thus sqm_controller) on sys.path.
+    def reject_constant(_value):
+        raise ValueError('Nonfinite fixture constant')
+    def finite_float(value):
+        parsed=float(value)
+        if not math.isfinite(parsed):
+            raise ValueError('Nonfinite fixture number')
+        return parsed
+    return json.loads(data.decode('ascii'),object_pairs_hook=broker_policy.unique,
+                      parse_constant=reject_constant,parse_float=finite_float)
 
 
 def exchange(root, path, uid, gid, capsicum, listener, sentinel, info):
