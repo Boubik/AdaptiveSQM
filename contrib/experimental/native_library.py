@@ -4,7 +4,7 @@ The trusted caller must supply previously verified source bytes and digest,
 and hold the lifecycle lease. A library is built only for this invocation.
 Never load an existing binary from a checkout, state file or user path.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes
 import hashlib
 import os
@@ -200,3 +200,63 @@ def finite_counter_factory(source,expected_digest):
             with owner.open(interface,cli,guard) as source_reader:
                 yield source_reader
     return open_epoch
+
+@contextmanager
+def serial_counter_factory(source,expected_digest):
+    """Lazy single-load factory for an explicitly bounded renewal trial.
+
+    Enter this outer context around the trusted invocation, never around
+    an installed service. The first epoch's guard authorizes the build;
+    each later epoch supplies its own independent guard. No retry after
+    any terminal source/guard/body fault, and no library load until used.
+    """
+    if (type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
+            type(expected_digest) is not str or digest(source)!=expected_digest):
+        raise ValueError('Invalid pinned native source')
+    closed=False
+    opening=False
+    owner=None
+    with ExitStack() as lifetime:
+        @contextmanager
+        def open_epoch(interface,cli,guard):
+            nonlocal closed,opening,owner
+            if closed or opening or not callable(guard):
+                raise ValueError('Serial counter factory unavailable')
+            opening=True
+            try:
+                if owner is None:
+                    # Do not keep the first epoch's guard alive through
+                    # the suspended loader context after construction.
+                    preparation=[guard]
+                    def build_guard():
+                        if not preparation:
+                            raise ValueError('Native build guard retired')
+                        preparation[0]()
+                    try:
+                        owner=lifetime.enter_context(counter_epoch_owner(
+                            source,expected_digest,build_guard))
+                    finally:
+                        preparation.clear()
+                with owner.open(interface,cli,guard) as epoch:
+                    yield epoch
+                if owner.closed:
+                    closed=True
+                    lifetime.close()
+                    owner=None
+            except BaseException:
+                closed=True
+                try:
+                    lifetime.close()
+                finally:
+                    owner=None
+                raise
+            finally:
+                opening=False
+        try:
+            yield open_epoch
+        finally:
+            closed=True
+            try:
+                lifetime.close()
+            finally:
+                owner=None

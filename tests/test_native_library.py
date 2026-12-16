@@ -292,3 +292,93 @@ int asqm_read_counters(const char *name, uint32_t *index,
                     expected_index=index,minimum_counters=minimum)
         reader.collect.assert_not_called()
         cli.assert_not_called()
+
+    def test_serial_factory_loads_lazily_and_reuses_only_clean_epochs(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        loaded=Mock()
+        entries=[]
+        exits=[]
+        guards=[]
+        @contextmanager
+        def library(source,digest,guard):
+            entries.append((source,digest))
+            guards.append(guard)
+            guard()
+            try:
+                yield loaded
+            finally:
+                exits.append(True)
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        cli=Mock(return_value=(100,200))
+        with patch.object(lib,'counter_library',side_effect=library), \
+                patch.object(counters,'CounterReader',return_value=reader) as create:
+            with lib.serial_counter_factory(self.source,self.sha) as factory:
+                self.assertEqual(entries,[])
+                for _ in range(12):
+                    guard=Mock()
+                    with factory('pppoe0',cli,guard) as adapter:
+                        self.assertEqual(adapter(),(100,200))
+                        with self.assertRaises(ValueError):
+                            with factory('pppoe0',cli,guard):
+                                self.fail('overlapping epoch')
+                    self.assertTrue(adapter.closed)
+                    self.assertEqual(guard.call_count,3 if _==0 else 2)
+                    self.assertEqual(exits,[])
+                with self.assertRaises(ValueError):
+                    guards[0]()
+            self.assertEqual(entries,[(self.source,self.sha)])
+            self.assertEqual(exits,[True])
+            self.assertEqual(create.call_count,12)
+            self.assertEqual(cli.call_count,24)
+            with self.assertRaises(ValueError):
+                with factory('pppoe0',cli,Mock()):
+                    self.fail('escaped factory')
+            self.assertEqual(create.call_count,12)
+
+    def test_serial_factory_never_reloads_after_terminal_fault(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        for fault in ('build','guard','body','caught'):
+            entries=[]
+            exits=[]
+            reader=Mock()
+            reader.collect.side_effect=ValueError('fixture native failure')
+            @contextmanager
+            def library(_source,_digest,guard):
+                entries.append(True)
+                if fault=='build':
+                    raise ValueError('fixture build')
+                try:
+                    guard()
+                    yield Mock()
+                finally:
+                    exits.append(True)
+            guard=Mock(side_effect=ValueError('fixture guard') if fault=='guard' else None)
+            with patch.object(lib,'counter_library',side_effect=library), \
+                    patch.object(counters,'CounterReader',return_value=reader):
+                with lib.serial_counter_factory(self.source,self.sha) as factory:
+                    if fault=='caught':
+                        with factory('pppoe0',Mock(return_value=(1,2)),guard) as epoch:
+                            with self.assertRaises(counters.CounterEpochFault):
+                                epoch()
+                    else:
+                        with self.assertRaises(ValueError):
+                            with factory('pppoe0',Mock(),guard):
+                                raise ValueError('fixture body')
+                    with self.assertRaises(ValueError):
+                        with factory('pppoe0',Mock(),Mock()):
+                            self.fail('terminal retry')
+                    self.assertEqual(entries,[True])
+                    self.assertEqual(exits,[] if fault=='build' else [True])
+                self.assertEqual(entries,[True])
+
+    def test_unused_serial_factory_never_builds_and_rejects_bad_digest(self):
+        with patch.object(lib,'counter_library') as library:
+            with lib.serial_counter_factory(self.source,self.sha):
+                pass
+            with self.assertRaises(ValueError):
+                with lib.serial_counter_factory(self.source,'0'*64):
+                    self.fail('invalid digest')
+            library.assert_not_called()

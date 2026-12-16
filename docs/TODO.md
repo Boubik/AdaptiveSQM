@@ -1060,3 +1060,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   No installed entry/GUI selector or automatic failure retry.
 - [x] Planned renewal commits 33b800b, c667039, 9804a29 passed complete
   offline CI 49790347888, 49790490586, 49790611617.
+- [x] Lazy serial_counter_factory context for explicit supervisor renewal:
+  one build/load only on first authorized source setup, independent
+  guard per epoch, existing cross-epoch high-water proof. Revoke escaped
+  factory and first build guard; overlapping calls refused, terminal
+  build/guard/body/caught adapter failure cannot reload. Three tests
+  including 12 serial clean epochs; no installed selection.
