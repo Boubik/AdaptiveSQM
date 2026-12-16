@@ -119,3 +119,31 @@ class PairedEpochTests(unittest.TestCase):
         self.assertEqual(owner.epochs,1)
         reader.collect.assert_not_called()
         owner.retire()
+
+
+    def test_provenance_after_owner_or_scope_revocation_retires_pair(self):
+        for fault in ('owner','guard'):
+            owner=lib.CounterEpochOwner(Mock(),Mock(),2)
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            guard=Mock()
+            with patch.object(counters,'CounterReader',return_value=reader), \
+                 patch.object(echo,'freebsd_echo_transport'), \
+                 patch.object(echo,'EchoRounds'):
+                with epoch.measurement_epoch(owner,'pppoe0',NAMES,LOCAL,
+                        Mock(return_value=LOCAL),Mock(return_value=(100,200)),guard) as pair:
+                    self.assertEqual(pair.counters(),(100,200))
+                    self.assertIs(pair.counter_bracketed(),True)
+                    if fault=='owner':
+                        owner.retire()
+                    else:
+                        guard.side_effect=ValueError('scope changed')
+                    with self.assertRaises(ValueError):
+                        pair.counter_bracketed()
+                    self.assertTrue(pair.closed)
+                    for callback in (pair.counters,pair.probes,pair.counter_bracketed):
+                        with self.assertRaises(ValueError):
+                            callback()
+                    guard.side_effect=None
+            self.assertIsNone(owner.active)
+            owner.retire()
