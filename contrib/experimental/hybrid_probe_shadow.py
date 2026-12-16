@@ -128,7 +128,8 @@ class CadenceTracker:
         if self.cautious:
             changed=self.previous_mode is not None and mode!=self.previous_mode
             eligible=(mode in ('idle','low_demand') and fields['ready'] and
-                      not fields['pending'] and not fields['passive_warning'] and
+                      not fields['pending'] and not fields['strict'] and not fields['transition'] and not gap and
+                      not fields['passive_warning'] and
                       not passive['saturated'] and (mode=='idle' or
                       (fields['passive_comparable'] and freshness(passive))))
             if changed or not eligible or fields['transition'] or fields['strict']:
@@ -183,14 +184,14 @@ class PairedChanges:
                 (active is None)!=(passive is None) or
                 (active is not None and (not number(active,0,60000) or not number(passive,0,2000)))):
             raise ValueError('Invalid paired change observation')
+        if active is not None and self.pairs>=60:
+            raise ValueError('Paired change budget exceeded')
         self.last_end=end
         if active is None:
             self.gaps+=1
             self.previous=None
             return
         self.pairs+=1
-        if self.pairs>60:
-            raise ValueError('Paired change budget exceeded')
         if self.previous is not None:
             old_end,old_active,old_passive=self.previous
             if start-old_end<2.:
