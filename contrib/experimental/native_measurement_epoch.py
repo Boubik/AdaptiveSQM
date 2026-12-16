@@ -5,7 +5,7 @@ The caller holds the lifecycle and independent vendor/route/shaper guard.
 """
 from contextlib import contextmanager, ExitStack
 
-from native_library import CounterEpochOwner
+from native_library import CounterEpochOwner, counter_epoch_owner
 from native_echo import finite_echo_factory
 from trusted_measurements import MeasurementSources
 
@@ -77,3 +77,28 @@ def measurement_epoch(owner,interface,names,local,observe_local,cli,guard):
         finally:
             pair.retire()
             counter.retire()
+
+
+def finite_pair_factory(source,expected_digest,observe_local):
+    """Single-use adapter for the explicit finite rotating broker trial.
+
+    Resolve the local IPv4 address under the supplied trusted guard.
+    The same phase-aware guard remains bound throughout the experiment.
+    No installed entry uses this factory.
+    """
+    if not callable(observe_local):
+        raise ValueError('Invalid native pair address observer')
+    used=False
+    @contextmanager
+    def open_pair(interface,names,cli,guard):
+        nonlocal used
+        if used:
+            raise ValueError('Native pair factory already consumed')
+        used=True
+        guard()
+        local=observe_local(interface)
+        guard()
+        with counter_epoch_owner(source,expected_digest,guard,max_epochs=1) as owner:
+            with measurement_epoch(owner,interface,names,local,observe_local,cli,guard) as pair:
+                yield pair
+    return open_pair
