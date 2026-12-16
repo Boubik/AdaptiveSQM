@@ -137,8 +137,16 @@ class EchoTests(unittest.TestCase):
                     sock.connect.assert_called_once_with((echo.socket.inet_ntoa(target),0))
                     sock.setblocking.assert_called_once_with(False)
                     sock.set_inheritable.assert_called_once_with(False)
+            self.assertTrue(transport.closed)
+            self.assertEqual(transport.sockets,())
+            with self.assertRaises(ValueError):
+                transport.send(0,b'fixture')
+            with self.assertRaises(ValueError):
+                transport.receive(.1)
             for sock in sockets:
                 sock.__exit__.assert_called_once()
+                sock.send.assert_not_called()
+                sock.recv.assert_not_called()
 
     def test_partial_setup_failure_closes_descriptors(self):
         first,second=MagicMock(),MagicMock()
@@ -207,6 +215,8 @@ class EchoTests(unittest.TestCase):
         self.assertTrue(source.closed)
         with self.assertRaises(ValueError):
             source()
+        self.assertIsNone(source.rounds)
+        self.assertIsNone(source.transport)
         self.assertEqual(rounds.collect.call_count,3)
         for call in rounds.collect.call_args_list:
             self.assertEqual(call.args,(transport,))
