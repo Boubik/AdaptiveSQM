@@ -133,7 +133,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  observation=nullcontext,config_wait=None,wan_wait=None,
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
-                 pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False):
+                 pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
+                 recover_counter_provenance=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -147,7 +148,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
-    from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
+    from trusted_measurements import CounterTimingFault,CounterProvenanceGap,ProbeQuorumFault,RouteEpochChanged
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
@@ -162,6 +163,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     resync_times=[]
     awaiting_sample=False
     quorum_enabled=resync_notice is not None and quorum_wait is not None
+    if (type(recover_counter_provenance) is not bool or
+            (recover_counter_provenance and (not callable(resync_notice) or
+                getattr(collector,'require_verified_intervals',False) is not True))):
+        raise ValueError('Invalid counter provenance recovery policy')
     if type(recover_worker_exit) is not bool or (recover_worker_exit and resync_notice is None):
         raise ValueError('Invalid worker exit recovery policy')
     if config_wait is not None and (resync_notice is None or not callable(config_wait)):
@@ -507,7 +512,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                        allow_quorum_pause=quorum_enabled,
                                        allow_config_pause=config_wait is not None,
                                        allow_wan_pause=wan_wait is not None,
-                                       allow_orderly_stop=local_shutdown)
+                                       allow_orderly_stop=local_shutdown,
+                                       allow_provenance_resync=recover_counter_provenance)
                     except StopBeforeDispatch:
                         if not local_shutdown or not stopping() or policy.closed:
                             raise
@@ -568,8 +574,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         backend.gain.reset()
                         pause=(receipt,exc.counters,holds,now)
                         resync_times.append(now)
-                    except CounterTimingFault as exc:
-                        if resync_notice is None:
+                    except (CounterTimingFault,CounterProvenanceGap) as exc:
+                        provenance=isinstance(exc,CounterProvenanceGap)
+                        if resync_notice is None or (provenance and not recover_counter_provenance):
                             raise
                         now=policy.clock()
                         resync_times=[t for t in resync_times if now-t<300.]
@@ -581,9 +588,16 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         if receipt is None:
                             raise ValueError('Measurement resync requires settled state') from exc
                         holds=cycle.rotation_holds()
-                        reason=('counter_interval_short' if exc.args==(
+                        reason=('counter_provenance_gap' if provenance else 'counter_interval_short' if exc.args==(
                             'Counter epoch changed or measurement gap: short_interval',)
                             else 'counter_interval_long')
+                        fresh=None
+                        if provenance:
+                            available,fresh=collector.quorum_check(policy.rates,exc.counters)
+                            if not available or cycle.rotation_receipt()!=receipt:
+                                raise ValueError('Counter provenance recovery evidence unavailable')
+                            if stopping():
+                                break
                         resync_notice('started',reason)
                         cycle.check()
                         cycle.client.close()
@@ -591,7 +605,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         if stopping():
                             break
                         client,alive=enter(stack,holds)
-                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True)
+                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True,
+                                             minimum_counters=fresh)
                         resync_times.append(now)
                         awaiting_sample=True
                         rotations+=1
