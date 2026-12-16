@@ -21,6 +21,7 @@ STAGES=(
     ('queues','native_queue_shadow.py',5),
     ('combined','native_combined_shadow.py',5),
     ('original_probe','native_api_shadow.py',5),
+    ('selected_shaper','native_selected_shaper.py',5),
 )
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
 PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
@@ -293,6 +294,18 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name=='passive' and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
+            if name=='selected_shaper':
+                expected=dict(shaper_native_reads=count+2,shaper_cli_anchor_checks=2,
+                              shaper_inner_ipfw_commands=0,dummynet_inventory_dumps_per_batch=4,
+                              subprocesses_per_native_read=0)
+                valid=all(type(row.get(k)) is int and row[k]==v for k,v in expected.items())
+                valid=valid and all(type(row.get(k)) is dict and
+                    set(row[k])=={'median_ms','max_ms'} and all(
+                    type(v) in (int,float) and 0<=v<=10**9 for v in row[k].values()) and
+                    row[k]['median_ms']<=row[k]['max_ms'] for k in ('native','full_cli_snapshot'))
+                item['ok']=item['ok'] and valid
+                if valid:
+                    item.update(expected)
             if name in PROFILE_FLAGS:
                 profile=profile_projection(row,name,count)
                 item['ok']=item['ok'] and profile is not None
