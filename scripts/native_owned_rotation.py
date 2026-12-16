@@ -155,9 +155,9 @@ def collect(user):
             if (observations!=5 or counter.native_reads!=5 or counter.parity_checks!=5 or
                     acceptance.stopped_observation(lease)!=before):
                 raise ValueError('Native ownership observations incomplete')
-            result.update(summary,ok=True,native_observations=observations,
-                          counter_parity_checks=counter.parity_checks)
-        return result
+            summary.update(native_observations=observations,counter_parity_checks=counter.parity_checks)
+            stage='cleanup'
+        return dict(result,**summary,ok=True)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             OverflowError,RecursionError,EOFError,subprocess.SubprocessError):
         return dict(result,ok=False,failed_stage=stage,error='owned_rotation_refused')
