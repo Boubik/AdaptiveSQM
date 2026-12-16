@@ -7,8 +7,9 @@ $(function(){
         isolated_configured_reset:"Verified configured reset",isolated_wan_rebind:"Verified WAN epoch renewal",isolated_boot_recovery:"Verified reboot recovery",isolated_runtime_fault:"Runtime fault",
         isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
         probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready",
-        history_error:"History unavailable",history_recovered:"History recovered"};
-    var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_finished","active_finished",
+        history_error:"History unavailable",history_recovered:"History recovered",
+        supervisor_stop_requested:"Supervisor stop requested",supervisor_finished:"Supervisor finished"};
+    var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_stop_requested","supervisor_finished","active_finished",
         "observe_finished","isolated_worker_ready","isolated_worker_rotation","isolated_baseline","isolated_learned_rates","isolated_rate_bounds"];
     var recovery=["isolated_measurement_resync","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","recovery","restored",
         "restore_failed","wan_suspended","wan_wait_retry","wan_reconnect_wait","wan_readiness_restored",
@@ -23,11 +24,12 @@ $(function(){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
             var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery","isolated_learned_decision"].indexOf(r.event)<0){return;}
-            if(type==="important" && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation"){return;}
+            var supervisorFault=r.event==="supervisor_finished" && r.fault===true;
+            if(type==="important" && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation" && r.event!=="supervisor_stop_requested" && !supervisorFault){return;}
             if(type==="lifecycle" && lifecycle.indexOf(r.event)<0){return;}
             if(type==="recovery" && recovery.indexOf(r.event)<0){return;}
-            if(type==="faults" && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
-            var label=Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
+            if(type==="faults" && !supervisorFault && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
+            var label=supervisorFault?"Supervisor fault":Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
             if(query && [r.ts,r.event,label,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
             matched.push([r.ts,label===r.event?label:label+" ("+r.event+")",rate,details||"—"]);
         });
