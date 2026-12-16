@@ -22,7 +22,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
-    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision'))
+    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -64,6 +64,17 @@ def project_event(row):
             return None
         return dict(out,reason=reason,outcome=outcome,stop_signal=received,
                     requested_stop=requested,fault=fault,worker_status=code)
+    if row['event']=='isolated_probe_rollback':
+        reason,outcome,direction=(row.get(k) for k in ('reason','outcome','direction'))
+        before,after,limit=(row.get(k) for k in ('before_mbps','after_mbps','limit_mbps'))
+        if (reason!='probe_quorum_lost' or outcome!='completed' or direction not in ('down','up') or
+                num(before) is None or num(after) is None or not .001<=after<before<=sqm.TECH_MAX or
+                type(limit) is not list or len(limit)!=2 or
+                any(num(v) is None or not .001<=v<=sqm.TECH_MAX for v in limit) or
+                limit[('down','up').index(direction)]!=after):
+            return None
+        return dict(out,reason=reason,outcome=outcome,direction=direction,
+                    before_mbps=before,after_mbps=after,limit_mbps=limit)
     if row['event']=='isolated_learned_decision':
         outcomes={'retained':('rollback_clean_load_ended',),
                   'revoked':('verified_reduction','advice_expired_or_out_of_bounds',
