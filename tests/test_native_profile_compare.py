@@ -65,11 +65,16 @@ class ProfileCompareTests(unittest.TestCase):
 
     def test_full_and_compact_reports_and_no_authorization(self):
         stages=[self.stage('guarded_cli'),self.stage('guarded_echo')]
-        for row in (dict(schema=1,production_authorization=False,experimental_stages=stages),
-                    dict(schema=1,production_authorization=False,native_shadows=dict(stages=stages))):
+        common=dict(schema=1,production_authorization=False,core_ok=True,experimental_ok=True,
+                    ok=True,service_mode='stopped',integrity=dict(unchanged=True))
+        for row in (dict(common,experimental_stages=stages),
+                    dict(common,native_shadows=dict(stages=stages))):
             self.assertEqual(compare.from_report(row),compare.compare_profiles(stages))
-            with self.assertRaises(ValueError):
-                compare.from_report(dict(row,production_authorization=True))
+            for change in (dict(production_authorization=True),dict(core_ok=False),
+                           dict(experimental_ok=False),dict(ok=False),dict(service_mode='running'),
+                           dict(integrity=dict(unchanged=False))):
+                with self.assertRaises(ValueError):
+                    compare.from_report(dict(row,**change))
 
     def test_derived_costs_recomputed_from_raw_counters(self):
         base=self.stage('guarded_cli')
