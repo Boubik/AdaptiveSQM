@@ -29,6 +29,42 @@ class NativeLibraryTests(unittest.TestCase):
             compiler.assert_not_called()
             guard.assert_not_called()
 
+    def test_scope_library_only_accepts_fixed_kinds_and_pinned_bytes(self):
+        guard=Mock()
+        with patch.object(lib.platform,'system',return_value='FreeBSD'), \
+                patch.object(lib.os,'geteuid',return_value=0), \
+                patch.object(lib.subprocess,'run') as compiler:
+            for kind in ('counter','../route','other',True,None):
+                with self.assertRaises(ValueError):
+                    with lib.scope_library(kind,self.source,self.sha,guard):
+                        self.fail('unexpected')
+            for kind in ('route','address'):
+                with self.assertRaises(ValueError):
+                    with lib.scope_library(kind,self.source,'0'*64,guard):
+                        self.fail('unexpected')
+            compiler.assert_not_called()
+            guard.assert_not_called()
+
+    def test_scope_build_uses_private_fixed_names(self):
+        guard=Mock()
+        for kind in ('route','address'):
+            paths=[]
+            def compile_fixture(argv,**kwargs):
+                directory=kwargs['cwd']
+                paths.append(directory)
+                self.assertEqual((directory/(kind+'.c')).read_bytes(),self.source)
+                self.assertEqual(directory.stat().st_mode&0o777,0o700)
+                (directory/(kind+'.so')).write_bytes(b'\\x7fELFfixture')
+            with patch.object(lib.platform,'system',return_value='FreeBSD'), \
+                    patch.object(lib.os,'geteuid',return_value=os.geteuid()), \
+                    patch.object(lib.subprocess,'run',side_effect=compile_fixture), \
+                    patch.object(lib.ctypes,'CDLL',return_value=Mock()) as load:
+                # The underlying build contract can be tested without root.
+                with lib._build_counter(self.source,self.sha,guard,kind=kind):
+                    self.assertTrue(paths[0].exists())
+                self.assertEqual(Path(load.call_args.args[0]).name,kind+'.so')
+            self.assertFalse(paths[0].exists())
+
     def test_private_build_guard_and_cleanup(self):
         guard=Mock()
         loaded=Mock()
