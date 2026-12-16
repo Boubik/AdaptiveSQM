@@ -1008,10 +1008,53 @@ def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,s
     return probe
 
 
+def prepare_paired_epoch(stack,factory,config,cli,reader,evidence,verify,stopping):
+    """Prepare a shared pair before journal creation, then pin runtime scope.
+
+    The preparation check must not remain a no-journal check after the
+    backend has created its receipt. Runtime rate authority remains with
+    the collector and independent broker, not this source guard.
+    """
+    prepare=preparation_guard(reader,evidence,verify,stopping)
+    active=False
+    def guard():
+        if not active:
+            prepare()
+        else:
+            verify()
+            native_backend.lifecycle_guard()
+            if reader.sources()!=reader.source or reader.route()!=evidence.route:
+                raise ValueError('Paired measurement scope changed')
+    guard()
+    pair=stack.enter_context(factory(config.interface,config.targets,cli,guard))
+    if type(pair) is not trusted_measurements.MeasurementSources:
+        raise ValueError('Invalid prepared measurement pair')
+    values=pair.counters()
+    if (type(values) is not tuple or len(values)!=2 or
+            not all(broker_policy.integer(v,0,2**64-1) for v in values) or
+            pair.counter_bracketed() is not True):
+        raise ValueError('Unverified prepared paired counters')
+    replies=pair.probes()
+    if (type(replies) is not tuple or len(replies)!=3 or
+            any(v is not None and (type(v) not in (int,float) or
+                not 0<=v<=60000 or not math.isfinite(v)) for v in replies) or
+            sum(v is not None for v in replies)<2):
+        raise ValueError('Unverified prepared paired quorum')
+    guard()
+    def activate():
+        nonlocal active
+        if active:
+            raise ValueError('Paired measurement already active')
+        pair.require_open()
+        active=True
+        guard()
+    return pair,activate
+
+
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
-        native_rotation_trial=False):
+        native_rotation_trial=False,paired_source_factory=None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1026,10 +1069,15 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         raise ValueError('Invalid trusted rotation mode or budget')
     # Explicit, bounded internal integration trial. Never selectable from
     # installed entry, GUI or serialized supervisor configuration.
+    if paired_source_factory is not None and (not callable(paired_source_factory) or
+            not native_rotation_trial or counter_source_factory is not None or
+            probe_source_factory is not None or counter_fault_fallback is not False):
+        raise ValueError('Paired source requires explicit finite rotation trial')
     if (type(native_rotation_trial) is not bool or
             (native_rotation_trial and (not rotate_workers or config.count is None or
-                not 21<=config.count<=120 or not callable(counter_source_factory) or
-                not callable(probe_source_factory) or counter_fault_fallback is not False))):
+                not 21<=config.count<=120 or (paired_source_factory is None and
+                (not callable(counter_source_factory) or not callable(probe_source_factory))) or
+                counter_fault_fallback is not False))):
         raise ValueError('Invalid native rotation trial')
     if counter_source_factory is not None and (not callable(counter_source_factory) or
             config.count is None or (rotate_workers and not native_rotation_trial)):
@@ -1152,6 +1200,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface))
                         counter=cli_counters
                         source_stack=stack.enter_context(ExitStack())
+                        pair=None
+                        if paired_source_factory is not None:
+                            pair,activate_pair=prepare_paired_epoch(source_stack,paired_source_factory,
+                                config,cli_counters,reader,evidence,verify,stopping)
                         if counter_source_factory is not None and not fallback_used:
                             counter=prepare_counter_epoch(source_stack,counter_source_factory,
                                 config.interface,cli_counters,reader,evidence,verify,stopping)
@@ -1169,6 +1221,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
+                        if pair is not None:
+                            activate_pair()
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
                         low=config.thresholds[0],scope=reader.source) if config.count is None else None
                     if not rotate_workers:
@@ -1210,7 +1264,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             result=dict(result,samples=finite_samples,commits=finite_commits,
                                 gain_confirmations=finite_gains,counter_fallback=True)
                         return result
-                    rotating_sources=(trusted_measurements.owned_sources(counter,probe,
+                    rotating_sources=(nullcontext(pair) if pair is not None else
+                        trusted_measurements.owned_sources(counter,probe,
                         counter_bracketed=lambda:getattr(counter,'last_bracketed',None))
                         if native_rotation_trial else trusted_measurements.cli_sources(
                             counter,config.targets,sqm.ping))
