@@ -736,9 +736,9 @@ class LearnedRates:
     def changed_epoch(self,i):
         return self.provenance[i] is not None and self.provenance[i]!=(self.policy.identity,self.policy.route)
 
-    def valid(self,i,entry):
+    def valid(self,i,entry,*,now=None):
         age=self.CHANGED_EPOCH_MAX_AGE if self.changed_epoch(i) else self.MAX_AGE
-        now=self.clock()
+        now=self.clock() if now is None else now
         return (type(entry) is dict and set(entry)=={'rate_kbit','confirmed_at'} and
                 broker_policy.integer(entry['rate_kbit'],self.policy.floors[i],self.policy.caps[i]) and
                 broker_policy.observable_rate_kbit(entry['rate_kbit']) and
@@ -917,18 +917,19 @@ class LearnedRates:
         refreshed=None
         for i,entry in enumerate(self.entries):
             rates=self.policy.rates
-            if (entry is None or entry['rate_kbit']!=rates[i] or
-                    not 0<=entry['confirmed_at']<=wall or
+            if (not self.valid(i,entry,now=wall) or entry['rate_kbit']!=rates[i] or
                     traffic[i]<(.90,.85)[i]*rates[i]/1000 or
                     traffic[1-i]>=.60*rates[1-i]/1000):
                 self.loaded[i]=None
                 continue
             previous=self.loaded[i]
-            if previous is None or not 0<now-previous[1]<=2.5:
-                self.loaded[i]=(now,now,1)
+            if (previous is None or not 0<now-previous[1]<=2.5 or
+                    not 0<=wall-previous[3]<=4.5 or
+                    abs((wall-previous[3])-(now-previous[1]))>2.):
+                self.loaded[i]=(now,now,1,wall)
                 continue
-            start,_,count=previous
-            self.loaded[i]=(start,now,min(count+1,10))
+            start,_,count,_=previous
+            self.loaded[i]=(start,now,min(count+1,10),wall)
             if (count+1>=10 and now-start>=8. and
                     wall-entry['confirmed_at']>=self.REFRESH_INTERVAL):
                 self.entries[i]=dict(rate_kbit=rates[i],confirmed_at=wall)
