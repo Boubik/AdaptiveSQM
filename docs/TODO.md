@@ -972,3 +972,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [x] Hardened loader benchmark 6a615ea and prior acceptance/source
   pin commits passed complete offline CI (49784647443, 49784370888,
   49784519073). Native verification remains open.
+
+## RC3 follow-up — bounded native worker rotation integration
+
+- [x] Internal explicit native_rotation_budget=(worker_budget,rotate_at)
+  permits finite <=100-sample native counter/probe trials with planned
+  worker rotation. Same owned sources, collector, policy and original
+  journal across worker replacement; exact vendor generation. No
+  continuous selection, fallback, automatic fault recovery, or installed
+  entry activation. Existing default injection restrictions preserved.
+  Combined source wiring/fault regression, invalid option matrix and
+  real virtual-journal rotation with typed probe failure at replacement.
+  Target native verification pending; no public activation command.

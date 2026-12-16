@@ -1287,3 +1287,37 @@ class RotationTests(unittest.TestCase):
         cycle.holds=(1900.,130.)
         self.assertEqual(cycle.rotation_holds(planned=True),(1900.,130.))
         cycle.close()
+
+    def test_owned_sources_span_planned_rotation_and_terminal_fault_keeps_receipt(self):
+        import trusted_measurements as tm
+        from broker_policy import ProbeEpochFault
+        from unittest.mock import Mock
+        # A real virtual policy/journal and controller rotation; only
+        # measurement callbacks substitute for native adapters.
+        counters=Mock(side_effect=lambda:self.v.counts)
+        probes=Mock(side_effect=lambda:self.v.rtts)
+        self.wait=lambda:self.v.advance((.1,.1))
+        with tm.owned_sources(counters,probes) as sources:
+            self.v.collector=sources.collector(self.v.reader,self.v.policy.identity,
+                self.v.policy.route,self.v.policy.floors)
+            original=self.worker
+            @contextmanager
+            def worker(rates,holds,budget):
+                with original(rates,holds,budget) as (client,alive):
+                    self.assertFalse(sources.closed)
+                    if len(self.clients)==2:
+                        probes.side_effect=ProbeEpochFault('echo_transport')
+                    yield client,alive
+            self.worker=worker
+            with self.assertRaises(ProbeEpochFault):
+                self.run_cycle(count=45)
+            self.assertTrue(sources.closed)
+            self.assertTrue(self.v.collector.retired)
+            self.assertEqual(len(self.clients),2)
+            self.assertTrue(all(c.closed for c in self.clients))
+            self.assertTrue(self.v.policy.closed)
+            self.assertTrue(self.v.path.exists())
+            self.assertEqual(self.v.writes,[])
+            self.assertEqual(self.v.journal()['initial'],[200.,40.])
+            self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
+            self.assertEqual(len(self.rows),20)
