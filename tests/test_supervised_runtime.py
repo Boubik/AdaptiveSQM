@@ -890,6 +890,25 @@ class PreparedCounterTests(unittest.TestCase):
                         counter_source_factory=counter,counter_fault_fallback=fallback)
                 preflight.assert_not_called()
 
+    def test_native_rotation_trial_rejects_unbounded_or_ambiguous_activation(self):
+        for count,rotate,counter,probe,fallback,trial in (
+                (None,True,Mock(),Mock(),False,True),
+                (20,True,Mock(),Mock(),False,True),
+                (121,True,Mock(),Mock(),False,True),
+                (32,False,Mock(),Mock(),False,True),
+                (32,True,None,Mock(),False,True),
+                (32,True,Mock(),None,False,True),
+                (32,True,Mock(),Mock(),True,True),
+                (32,True,Mock(),Mock(),False,1)):
+            cfg=runtime.from_supervisor(args(),'a'*64,count)
+            with patch.object(runtime.native_backend,'native_preflight') as preflight:
+                with self.assertRaisesRegex(ValueError,'Invalid native rotation trial'):
+                    runtime.run(cfg,9,2,stopping=lambda:False,publish=Mock(),progress=Mock(),
+                        rotate_workers=rotate,counter_source_factory=counter,
+                        probe_source_factory=probe,counter_fault_fallback=fallback,
+                        native_rotation_trial=trial)
+                preflight.assert_not_called()
+
     def test_probe_preparation_refuses_invalid_quorum_and_changed_scope(self):
         from contextlib import ExitStack,contextmanager
         from types import SimpleNamespace
@@ -937,8 +956,11 @@ class PreparedCounterTests(unittest.TestCase):
         from contextlib import ExitStack,contextmanager,nullcontext
         from types import SimpleNamespace
         evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
-        for fault,combined in [(f,b) for f in ('none','setup','runtime','generation') for b in (False,True)]+[(f,True) for f in ('counter_runtime','unverified_setup','unverified_runtime')]:
-            with self.subTest(fault=fault,combined=combined),ExitStack() as patches:
+        cases=[(f,b) for f in ('none','setup','runtime','generation') for b in (False,True)]+[
+            (f,True) for f in ('counter_runtime','unverified_setup','unverified_runtime')]
+        for fault,combined,rotating in [(f,b,False) for f,b in cases]+[
+                (f,True,True) for f,b in cases if b]:
+            with self.subTest(fault=fault,combined=combined,rotating=rotating),ExitStack() as patches:
                 events=[]
                 reader=Mock()
                 reader.collect.return_value=evidence
@@ -990,6 +1012,17 @@ class PreparedCounterTests(unittest.TestCase):
                             self.assertEqual(cycle.collector.read_counters(verify=True),(100,200))
                         self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
                     return dict(ok=True)
+                def drive_rotating(policy,_backend,collector,worker,**kw):
+                    self.assertTrue(collector.require_verified_intervals)
+                    self.assertEqual((kw['worker_budget'],kw['rotate_at'],kw['count']),(32,20,32))
+                    self.assertIsNone(kw['resync_notice'])
+                    self.assertFalse(kw['recover_worker_exit'])
+                    result=drive(SimpleNamespace(collector=collector),**kw)
+                    for _ in range(2):
+                        with worker(list(policy.rates),(30.,30.),32):
+                            self.assertEqual(events.count('source_enter'),1)
+                            self.assertNotIn('source_exit',events)
+                    return result
                 def cycle(_client,_policy,_backend,collector,_alive):
                     return SimpleNamespace(collector=collector)
                 for obj,name,kw in (
@@ -1010,12 +1043,14 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.worker_runtime,'session',dict(return_value=nullcontext((Mock(),Mock())))),
                     (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
                     (runtime.session_lifecycle,'run',dict(side_effect=drive)),
+                    (runtime.session_lifecycle,'run_rotating',dict(side_effect=drive_rotating)),
                     (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
                     patches.enter_context(patch.object(obj,name,**kw))
                 def run():
                     return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
                         stopping=lambda:False,publish=Mock(),progress=Mock(),probe_source_factory=factory,
-                        counter_source_factory=counter_factory if combined else None)
+                        counter_source_factory=counter_factory if combined else None,
+                        rotate_workers=rotating,native_rotation_trial=rotating)
                 if fault=='none':
                     self.assertTrue(run()['ok'])
                 else:
