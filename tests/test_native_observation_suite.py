@@ -225,6 +225,22 @@ class ObservationSuiteTests(unittest.TestCase):
                     idle=dict(both=0,previous_only=1,current_only=0,neither=3),
                     low_demand=dict(both=0,previous_only=0,current_only=0,neither=1))
 
+    def test_profile_normalizes_cpu_and_command_cost_and_checks_latency(self):
+        row=dict(measurement_mode='guarded_cli',native_counter_reads_including_final=0,
+                 counter_cli_parity_checks=0,probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                 measurement_elapsed_seconds=20.,measurement_commands={'ping':60,'route':80},
+                 traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                 observations=dict(full=15,idle=4,low_demand=1),
+                 collection_timing=dict(median_ms=100.,max_ms=200.))
+        out=suite.profile_projection(row,'guarded_cli',20)
+        self.assertEqual(out['cpu_ms_per_sample'],50.)
+        self.assertEqual(out['commands_per_sample'],7.)
+        self.assertEqual(out['commands_per_second'],7.)
+        self.assertEqual(out['collection_timing'],row['collection_timing'])
+        for timing in (dict(median_ms=300.,max_ms=200.),dict(median_ms=True,max_ms=200.),
+                       dict(median_ms=1.,max_ms=float('inf')),dict(median_ms=1.,max_ms=2.,private=1)):
+            self.assertIsNone(suite.profile_projection(dict(row,collection_timing=timing),'guarded_cli',20))
+
     def test_strict_native_profile_requires_every_endpoint_and_no_ping(self):
         mode='guarded_native_strict'
         row=dict(measurement_mode=mode,native_counter_reads_including_final=22,
