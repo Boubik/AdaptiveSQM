@@ -103,7 +103,7 @@ def supervisor_status(state,now=None):
         os.kill(pid,0)
         reason=row.get('wait_reason')
         if reason not in ('setup_required','interface_discovery','shaper_readiness','route_readiness','counter_readiness',
-                          'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4',
+                          'probe_quorum_pending','probe_quorum_lost','route_changed','wan_no_ipv4','wan_interface_missing',
                           'probe_route_mismatch','route_check_failed','wan_unverified'): reason=None
         pause_reason=sqm.isolated_pause_reason(state,row,now)
         return dict(phase=phase,age_seconds=round(age,1),wait_reason=pause_reason or reason,
