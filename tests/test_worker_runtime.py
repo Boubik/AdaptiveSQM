@@ -62,6 +62,26 @@ class WorkerRuntimeTests(unittest.TestCase):
             runtime.start(child,1,1,30,True,RATES,FLOORS,CAPS)
             self.assertEqual(popen.call_args.args[0][-1],'1')
 
+    def test_worker_launch_passes_only_connected_ipc_descriptor(self):
+        from unittest.mock import Mock
+        child=Mock()
+        child.fileno.return_value=8
+        with patch.object(runtime.os,'geteuid',return_value=0), \
+                patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                patch.object(runtime,'child_source',return_value='fixture'), \
+                patch.object(runtime.subprocess,'Popen') as popen:
+            runtime.start(child,1,1,32,True,RATES,FLOORS,CAPS)
+        options=popen.call_args.kwargs
+        self.assertIs(options['close_fds'],True)
+        self.assertEqual(options['pass_fds'],(8,))
+        self.assertEqual(options['extra_groups'],[])
+        self.assertEqual((options['user'],options['group']),(1,1))
+        self.assertEqual(options['cwd'],'/')
+        self.assertEqual(options['umask'],0o077)
+        self.assertEqual(options['env'],{'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+        for key in ('stdin','stdout','stderr'):
+            self.assertEqual(options[key],runtime.subprocess.DEVNULL)
+
     def test_fixed_child_source_compiles(self):
         compile(runtime.child_source(),'<worker>','exec')
 
