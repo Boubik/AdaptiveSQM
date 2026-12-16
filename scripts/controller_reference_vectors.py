@@ -55,6 +55,11 @@ def traces():
         (i*1000,(1000,39000),90000 if i==4 else 500,90000 if i==4 else 500,True,True)
         for i in range(1,9)]
 
+    yield 'exact_integer_step',(31000,6000),(2000000,2000000),(155000,30000),[
+        (i*1000,(154000,1000),500,500,True,True) for i in range(1,17)]
+    yield 'filtered_caution',*normal,[
+        (i*1000,(195000,1000),25000 if i==2 else 500,500,True,True) for i in range(1,17)]
+
 
 def corpus():
     source=(ROOT/'sqm_controller.py').read_bytes()
