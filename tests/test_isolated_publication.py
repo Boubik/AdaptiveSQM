@@ -436,7 +436,8 @@ class PublicationTests(unittest.TestCase):
     def test_archive_batch_preserves_recent_minutes_and_survives_rebase(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
                                             clock=lambda:self.clock,archive_batch=5)
-        with patch.object(sqm,'append_archive_batch') as archive:
+        with patch.object(sqm,'append_archive_batch') as archive, \
+                patch.object(telemetry.time,'time',side_effect=lambda:self.now):
             for i in range(5):
                 self.clock=60.*i
                 self.now+=60.
