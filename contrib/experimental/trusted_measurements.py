@@ -474,8 +474,11 @@ class Collector:
         # before probing, calibration or dispatch; no implicit resync.
         if (self.require_verified_intervals and not light and
                 (self.previous_verified is not True or self.current_verified is not True)):
+            recoverable=self.previous_verified is False and self.current_verified is True
             self.discard_calibration()
-            raise CounterProvenanceGap(counters)
+            if recoverable:
+                raise CounterProvenanceGap(counters)
+            raise ValueError('Unverified counter interval')
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
