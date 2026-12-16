@@ -110,6 +110,7 @@
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr id="asqm-detail-memory"><th>Broker peak RSS</th><td id="asqm-peak-rss">—</td><td colspan="2">Process lifetime maximum</td></tr>
                     <tr id="asqm-detail-cost"><th>CPU ms / sample</th><td id="asqm-cpu-sample">—</td><th>External commands / sample</th><td id="asqm-commands-sample">—</td></tr>
+                    <tr id="asqm-detail-command-failures" hidden><th>External command outcomes</th><td id="asqm-command-failures" colspan="3">—</td></tr>
                     <tr id="asqm-detail-cadence"><th>Samples / min</th><td id="asqm-cadence">—</td><td colspan="2"></td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
@@ -128,7 +129,7 @@
                     <tr id="asqm-detail-p90"><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
-            <p class="text-muted">CPU and command costs are session averages, not instantaneous utilization. Counters and timing depend on the runtime. Missing metrics are not zero. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
+            <p class="text-muted">CPU and command costs are session averages, not instantaneous utilization. Counters and timing depend on the runtime. Missing metrics are not zero. Command outcomes include expected nonzero exits, not just application faults. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
                     </div>
         </details>
         <details id="asqm-advanced" class="asqm-disclosure"><summary>Advanced graphs and history</summary>
@@ -398,6 +399,9 @@ $(function () {
         $("#asqm-cpu-sample").text(fmt(d.cpu_ms_per_sample));
         $("#asqm-commands-sample").text(fmt(d.native_calls_per_sample));
         $("#asqm-cadence").text(fmt(d.samples_per_minute));
+        var failures=d.command_failures;
+        var failuresOk=failures && ["timeout","nonzero_exit","os_error"].every(function(k){return Number.isSafeInteger(failures[k]) && failures[k]>=0;});
+        $("#asqm-command-failures").text(failuresOk?"Timeouts "+failures.timeout+" · Nonzero exits "+failures.nonzero_exit+" · OS errors "+failures.os_error:"—");
         $("#asqm-elapsed").text(fmt(d.worker_elapsed_seconds));
         $("#asqm-samples").text(numeric(d.samples_total) ? d.samples_total : "—");
         $("#asqm-missed").text(numeric(d.missed_quorum_total) ? d.missed_quorum_total : "—");
@@ -436,6 +440,7 @@ $(function () {
         optional("memory",numeric(d.broker_peak_rss_kib));
         optional("cost",numeric(d.cpu_ms_per_sample)||numeric(d.native_calls_per_sample));
         optional("cadence",numeric(d.samples_per_minute));
+        optional("command-failures",failuresOk);
         optional("capacity",sample && hasNumbers(sample.observed_capacity_mbps));
         optional("sustained",sample && (hasNumbers(sample.sustained_latest_mbps)||hasNumbers(sample.sustained_age_seconds)));
         optional("sustained-peak",sample && (hasNumbers(sample.sustained_peak_15m_mbps)||hasNumbers(sample.sustained_windows_15m)));
