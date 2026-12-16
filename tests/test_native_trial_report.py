@@ -36,6 +36,33 @@ class TrialReportTests(unittest.TestCase):
             path.symlink_to(state/'status.json')
             self.assertFalse(trial.last_stop_projection(state,1000)['readable'])
 
+    def test_stop_receipt_relation_only_uses_exact_reported_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            row=dict(schema=1,version=sqm.VERSION,event='supervisor_finished',
+                reason='sigterm',outcome='stopped',runtime_session='a'*64,
+                supervisor_pid=1234,worker_status=0,stop_signal='sigterm',
+                requested_stop=True,fault=False,ts='1970-01-01T00:15:00+00:00')
+            sqm.atomic_json(state/'last-isolated-stop.json',row)
+            status=dict(runtime='isolated',runtime_session='a'*64,
+                        supervisor_pid=1234,version=sqm.VERSION,phase='stopped')
+            for current,expected in ((status,'same_reported_session'),
+                    (dict(status,runtime_session='b'*64),'different_reported_session'),
+                    (dict(status,supervisor_pid=5678),'unknown'),
+                    (dict(status,version='1.0.0'),'unknown'),
+                    (dict(status,runtime_session='invalid'),'unknown'),(None,'unknown')):
+                with self.subTest(expected=expected):
+                    result=trial.last_stop_projection(state,1000,status=current)
+                    self.assertEqual(result['session_relation'],expected)
+                    self.assertNotIn('a'*64,str(result))
+                    self.assertNotIn('b'*64,str(result))
+                    self.assertNotIn('supervisor_pid',str(result))
+            sqm.atomic_json(state/'status.json',status)
+            with patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                report=trial.report(state,state/'installed.json',1000.)
+            self.assertEqual(report['last_stop']['session_relation'],'same_reported_session')
+            self.assertEqual(trial.brief_report(report)['last_stop'],report['last_stop'])
+
     def test_fault_preserves_stale_sample_without_exporting_private_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
