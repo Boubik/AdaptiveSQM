@@ -73,7 +73,8 @@ def decode(data):
 
 
 def counters(row,before,after):
-    if (set(row)!={'schema','ifindex','counters'} or
+    if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+            not integer(row['schema'],1,1) or
             not integer(row['ifindex'],1,2**32-1) or
             not pair(row['counters'],0,2**64-1) or
             not all(type(p) is tuple and pair(list(p),0,2**64-1)
@@ -85,8 +86,12 @@ def counters(row,before,after):
 
 
 def bandwidth(row,ids,rates):
-    if (set(row)!={'schema','ids','bps','bandwidth_bits'} or
+    if (type(row) is not dict or set(row)!={'schema','ids','bps','bandwidth_bits'} or
+            not integer(row['schema'],1,1) or
+            type(ids) is not tuple or not pair(list(ids),1,65535) or ids[0]==ids[1] or
             not pair(row['ids'],1,65535) or tuple(row['ids'])!=ids or
+            type(rates) is not tuple or len(rates)!=2 or any(
+                type(v) not in (int,float) or not 0<v<=2**64/1000000 for v in rates) or
             type(row['bandwidth_bits']) is not int or row['bandwidth_bits'] not in (32,64) or
             not pair(row['bps'],1,2**row['bandwidth_bits']-1)):
         raise ValueError('Invalid native bandwidth evidence')
