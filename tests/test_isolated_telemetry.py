@@ -151,3 +151,18 @@ class TelemetryTests(unittest.TestCase):
             self.assertLessEqual(len(w._ordered),357)
         self.assertEqual(w.summary()['probe_attempts'],360)
         self.assertEqual(w._missing,sum(v is None for row in w._rows for v in row))
+
+
+    def test_impossible_gain_count_and_oversized_numeric_fields_do_not_advance(self):
+        p=telemetry.Projection()
+        for row in (sample(gain_confirmed=True),sample(traffic_mbps=[10**400,1.])):
+            with self.assertRaises(ValueError):
+                p.project(row)
+            self.assertEqual((p.sequence,p.writes,p.gains),(0,0,0))
+        p.project(sample(committed=True,verified_rates_kbit=[205000,40000]))
+        p.project(sample(sequence=2,observed_rates_kbit=[205000,40000],
+            verified_rates_kbit=[205000,40000],gain_confirmed=True))
+        with self.assertRaises(ValueError):
+            p.project(sample(sequence=3,observed_rates_kbit=[205000,40000],
+                verified_rates_kbit=[205000,40000],gain_confirmed=True))
+        self.assertEqual((p.sequence,p.writes,p.gains),(2,1,1))
