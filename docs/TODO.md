@@ -955,3 +955,12 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Preserve separate native and leading CLI timings (not total
   guarded cycle costs). Extend existing regression matrix, including
   generation drift and early refusal. Native benchmark pending.
+
+## RC3 follow-up — combined finite native source preparation
+
+- [x] Close provisional policy even if native preparation fails before
+  backend/journal construction. Recheck stop and recovery receipt after
+  both native sources prepare and before creating journal. Combined
+  counter/echo finite trial regression matrix: setup faults, typed
+  runtime faults, stop/receipt appearance, reverse teardown and no CLI
+  fallback/pool. No installed native selection or continuous activation.

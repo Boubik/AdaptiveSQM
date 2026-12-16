@@ -1015,3 +1015,124 @@ class PreparedCounterTests(unittest.TestCase):
                     runtime.worker_runtime.session.assert_not_called()
                 self.assertEqual(probe.call_count,1 if fault=='setup' else 2)
                 runtime.trusted_measurements.cli_sources.assert_not_called()
+
+    def test_combined_native_sources_prepare_and_retire_as_one_finite_trial(self):
+        from contextlib import ExitStack,contextmanager,nullcontext
+        from types import SimpleNamespace
+        evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
+        for fault in ('none','counter_setup','probe_setup','counter_runtime','probe_runtime',
+                      'stop_after_setup','receipt_after_setup'):
+            with self.subTest(fault=fault),ExitStack() as patches:
+                events=[]
+                stopped=[False]
+                receipt=[False]
+                reader=Mock()
+                reader.collect.return_value=evidence
+                gate=Mock()
+                gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
+                counter=Mock(return_value=(100,200))
+                probe=Mock(return_value=(10.,12.,14.))
+                if fault=='counter_setup':
+                    counter.return_value=(True,200)
+                if fault=='probe_setup':
+                    probe.return_value=(None,None,14.)
+                if fault=='counter_runtime':
+                    counter.side_effect=[(100,200),runtime.broker_policy.CounterEpochFault('native_read')]
+                if fault=='probe_runtime':
+                    probe.side_effect=[(10.,12.,14.),runtime.broker_policy.ProbeEpochFault('echo_transport')]
+                @contextmanager
+                def counters(interface,cli,guard):
+                    guard()
+                    events.append('counter_enter')
+                    try:
+                        yield counter
+                    finally:
+                        events.append('counter_exit')
+                @contextmanager
+                def probes(interface,targets,guard):
+                    guard()
+                    events.append('probe_enter')
+                    try:
+                        yield probe
+                    finally:
+                        events.append('probe_exit')
+                policies=[]
+                real_policy=runtime.broker_policy.Policy
+                def policy(*args,**kwargs):
+                    value=real_policy(*args,**kwargs)
+                    policies.append(value)
+                    return value
+                real_prepare=runtime.prepare_probe_epoch
+                def prepare(*args,**kwargs):
+                    value=real_prepare(*args,**kwargs)
+                    stopped[0]=fault=='stop_after_setup'
+                    receipt[0]=fault=='receipt_after_setup'
+                    return value
+                @contextmanager
+                def backend(*_args,**_kwargs):
+                    self.assertEqual((counter.call_count,probe.call_count),(1,1))
+                    events.append('journal')
+                    try:
+                        yield Mock()
+                    finally:
+                        events.append('backend_exit')
+                @contextmanager
+                def worker(*args,**kwargs):
+                    events.append('worker_enter')
+                    try:
+                        yield Mock(),Mock()
+                    finally:
+                        events.append('worker_exit')
+                def drive(cycle,**kw):
+                    events.append('drive')
+                    with kw['boundary']():
+                        self.assertEqual(cycle.collector.read_counters(),(100,200))
+                        self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
+                    return dict(ok=True)
+                def cycle(_client,_policy,_backend,collector,_alive):
+                    return SimpleNamespace(collector=collector)
+                for obj,name,kw in (
+                    (runtime.native_backend,'native_preflight',{}),
+                    (runtime.native_backend,'inherited_supervisor',dict(return_value=Mock())),
+                    (runtime.native_backend,'lifecycle_guard',{}),
+                    (runtime.native_backend,'supervised_lease',dict(return_value=nullcontext(Mock()))),
+                    (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
+                    (runtime.native_backend,'FirewallEpoch',dict(return_value=gate)),
+                    (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
+                    (runtime.broker_evidence,'Reader',dict(return_value=reader)),
+                    (runtime,'startup_observation',dict(return_value=nullcontext(('stamp',evidence)))),
+                    (runtime,'prepare_probe_epoch',dict(side_effect=prepare)),
+                    (runtime.broker_policy,'Policy',dict(side_effect=policy)),
+                    (runtime.sqm,'configure_targets',{}),
+                    (runtime.sqm,'configure_binding',{}),
+                    (runtime.sqm,'IFACE',dict(new='fixture')),
+                    (runtime.sqm,'emit',{}),
+                    (runtime.sqm,'run',dict(side_effect=AssertionError('unexpected CLI counter'))),
+                    (runtime.os.path,'lexists',dict(side_effect=lambda path:receipt[0])),
+                    (runtime.worker_runtime,'session',dict(side_effect=worker)),
+                    (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
+                    (runtime.session_lifecycle,'run',dict(side_effect=drive)),
+                    (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
+                    patches.enter_context(patch.object(obj,name,**kw))
+                def run():
+                    return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
+                        stopping=lambda:stopped[0],publish=Mock(),progress=Mock(),
+                        counter_source_factory=counters,probe_source_factory=probes)
+                if fault=='none':
+                    self.assertTrue(run()['ok'])
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                self.assertEqual(len(policies),1)
+                self.assertTrue(policies[0].closed)
+                if fault=='counter_setup':
+                    self.assertEqual(events,['counter_enter','counter_exit'])
+                elif fault in ('probe_setup','stop_after_setup','receipt_after_setup'):
+                    self.assertEqual(events,['counter_enter','probe_enter','probe_exit','counter_exit'])
+                else:
+                    self.assertEqual(events,['counter_enter','probe_enter','journal','worker_enter',
+                        'drive','worker_exit','backend_exit','probe_exit','counter_exit'])
+                if fault in ('counter_setup','probe_setup','stop_after_setup','receipt_after_setup'):
+                    runtime.native_backend.begin_backend.assert_not_called()
+                    runtime.worker_runtime.session.assert_not_called()
+                runtime.trusted_measurements.cli_sources.assert_not_called()

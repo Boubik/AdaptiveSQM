@@ -1117,6 +1117,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         floors,caps=config.bounds(evidence.rates)
                         policy=broker_policy.Policy(secrets.token_hex(32),evidence.identity,evidence.route,
                             evidence.rates,floors,caps,active=True)
+                        # Preparation may fail before begin_backend owns policy
+                        # teardown. Close that provisional authority on every
+                        # exit as well; close is idempotent.
+                        stack.callback(policy.close)
                         initial=evidence.rates
                         sqm.emit(event='isolated_rate_bounds',limit_mbps=[v/1000 for v in initial],
                                  floor_mbps=[v/1000 for v in floors],cap_mbps=[v/1000 for v in caps],
@@ -1132,6 +1136,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         if probe_source_factory is not None:
                             probe=prepare_probe_epoch(source_stack,probe_source_factory,
                                 config.interface,config.targets,reader,evidence,verify,stopping)
+                        if (counter_source_factory is not None and not fallback_used or
+                                probe_source_factory is not None):
+                            if stopping() or os.path.lexists(STATE/'recovery.json'):
+                                raise ValueError('Prepared native epoch interrupted before journal')
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
