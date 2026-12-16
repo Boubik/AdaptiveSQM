@@ -139,6 +139,17 @@ class EchoTests(unittest.TestCase):
                     sock.set_inheritable.assert_called_once_with(False)
             for sock in sockets:
                 sock.__exit__.assert_called_once()
+            self.assertTrue(transport.closed)
+            self.assertEqual(transport.sockets,())
+            with patch.object(echo.select,'select') as wait:
+                with self.assertRaises(ValueError):
+                    transport.receive(.1)
+                with self.assertRaises(ValueError):
+                    transport.send(0,b'x'*echo.ECHO_BYTES)
+                wait.assert_not_called()
+            for sock in sockets:
+                sock.send.assert_not_called()
+                sock.recv.assert_not_called()
 
     def test_partial_setup_failure_closes_descriptors(self):
         first,second=MagicMock(),MagicMock()
@@ -338,3 +349,35 @@ class EchoTests(unittest.TestCase):
         io.receive=delayed
         self.assertEqual(rounds.collect(io),(None,None,None))
         self.assertFalse(rounds.closed)
+
+    def test_transport_refuses_invalid_request_before_socket_access(self):
+        sockets=tuple(MagicMock() for _ in range(3))
+        transport=echo.ConnectedEchoTransport(sockets)
+        for index,data in ((True,b'x'*64),(-1,b'x'*64),(3,b'x'*64),
+                           (0,b'x'*63),(0,b'x'*65),(0,bytearray(64))):
+            with self.assertRaises(ValueError):
+                transport.send(index,data)
+        for sock in sockets:
+            sock.send.assert_not_called()
+        transport.retire()
+        transport.retire()
+        self.assertTrue(transport.closed)
+
+    def test_echo_retirement_releases_adapter_references_even_on_fault(self):
+        from unittest.mock import Mock
+        for fail in (False,True):
+            rounds=Mock()
+            transport=Mock()
+            source=echo.EchoSource(rounds,transport)
+            if fail:
+                rounds.collect.side_effect=OSError('fixture')
+                with self.assertRaises(ValueError):
+                    source()
+            else:
+                source.retire()
+            self.assertTrue(source.closed)
+            self.assertIsNone(source.rounds)
+            self.assertIsNone(source.transport)
+            with self.assertRaises(ValueError):
+                source()
+            self.assertEqual(rounds.collect.call_count,int(fail))

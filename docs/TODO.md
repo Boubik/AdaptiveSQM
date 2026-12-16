@@ -845,3 +845,14 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   semantics. Test direct/verified/probe failure, light-path provenance,
   and initial prime failure (not a pre-dispatch fallback boundary).
   No new fallback path or installed source selection.
+
+## RC3 follow-up — native source ownership and teardown
+
+- [x] Revoke escaped connected echo transport references before actual
+  socket context teardown; reject stale send/receive and malformed
+  transport requests without accessing descriptors. Release adapter
+  references on explicit retirement and typed faults. Release counter
+  reader and CLI callback on retirement too; retain bounded diagnostic
+  counters. Three new regression methods plus context teardown checks.
+  This does not claim that ctypes unloads a mapped shared library or
+  that continuous native library reload is safe.

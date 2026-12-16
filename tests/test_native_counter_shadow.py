@@ -408,3 +408,27 @@ class CounterShadowTests(unittest.TestCase):
             self.assertFalse(source.last_bracketed)
             self.assertEqual((source.native_reads,source.parity_checks,source.last_parity_at),before)
             self.assertEqual(calls[0],2)
+
+    def test_retired_counter_drops_reader_and_cli_references(self):
+        for fault in (False,True):
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            cli=Mock(return_value=(100,200))
+            source=shadow.PinnedCounter(reader,'pppoe0',cli)
+            source()
+            if fault:
+                reader.collect.side_effect=OSError('fixture')
+                with self.assertRaises(shadow.CounterEpochFault):
+                    source()
+            else:
+                source.retire()
+            self.assertTrue(source.closed)
+            self.assertIsNone(source.reader)
+            self.assertIsNone(source.cli)
+            self.assertEqual(source.native_reads,1)
+            self.assertFalse(source.last_bracketed)
+            calls=(reader.collect.call_count,cli.call_count)
+            source.retire()
+            with self.assertRaises(ValueError):
+                source()
+            self.assertEqual((reader.collect.call_count,cli.call_count),calls)

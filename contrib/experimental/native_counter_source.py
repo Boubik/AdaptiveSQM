@@ -140,16 +140,19 @@ class PinnedCounter:
             return current
         except (ValueError,OSError,RuntimeError,TypeError,KeyError,AttributeError,
                 OverflowError,RecursionError,subprocess.SubprocessError) as exc:
-            self.closed=True
+            self.retire()
             self.failure=stage
             raise CounterEpochFault(stage) from exc
         except BaseException:
-            self.closed=True
+            self.retire()
             raise
 
     def retire(self):
         self.closed=True
         self.last_bracketed=False
+        # Retain bounded diagnostic counts only; a stale adapter must not
+        # retain its loaded reader or CLI callback after epoch teardown.
+        self.reader=self.cli=None
 
     def __call__(self):
         return self.read()
