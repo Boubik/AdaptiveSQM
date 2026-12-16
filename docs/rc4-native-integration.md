@@ -338,3 +338,46 @@ evaluate all native source coverage and timing; validate finite
 writable combined integration on a disposable VM before enabling
 continuous native writes; review source retirement, generation
 reconciliation and memory residency before changing runtime defaults.
+
+
+## Acceptance integrity, comparable-load screening and stop diagnostics
+
+Offline CI passed for 0792e18 (previous ownership/reference block),
+409623f (strict stage order and child launch) and c6ea95a (initial
+workload comparison). The full stopped development acceptance now
+rejects duplicate, unknown, reordered or malformed experimental stage
+records, including an unexpected final-state refusal after every planned
+stage succeeded. Invalid stage sequences are reported explicitly and
+compact reports do not assume every stage record is a valid dictionary.
+Fixture Python children use -E -s -B, a fixed environment, closed
+unpassed descriptors and no inherited stdin. This is launch hygiene,
+not a replacement for the existing Capsicum/security acceptance.
+
+The offline scripts/native_profile_compare.py tool reads a saved
+successful stopped development report (full or compact, bounded to
+256 KiB) and independently revalidates the profile counters. It
+compares each native profile against guarded_cli only if directional
+mean and peak traffic differ by no more than max(0.5 Mbit/s, 10% of
+the larger value), full/idle/low-demand counts differ by no more than
+two samples each, and elapsed durations differ by no more than 10%
+of the longer duration. These are conservative engineering screening
+defaults, not a statistical equivalence test or controlled traffic
+generator. Differences suppress percentage savings; absolute validated
+costs remain available. No matched-load claim or production
+authorization is emitted, even for similar summaries. A failed
+acceptance, changed integrity or running-service report is refused.
+Example, on an offline trusted checkout with the saved sanitized
+report:
+
+    python3 -E -s -B scripts/native_profile_compare.py acceptance.json
+
+The support report now classifies a valid durable stop receipt as
+same_reported_session, different_reported_session or unknown using
+the on-disk status and receipt identifiers. No session token or PID
+is exported. This is not a liveness check, proof of sender, or evidence
+that the current session stopped cleanly.
+
+These changes do not activate any native write backend, extend worker
+privileges or modify RC3. The next decision requires a real stopped
+FreeBSD acceptance and disposable-VM write/recovery test. Exact-head
+CI for the later changes remains a required gate.
