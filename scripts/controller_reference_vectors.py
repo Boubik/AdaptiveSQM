@@ -37,6 +37,24 @@ def traces():
         for i,delay in enumerate((19999,20000,20001,29999,30000,30001,
                                   49999,50000,50001,50000,50000,50000),1)]
 
+    normal=(40000,8000),(300000,60000),(200000,41000)
+    for name in ('quality_recovery','baseline_recovery','filtered_spike_recovery'):
+        yield name,*normal,[
+            (i*1000,(195000,1000),35000 if name=='filtered_spike_recovery' and i==5 else 500,
+             500,not(name=='baseline_recovery' and i<=8),
+             not(name=='quality_recovery' and i==5)) for i in range(1,17)]
+    yield 'fast_samples',*normal,[
+        (i*250,(195000,1000),500,500,True,True) for i in range(1,25)]
+    yield 'load_disappears',*normal,[
+        (i*1000,(195000,1000) if i<=5 else (100,100),500,500,True,True)
+        for i in range(1,17)]
+    yield 'capacity_cliff',*normal,[
+        (i*1000,(60000,1000),90000,90000,True,True)
+        for i in range(1,21)]
+    yield 'short_spike',*normal,[
+        (i*1000,(1000,39000),90000 if i==4 else 500,90000 if i==4 else 500,True,True)
+        for i in range(1,9)]
+
 
 def corpus():
     source=(ROOT/'sqm_controller.py').read_bytes()
