@@ -491,3 +491,22 @@ assert.match(view,/id="asqm-range"[^>]*data-width="190px"/);
 assert.match(logView,/data-width="210px"[^>]*id="asqm-log-type"/);
 assert.match(logView,/data-width="135px"[^>]*id="asqm-log-page-size"/);
 console.log("Select widths, caret spacing, scoped refresh and hidden help layout contracts passed");
+
+
+const stopUI=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+stopUI.requests[0].success({available:true,events:[
+    {event:"supervisor_started"},
+    {event:"supervisor_stop_requested",reason:"sigterm"},
+    {event:"supervisor_finished",fault:false,outcome:"stopped"},
+    {event:"supervisor_finished",fault:true,outcome:"fault",reason:"unexpected_broker_exit"},
+    {event:"supervisor_stop_record_error",reason:"write_failed"}
+]});
+stopUI.requests[0].complete();
+assert.match(stopUI.control("log-count").label,/1–4 \/ 4 matching/);
+stopUI.control("log-type").val("faults");
+stopUI.event("log-type","change");
+assert.match(stopUI.control("log-count").label,/1–2 \/ 2 matching/);
+stopUI.control("log-filter").val("supervisor stopped with fault");
+stopUI.event("log-filter","input");
+assert.match(stopUI.control("log-count").label,/1–1 \/ 1 matching/);
+console.log("Supervisor stop requests and terminal faults remain visible");
