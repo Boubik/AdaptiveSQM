@@ -363,3 +363,27 @@ class PassiveShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope()
             self.assertEqual(cli.call_count,before[1]+1)
+
+    def test_shared_cli_scope_reuses_single_interface_observation(self):
+        from passive_scope_shadow import cli_scope_fingerprint
+        from ipaddress import IPv4Address
+        from unittest.mock import call
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        output='pppoe0: flags=8051\n\tinet 192.0.2.1 --> 192.0.2.2 netmask 0xffffffff\n'
+        route=cli_scope_fingerprint('pppoe0',names,output,(('pppoe0','192.0.2.2'),)*3)
+        local=IPv4Address('192.0.2.1').packed
+        with patch.object(shadow.sqm,'IFACE','pppoe0'), \
+                patch.object(shadow.sqm,'TARGETS',names), \
+                patch.object(shadow.sqm,'wan_interface_observation',return_value=output) as observe, \
+                patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2\n') as run:
+            shadow.check_cli_scope('pppoe0',names,route,local)
+            observe.assert_called_once_with()
+            self.assertEqual(run.call_args_list,[call('/sbin/route','-n','get','-inet',host)
+                                                  for host in names])
+            observe.reset_mock()
+            run.reset_mock()
+            observe.return_value=output.replace('192.0.2.1','192.0.2.3')
+            with self.assertRaises(ValueError):
+                shadow.check_cli_scope('pppoe0',names,route,local)
+            observe.assert_called_once_with()
+            run.assert_not_called()

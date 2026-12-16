@@ -22,6 +22,7 @@ from native_echo_shadow import local_address,cpu,valid_replies
 from native_passive_reader import open_pair,CaptureOpenError,CaptureReadError
 from hybrid_probe_shadow import freshness,PairedChanges
 import passive_sandbox
+from passive_scope_shadow import check_cli_scope
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_passive_bpf.c'
 PERIODS_MS=(250,500)
@@ -285,7 +286,9 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                     raise ValueError('Passive source changed')
                 if scope is not None:
                     scope()
-                elif sqm.route_identity()!=route or local_address(sqm.wan_interface_observation())!=local:
+                else:
+                    check_cli_scope(interface,names,route,local)
+                if socket.if_nametoindex(interface)!=index:
                     raise ValueError('Passive source changed')
             stage='source'
             data=shadow.read_source(SOURCE)

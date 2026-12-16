@@ -385,29 +385,8 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
 
 
 def check_cli_profile_scope(interface,names,route,local):
-    """Stopped-lab scope: one fresh ifconfig and three exact route reads.
-
-    Reuse the same interface observation for address and route fingerprint
-    instead of rereading it immediately. This is not a broker write guard.
-    Native echo retains separate before/after-round scope observations.
-    """
-    from native_echo_shadow import local_address
-    from native_route_shadow import cli_route
-    from passive_scope_shadow import cli_scope_fingerprint
-    if sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names:
-        raise ValueError('Measurement profile epoch changed')
-    output=sqm.wan_interface_observation()
-    if local_address(output)!=local:
-        raise ValueError('Measurement profile epoch changed')
-    values=[]
-    for target in names:
-        row=cli_route(target)
-        if row[0]!=interface:
-            raise ValueError('Measurement profile epoch changed')
-        values.append(row)
-    if (sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names or
-            cli_scope_fingerprint(interface,names,output,tuple(values))!=route):
-        raise ValueError('Measurement profile epoch changed')
+    from passive_scope_shadow import check_cli_scope
+    return check_cli_scope(interface,names,route,local)
 
 
 def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False):

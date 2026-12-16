@@ -24,6 +24,32 @@ def cli_scope_fingerprint(interface,names,output,routes):
     return hashlib.sha256(json.dumps([interface,addresses,pairs]).encode()).hexdigest()
 
 
+def check_cli_scope(interface,names,route,local):
+    """Stopped-lab scope: one fresh ifconfig and three exact route reads.
+
+    Reuse the same interface observation for address and route fingerprint
+    instead of rereading it immediately. This is not a broker write guard.
+    Native echo retains separate before/after-round scope observations.
+    """
+    from native_echo_shadow import local_address
+    from native_route_shadow import cli_route
+    import adaptive_sqm as sqm
+    if sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names:
+        raise ValueError('Stopped CLI scope changed')
+    output=sqm.wan_interface_observation()
+    if local_address(output)!=local:
+        raise ValueError('Stopped CLI scope changed')
+    values=[]
+    for target in names:
+        row=cli_route(target)
+        if row[0]!=interface:
+            raise ValueError('Stopped CLI scope changed')
+        values.append(row)
+    if (sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names or
+            cli_scope_fingerprint(interface,names,output,tuple(values))!=route):
+        raise ValueError('Stopped CLI scope changed')
+
+
 class ScopeGuard:
     """Check native scope on every call and independently bracket periodically.
 

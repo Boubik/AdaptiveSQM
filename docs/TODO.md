@@ -802,3 +802,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   fixed scope failure codes and compact comparison fields. Refuse
   duplicate, unknown, out-of-order or omitted experimental stages.
   Three new regression methods. Native target verification pending.
+
+- [x] Corrected acceptance parser d442f2d passed all Python, security,
+  balanced cadence and package checks (CI 49779852750). Supersedes
+  failed intermediate 461ffa8; no target acceptance implied.
+- [x] Record actual balanced simulation results in candidate checklist.
+  Keep installed one-second active cadence: even cautious 2/2 seconds
+  missed 60 of 600 synthetic episodes. Prioritize process overhead,
+  not probe removal; native traffic and cost validation still pending.
+- [x] Share the fresh CLI scope verification between guarded measurement
+  and passive profiles; eliminate the second immediate ifconfig in
+  passive CLI guards as well. Keep native scope optional, original
+  route reference, lifecycle and before/after checks, and recheck
+  interface index after each passive guard. Regression test plus prior
+  fingerprint parity tests. Offline and FreeBSD verification pending.
