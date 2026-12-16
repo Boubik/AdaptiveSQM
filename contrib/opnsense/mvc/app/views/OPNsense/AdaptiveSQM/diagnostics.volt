@@ -2,6 +2,7 @@
 $(function () {
     "use strict";
     var base="/api/adaptivesqm/diagnostics/", busy=false;
+    var checks=["interface","route","shaper","counters","bounds"];
     function check(name, render) {
         $.ajax({url:base+name,method:"GET",dataType:"json",cache:false,timeout:40000})
           .done(function(r){render(r && r.available===true ? r : null);})
@@ -10,23 +11,26 @@ $(function () {
     }
     function status(id,ok) {
         $(id).text(ok===true?"Passed":ok===false?"Failed":"Unknown")
-          .removeClass("text-success text-danger").addClass(ok===true?"text-success":ok===false?"text-danger":"text-muted");
+          .removeClass("text-success text-danger text-muted").addClass(ok===true?"text-success":ok===false?"text-danger":"text-muted");
     }
     $("#asqm-doctor").on("click",function(){
         if(busy){return;} busy=true;$("#asqm-doctor,#asqm-setup").prop("disabled",true);
-        $("#asqm-doctor-state").text("Checking…");
+        checks.forEach(function(k){status("#asqm-check-"+k,null);});
+        $("#asqm-journal").text("Unknown");
+        $("#asqm-doctor-state").removeClass("text-success text-danger text-muted").text("Checking…");
         check("doctor",function(r){
-            ["interface","route","shaper","counters","bounds"].forEach(function(k){status("#asqm-check-"+k,r && r.checks ? r.checks[k]:null);});
+            checks.forEach(function(k){status("#asqm-check-"+k,r && r.checks ? r.checks[k]:null);});
             status("#asqm-doctor-state",r?r.ok:null);
-            $("#asqm-journal").text(r?(r.recovery_journal_present?"Present — may be normal during active operation":"Not present"):"Unknown");
+            $("#asqm-journal").text(r && r.recovery_journal_present===true?"Present — may be normal during active operation":r && r.recovery_journal_present===false?"Not present":"Unknown");
         });
     });
     $("#asqm-setup").on("click",function(){
         if(busy){return;} busy=true;$("#asqm-doctor,#asqm-setup").prop("disabled",true);
         $("#asqm-setup-state").text("Checking…");
+        $("#asqm-setup-action").text("—");
         check("setup",function(r){
-            $("#asqm-setup-state").text(r?r.state:"Unavailable");
-            $("#asqm-setup-action").text(r&&r.proposed_action?r.proposed_action:"—");
+            $("#asqm-setup-state").text(r && typeof r.state==="string"?r.state:"Unavailable");
+            $("#asqm-setup-action").text(r && typeof r.proposed_action==="string"?r.proposed_action:"—");
         });
     });
 });
