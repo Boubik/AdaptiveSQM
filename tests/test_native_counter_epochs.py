@@ -23,9 +23,21 @@ class CounterEpochTests(unittest.TestCase):
                 trial.collect(value)
 
     def test_stopped_read_only_contract_and_fault_cleanup(self):
-        for fault in ('none','index','counter','parity','generation','final_state','cleanup'):
+        for fault in ('none','index','counter','parity','generation','final_state','cleanup','paired','echo_quorum','echo_scope'):
             with self.subTest(fault=fault):
+                paired=fault in ('paired','echo_quorum','echo_scope')
                 builds=[]
+                sockets=[]
+                rounds=Mock()
+                rounds.collect.return_value=(None,None,10.) if fault=='echo_quorum' else (10.,11.,12.)
+                @contextmanager
+                def transport(local,targets):
+                    self.assertFalse(sockets)
+                    sockets.append(local)
+                    try:
+                        yield Mock()
+                    finally:
+                        sockets.pop()
                 readers=[]
                 held=[]
                 state=dict(ok=True,fingerprint='private')
@@ -81,15 +93,25 @@ class CounterEpochTests(unittest.TestCase):
                      patch.object(trial.shadow,'read_source',return_value=b'fixture'), \
                      patch.object(trial,'FirewallEpoch',return_value=gate), \
                      patch.object(trial.native_library,'counter_library',side_effect=build), \
-                     patch.object(counters,'CounterReader',side_effect=reader_factory):
-                    row=trial.collect()
-                self.assertEqual(row['ok'],fault=='none',row)
+                     patch.object(counters,'CounterReader',side_effect=reader_factory), \
+                     patch.object(trial.sqm,'TARGETS',('192.0.2.1','192.0.2.2','192.0.2.3')), \
+                     patch.object(trial.sqm,'wan_interface_observation',return_value='inet 192.0.2.4'), \
+                     patch.object(trial.echo,'local_address',side_effect=lambda _:(
+                         b'\xc0\x00\x02\x05' if fault=='echo_scope' and readers else b'\xc0\x00\x02\x04')), \
+                     patch('native_echo.freebsd_echo_transport',side_effect=transport), \
+                     patch('native_echo.EchoRounds',return_value=rounds):
+                    row=trial.collect(with_echo=paired)
+                self.assertEqual(row['ok'],fault in ('none','paired'),row)
+                self.assertFalse(sockets)
                 self.assertFalse(row['production_authorization'])
                 self.assertFalse(row['native_backend_active'])
                 self.assertNotIn('private',str(row))
                 self.assertEqual(builds,['open','closed'])
                 self.assertFalse(held)
-                if fault=='none':
+                if fault in ('none','paired'):
+                    self.assertEqual(row['echo_enabled'],paired)
+                    self.assertEqual(row['probe_rounds'],3 if paired else 0)
+                    self.assertEqual(rounds.collect.call_count,3 if paired else 0)
                     self.assertEqual((row['epochs'],row['retired_epochs'],row['native_reads'],
                         row['cli_parity_checks'],row['owner_build_contexts']),(3,3,6,6,1))
                     self.assertEqual(run.call_count,12)
