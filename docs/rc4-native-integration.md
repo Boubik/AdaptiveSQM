@@ -865,3 +865,42 @@ Later driver, integration and callback revocation changes require
 exact-head CI. The module is included in syntax/security CI and
 its regression tests in stopped development acceptance. RC3 and
 production backend selection, permissions and cadence are unchanged.
+
+
+## Revocation-safe observations and paired target acceptance
+
+The previous paired ownership head 36442f8 passed offline CI. A native
+counter read now checks that the source remains open after each external
+callback (clock, leading CLI, native read, trailing CLI and ending
+clock), before publishing counters or parity. A callback that retires
+the source cannot return a newly credible observation. Paired provenance
+queries pass through the same independent guards as counter and echo
+reads; revocation invalidates the pair. Echo round publication also
+refuses retirement during the round or final scope check. The explicit
+finite echo factory is single-use, including failed setup; paired epochs
+construct a new factory with freshly pinned address and targets.
+
+Full stopped development acceptance now directly runs the previously
+manual native_counter_epochs.py --epochs 3 --with-echo stage (90-second
+child timeout). It requires exactly three retired epochs, six counter
+reads and parity checks, three active echo rounds, one owner build
+context and explicit false activation/authorization flags. Candidate-only
+acceptance does not run this live research stage. Compact reports retain
+only the fixed validated counts. This replaces the earlier manual-only
+placement; actual FreeBSD acceptance is still required.
+
+Additional regression tests exercise retirement inside callback execution,
+provenance revocation, exact paired acceptance evidence and single-use
+echo setup. A local socketpair fixture opens real AF_UNIX descriptors
+and checks that all acquired endpoints are closed over 20 normal and
+partial-setup cycles. Raw socket bind/connect and FreeBSD platform
+checks are simulated in this fixture; it does not exercise actual
+ICMP traffic, dynamic loader residency or the live PPPoE rebind.
+
+Offline CI passed for 5426d2f (revocation and provenance regressions)
+and 14993a9 (paired acceptance integration). Latest echo lifecycle
+and real local descriptor regressions require exact-head CI.
+No production backend, rate authority, privileges, cadence, release
+marker or RC3 changes. The next important milestone remains the
+controlled stopped target acceptance and independent disposable-VM
+write/recovery test, not automatic activation of these lab sources.
