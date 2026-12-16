@@ -86,6 +86,26 @@ class AdaptiveRetryTests(unittest.TestCase):
         self.assertIsNone(ctl.retry_episode)
         self.assertEqual(ctl.retry_rearms,[0,0])
 
+    def test_channel_inherited_hold_and_independent_gate_remain_authoritative(self):
+        for fault in (None,'quorum','long_hold'):
+            with self.subTest(fault=fault):
+                floor=700. if fault=='long_hold' else 400.
+                engine=LocalClient(holds=(floor,0.),adaptive_retry=True).engine
+                engine.ctl=self.arm()
+                for seq,t in enumerate(range(11,402),1):
+                    row=dict(schema=1,kind='sample',sequence=seq,at=float(t),
+                        rates=[200000,40000],traffic=[.1,.1] if t<=80 else [195.,1.],
+                        raw=1.,delay=1.,ready=True,quality=True,
+                        quorum=not(fault=='quorum' and t==200),gain_state='idle',
+                        increase_allowed=[t>=401,False])
+                    proposal=engine.step(row)['decision']
+                    if fault is None and t==401:
+                        self.assertIsNotNone(proposal)
+                        self.assertEqual(proposal[0],0)
+                    else:
+                        self.assertIsNone(proposal)
+                self.assertEqual(engine.ctl.retry_rearms,[1,0] if fault is None else [0,0])
+
     def test_ordinary_first_retry_never_shortened(self):
         ctl=sqm.Controller((40.,8.),(300.,60.),adaptive_retry=True)
         ctl.probe=dict(i=0,old=200.,new=205.,before=195.,samples=[195.])
