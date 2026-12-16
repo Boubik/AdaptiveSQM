@@ -321,3 +321,29 @@ class NativeLibraryTests(unittest.TestCase):
                     with lib.counter_epoch_owner(self.source,self.sha,Mock(),max_epochs=invalid):
                         self.fail('invalid budget')
             build.assert_not_called()
+
+
+    def test_owner_guard_cannot_retire_and_return_success(self):
+        import native_counter_source as counters
+        for where in ('outer','epoch','cli'):
+            owner=lib.CounterEpochOwner(Mock(),Mock(),2)
+            guard=Mock()
+            cli=Mock(return_value=(100,200))
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            if where=='outer':
+                owner.guard.side_effect=owner.retire
+            elif where=='epoch':
+                guard.side_effect=owner.retire
+            else:
+                cli.side_effect=lambda:(owner.retire(),(100,200))[1]
+            with patch.object(counters,'CounterReader',return_value=reader) as new:
+                with self.assertRaises(ValueError):
+                    with owner.epoch('pppoe0',cli,guard) as source:
+                        source()
+                if where!='cli':
+                    new.assert_not_called()
+            self.assertTrue(owner.closed)
+            self.assertFalse(owner.busy)
+            self.assertIsNone(owner.active)
+            reader.collect.assert_not_called()
