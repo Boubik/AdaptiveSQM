@@ -25,10 +25,10 @@ STAGES=(
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
 PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
                'guarded_echo':'--native-echo-poll','guarded_counter_full':'--native-counter-full-poll',
-               'guarded_native':'--native-poll'}
+               'guarded_native':'--native-poll','guarded_native_strict':'--native-strict-poll'}
 PROFILE_STAGES=tuple((mode,'native_trusted_measurements.py',20) for mode in PROFILE_FLAGS)
-COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native')
-ECHO_PROFILES=('guarded_echo','guarded_native')
+COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native','guarded_native_strict')
+ECHO_PROFILES=('guarded_echo','guarded_native','guarded_native_strict')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
@@ -210,6 +210,9 @@ def profile_projection(row,name,count):
         if sum(2*c['both']+c['previous_only']+c['current_only'] for c in coverage.values())>2*(checks-1):
             return None
         if name=='guarded_counter_full' and (coverage['full']['neither'] or coverage['full']['previous_only']):
+            return None
+        if name=='guarded_native_strict' and (checks!=reads or any(
+                counts['both']!=observations[kind] for kind,counts in coverage.items())):
             return None
         out['counter_endpoint_coverage']=coverage
     elif 'counter_endpoint_coverage' in row:
