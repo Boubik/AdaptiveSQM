@@ -1049,3 +1049,14 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   include stale packets in a new preflight and typed counter/echo
   preparation failure before replacement worker creation. No target
   or installed activation; native FreeBSD validation still needed.
+
+- [x] Internal supervisor renew_measurements opt-in requires both
+  explicit native factories and bounded native rotation. Original
+  settled journal precedes source construction in this distinct mode;
+  setup fault keeps journal and no worker is created. Shared independent
+  receipt verifier pins current rates and ownership before/after source
+  setup, under the driver's vendor lease. Each context closes both
+  sources before another starts; scheduler receives current collector.
+  No installed entry/GUI selector or automatic failure retry.
+- [x] Planned renewal commits 33b800b, c667039, 9804a29 passed complete
+  offline CI 49790347888, 49790490586, 49790611617.

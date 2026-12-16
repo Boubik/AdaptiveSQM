@@ -1022,7 +1022,7 @@ class PreparedCounterTests(unittest.TestCase):
         evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
         for fault in ('none','counter_setup','probe_setup','counter_runtime','probe_runtime',
                       'stop_after_setup','receipt_after_setup','stop_before_journal','receipt_before_journal',
-                      'rotating','rotating_fault'):
+                      'rotating','rotating_fault','renew','renew_fault','renew_receipt'):
             with self.subTest(fault=fault),ExitStack() as patches:
                 events=[]
                 stopped=[False]
@@ -1039,7 +1039,7 @@ class PreparedCounterTests(unittest.TestCase):
                     probe.return_value=(None,None,14.)
                 if fault=='counter_runtime':
                     counter.side_effect=[(100,200),runtime.broker_policy.CounterEpochFault('native_read')]
-                if fault in ('probe_runtime','rotating_fault'):
+                if fault in ('probe_runtime','rotating_fault','renew_fault'):
                     probe.side_effect=[(10.,12.,14.),runtime.broker_policy.ProbeEpochFault('echo_transport')]
                 @contextmanager
                 def counters(interface,cli,guard):
@@ -1071,7 +1071,8 @@ class PreparedCounterTests(unittest.TestCase):
                     return value
                 @contextmanager
                 def backend(*_args,**_kwargs):
-                    self.assertEqual((counter.call_count,probe.call_count),(1,1))
+                    self.assertEqual((counter.call_count,probe.call_count),
+                                     (0,0) if fault.startswith('renew') else (1,1))
                     stopped[0]=fault=='stop_before_journal'
                     receipt[0]=fault=='receipt_before_journal'
                     _kwargs['before_journal']()
@@ -1098,6 +1099,18 @@ class PreparedCounterTests(unittest.TestCase):
                     self.assertFalse(kw['recover_worker_exit'])
                     self.assertIsNone(kw['resync_notice'])
                     self.assertIsNone(kw['sample_boundary'])
+                    if fault.startswith('renew'):
+                        self.assertIsNone(collector)
+                        self.assertTrue(callable(kw['measurement_epochs']))
+                        for i in range(2):
+                            with kw['boundary'](),kw['measurement_epochs'](policy.rates) as fresh:
+                                self.assertIsNone(fresh.previous)
+                                self.assertEqual(fresh.read_counters(),(100,200))
+                                self.assertEqual(fresh.probe_replies(),(10.,12.,14.))
+                                with worker(list(policy.rates),(0.,0.),24):
+                                    events.append('rotating_drive')
+                            self.assertTrue(fresh.retired)
+                        return dict(ok=True,rotations=1)
                     for _ in range(2):
                         with worker(list(policy.rates),(0.,0.),24):
                             events.append('rotating_drive')
@@ -1129,14 +1142,17 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
                     (runtime.session_lifecycle,'run',dict(side_effect=drive)),
                     (runtime.session_lifecycle,'run_rotating',dict(side_effect=drive_rotating)),
+                    (runtime.session_lifecycle,'measurement_renewal_receipt',dict(
+                        side_effect=lambda *a: {'fixture':fault=='renew_receipt' and 'counter_enter' in events})),
                     (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
                     patches.enter_context(patch.object(obj,name,**kw))
                 def run():
                     return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
                         stopping=lambda:stopped[0],publish=Mock(),progress=Mock(),
                         counter_source_factory=counters,probe_source_factory=probes,
-                        **(dict(rotate_workers=True,native_rotation_budget=(24,10)) if fault.startswith('rotating') else {}))
-                if fault in ('none','rotating'):
+                        **(dict(rotate_workers=True,native_rotation_budget=(24,10)) if fault.startswith(('rotating','renew')) else {}),
+                        renew_measurements=fault.startswith('renew'))
+                if fault in ('none','rotating','renew'):
                     self.assertTrue(run()['ok'])
                 else:
                     with self.assertRaises(ValueError):
@@ -1147,6 +1163,15 @@ class PreparedCounterTests(unittest.TestCase):
                     self.assertEqual(events,['counter_enter','counter_exit'])
                 elif fault in ('probe_setup','stop_after_setup','receipt_after_setup','stop_before_journal','receipt_before_journal'):
                     self.assertEqual(events,['counter_enter','probe_enter','probe_exit','counter_exit'])
+                elif fault.startswith('renew'):
+                    prefix=['journal','counter_enter']
+                    if fault=='renew_receipt':
+                        expected=prefix+['counter_exit','backend_exit']
+                    else:
+                        good=['counter_enter','probe_enter','worker_enter','rotating_drive','worker_exit','probe_exit','counter_exit']
+                        expected=['journal']+good+(good if fault=='renew' else
+                            ['counter_enter','probe_enter','probe_exit','counter_exit'])+['backend_exit']
+                    self.assertEqual(events,expected)
                 elif fault.startswith('rotating'):
                     expected=['counter_enter','probe_enter','journal','worker_enter','rotating_drive','worker_exit']
                     if fault=='rotating':
@@ -1178,4 +1203,16 @@ class PreparedCounterTests(unittest.TestCase):
             with patch.object(runtime.native_backend,'native_preflight') as preflight:
                 with self.assertRaisesRegex(ValueError,'native rotation trial'):
                     runtime.run(cfg,9,2,stopping=lambda:False,publish=Mock(),progress=Mock(),**options)
+                preflight.assert_not_called()
+
+
+    def test_renewal_requires_explicit_native_pair_and_rotation_before_preflight(self):
+        for options in (dict(renew_measurements=1),
+                        dict(renew_measurements=True),
+                        dict(renew_measurements=True,rotate_workers=True,native_rotation_budget=(24,10),
+                             counter_source_factory=Mock())):
+            with patch.object(runtime.native_backend,'native_preflight') as preflight:
+                with self.assertRaisesRegex(ValueError,'explicit bounded native pair'):
+                    runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),**options)
                 preflight.assert_not_called()

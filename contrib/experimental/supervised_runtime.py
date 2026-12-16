@@ -992,7 +992,7 @@ def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,s
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
-        native_rotation_budget=None):
+        native_rotation_budget=None,renew_measurements=False):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1002,6 +1002,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     counter-fault recovery and fresh CLI epoch. No legacy fallback.
     """
     config.validate()
+    if (type(renew_measurements) is not bool or
+            (renew_measurements and (native_rotation_budget is None or
+                not callable(counter_source_factory) or not callable(probe_source_factory)))):
+        raise ValueError('Measurement renewal requires explicit bounded native pair')
     # Internal bounded integration only; no installed entry/GUI selector.
     # Default native trials still reject worker rotation.
     if native_rotation_budget is not None:
@@ -1142,11 +1146,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',config.interface))
                         counter=cli_counters
                         source_stack=stack.enter_context(ExitStack())
-                        if counter_source_factory is not None and not fallback_used:
+                        if not renew_measurements and counter_source_factory is not None and not fallback_used:
                             counter=prepare_counter_epoch(source_stack,counter_source_factory,
                                 config.interface,cli_counters,reader,evidence,verify,stopping)
                         probe=None
-                        if probe_source_factory is not None:
+                        if not renew_measurements and probe_source_factory is not None:
                             probe=prepare_probe_epoch(source_stack,probe_source_factory,
                                 config.interface,config.targets,reader,evidence,verify,stopping)
                         prepared_native=(counter_source_factory is not None and not fallback_used or
@@ -1205,12 +1209,35 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             result=dict(result,samples=finite_samples,commits=finite_commits,
                                 gain_confirmations=finite_gains,counter_fallback=True)
                         return result
-                    rotating_sources=(trusted_measurements.cli_sources(counter,config.targets,sqm.ping)
-                                      if probe is None else trusted_measurements.owned_sources(counter,probe))
+                    @contextmanager
+                    def measurement_epochs(rates):
+                        # Called only by the explicit finite renewal driver
+                        # under its exact vendor boundary. The original
+                        # journal already exists, so never use the pre-journal
+                        # setup guard or assume the initial rates still hold.
+                        if not renew_measurements or rates!=policy.rates:
+                            raise ValueError('Invalid native measurement renewal rates')
+                        receipt=session_lifecycle.measurement_renewal_receipt(backend,initial)
+                        def guard():
+                            if (stopping() or policy.rates!=rates or
+                                    session_lifecycle.measurement_renewal_receipt(backend,initial)!=receipt):
+                                raise ValueError('Native measurement renewal preparation changed')
+                        with ExitStack() as owned:
+                            guard()
+                            fresh_counter=owned.enter_context(counter_source_factory(config.interface,cli_counters,guard))
+                            guard()
+                            fresh_probe=owned.enter_context(probe_source_factory(config.interface,config.targets,guard))
+                            guard()
+                            with trusted_measurements.owned_sources(fresh_counter,fresh_probe) as pair:
+                                yield pair.collector(reader,policy.identity,policy.route,floors)
+                    rotating_sources=(nullcontext(None) if renew_measurements else
+                        trusted_measurements.cli_sources(counter,config.targets,sqm.ping)
+                        if probe is None else trusted_measurements.owned_sources(counter,probe))
                     with rotating_sources as measurements:
-                        collector=measurements.collector(reader,policy.identity,policy.route,floors,
-                            compact_poll=config.count is None,lean_idle=config.count is None,
-                            lean_demand=config.count is None)
+                        collector=(None if renew_measurements else
+                            measurements.collector(reader,policy.identity,policy.route,floors,
+                                compact_poll=config.count is None,lean_idle=config.count is None,
+                                lean_demand=config.count is None))
                         identity_check()
                         def worker(rates,holds,budget):
                             identity_check()
@@ -1264,7 +1291,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         try:
                             return session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
-                                wait=lambda:wait_next(collector,stopping),publish=publish_row,
+                                wait=(lambda current:wait_next(current,stopping)) if renew_measurements else
+                                     (lambda:wait_next(collector,stopping)),publish=publish_row,
                                 progress=progress,boundary=lambda:gate.hold(epoch),
                                 resync_notice=resync_notice if config.count is None else None,
                                 quorum_wait=quorum_wait if config.count is None else None,
@@ -1283,7 +1311,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 pause_boundary=pause_boundary if config.count is None else None,
                                 accept_pause_generation=accept_pause_generation if config.count is None else None,
                                 shorten_confirmed_rotation_hold=config.count is None,
-                                **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}))
+                                **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
+                                **({'measurement_epochs':measurement_epochs} if renew_measurements else {}))
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
