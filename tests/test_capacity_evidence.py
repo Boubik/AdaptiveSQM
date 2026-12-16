@@ -41,6 +41,7 @@ class CapacityEvidenceTests(unittest.TestCase):
             c.observe(tick*.001,RATES,(190.,1.),True)
         self.assertLessEqual(len(c.pending[0]),32)
         self.assertEqual(c.summary(1.)['sustained_windows_15m'],[0,0])
+        c.interrupt()
         for tick in range(1,14):
             c.observe(2+tick*.25,RATES,(190.,1.),tick!=11)
         self.assertEqual(c.summary(5.25)['sustained_windows_15m'],[0,0])
