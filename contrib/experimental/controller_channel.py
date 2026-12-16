@@ -145,7 +145,7 @@ def digest(ctl):
     # Bounded histories and explicit controller state; never authorization.
     data=json.dumps([ctl.metrics,ctl.last_result,ctl.feedback_result,ctl.probe,
         ctl.feedback,ctl.retry_delay,ctl.increase_scale,ctl.blocked_until,
-        ctl.down_until,ctl.no_response,ctl.learned_hint,list(ctl.hist),list(ctl.telemetry),
+        ctl.down_until,ctl.no_response,ctl.learned_hint,ctl.increase_ready_samples,list(ctl.hist),list(ctl.telemetry),
         [list(w) for w in ctl.capacity],ctl.capacity_evidence.pending,
         [list(w) for w in ctl.capacity_evidence.blocks]],
         sort_keys=True,separators=(',',':'),allow_nan=False)
@@ -204,6 +204,7 @@ class Engine:
                 self.missing+=1
                 self.recovery=0
                 self.ctl.hist.clear()
+                self.ctl.increase_ready_samples=0
                 self.ctl.feedback=None
                 self.ctl.capacity_evidence.interrupt()
                 if self.missing>=5:
