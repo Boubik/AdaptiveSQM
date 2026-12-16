@@ -79,19 +79,20 @@
                 <option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="120" selected>Last 2 hours</option><option value="1440">Last 24 hours</option><option value="10080">Last 7 days</option><option value="43200">Last 30 days</option>
             </select>
         </div>
+        <label class="checkbox-inline" style="margin-top:8px"><input type="checkbox" id="asqm-peaks"> Show peak values</label>
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived summaries. Older snapshots may show last traffic instead of an average. Gaps are not filled.</p>
         <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. Advanced charts remain independent.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
+                <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span><span class="asqm-peak-legend" hidden> · <span style="color:#38a89d">■ Peak</span></span> · <span style="color:#dc963c">■ Limit</span></p>
                 <svg class="asqm-graph" id="asqm-down-chart" viewBox="0 0 720 210" role="img" aria-label="Download traffic and limit" tabindex="0" aria-describedby="asqm-chart-help asqm-down-chart-inspect"></svg><div id="asqm-down-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
             <div class="col-md-6"><div class="asqm-card">
-                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
+                <h4>Upload (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span><span class="asqm-peak-legend" hidden> · <span style="color:#38a89d">■ Peak</span></span> · <span style="color:#dc963c">■ Limit</span></p>
                 <svg class="asqm-graph" id="asqm-up-chart" viewBox="0 0 720 210" role="img" aria-label="Upload traffic and limit" tabindex="0" aria-describedby="asqm-chart-help asqm-up-chart-inspect"></svg><div id="asqm-up-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
             <div class="col-xs-12"><div class="asqm-card">
-                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span> · <span style="color:#d16b80">■ Raw peak</span></p>
+                <h4>Excess RTT (ms)</h4><p><span style="color:#428bca">■ Filtered</span><span class="asqm-peak-legend" hidden> · <span style="color:#d16b80">■ Raw peak</span></span></p>
                 <svg class="asqm-graph" id="asqm-chart" viewBox="0 0 720 210" role="img" aria-label="Filtered excess RTT and raw peak" tabindex="0" aria-describedby="asqm-chart-help asqm-chart-inspect"></svg><div id="asqm-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
         </div>
@@ -107,6 +108,8 @@
                 <tbody>
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
+                    <tr id="asqm-detail-cost"><th>CPU ms / sample</th><td id="asqm-cpu-sample">—</td><th>Commands / sample</th><td id="asqm-commands-sample">—</td></tr>
+                    <tr id="asqm-detail-cadence"><th>Samples / min</th><td id="asqm-cadence">—</td><td colspan="2"></td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
                     <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
@@ -171,6 +174,9 @@ $(function () {
     var auto = preference("auto",true,[true,false]);
     var interval = preference("interval",15,intervals);
     var range = preference("range",120,ranges);
+    var peaks = preference("peaks",false,[true,false]);
+    $("#asqm-peaks").prop("checked",peaks);
+    $(".asqm-peak-legend").prop("hidden",!peaks);
     $("#asqm-auto").prop("checked",auto);
     $("#asqm-interval").val(String(interval));
     $("#asqm-range").val(String(range));
@@ -345,6 +351,7 @@ $(function () {
         var series=[{color:"#428bca",label:function(r){return r.aggregate?"Average traffic":"Last traffic";},unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_mean_mbps",i) : item(r,"traffic_mbps",i);}},
                       {color:"#38a89d",label:"Peak",unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
                       {color:"#dc963c",label:"Limit",unit:"Mbit/s",get:function(r){return item(r,"limit_mbps",i);}}];
+        if(!peaks){series.splice(1,1);}
         draw(id,rows,series);
     }
     function live(sample) {
@@ -386,6 +393,9 @@ $(function () {
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
         $("#asqm-native-calls").text(fmt(d.native_calls_per_second));
+        $("#asqm-cpu-sample").text(fmt(d.cpu_ms_per_sample));
+        $("#asqm-commands-sample").text(fmt(d.native_calls_per_sample));
+        $("#asqm-cadence").text(fmt(d.samples_per_minute));
         $("#asqm-elapsed").text(fmt(d.worker_elapsed_seconds));
         $("#asqm-samples").text(numeric(d.samples_total) ? d.samples_total : "—");
         $("#asqm-missed").text(numeric(d.missed_quorum_total) ? d.missed_quorum_total : "—");
@@ -421,6 +431,8 @@ $(function () {
         }
         function optional(id,available){$("#asqm-detail-"+id).prop("hidden",!available);}
         optional("missed",numeric(d.missed_quorum_total));
+        optional("cost",numeric(d.cpu_ms_per_sample)||numeric(d.native_calls_per_sample));
+        optional("cadence",numeric(d.samples_per_minute));
         optional("capacity",sample && hasNumbers(sample.observed_capacity_mbps));
         optional("sustained",sample && (hasNumbers(sample.sustained_latest_mbps)||hasNumbers(sample.sustained_age_seconds)));
         optional("sustained-peak",sample && (hasNumbers(sample.sustained_peak_15m_mbps)||hasNumbers(sample.sustained_windows_15m)));
@@ -454,6 +466,7 @@ $(function () {
             rateChart("asqm-up-chart",rows,1);
             var latency=[{color:"#428bca",label:"Filtered",unit:"ms",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},
                          {color:"#d16b80",label:"Raw peak",unit:"ms",get:function(r){return r.aggregate ? r.aggregate.raw_excess_rtt_peak_ms : null;}}];
+            if(!peaks){latency.pop();}
             draw("asqm-chart",rows,latency);
         }
         if(!advancedOpen()){return;}
@@ -473,18 +486,19 @@ $(function () {
     function schedule() {
         clearTimeout(timer);
         var effective=range>120?Math.max(60,interval):interval;
-        $("#asqm-refresh-mode").text(auto ? "Auto: "+effective+" s"+(effective!==interval?" (archive view)":"") : "Paused — values may be stale");
-        if (!disposed && auto && !inflight) { timer=setTimeout(refresh,effective*1000); }
+        $("#asqm-refresh-mode").text(!auto ? "Paused — values may be stale" : document.hidden ? "Auto paused — hidden tab" : "Auto: "+effective+" s"+(effective!==interval?" (archive view)":""));
+        if (!disposed && auto && !inflight && !document.hidden) { timer=setTimeout(refresh,effective*1000); }
     }
     function refresh() {
         clearTimeout(timer);
-        if (disposed || inflight) { return; }
+        if (disposed || inflight || document.hidden) { return; }
         inflight=true;
         var requested=rangeName();
         $("#asqm-refresh").prop("disabled",true);
         $("#asqm-refresh-state").text("Refreshing…");
         $.ajax({url:"/api/adaptivesqm/overview/get?range="+requested,method:"GET",dataType:"json",cache:false,timeout:10000})
             .done(function (response) {
+                if(disposed || requested!==rangeName()){return;}
                 var data = response && response.status === "ok" ? response.overview : null;
                 live(data && data.available === true ? data.sample : null);
                 var sup=data && data.supervisor, reconnect=sup && sup.reconnect_wait;
@@ -508,6 +522,7 @@ $(function () {
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString(undefined,{hourCycle:"h23"}) : "Refresh failed");
             })
             .fail(function () {
+                if(disposed || requested!==rangeName()){return;}
                 $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
@@ -520,6 +535,8 @@ $(function () {
         if(advancedOpen()){history(lastRows,historyAvailable,true);}
         else{chartIds.slice(3).forEach(function(id){clearInspection(id,false);});}
     });
+    $("#asqm-peaks").on("change",function(){peaks=this.checked;store("peaks",peaks);$(".asqm-peak-legend").prop("hidden",!peaks);history(lastRows,historyAvailable);});
+    $(document).on("visibilitychange",function(){if(document.hidden || !auto){schedule();}else{refresh();}});
     $("#asqm-refresh").on("click",refresh);
     $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     $(window).on("pageshow",function(e){if(e.originalEvent && e.originalEvent.persisted){disposed=false;refresh();}});
