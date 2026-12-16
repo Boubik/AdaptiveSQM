@@ -36,13 +36,14 @@ function harness(initial={},script=source) {
         requests.push(req);
         return req;
     };
+    const document={hidden:false,getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node};
     vm.runInNewContext(script,{$,window,Date,Number,JSON,Math,
         ajaxCall:(url,payload,callback)=>posts.push({url,payload,callback}),
-        document:{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node},
+        document,
         localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
         setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
         clearTimeout:id=>timers.delete(id)});
-    return {requests,posts,timers,storage,controls,nodes,window,
+    return {requests,posts,timers,storage,controls,nodes,window,document,
         control(id){return controls.get("#asqm-"+id);},
         event(id,k,context){this.control(id).events[k].call(context);},
         fire(){const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();},
@@ -80,6 +81,24 @@ assert.equal(paused.control("interval").value,"60");
 assert.equal(paused.control("range").value,"15");
 paused.finish(0);
 assert.equal(paused.timers.size,0);
+const hidden=harness();
+hidden.finish(0);
+hidden.document.hidden=true;
+hidden.controls.get(hidden.document).events.visibilitychange();
+assert.equal(hidden.timers.size,0);
+assert.match(hidden.control("refresh-mode").label,/hidden tab/);
+hidden.event("refresh","click");
+assert.equal(hidden.requests.length,1);
+hidden.document.hidden=false;
+hidden.controls.get(hidden.document).events.visibilitychange();
+assert.equal(hidden.requests.length,2);
+hidden.finish(1);
+hidden.event("auto","change",{checked:false});
+hidden.document.hidden=true;
+hidden.controls.get(hidden.document).events.visibilitychange();
+hidden.document.hidden=false;
+hidden.controls.get(hidden.document).events.visibilitychange();
+assert.equal(hidden.requests.length,2,"manual pause survives tab visibility changes");
 console.log("Dashboard refresh and preference tests passed");
 
 const settings = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/settings.volt"),"utf8");
@@ -101,7 +120,9 @@ archive.event("range","change",{value:"1440"});
 assert.match(archive.requests[1].options.url,/range=day$/);
 archive.event("range","change",{value:"10080"});
 assert.equal(archive.requests.length,2);
-archive.finish(1);
+archive.requests[1].success({status:"ok",overview:{available:true,sample:{limit_mbps:[999,99]},history_available:true,history:[]}});
+assert.notEqual(archive.control("down-limit").label,"999.00","old range reply must not replace live display");
+archive.requests[1].complete();
 assert.match(archive.requests[2].options.url,/range=week$/);
 archive.finish(2);
 assert.equal(archive.timers.size,0);
@@ -185,12 +206,18 @@ function chartColors(id){
     return [...new Set(seriesTest.nodes.get(id).children.map(c=>c.attrs.fill)
         .filter(c=>c && /^#[0-9a-f]{6}$/i.test(c)))].sort();
 }
-function assertMainColors(){
+function assertMainColors(peaks=true){
     for(const id of ["asqm-down-chart","asqm-up-chart"]){
-        assert.deepEqual(chartColors(id),["#38a89d","#428bca","#dc963c"].sort());
+        assert.deepEqual(chartColors(id),(peaks?["#38a89d","#428bca","#dc963c"]:["#428bca","#dc963c"]).sort());
     }
-    assert.deepEqual(chartColors("asqm-chart"),["#428bca","#d16b80"].sort());
+    assert.deepEqual(chartColors("asqm-chart"),(peaks?["#428bca","#d16b80"]:["#428bca"]).sort());
 }
+assertMainColors(false);
+assert.equal(seriesTest.control("peaks").props.checked,false);
+assert.equal(seriesTest.controls.get(".asqm-peak-legend").props.hidden,true);
+seriesTest.event("peaks","change",{checked:true});
+assert.equal(seriesTest.storage.get("adaptivesqm.peaks"),"true");
+assert.equal(seriesTest.controls.get(".asqm-peak-legend").props.hidden,false);
 assertMainColors();
 const mainBefore=seriesTest.nodes.get("asqm-down-chart").children.slice();
 seriesTest.nodes.get("asqm-advanced").open=true;
@@ -283,14 +310,20 @@ for(const id of ["missed","capacity","sustained","sustained-peak","queue","decli
 assert.equal(details.control("writes").label,0);
 assert.equal(details.control("gains").label,0);
 details.event("refresh","click");
-detailReply(1,{diagnostics:{missed_quorum_total:0},
+detailReply(1,{diagnostics:{missed_quorum_total:0,cpu_ms_per_sample:0,native_calls_per_sample:2.5,samples_per_minute:60},
     queue_stats:{directions:[{queued_packets:0,drop_delta:0},null]},
     sustained_decline:[false,null],regulation_stats:{writes:{increase:[0,0]}}});
 for(const id of ["missed","queue","decline","reg-writes"]){
     assert.equal(details.control("detail-"+id).props.hidden,false,id);
 }
+assert.equal(details.control("cpu-sample").label,"0.00");
+assert.equal(details.control("commands-sample").label,"2.50");
+assert.equal(details.control("cadence").label,"60.00");
+assert.equal(details.control("detail-cost").props.hidden,false);
+assert.equal(details.control("detail-cadence").props.hidden,false);
 details.event("refresh","click");
 detailReply(2,null);
+assert.equal(details.control("detail-cost").props.hidden,true);
 assert.equal(details.control("detail-queue").props.hidden,true);
 assert.equal(details.control("detail-reg-writes").props.hidden,true);
 console.log("Runtime diagnostics distinguish missing values from measured zero");
@@ -324,7 +357,7 @@ assert.equal(learnedUI.control("learned").label,"");
 console.log("Live learned capacity and current limit are distinct");
 
 // Shared timestamp readout: no interpolation, missing is not zero, no API I/O.
-const inspectUI=harness();
+const inspectUI=harness({"adaptivesqm.peaks":"true"});
 const ti=Date.now()/1000-5;
 const inspectRows=[
     {updated_at:ti-300,limit_mbps:[155,30],traffic_mbps:[12.345,0],probe_quorum:true,excess_rtt_ms:0},
