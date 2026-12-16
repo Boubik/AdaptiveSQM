@@ -6,6 +6,8 @@ import math
 import os
 from pathlib import Path
 import re
+import resource
+import sys
 import time
 
 import adaptive_sqm as sqm
@@ -204,6 +206,18 @@ class Publisher:
         t=os.times()
         return t.user+t.system+t.children_user+t.children_system
 
+    @staticmethod
+    def peak_rss_kib():
+        # FreeBSD and Linux report ru_maxrss in KiB. No subprocess, no
+        # controller-provided memory claim, and no children aggregation.
+        if not (sys.platform.startswith('freebsd') or sys.platform=='linux'):
+            return None
+        try:
+            value=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        except (OSError,ValueError,AttributeError):
+            return None
+        return value if type(value) is int and 0<value<=2**53-1 else None
+
     def selected(self,now=None):
         now=time.time() if now is None else now
         status=sqm.bounded_private_json(self.state/'status.json',16384)
@@ -236,6 +250,9 @@ class Publisher:
             if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
                 metrics['subprocess_wall_seconds_total']=durations
+        peak=self.peak_rss_kib()
+        if peak is not None:
+            metrics['broker_peak_rss_kib']=peak
         sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
             session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
             metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
@@ -275,6 +292,7 @@ class Publisher:
             # A live memory hint is not a historical throughput measurement.
             history.pop('learned_advice',None)
             history.pop('traffic_sample_sum_milli_mbps',None)
+            history.pop('broker_peak_rss_kib',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at
