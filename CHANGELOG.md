@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.17.0-rc3 — controlled target candidate (not released)
+- Add source-only offline paired interval comparison for CPU, native calls and sample/write/gain rates, with bounded JSON input, source-identity checks and heuristic workload screening. No runtime or installer activation; matched native benchmarks remain required.
 - Keep Settings column widths fixed when either bandwidth help expands; reject malformed settings responses and guard disabled service callbacks. Clear stale diagnostic results, distinguish unknown journal state, and keep supervisor fault completions and stop requests visible in relevant log filters. Add deterministic frontend regression coverage; native rendering/ACL acceptance pending.
 - Record isolated supervisor stop requests (SIGTERM/SIGINT), watchdog, unexpected broker exit and unresolved recovery separately. Preserve the last completed monitor outcome in one private durable record and expose a bounded historical projection in trial reports. No automatic restart or signal-sender attribution.
 - Retain independently confirmed lower learned steps under exact scope and clean rollback evidence; preserve existing controller and recovery authorization.
