@@ -270,6 +270,126 @@ class LaunchIdentityTests(unittest.TestCase):
             launch_identity.verify_store(self.store,self.path)
 
 
+class CalibrationCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.virtual_regulation_fixture import Virtual
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.path=self.root/'idle-reference.json'
+        self.v=Virtual(self.root)
+        self.now=0.
+        self.scope='a'*64
+        self.cache=runtime.CalibrationCheckpoint(self.path,self.scope,clock=lambda:self.now)
+
+    def collect(self,n=16,rtts=(10.,12.,14.),traffic=(.5,.5)):
+        c=self.v.collector
+        if c.previous is None:
+            c.prime(self.v.policy.rates)
+        for _ in range(n):
+            self.v.advance(traffic,rtts)
+            c.poll(self.v.policy.rates)
+
+    def test_first_reference_saved_once_and_busy_samples_never_rewrite(self):
+        self.collect()
+        with patch.object(sqm,'atomic_json',wraps=sqm.atomic_json) as write:
+            self.assertTrue(self.cache.observe(self.v.collector))
+            self.collect(80,(90.,92.,94.),(195.,1.))
+            self.now+=7*86400
+            self.assertFalse(self.cache.observe(self.v.collector))
+            self.assertEqual(write.call_count,1)
+        row=sqm.bounded_private_json(self.path,self.cache.LIMIT)
+        self.assertEqual(row['windows'],[[10.]*16,[12.]*16,[14.]*16])
+
+    def test_checkpoint_restores_old_reference_with_fresh_quorum_and_no_interval(self):
+        self.collect()
+        self.assertTrue(self.cache.observe(self.v.collector))
+        c=self.v.collector
+        c.discard_calibration()
+        self.now+=7*86400
+        self.v.rtts=(35.,37.,39.)
+        restored=runtime.CalibrationCheckpoint(self.path,self.scope,clock=lambda:self.now)
+        self.assertTrue(restored.restore(c,self.v.policy.rates))
+        self.assertIsNone(c.previous)
+        self.assertFalse(c.recent)
+        self.assertFalse(c.quality)
+        self.assertEqual(c.reference_updates,0)
+        self.assertTrue(c.calibrated_reference())
+        c.prime(self.v.policy.rates)
+        self.v.advance((100.,2.),(35.,37.,39.))
+        sample=c.poll(self.v.policy.rates)
+        self.assertTrue(sample.ready)
+        self.assertEqual(sample.raw,25.)
+        self.assertIsNone(sample.delay)
+        self.assertFalse(sample.quality)
+        self.assertFalse(restored.observe(c))
+
+    def test_write_budget_and_material_change(self):
+        self.collect()
+        c=self.v.collector
+        self.assertTrue(self.cache.observe(c))
+        self.collect(30,(5.,7.,9.))
+        self.assertFalse(self.cache.observe(c))
+        self.now+=self.cache.PERIOD
+        self.assertTrue(self.cache.observe(c))
+        self.collect(30,(5.,7.,9.))
+        self.now+=self.cache.PERIOD
+        self.assertFalse(self.cache.observe(c))
+
+    def test_scope_and_counter_reset_invalidate_checkpoint(self):
+        self.collect()
+        self.assertTrue(self.cache.observe(self.v.collector))
+        c=self.v.collector
+        c.discard_calibration()
+        other=runtime.CalibrationCheckpoint(self.path,'b'*64)
+        self.assertFalse(other.restore(c,self.v.policy.rates))
+        self.assertFalse(self.path.exists())
+        self.collect()
+        cache=runtime.CalibrationCheckpoint(self.path,self.scope)
+        self.assertTrue(cache.observe(c))
+        c.discard_calibration()
+        self.v.counts=(0,0)
+        self.assertFalse(runtime.CalibrationCheckpoint(self.path,self.scope).restore(c,self.v.policy.rates))
+        self.assertFalse(self.path.exists())
+        self.assertFalse(c.calibrated_reference())
+
+    def test_invalid_or_unavailable_checkpoint_does_not_restore(self):
+        for windows in ([[10.]*15,[12.]*15,[True]],[[10.]*601,[12.]*15,[]],
+                        [[10.]*14,[12.]*14,[]]):
+            row=dict(schema=1,scope=self.scope,counters=[0,0],windows=windows)
+            sqm.atomic_json(self.path,row)
+            cache=runtime.CalibrationCheckpoint(self.path,self.scope)
+            self.assertFalse(cache.restore(self.v.collector,self.v.policy.rates))
+            self.assertFalse(self.v.collector.calibrated_reference())
+        self.collect()
+        with patch.object(sqm,'atomic_json',side_effect=OSError('disk')):
+            self.assertFalse(self.cache.observe(self.v.collector))
+        self.assertFalse(self.cache.writable)
+
+    def test_explicit_discard_invalidates_but_retirement_keeps_checkpoint(self):
+        c=self.v.collector
+        self.collect()
+        self.assertTrue(self.cache.observe(c))
+        c.on_reference_discard=self.cache.invalidate
+        c.discard_calibration()
+        self.assertFalse(self.path.exists())
+        self.collect()
+        self.now+=self.cache.PERIOD
+        self.assertTrue(self.cache.observe(c))
+        c.retire()
+        self.assertTrue(self.path.exists())
+
+    def test_scope_is_bound_to_boot_route_source_and_generation(self):
+        args=('a'*64,'b'*64,'c'*64,'d'*64,(1,2,3,4,5))
+        scope=runtime.CalibrationCheckpoint.scope(*args)
+        self.assertIsNotNone(scope)
+        for i in range(5):
+            changed=list(args)
+            changed[i]='e'*64 if i<4 else (1,2,3,4,6)
+            self.assertNotEqual(scope,runtime.CalibrationCheckpoint.scope(*changed))
+        self.assertIsNone(runtime.CalibrationCheckpoint.scope(None,*args[1:]))
+
+
 class LearnedRatesTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
