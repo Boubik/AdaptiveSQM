@@ -1630,6 +1630,7 @@ class RotationTests(unittest.TestCase):
 
     def test_native_owner_reuses_library_across_fresh_rotating_measurement_contexts(self):
         import struct
+        import errno
         from collections import deque
         from unittest.mock import Mock
         import native_counter_source as native
@@ -1639,7 +1640,7 @@ class RotationTests(unittest.TestCase):
         from broker_policy import CounterEpochFault,ProbeEpochFault
         local=bytes((192,0,2,10))
         targets=tuple(bytes((198,51,100,i)) for i in (1,2,3))
-        for fault in ('none','stale','counter','echo'):
+        for fault in ('none','stale','counter','echo','recover'):
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
                 v=Virtual(tmp)
                 owner=native_library.CounterEpochOwner(Mock())
@@ -1670,8 +1671,13 @@ class RotationTests(unittest.TestCase):
                 class Transport:
                     def __init__(self,epoch):
                         self.epoch=epoch
+                        self.rounds=0
                         self.queue=deque(stale if fault=='stale' and epoch==2 else [])
                     def send(self,i,data):
+                        if i==0:
+                            self.rounds+=1
+                            if fault=='recover' and self.epoch==1 and self.rounds==7:
+                                raise OSError(errno.ENOBUFS,'fixture exhausted buffer')
                         if fault=='echo' and self.epoch==2:
                             raise OSError('fixture new echo transport fault')
                         sent[0]+=1
@@ -1731,7 +1737,7 @@ class RotationTests(unittest.TestCase):
                     return session_lifecycle.run_rotating(v.policy,v.backend,None,worker,
                         count=45,stopping=lambda:False,wait=wait,publish=rows.append,
                         progress=lambda:None,worker_budget=32,rotate_at=20,
-                        measurement_epochs=measurements)
+                        measurement_epochs=measurements,recover_probe_transport=fault=='recover')
                 with patch.object(native,'CounterReader',side_effect=create_reader):
                     if fault in ('counter','echo'):
                         with self.assertRaises(CounterEpochFault if fault=='counter' else ProbeEpochFault):
@@ -1746,13 +1752,19 @@ class RotationTests(unittest.TestCase):
                         self.assertEqual((result['rotations'],result['samples']),(2,45))
                         self.assertTrue(result['restored'])
                         self.assertEqual(events,['source_enter','worker_enter','worker_exit','source_exit']*3)
-                        self.assertEqual([a.native_reads for a in adapters],[22,22,7])
-                        self.assertEqual([a.parity_checks for a in adapters],[22,22,7])
-                        self.assertEqual([p.completed for p in probes],[21,21,6])
-                        self.assertEqual(cli.call_count,102)
+                        expected_reads=[8,22,22] if fault=='recover' else [22,22,7]
+                        self.assertEqual([a.native_reads for a in adapters],expected_reads)
+                        self.assertEqual([a.parity_checks for a in adapters],expected_reads)
+                        self.assertEqual([p.completed for p in probes],[6,21,21] if fault=='recover' else [21,21,6])
+                        self.assertEqual(cli.call_count,2*sum(expected_reads))
                         self.assertEqual(sent[0],144)
-                        self.assertFalse(rows[20]['baseline_ready'])
-                        self.assertFalse(rows[40]['baseline_ready'])
+                        if fault=='recover':
+                            self.assertTrue(result['probe_transport_recovered'])
+                            self.assertFalse(rows[5]['baseline_ready'])
+                            self.assertFalse(rows[25]['baseline_ready'])
+                        else:
+                            self.assertFalse(rows[20]['baseline_ready'])
+                            self.assertFalse(rows[40]['baseline_ready'])
                         # Stale packets were consumed in the new source's
                         # preflight, never turned into a traffic sample.
                         self.assertEqual(tuple(round(x,3) for x in rows[20]['probe_replies_ms']),

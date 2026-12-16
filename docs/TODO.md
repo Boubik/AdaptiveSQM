@@ -1087,3 +1087,14 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   quorum and prime. All unknown/route/counter/ambiguous/pending
   faults remain terminal; no retry on setup or second fault.
   Seven virtual scenarios; no installed or supervisor selector yet.
+- [x] Wire the single bounded probe transport recovery opt-in through
+  the internal supervisor renewal driver; require explicit renewal and
+  both native factories, default off and no installed selection.
+  Extend the combined native adapter fixture with actual EchoSource
+  ENOBUFS before dispatch, reuse the existing CounterEpochOwner,
+  preserve 52 independently bracketed reads over 45 valid samples,
+  48 completed echo rounds and three serial source contexts.
+  No rate writes or stale interval replay in the fixture.
+- [x] Previous supervisor/loader/profile/guard commits 687f142,
+  24dd1b5, 82ed04a, 234a0e0 passed complete offline CI
+  49791408822, 49791559740, 49791798517, 49791963561.

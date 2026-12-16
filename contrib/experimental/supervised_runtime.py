@@ -992,7 +992,7 @@ def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,s
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
-        native_rotation_budget=None,renew_measurements=False):
+        native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1002,6 +1002,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     counter-fault recovery and fresh CLI epoch. No legacy fallback.
     """
     config.validate()
+    if (type(recover_probe_transport) is not bool or
+            (recover_probe_transport and renew_measurements is not True)):
+        raise ValueError('Probe transport recovery requires explicit measurement renewal')
     if (type(renew_measurements) is not bool or
             (renew_measurements and (native_rotation_budget is None or
                 not callable(counter_source_factory) or not callable(probe_source_factory)))):
@@ -1322,7 +1325,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 accept_pause_generation=accept_pause_generation if config.count is None else None,
                                 shorten_confirmed_rotation_hold=config.count is None,
                                 **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
-                                **({'measurement_epochs':measurement_epochs} if renew_measurements else {}))
+                                **({'measurement_epochs':measurement_epochs} if renew_measurements else {}),
+                                **({'recover_probe_transport':True} if recover_probe_transport else {}))
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
