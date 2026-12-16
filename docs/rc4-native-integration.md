@@ -381,3 +381,42 @@ These changes do not activate any native write backend, extend worker
 privileges or modify RC3. The next decision requires a real stopped
 FreeBSD acceptance and disposable-VM write/recovery test. Exact-head
 CI for the later changes remains a required gate.
+
+
+## Controller qualification and capacity-change regressions
+
+The controller now maintains a bounded count of consecutive qualified
+pre-increase observations. Five observations spanning at least three
+seconds must have a ready baseline, adequate probe quality, present
+filtered RTT and raw/filtered RTT below the high threshold. Missing
+observations, calibration/quality loss, clock discontinuities and applied
+rate changes invalidate this evidence. Congestion history remains
+separate in purpose: corroborated raw RTT spikes may still trigger a
+reduction before baseline readiness. No broker authorization threshold,
+rate bound, write cooldown, rollback rule or privilege is relaxed.
+
+The local pre-probe throughput median now excludes opposite-direction
+load, matching the independently measured broker baseline. Reduction
+feedback discards its delay observations on missing/poor-quality
+measurements or a discontinuity; the original six-second evaluation
+deadline is not extended. An inconclusive response must not be reported
+as a confirmed improvement from old samples.
+
+These choices deliberately favor evidence quality over fast increases
+after a WAN/quality interruption. The current isolated broker already
+requires a clean pre-increase window, so the change aligns the local
+controller with that policy rather than making it more permissive.
+Actual acquisition speed and false-positive rates must be measured on
+FreeBSD. Existing test fixtures that assumed an immediate increase after
+quality recovery have been revised to assert five fresh observations.
+Startup outage and outage during an actual applied probe are tested
+separately. No rate change without quorum remains mandatory.
+
+The portable reference corpus now contains 18 scenarios, adding quality
+and calibration recovery, filtered RTT spikes, short sample intervals,
+disappearing demand, falling physical capacity and isolated RTT spikes.
+These are deterministic prescribed inputs, not a physical WAN model.
+Controller state digests include the qualification count. The previous
+0b67e34 offline CI passed; intermediate controller CI identified two
+fixture expectations requiring updates. Final exact-head CI remains
+the gate. No change to the installed RC3 or Rust roadmap is implied.
