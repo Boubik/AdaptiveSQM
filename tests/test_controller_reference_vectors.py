@@ -19,8 +19,8 @@ class ReferenceVectorTests(unittest.TestCase):
         self.assertFalse(row['production_authorization'])
         self.assertEqual(row['controller_sha256'],
             hashlib.sha256((vectors.ROOT/'sqm_controller.py').read_bytes()).hexdigest())
-        self.assertEqual(len(row['cases']),18)
-        self.assertEqual(len({case['name'] for case in row['cases']}),18)
+        self.assertEqual(len(row['cases']),20)
+        self.assertEqual(len({case['name'] for case in row['cases']}),20)
 
     def test_virtual_rate_chain_and_expected_behavior(self):
         cases={c['name']:c for c in vectors.corpus()['cases']}
@@ -41,6 +41,10 @@ class ReferenceVectorTests(unittest.TestCase):
                     self.assertIs(type(rate),int)
                     self.assertTrue(c['floors_kbit'][i]<=rate<=c['caps_kbit'][i])
                     self.assertNotEqual(rate,previous[i])
+                    if p['reason'].startswith('increase_'):
+                        self.assertTrue(0<rate-previous[i]<=min(5000,max(1,previous[i]*3//100)))
+                    elif p['reason'].startswith('decrease_'):
+                        self.assertTrue(0<previous[i]-rate<=max(1,previous[i]*15//100))
                     if rate>=1000000:
                         self.assertEqual(rate%1000,0)
                     next_rates[i]=rate
@@ -60,3 +64,5 @@ class ReferenceVectorTests(unittest.TestCase):
             self.assertEqual(first['input']['at_ms'],at)
         self.assertTrue(any(p['reason'].startswith('rollback_probe_') for p in counts['load_disappears']))
         self.assertTrue(counts['capacity_cliff'][0]['reason'].startswith('decrease_down'))
+        self.assertEqual(counts['exact_integer_step'][0]['rate_kbit'],159650)
+        self.assertEqual(counts['filtered_caution'][0]['rate_kbit'],202000)
