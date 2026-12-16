@@ -220,6 +220,19 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(compact['native_ownership'],dict(ok=True,native_ownership=fields))
         self.assertNotIn('discard',str(compact))
 
+    def test_acceptance_children_use_fixed_environment_and_no_stdin(self):
+        import subprocess
+        plan=list(gate.commands('nobody',True,True,True))
+        for _,argv,_,_ in plan:
+            if argv[0]==gate.sys.executable:
+                self.assertEqual(argv[1:4],('-E','-s','-B'))
+        with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                [],0,b'{"schema":1,"ok":true}',b'')) as run:
+            self.assertTrue(gate.run_one(('fixture',),True,90)['ok'])
+        self.assertEqual(run.call_args.kwargs['stdin'],subprocess.DEVNULL)
+        self.assertIs(run.call_args.kwargs['close_fds'],True)
+        self.assertNotIn('PYTHONPATH',run.call_args.kwargs['env'])
+
     def test_explicit_fixture_activation_claim_is_never_accepted(self):
         import json
         import subprocess
@@ -253,7 +266,13 @@ class AcceptanceTests(unittest.TestCase):
         initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
         stages=[dict(stage=name,ok=True) for name,_,_ in gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES]
         for rows,expected in ((stages,True),(stages[:-1],False),
-                              (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=False)],False)):
+                              (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=False)],False),
+                              (stages+[stages[0]],False),
+                              (stages+[dict(stage='final_state',ok=False)],False),
+                              (stages+[dict(stage='unexpected',ok=True)],False),
+                              (list(reversed(stages)),False),
+                              (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=1)],False),
+                              (stages+[None],False)):
             with patch.object(gate.native_integrity,'collect',return_value={}), \
                     patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
                     patch.object(gate,'stopped_state',return_value=initial), \
