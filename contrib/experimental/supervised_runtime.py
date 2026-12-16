@@ -991,7 +991,8 @@ def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,s
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
-        rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None):
+        rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
+        native_rotation_trial=False):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1004,11 +1005,18 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
     if (type(rotate_workers) is not bool or
             (not rotate_workers and (config.count is None or config.count>worker_runtime.MAX_SAMPLES))):
         raise ValueError('Invalid trusted rotation mode or budget')
+    # Explicit, bounded internal integration trial. Never selectable from
+    # installed entry, GUI or serialized supervisor configuration.
+    if (type(native_rotation_trial) is not bool or
+            (native_rotation_trial and (not rotate_workers or config.count is None or
+                not 21<=config.count<=120 or not callable(counter_source_factory) or
+                not callable(probe_source_factory) or counter_fault_fallback is not False))):
+        raise ValueError('Invalid native rotation trial')
     if counter_source_factory is not None and (not callable(counter_source_factory) or
-            config.count is None or rotate_workers):
+            config.count is None or (rotate_workers and not native_rotation_trial)):
         raise ValueError('Native counter source requires explicit finite trial')
     if probe_source_factory is not None and (not callable(probe_source_factory) or
-            config.count is None or rotate_workers or counter_fault_fallback):
+            config.count is None or (rotate_workers and not native_rotation_trial) or counter_fault_fallback):
         raise ValueError('Native probe source requires explicit finite trial without fallback')
     if type(counter_fault_fallback) is not bool or (counter_fault_fallback and counter_source_factory is None):
         raise ValueError('Invalid finite counter fallback policy')
@@ -1183,11 +1191,15 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             result=dict(result,samples=finite_samples,commits=finite_commits,
                                 gain_confirmations=finite_gains,counter_fallback=True)
                         return result
-                    with trusted_measurements.cli_sources(
-                            counter,config.targets,sqm.ping) as measurements:
+                    rotating_sources=(trusted_measurements.owned_sources(counter,probe,
+                        counter_bracketed=lambda:getattr(counter,'last_bracketed',None))
+                        if native_rotation_trial else trusted_measurements.cli_sources(
+                            counter,config.targets,sqm.ping))
+                    with rotating_sources as measurements:
                         collector=measurements.collector(reader,policy.identity,policy.route,floors,
                             compact_poll=config.count is None,lean_idle=config.count is None,
-                            lean_demand=config.count is None)
+                            lean_demand=config.count is None,
+                            require_verified_intervals=native_rotation_trial)
                         identity_check()
                         def worker(rates,holds,budget):
                             identity_check()
@@ -1259,7 +1271,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 stop_boundary=gate.hold if config.count is None else None,
                                 pause_boundary=pause_boundary if config.count is None else None,
                                 accept_pause_generation=accept_pause_generation if config.count is None else None,
-                                shorten_confirmed_rotation_hold=config.count is None)
+                                shorten_confirmed_rotation_hold=config.count is None,
+                                **({'worker_budget':32,'rotate_at':20} if native_rotation_trial else {}))
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
