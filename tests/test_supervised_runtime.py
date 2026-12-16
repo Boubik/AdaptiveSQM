@@ -1242,7 +1242,7 @@ class PairedRuntimeTests(unittest.TestCase):
         import native_counter_source as counters
         import native_echo as echo
         local=b'\xc0\x00\x02\x0a'
-        for fault in ('none','quorum','parity','scope','callback'):
+        for fault in ('none','quorum','parity','scope','callback','cleanup','final_generation'):
             with self.subTest(fault=fault),ExitStack() as patches:
                 events=[]
                 journal=[False]
@@ -1252,7 +1252,17 @@ class PairedRuntimeTests(unittest.TestCase):
                 reader.sources.return_value=reader.source
                 reader.route.return_value=evidence.route
                 gate=Mock()
-                gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
+                held=[]
+                @contextmanager
+                def hold(*a,**kw):
+                    if fault=='final_generation' and 'drive' in events and not held and gate.hold.call_count>1:
+                        raise runtime.native_backend.ReloadBoundary('fixture generation')
+                    held.append(True)
+                    try:
+                        yield 'stamp'
+                    finally:
+                        held.pop()
+                gate.hold.side_effect=hold
                 owner=lib.CounterEpochOwner(Mock(),Mock(),1)
                 native_reader=Mock()
                 native_reader.collect.return_value=dict(schema=1,ifindex=7,
@@ -1266,6 +1276,10 @@ class PairedRuntimeTests(unittest.TestCase):
                         yield Mock()
                     finally:
                         events.append('socket_close')
+                        if fault=='none':
+                            self.assertTrue(held)
+                        if fault=='cleanup':
+                            raise ValueError('fixture cleanup')
                 @contextmanager
                 def factory(interface,targets,cli,guard):
                     with paired.measurement_epoch(owner,interface,targets,local,
@@ -1331,6 +1345,9 @@ class PairedRuntimeTests(unittest.TestCase):
                                  else ['socket_open','journal','drive','socket_close'])
                 self.assertIsNone(owner.active)
                 self.assertFalse(owner.busy)
+                self.assertFalse(held)
+                if fault=='cleanup':
+                    self.assertTrue(owner.closed)
                 if fault in ('quorum','parity'):
                     runtime.native_backend.begin_backend.assert_not_called()
                     runtime.worker_runtime.session.assert_not_called()
