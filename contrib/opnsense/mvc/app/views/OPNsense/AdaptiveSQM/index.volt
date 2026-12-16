@@ -108,6 +108,7 @@
                 <tbody>
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
+                    <tr id="asqm-detail-memory"><th>Broker peak RSS</th><td id="asqm-peak-rss">—</td><td colspan="2">Process lifetime maximum</td></tr>
                     <tr id="asqm-detail-cost"><th>CPU ms / sample</th><td id="asqm-cpu-sample">—</td><th>External commands / sample</th><td id="asqm-commands-sample">—</td></tr>
                     <tr id="asqm-detail-cadence"><th>Samples / min</th><td id="asqm-cadence">—</td><td colspan="2"></td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
@@ -393,6 +394,7 @@ $(function () {
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
         $("#asqm-native-calls").text(fmt(d.native_calls_per_second));
+        $("#asqm-peak-rss").text(numeric(d.broker_peak_rss_kib)?fmt(d.broker_peak_rss_kib/1024)+" MiB":"—");
         $("#asqm-cpu-sample").text(fmt(d.cpu_ms_per_sample));
         $("#asqm-commands-sample").text(fmt(d.native_calls_per_sample));
         $("#asqm-cadence").text(fmt(d.samples_per_minute));
@@ -431,6 +433,7 @@ $(function () {
         }
         function optional(id,available){$("#asqm-detail-"+id).prop("hidden",!available);}
         optional("missed",numeric(d.missed_quorum_total));
+        optional("memory",numeric(d.broker_peak_rss_kib));
         optional("cost",numeric(d.cpu_ms_per_sample)||numeric(d.native_calls_per_sample));
         optional("cadence",numeric(d.samples_per_minute));
         optional("capacity",sample && hasNumbers(sample.observed_capacity_mbps));
