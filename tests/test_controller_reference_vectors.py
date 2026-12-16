@@ -19,8 +19,8 @@ class ReferenceVectorTests(unittest.TestCase):
         self.assertFalse(row['production_authorization'])
         self.assertEqual(row['controller_sha256'],
             hashlib.sha256((vectors.ROOT/'sqm_controller.py').read_bytes()).hexdigest())
-        self.assertEqual(len(row['cases']),11)
-        self.assertEqual(len({case['name'] for case in row['cases']}),11)
+        self.assertEqual(len(row['cases']),18)
+        self.assertEqual(len({case['name'] for case in row['cases']}),18)
 
     def test_virtual_rate_chain_and_expected_behavior(self):
         cases={c['name']:c for c in vectors.corpus()['cases']}
@@ -48,10 +48,15 @@ class ReferenceVectorTests(unittest.TestCase):
                 self.assertEqual(expected['next_rates_kbit'],next_rates)
                 previous=next_rates
             counts[name]=decisions
-        for name in ('idle','missing_rtt','mixed_congestion'):
+        for name in ('idle','missing_rtt','mixed_congestion','fast_samples','short_spike'):
             self.assertEqual(counts[name],[])
         for name in ('upload_congestion','download_congestion','upward_probe','slow_link','gigabit_link'):
             self.assertTrue(counts[name],name)
         self.assertTrue(counts['upload_congestion'][0]['reason'].startswith('decrease_up_'))
         self.assertTrue(counts['download_congestion'][0]['reason'].startswith('decrease_down_'))
         self.assertTrue(counts['upward_probe'][0]['reason'].startswith('increase_down'))
+        for name,at in (('quality_recovery',10000),('baseline_recovery',13000),('filtered_spike_recovery',10000)):
+            first=next(row for row in cases[name]['steps'] if row['expected']['proposal'] is not None)
+            self.assertEqual(first['input']['at_ms'],at)
+        self.assertTrue(any(p['reason'].startswith('rollback_probe_') for p in counts['load_disappears']))
+        self.assertTrue(counts['capacity_cliff'][0]['reason'].startswith('decrease_down'))
