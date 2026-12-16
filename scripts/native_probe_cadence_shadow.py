@@ -32,7 +32,7 @@ def workload(samples):
             reference_replies=replies,reference_excess_ms=excess)
 
 
-def fault_matrix(*,idle_seconds,low_seconds,cautious):
+def fault_matrix(*,idle_seconds,low_seconds,cautious,deadline_margin=0.):
     """Sweep short faults over every phase of a quiet five-second period.
 
     The reference is synthetic and never available on a skipped cycle.
@@ -58,7 +58,8 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious):
                                 latest_age_seconds=.2 if mode=='low_demand' else None,saturated=False),
                             reference_replies=0 if missing else 3,
                             reference_excess_ms=None if missing else 60. if bad else 1.))
-                    report=compare(rows,idle_seconds=idle_seconds,low_seconds=low_seconds,cautious=cautious)
+                    report=compare(rows,idle_seconds=idle_seconds,low_seconds=low_seconds,cautious=cautious,
+                                   deadline_margin=deadline_margin)
                     event=report['reference_episodes'][fault]
                     if event['episodes']!=1 or event['incomplete_undetected'] or event['gap_interrupted_undetected']:
                         raise ValueError('Invalid completed fault fixture')
@@ -73,7 +74,8 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious):
                     saved_ping_invocations=counts['saved_ping_invocations'],
                     max_detection_delay_seconds=worst))
     return dict(cadence_seconds=dict(idle=idle_seconds,low_demand=low_seconds),
-                cautious_requalification=cautious,cases=sum(r['cases'] for r in result),groups=result)
+                cautious_requalification=cautious,deadline_margin_seconds=deadline_margin,
+                cases=sum(r['cases'] for r in result),groups=result)
 
 
 def main():
@@ -83,18 +85,22 @@ def main():
                         help='Compare identical synthetic traces at 1/1, 2/2, 3/2 and 5/3 seconds')
     parser.add_argument('--fault-matrix',action='store_true',help='Sweep synthetic short faults at all phase offsets')
     parser.add_argument('--cautious',action='store_true',help='Require two clean full active rounds before skipping')
+    parser.add_argument('--deadline-margin',type=float,default=0.,
+                        help='Anticipate a bounded next scheduling interval in seconds (0–2.5)')
     args=parser.parse_args()
     if args.fault_matrix:
         result=dict(schema=1,production_authorization=False,variants=[
-            fault_matrix(idle_seconds=idle,low_seconds=low,cautious=args.cautious)
+            fault_matrix(idle_seconds=idle,low_seconds=low,cautious=args.cautious,
+                         deadline_margin=args.deadline_margin)
             for idle,low in ((1,1),(2,2),(3,2),(5,3))],
             note='Synthetic completed fault episodes; misses are expected research findings, not production authorization.')
     elif args.compare_cadence:
         result=dict(schema=1,variants=[
-            compare(workload(args.samples),idle_seconds=idle,low_seconds=low,cautious=args.cautious)
+            compare(workload(args.samples),idle_seconds=idle,low_seconds=low,cautious=args.cautious,
+                    deadline_margin=args.deadline_margin)
             for idle,low in ((1,1),(2,2),(3,2),(5,3))])
     else:
-        result=compare(workload(args.samples),cautious=args.cautious)
+        result=compare(workload(args.samples),cautious=args.cautious,deadline_margin=args.deadline_margin)
     print(json.dumps(result,sort_keys=True,allow_nan=False))
 
 
