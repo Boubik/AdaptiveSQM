@@ -91,3 +91,69 @@ class SourceOwnershipTests(unittest.TestCase):
                 self.assertNotIsInstance(sample.evidence,tm.IdleObservation)
                 self.assertEqual(full.call_count,before+1)
                 self.assertGreaterEqual(fast.call_count,2)
+
+
+    def test_strict_provenance_refuses_unverified_prime_and_retired_callback(self):
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            for flag in (False,1,None):
+                with tm.owned_sources(lambda:v.counts,lambda:v.rtts,
+                                      counter_bracketed=lambda:flag) as pair:
+                    c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors,
+                                     require_verified_intervals=True)
+                    with self.assertRaisesRegex(ValueError,'Unverified counter endpoint'):
+                        c.prime(v.policy.rates)
+                    self.assertIsNone(c.previous)
+                with self.assertRaises(ValueError):
+                    pair.counter_bracketed()
+
+    def test_strict_interval_never_promotes_previous_unbracketed_telemetry(self):
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            flag=False
+            def fast():
+                nonlocal flag
+                flag=False
+                return v.counts
+            def verified():
+                nonlocal flag
+                flag=True
+                return v.counts
+            probes=Mock(side_effect=lambda:v.rtts)
+            with tm.owned_sources(fast,probes,verified_counters=verified,
+                                  counter_bracketed=lambda:flag) as pair:
+                c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors,
+                    compact_poll=True,lean_idle=True,lean_demand=True,require_verified_intervals=True)
+                c.prime(v.policy.rates)
+                for _ in range(15):
+                    v.advance((.1,.1))
+                    sample=c.poll(v.policy.rates)
+                    self.assertIs(c.previous_verified,True)
+                self.assertTrue(sample.ready)
+                v.advance((.1,.1))
+                self.assertIsInstance(c.poll(v.policy.rates).evidence,tm.IdleObservation)
+                self.assertIs(c.previous_verified,False)
+                before=probes.call_count
+                v.advance((190.,1.))
+                with self.assertRaisesRegex(ValueError,'Unverified counter interval'):
+                    c.poll(v.policy.rates)
+                self.assertEqual(probes.call_count,before)
+                self.assertIsNone(c.previous)
+                self.assertIsNone(c.previous_verified)
+                self.assertFalse(any(len(b) for b in c.baseline))
+                # Explicit fresh prime is necessary; no stale sample survives.
+                c.prime(v.policy.rates)
+                v.advance((1.,1.))
+                self.assertIsInstance(c.poll(v.policy.rates).evidence,tm.Evidence)
+                self.assertIs(c.previous_verified,True)
+
+    def test_provenance_policy_requires_explicit_source(self):
+        with tm.owned_sources(Mock(),Mock()) as pair:
+            with self.assertRaisesRegex(ValueError,'Invalid counter provenance policy'):
+                pair.collector(Mock(),'a'*64,'b'*64,(31000,6000),require_verified_intervals=True)
