@@ -38,7 +38,9 @@ def diagnostics(row):
     samples=samples if type(samples) is int and 0<samples<=2**53-1 else None
     cpu=ratio(row.get('worker_cpu_seconds'),samples)
     cadence=ratio(samples,elapsed)
-    return dict(native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
+    peak=row.get('broker_peak_rss_kib')
+    return dict(broker_peak_rss_kib=peak if type(peak) is int and 0<peak<=2**53-1 else None,
+                native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
                 native_calls_per_sample=ratio(sum(calls[k] for k in names),samples) if measured else None,
                 cpu_ms_per_sample=nonnegative(cpu*1000) if cpu is not None else None,
                 samples_per_minute=nonnegative(cadence*60) if cadence is not None else None,
