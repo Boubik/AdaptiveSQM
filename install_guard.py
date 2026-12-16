@@ -34,7 +34,7 @@ STATE_FILES=('recovery.json','supervisor.lock','management.lock','upgrade-pendin
     'service-identity.lock','isolated-metrics.json','broker-pending.json','binding.json',
     'setup-receipt.json','learned-rates.json','last-boot-recovery.json',
     'last-wan-adapted-recovery.json','last-wan-recovery.json','last-reload-recovery.json',
-    'isolated-pause.json','status.json','heartbeat','metrics.json','state.json',
+    'isolated-pause.json','last-isolated-stop.json','status.json','heartbeat','metrics.json','state.json',
     'availability.json','history.jsonl','history.previous.jsonl')
 
 

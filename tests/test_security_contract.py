@@ -173,3 +173,69 @@ class SecurityContractTests(unittest.TestCase):
         self.assertIn('scripts/package_release.sh',job)
         self.assertNotIn('contents: write',job)
         self.assertNotIn('gh release',job)
+
+    def test_installed_sources_are_covered_by_ci_and_release_gates(self):
+        import upgrade
+        required = {src for src, _ in upgrade.CORE_FILES.values()}
+        python_required = {src for src in required if src.endswith('.py')}
+        compile_sets = []
+        scan_sets = []
+        for name in ('ci.yml', 'release.yml'):
+            workflow = (ROOT / '.github/workflows' / name).read_text()
+            compile_line = re.search(r'^\s*- run: python -m py_compile (.+)$',
+                                     workflow, re.M)
+            scan_line = re.search(r'^\s*run: python -m bandit --severity-level high -r (.+)$',
+                                  workflow, re.M)
+            self.assertIsNotNone(compile_line, name)
+            self.assertIsNotNone(scan_line, name)
+            compiled = set(compile_line.group(1).split())
+            scanned = set(scan_line.group(1).split())
+            self.assertFalse(python_required - compiled, (name, python_required - compiled))
+            self.assertFalse(python_required - scanned, (name, python_required - scanned))
+            for path in compiled | scanned:
+                self.assertTrue((ROOT / path).is_file(), (name, path))
+            compile_sets.append(compiled)
+            scan_sets.append(scanned)
+        self.assertEqual(*compile_sets)
+        self.assertEqual(*scan_sets)
+
+        package = (ROOT / 'scripts/package_release.sh').read_text()
+        compile_line = re.search(r'^\s*python3 -m py_compile (.+)$', package, re.M)
+        required_line = re.search(r'^\s*for f in (.+); do$', package, re.M)
+        self.assertIsNotNone(compile_line)
+        self.assertIsNotNone(required_line)
+        packaged_compile = set(compile_line.group(1).split())
+        packaged_required = set(required_line.group(1).split())
+        self.assertEqual(packaged_compile, compile_sets[0])
+        self.assertFalse(required - packaged_required, required - packaged_required)
+        self.assertFalse(packaged_compile - packaged_required)
+        for path in packaged_required:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_last_isolated_stop_receipt_is_explicitly_guarded(self):
+        # Keep independent of STATE_FILES iteration so dropping the receipt
+        # from the list cannot silently remove its negative test coverage.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / 'var/db/adaptive_sqm/last-isolated-stop.json'
+            path.parent.mkdir(parents=True)
+            victim = root / 'outside'
+            victim.write_text('unchanged')
+            for kind in ('symlink', 'hardlink', 'fifo', 'writable', 'special'):
+                with self.subTest(kind=kind):
+                    if kind == 'symlink':
+                        path.symlink_to(victim)
+                    elif kind == 'hardlink':
+                        os.link(victim, path)
+                    elif kind == 'fifo':
+                        os.mkfifo(path)
+                    else:
+                        path.write_text('{}')
+                        path.chmod(0o666 if kind == 'writable' else 0o4600)
+                    with self.assertRaises(ValueError):
+                        guard.check(root)
+                    path.unlink()
+            path.write_text('{}')
+            path.chmod(0o600)
+            guard.check(root)
+            self.assertEqual(victim.read_text(), 'unchanged')

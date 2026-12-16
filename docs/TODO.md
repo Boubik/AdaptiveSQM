@@ -708,3 +708,19 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and maximum). Real socketpair test executes the exact child loop and
   verifies no drain before parent boundary authorization. Timing includes
   IPC/guard cost and scheduling; not kernel capture overhead.
+
+## RC3 candidate follow-up — release gate consistency
+
+- [x] Align the explicit Python compile and high-severity Bandit source
+  lists in candidate and release CI; cover the installed dormant native
+  counter source and library, and compile the installer guard. Package
+  verification checks all compiled sources and the pinned C asset.
+  Regression test derives required installed paths from the actual upgrade
+  inventory, checks both CI gates and the package list for omissions,
+  stale entries and divergence. No scanner exception or lowered severity.
+- [x] Include the durable last-isolated-stop.json receipt in fixed
+  installer preflight paths. Independent negative fixtures reject links,
+  FIFO, writable and special-mode files and retain a safe private receipt.
+  No runtime writer, regulation, version or release publication change.
+- [ ] Verify follow-up CI and package gate before selecting any new exact
+  candidate; existing pinned target runs remain unchanged.
