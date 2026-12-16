@@ -10,7 +10,8 @@ import native_idle_probe_trial as trial
 
 
 class IdleProbeTrialTests(unittest.TestCase):
-    def exercise(self,*,count=60,seconds=3,traffic=None,replies=None,fault=None):
+    def exercise(self,*,count=60,seconds=3,traffic=None,replies=None,fault=None,
+                 always_probe=False,probe_delay=None,counter_delay=None):
         now=[0.]
         counters=[0,0]
         ticks=[]
@@ -38,18 +39,22 @@ class IdleProbeTrialTests(unittest.TestCase):
                     counters[j]+=round(v*1e6/8)
             if fault=='regression' and i==20:
                 return (0,0)
+            if counter_delay:
+                now[0]+=counter_delay(i)
             return tuple(counters)
         def probe():
             self.assertTrue(held)
             i=ticks[-1]
             probes.append(i)
+            if probe_delay:
+                now[0]+=probe_delay(i)
             return replies(i) if replies else (10.,11.,12.)
         pair=Mock()
         pair.counters.side_effect=counter
         pair.counter_bracketed.side_effect=lambda:not(fault=='parity' and ticks[-1]==20)
         pair.probes.side_effect=probe
         options=dict(count=count,idle_seconds=seconds,clock=lambda:now[0],sleep=sleep,
-                     boundary=boundary)
+                     boundary=boundary,always_probe=always_probe)
         if fault:
             with self.assertRaises(ValueError):
                 trial.exercise(pair,(200.,40.),(40.,8.),**options)
@@ -76,6 +81,26 @@ class IdleProbeTrialTests(unittest.TestCase):
             self.assertLessEqual(row['max_active_start_gap_seconds'],seconds)
             self.assertEqual(row['idle_cycles'],60)
             self.assertEqual(row['nonidle_cycles'],0)
+
+    def test_reference_mode_really_probes_every_cycle(self):
+        for traffic in (None,lambda i:(190.,1.) if 25<=i<=35 else (.1,.1)):
+            reference,probes=self.exercise(traffic=traffic,always_probe=True)
+            adaptive,_=self.exercise(traffic=traffic)
+            self.assertEqual(reference['mode'],'always_probe')
+            self.assertEqual(adaptive['mode'],'idle_adaptive')
+            self.assertEqual(probes,list(range(1,61)))
+            self.assertEqual(reference['saved_planned_requests'],0)
+            self.assertEqual(reference['active_start_deadline_misses'],0)
+            self.assertEqual(reference['max_active_completion_gap_seconds'],1.)
+            self.assertGreater(adaptive['saved_planned_requests'],0)
+            self.assertEqual(reference['traffic_mean_mbps'],adaptive['traffic_mean_mbps'])
+
+    def test_actual_probe_timing_is_not_counter_timestamp(self):
+        row,_=self.exercise(always_probe=True,probe_delay=lambda i:.5 if i==22 else .1,
+                            counter_delay=lambda i:.25 if i==22 else 0.)
+        self.assertAlmostEqual(row['max_active_start_gap_seconds'],1.25)
+        self.assertAlmostEqual(row['max_active_completion_gap_seconds'],1.65)
+        self.assertEqual(row['active_start_deadline_misses'],0)
 
     def test_nonidle_demand_never_skips_even_after_idle_calibration(self):
         row,probes=self.exercise(traffic=lambda i:(190.,1.) if 25<=i<=35 else
