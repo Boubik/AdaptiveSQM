@@ -118,3 +118,32 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(overview.diagnostics(row)['native_calls_per_second'])
         row['subprocess_calls_total']['route']=True
         self.assertIsNone(overview.diagnostics(row)['native_calls_per_second'])
+
+
+    def test_normalized_session_costs_require_measured_counters(self):
+        row=dict(worker_elapsed_seconds=100,worker_cpu_seconds=3,samples_total=100,
+                 subprocess_calls_total=dict(route=100,ifconfig=20,netstat=100,ping=300,ipfw=200))
+        result=overview.diagnostics(row)
+        self.assertEqual(result['cpu_ms_per_sample'],30.)
+        self.assertEqual(result['native_calls_per_sample'],7.2)
+        self.assertEqual(result['samples_per_minute'],60.)
+        for samples in (None,0,True,1.5,-1,10**400):
+            result=overview.diagnostics(dict(row,samples_total=samples))
+            for key in ('cpu_ms_per_sample','native_calls_per_sample','samples_per_minute'):
+                self.assertIsNone(result[key])
+        row['subprocess_calls_total'].pop('route')
+        self.assertIsNone(overview.diagnostics(row)['native_calls_per_sample'])
+        self.assertEqual(overview.diagnostics(row)['cpu_ms_per_sample'],30.)
+
+    def test_invalid_timestamp_or_overflow_does_not_break_overview(self):
+        for invalid in (None,True,-1,float('nan'),float('inf'),10**400,'123'):
+            with patch.object(sqm,'load_metrics',return_value=dict(updated_at=invalid)), \
+                 patch.object(sqm,'read_history',return_value=[dict(updated_at=1),dict(updated_at=invalid)]):
+                result=overview.overview()
+                self.assertFalse(result['available'])
+                self.assertFalse(result['history_available'])
+                self.assertEqual(result['history'],[])
+                json.dumps(result,allow_nan=False)
+        self.assertIsNone(overview.number(10**400))
+        row=overview.diagnostics(dict(worker_cpu_seconds=1e308,samples_total=1))
+        self.assertIsNone(row['cpu_ms_per_sample'])
