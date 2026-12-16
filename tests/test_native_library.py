@@ -156,6 +156,9 @@ class NativeLibraryTests(unittest.TestCase):
                 yield Mock()
             finally:
                 self.assertTrue(owned[0].closed)
+                self.assertIsNone(owned[0].reader)
+                self.assertIsNone(owned[0].cli)
+                self.assertIsNone(owned[0].clock)
         with patch.object(lib,'counter_library',side_effect=library), \
                 patch.object(counters,'CounterReader',return_value=reader):
             factory=lib.finite_counter_factory(self.source,self.sha)
@@ -167,3 +170,22 @@ class NativeLibraryTests(unittest.TestCase):
             self.assertEqual(cli.call_count,4)
             with self.assertRaises(ValueError):
                 source()
+
+
+    def test_counter_fault_drops_reader_and_callbacks_before_context_exit(self):
+        import native_counter_source as counters
+        reader=Mock()
+        reader.collect.side_effect=OSError('private')
+        cli=Mock(return_value=(100,200))
+        source=counters.PinnedCounter(reader,'pppoe0',cli)
+        with self.assertRaises(ValueError):
+            source()
+        self.assertTrue(source.closed)
+        self.assertEqual(source.failure,'native_read')
+        self.assertFalse(source.last_bracketed)
+        for key in ('reader','cli','clock'):
+            self.assertIsNone(getattr(source,key))
+        source.retire()
+        with self.assertRaises(ValueError):
+            source()
+        reader.collect.assert_called_once()
