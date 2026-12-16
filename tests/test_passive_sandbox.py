@@ -54,6 +54,35 @@ class SandboxTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.collect()
 
+    def test_retired_client_revokes_frame_reads_and_releases_access_references(self):
+        for mode in ('explicit','complete','failure'):
+            sock,proc,guard=Mock(),Mock(),Mock()
+            proc.poll.return_value=None
+            proc.wait.return_value=0
+            client=sandbox.Client(sock,proc,guard,1)
+            with patch.object(sandbox.broker_ipc,'read_frame',
+                    return_value=json.dumps(row() if mode!='failure' else dict(row(),ok=False)).encode()) as read:
+                if mode=='explicit':
+                    client.retire()
+                elif mode=='complete':
+                    self.assertEqual(client.collect()['accepted_headers'],6)
+                else:
+                    with self.assertRaises(ValueError):
+                        client.collect()
+                self.assertTrue(client.closed)
+                self.assertIsNone(client.sock)
+                self.assertIsNone(client.proc)
+                self.assertIsNone(client.guard)
+                counts=(read.call_count,sock.sendall.call_count,proc.poll.call_count,guard.call_count)
+                client.retire()
+                with self.assertRaises(ValueError):
+                    client.collect()
+                with self.assertRaises(ValueError):
+                    client._receive()
+                self.assertEqual(counts,(read.call_count,sock.sendall.call_count,
+                                         proc.poll.call_count,guard.call_count))
+                self.assertEqual(client.sequence,int(mode=='complete'))
+
     def test_nonroot_or_wrong_platform_never_opens_descriptors(self):
         with patch.object(sandbox.platform,'system',return_value='Linux'), \
                 patch.object(sandbox,'stage_sources') as stage:

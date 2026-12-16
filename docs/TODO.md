@@ -863,3 +863,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   transport context iterations (success and partial setup faults).
   The socket fixtures exercise actual descriptor closure without raw
   sockets or network traffic; not a FreeBSD resource soak.
+
+- [x] Revoke passive sandbox parent IPC/process/guard references on
+  completion, terminal error and explicit retirement. Refuse escaped
+  direct frame reads; retain only bounded timing and count diagnostics.
+  Socket closing and child reaping remain the launch context's duty.
+  Regression test covers all three retirement paths.

@@ -214,7 +214,11 @@ class Client:
         self.closed=False
 
     def retire(self):
+        # The launch context owns actual socket close and process reaping.
+        # Revoke escaped client references immediately, including direct
+        # frame reads. Keep only the bounded accounting for reports.
         self.closed=True
+        self.sock=self.proc=self.guard=None
 
     def event_timing(self):
         if not self.event_wait_ms or self.sequence!=self.count or any(
@@ -225,6 +229,8 @@ class Client:
                 for name,values in self._timings.items()}
 
     def _receive(self):
+        if self.closed:
+            raise ValueError('Capture sandbox closed')
         raw=channel.decode(broker_ipc.read_frame(self.sock,max_size=512))
         if (type(raw) is dict and set(raw)=={'schema','ok','sequence','failure_code'} and
                 type(raw['schema']) is int and raw['schema']==1 and raw['ok'] is False and
@@ -284,13 +290,13 @@ class Client:
                     self._timings[name].append(value)
             self.sequence+=1
             if self.sequence==self.count:
-                self.closed=True
+                self.retire()
             if readable is not None:
                 self.ready_wakes+=int(readable)
                 self.timeout_wakes+=int(not readable)
             return row
         except BaseException:
-            self.closed=True
+            self.retire()
             raise
 
 
