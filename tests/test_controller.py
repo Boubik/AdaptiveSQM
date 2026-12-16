@@ -202,12 +202,32 @@ class Tests(unittest.TestCase):
 
     def test_fast_sampling_does_not_replace_minimum_evidence_duration(self):
         ctl=sqm.Controller((40.,8.),(300.,60.))
-        for t in range(1,21):
+        for t in range(1,13):
             self.assertIsNone(ctl.step(t*.25,(200.,41.),(195.,1.),1.))
+        decision=ctl.step(3.25,(200.,41.),(195.,1.),1.)
+        self.assertEqual(decision,(0,205.,'increase_down'))
+        ctl.applied(3.25,(200.,41.),decision)
+        self.assertEqual(ctl.probe['before'],195.)
         ctl.reset()
         for t in (1.,1.75,2.5,3.25):
             self.assertIsNone(ctl.step(t,(200.,41.),(195.,1.),1.))
         self.assertEqual(ctl.step(4.,(200.,41.),(195.,1.),1.),(0,205.,'increase_down'))
+
+    def test_fast_window_cannot_hide_intervening_bad_quality_or_demand(self):
+        for fault in ('quality','filtered','demand'):
+            ctl=sqm.Controller((40.,8.),(300.,60.))
+            for tick in range(1,14):
+                # Anchors for the final tick are 1,4,7,10,13.
+                bad=tick in (2,5,8,11)
+                traffic=(1.,1.) if fault=='demand' and bad else (195.,1.)
+                delay=35. if fault=='filtered' and bad else 1.
+                self.assertIsNone(ctl.step(tick*.25,(200.,41.),traffic,delay,
+                    raw=1.,probe_quality_ok=not(fault=='quality' and bad)))
+            for tick in range(14,26):
+                decision=ctl.step(tick*.25,(200.,41.),(195.,1.),1.)
+                if decision is not None:
+                    break
+            self.assertEqual(decision,(0,205.,'increase_down'))
 
     def test_increase_baseline_excludes_opposite_direction_load(self):
         ctl=sqm.Controller((40.,8.),(300.,60.))
