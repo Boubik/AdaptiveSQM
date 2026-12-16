@@ -18,7 +18,7 @@ KEYS={'sequence','observed_rates_kbit','verified_rates_kbit','traffic_mbps',
 
 
 def number(v,maximum):
-    return type(v) in (int,float) and math.isfinite(v) and 0<=v<=maximum
+    return type(v) in (int,float) and 0<=v<=maximum and math.isfinite(v)
 
 
 def rates(v):
@@ -123,7 +123,7 @@ class Projection:
             raise ValueError('Invalid verified rollback telemetry')
         changed=sum(a!=b for a,b in zip(before,after))
         if (changed!=int(row['committed']) or (self.previous is not None and before!=self.previous) or
-                (row['gain_confirmed'] and row['committed'])):
+                (row['gain_confirmed'] and (row['committed'] or self.gains>=self.writes))):
             raise ValueError('Inconsistent verified rate projection')
         now=time.time() if now is None else now
         if not number(now,2**53):
