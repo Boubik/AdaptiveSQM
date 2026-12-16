@@ -1219,3 +1219,120 @@ class RenewalCancellationTests(unittest.TestCase):
                         self.assertEqual(json.loads(path.read_text()),journal)
                         sync.assert_not_called()
                 self.assertEqual((path.parent/'last-reload-recovery.json').exists(),fault!='before_archive')
+
+
+class PairedRuntimeTests(unittest.TestCase):
+    def test_paired_mode_refuses_unbounded_mixed_or_nonrotating_selection(self):
+        for count,changes in ((None,{}),(20,{}),(121,{}),(32,dict(rotate_workers=False)),
+                (32,dict(native_rotation_trial=False)),(32,dict(counter_source_factory=Mock())),
+                (32,dict(probe_source_factory=Mock())),(32,dict(counter_fault_fallback=True))):
+            options=dict(rotate_workers=True,native_rotation_trial=True,paired_source_factory=Mock())
+            options.update(changes)
+            with patch.object(runtime.native_backend,'native_preflight') as preflight:
+                with self.assertRaises(ValueError):
+                    runtime.run(runtime.from_supervisor(args(),'a'*64,count),9,2,
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),**options)
+                preflight.assert_not_called()
+                options['paired_source_factory'].assert_not_called()
+
+    def test_shared_pair_preparation_runtime_and_teardown(self):
+        from contextlib import ExitStack,contextmanager,nullcontext
+        import native_library as lib
+        import native_measurement_epoch as paired
+        import native_counter_source as counters
+        import native_echo as echo
+        local=b'\xc0\x00\x02\x0a'
+        for fault in ('none','quorum','parity','scope','callback'):
+            with self.subTest(fault=fault),ExitStack() as patches:
+                events=[]
+                journal=[False]
+                evidence=Mock(identity='a'*64,route='b'*64,rates=(155000,30000))
+                reader=Mock(source='c'*64)
+                reader.collect.return_value=evidence
+                reader.sources.return_value=reader.source
+                reader.route.return_value=evidence.route
+                gate=Mock()
+                gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
+                owner=lib.CounterEpochOwner(Mock(),Mock(),1)
+                native_reader=Mock()
+                native_reader.collect.return_value=dict(schema=1,ifindex=7,
+                    counters=[101,201] if fault=='parity' else [100,200])
+                rounds=Mock()
+                rounds.collect.return_value=(None,None,10.) if fault=='quorum' else (10.,11.,12.)
+                @contextmanager
+                def transport(*args):
+                    events.append('socket_open')
+                    try:
+                        yield Mock()
+                    finally:
+                        events.append('socket_close')
+                @contextmanager
+                def factory(interface,targets,cli,guard):
+                    with paired.measurement_epoch(owner,interface,targets,local,
+                            Mock(return_value=local),cli,guard) as pair:
+                        yield pair
+                @contextmanager
+                def backend(*args,**kwargs):
+                    self.assertEqual(native_reader.collect.call_count,1)
+                    self.assertEqual(rounds.collect.call_count,1)
+                    journal[0]=True
+                    events.append('journal')
+                    yield Mock()
+                    journal[0]=False
+                def drive(policy,_backend,collector,worker,**kwargs):
+                    self.assertTrue(journal[0])
+                    self.assertTrue(collector.require_verified_intervals)
+                    self.assertEqual((kwargs['count'],kwargs['rotate_at'],kwargs['worker_budget']),(32,20,32))
+                    events.append('drive')
+                    with kwargs['boundary']():
+                        if fault=='scope':
+                            reader.route.return_value='d'*64
+                        elif fault=='callback':
+                            rounds.collect.side_effect=OSError('fixture')
+                        self.assertEqual(collector.read_counters(verify=True),(100,200))
+                        self.assertEqual(collector.probe_replies(),(10.,11.,12.))
+                    for _ in range(2):
+                        with worker(list(policy.rates),(30.,30.),32):
+                            self.assertEqual(events.count('socket_open'),1)
+                            self.assertNotIn('socket_close',events)
+                    return dict(ok=True)
+                for obj,name,kw in (
+                    (runtime.native_backend,'native_preflight',{}),
+                    (runtime.native_backend,'inherited_supervisor',dict(return_value=Mock())),
+                    (runtime.native_backend,'lifecycle_guard',{}),
+                    (runtime.native_backend,'supervised_lease',dict(return_value=nullcontext(Mock()))),
+                    (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
+                    (runtime.native_backend,'FirewallEpoch',dict(return_value=gate)),
+                    (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
+                    (runtime.broker_evidence,'Reader',dict(return_value=reader)),
+                    (runtime,'startup_observation',dict(return_value=nullcontext(('stamp',evidence)))),
+                    (runtime.sqm,'configure_targets',{}),(runtime.sqm,'configure_binding',{}),
+                    (runtime.sqm,'IFACE',dict(new='fixture')),(runtime.sqm,'emit',{}),
+                    (runtime.sqm,'run',dict(return_value='fixture')),
+                    (runtime.sqm,'parse_counters',dict(return_value=(100,200))),
+                    (runtime.os.path,'lexists',dict(side_effect=lambda _:journal[0])),
+                    (runtime.worker_runtime,'session',dict(return_value=nullcontext((Mock(),Mock())))),
+                    (runtime.session_lifecycle,'run_rotating',dict(side_effect=drive)),
+                    (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool'))),
+                    (counters,'CounterReader',dict(return_value=native_reader)),
+                    (echo,'freebsd_echo_transport',dict(side_effect=transport)),
+                    (echo,'EchoRounds',dict(return_value=rounds))):
+                    patches.enter_context(patch.object(obj,name,**kw))
+                def run():
+                    return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),
+                        paired_source_factory=factory,rotate_workers=True,native_rotation_trial=True)
+                if fault=='none':
+                    self.assertTrue(run()['ok'])
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                self.assertEqual(events,['socket_open','socket_close'] if fault in ('quorum','parity')
+                                 else ['socket_open','journal','drive','socket_close'])
+                self.assertIsNone(owner.active)
+                self.assertFalse(owner.busy)
+                if fault in ('quorum','parity'):
+                    runtime.native_backend.begin_backend.assert_not_called()
+                    runtime.worker_runtime.session.assert_not_called()
+                runtime.trusted_measurements.cli_sources.assert_not_called()
+                owner.retire()
