@@ -137,8 +137,8 @@ class MeasurementProfileTests(unittest.TestCase):
         import native_api_shadow as shadow
         sqm=measurement.sqm
         state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
-        for counter_native,echo_native,verify_full in ((False,False,False),(True,False,False),
-                (False,True,False),(True,True,False),(True,False,True)):
+        for counter_native,echo_native,verify_full,verify_all in ((False,False,False,False),(True,False,False,False),
+                (False,True,False,False),(True,True,False,False),(True,False,True,False),(True,True,False,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -190,8 +190,8 @@ class MeasurementProfileTests(unittest.TestCase):
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
                     stack.enter_context(patch.object(obj,name,**kw))
-                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full)
-                self.assertEqual(result['measurement_mode'],'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
+                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,verify_all=verify_all)
+                self.assertEqual(result['measurement_mode'],'guarded_native_strict' if verify_all else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
@@ -199,7 +199,7 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertFalse(result['native_backend_active'])
                 self.assertEqual(result['probe_rounds'],20)
                 self.assertEqual(result['native_counter_reads_including_final'],22 if counter_native else 0)
-                self.assertEqual(result['counter_cli_parity_checks'],22 if verify_full else 4 if counter_native else 0)
+                self.assertEqual(result['counter_cli_parity_checks'],22 if verify_full or verify_all else 4 if counter_native else 0)
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
                 self.assertEqual(native_echo.freebsd_echo_transport.call_count,int(echo_native))
                 self.assertEqual(native_library.counter_library.call_count,int(counter_native))
@@ -325,7 +325,10 @@ class MeasurementProfileTests(unittest.TestCase):
     def test_mixed_profile_selection_refuses_invalid_modes_before_any_native_action(self):
         for options in (dict(use_native=True,native_echo=False),
                         dict(use_native=False,native_counters=1),
-                        dict(use_native=False,native_echo='yes')):
+                        dict(use_native=False,native_echo='yes'),
+                        dict(use_native=False,verify_all=True),
+                        dict(use_native=True,verify_all=1),
+                        dict(use_native=True,verify_full=True,verify_all=True)):
             with patch.object(measurement.subprocess,'run') as run:
                 with self.assertRaises(ValueError):
                     measurement.native_profile(**options)
