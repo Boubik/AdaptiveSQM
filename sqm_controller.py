@@ -398,7 +398,10 @@ class Controller:
             if rates[i]<=self.floors[i]: self.reason='at_minimum'; return None
             fraction=((.10,.15) if kind=='severe' else (.03,.05))[i]
             new=max(self.floors[i],min(round_rate(rates[i]*(1-fraction),rates[i]),round(rates[i]-.001,3)))
-            new=observable_step(round(rates[i]*1000),round(new*1000),False)/1000
+            old_kbit=round(rates[i]*1000)
+            # Round inward at the hard broker envelope even in legacy/replay.
+            new_kbit=max(round(new*1000),old_kbit-max(1,old_kbit*15//100))
+            new=observable_step(old_kbit,new_kbit,False)/1000
             if new<rates[i]:
                 self.down_until[i]=now+6
                 self.blocked_until[i]=now+120
@@ -425,7 +428,7 @@ class Controller:
                     and traffic[1-i]<.60*rates[1-i]): candidates.append(i)
         if len(candidates)!=1: return None
         i=candidates[0]
-        factor=.03 if all(x[2]<=self.low for x in recent) else .01
+        factor=.03 if all(max(x[2],x[3])<=self.low for x in recent) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
         ceiling=(5.,5. if rates[i]>=1000. else .5)[i]
         hint=self.learned_hint[i]
@@ -438,11 +441,11 @@ class Controller:
             ceiling=5.
             cap=min(cap,hint)
         new=min(cap,max(round(rates[i]+.001,3),round_rate(rates[i]+min(rates[i]*factor,ceiling)*self.increase_scale[i],rates[i])))
-        if warm:
-            # Exact integer envelope, including rounding at slow rates.
-            old_kbit=round(rates[i]*1000)
-            new=min(new,(old_kbit+min(5000,max(1,old_kbit*3//100)))/1000)
-        new=observable_step(round(rates[i]*1000),round(new*1000),True)/1000
+        # Enforce the exact hard envelope for every proposal, not only
+        # warm starts. The channel and independent broker still recheck.
+        old_kbit=round(rates[i]*1000)
+        new_kbit=min(round(new*1000),old_kbit+min(5000,max(1,old_kbit*3//100)))
+        new=observable_step(old_kbit,new_kbit,True)/1000
         if new<=rates[i]: return None
         return i,new,'increase_'+NAMES[i]
 
