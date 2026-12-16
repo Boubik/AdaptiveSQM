@@ -1016,6 +1016,7 @@ def prepare_paired_epoch(stack,factory,config,cli,reader,evidence,verify,stoppin
     the collector and independent broker, not this source guard.
     """
     prepare=preparation_guard(reader,evidence,verify,stopping)
+    pinned_source=reader.source
     active=False
     def guard():
         if not active:
@@ -1023,7 +1024,8 @@ def prepare_paired_epoch(stack,factory,config,cli,reader,evidence,verify,stoppin
         else:
             verify()
             native_backend.lifecycle_guard()
-            if reader.sources()!=reader.source or reader.route()!=evidence.route:
+            if (reader.source!=pinned_source or reader.sources()!=pinned_source or
+                    reader.route()!=evidence.route):
                 raise ValueError('Paired measurement scope changed')
     guard()
     pair=stack.enter_context(factory(config.interface,config.targets,cli,guard))
@@ -1325,7 +1327,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             nonlocal epoch
                             epoch=stamp
                         try:
-                            return session_lifecycle.run_rotating(policy,backend,collector,worker,
+                            result=session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
                                 wait=lambda:wait_next(collector,stopping),publish=publish_row,
                                 progress=progress,boundary=lambda:gate.hold(epoch),
@@ -1347,6 +1349,15 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 accept_pause_generation=accept_pause_generation if config.count is None else None,
                                 shorten_confirmed_rotation_hold=config.count is None,
                                 **({'worker_budget':32,'rotate_at':20} if native_rotation_trial else {}))
+                            if pair is not None:
+                                # A successful finite result requires verified
+                                # teardown under the same vendor generation.
+                                # Fault paths still unwind the outer stack.
+                                with gate.hold(epoch):
+                                    source_stack.close()
+                                    if not pair.closed or not collector.retired:
+                                        raise ValueError('Paired source teardown incomplete')
+                            return result
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
