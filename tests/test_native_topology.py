@@ -152,14 +152,14 @@ class TopologyTests(unittest.TestCase):
             combined(good_s[:-1],good_q,-1)
             # Second acquisition failure must not publish the first decoded
             # scheduler results. Exercise the shared single-buffer pipeline.
-            for sch,sl,queue,ql in (
+            for sch_data,sl,queue_data,ql in (
                     (good_s,len(good_s),None,len(good_q)),
                     (good_s,len(good_s),good_q,0),
                     (good_s,len(good_s),good_q,1024*1024+1),
                     (None,len(good_s),good_q,len(good_q))):
                 out=(ctypes.c_uint64*2)(99,98)
                 params=(ctypes.c_int64*14)(*([97]*14))
-                result=fused(sch,sl,queue,ql,ids,queues,out,params)
+                result=fused(sch_data,sl,queue_data,ql,ids,queues,out,params)
                 self.assertEqual(result,-1)
                 self.assertEqual(list(out),[99,98])
                 self.assertEqual(list(params),[97]*14)
