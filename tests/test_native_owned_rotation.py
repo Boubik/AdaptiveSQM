@@ -72,7 +72,7 @@ class OwnedRotationTests(unittest.TestCase):
             lease.assert_not_called()
 
     def test_real_source_ownership_boundary_and_failure_retirement(self):
-        for fault in ('none','quorum','generation','final_state'):
+        for fault in ('none','quorum','generation','final_state','cleanup'):
             with self.subTest(fault=fault):
                 active=[]
                 stamps=[]
@@ -94,6 +94,8 @@ class OwnedRotationTests(unittest.TestCase):
                         yield obj
                     finally:
                         self.assertEqual(active.pop(),label)
+                        if fault=='cleanup' and label=='probe':
+                            raise OSError('private cleanup')
                 gate=Mock()
                 @contextmanager
                 def hold(stamp=None):
