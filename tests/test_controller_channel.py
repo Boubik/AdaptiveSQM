@@ -156,6 +156,51 @@ class ChannelTests(unittest.TestCase):
         self.assertTrue(cl.closed)
         s.close.assert_called_once()
 
+    def test_client_refuses_worker_proposals_outside_trusted_gate_and_envelope(self):
+        for decision,changes in (
+            ([0,205000,'increase_down'],dict(increase_allowed=[False,True])),
+            ([0,205000,'increase_down'],dict(gain_state='hold')),
+            ([0,205001,'increase_down'],{}),
+            ([1,42231,'increase_up'],{}),
+            ([0,169999,'decrease_down_severe'],{}),
+            ([0,195000,'rollback_probe_congestion'],dict(gain_state='idle'))):
+            with self.subTest(decision=decision,changes=changes):
+                sock=Mock()
+                cl=client.Client(sock,native.RATES,native.FLOORS,native.CAPS)
+                cl.exchange=Mock(return_value=dict(schema=1,kind='proposal',sequence=1,
+                    decision=decision,state='a'*64))
+                with self.assertRaises(ValueError):
+                    cl.step(dict(self.sample(1),**changes))
+                self.assertTrue(cl.closed)
+                self.assertIsNone(cl.pending)
+                self.assertEqual(cl.sequence,0)
+                self.assertEqual(cl.rates,native.RATES)
+                sock.close.assert_called_once()
+
+    def test_client_accepts_exact_envelope_and_does_not_block_reduction(self):
+        for decision,changes in (
+            ([0,205000,'increase_down'],dict(increase_allowed=[True,False],gain_state='idle')),
+            ([0,170000,'decrease_down_severe'],dict(increase_allowed=[False,False])),
+            ([0,195000,'rollback_probe_congestion'],dict(increase_allowed=[False,False],gain_state='rollback'))):
+            cl=client.Client(Mock(),native.RATES,native.FLOORS,native.CAPS)
+            cl.exchange=Mock(return_value=dict(schema=1,kind='proposal',sequence=1,
+                decision=decision,state='a'*64))
+            cl.step(dict(self.sample(1),**changes))
+            self.assertEqual(cl.pending,tuple(decision))
+            self.assertFalse(cl.closed)
+
+    def test_client_reply_frame_rejected_from_header_before_payload(self):
+        import socket
+        import struct
+        left,right=socket.socketpair()
+        with left,right:
+            right.sendall(struct.pack('!H',513))
+            cl=client.Client(left,native.RATES,native.FLOORS,native.CAPS)
+            with self.assertRaisesRegex(ValueError,'frame length'):
+                cl.step(self.sample(1))
+            self.assertTrue(cl.closed)
+            self.assertIsNone(cl.pending)
+
     def test_client_disconnect_after_verified_write_does_not_retry(self):
         s=Mock()
         cl=client.Client(s,native.RATES,native.FLOORS,native.CAPS)
