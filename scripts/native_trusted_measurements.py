@@ -375,8 +375,10 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
     # floor. An externally verified higher bound may tighten it.
     if old.previous is not None:
         minimum_counters=tuple(max(a,b) for a,b in zip(minimum_counters,old.previous[1]))
+    # Transfer the independently pinned reader, not the retired callbacks.
+    reader=old.reader
     old.retire()
-    fresh=trusted_measurements.Collector(old.reader,counters,probes,old.identity,
+    fresh=trusted_measurements.Collector(reader,counters,probes,old.identity,
         old.route,old.floors,compact_poll=old.compact_poll,lean_idle=old.lean_idle,
         lean_demand=old.lean_demand)
     try:
