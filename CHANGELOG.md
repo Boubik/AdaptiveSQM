@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — RC5 development
+- Preserve the already learned idle RTT reference across verified same-epoch ICMP quorum recovery and bounded counter timing resynchronization in the continuous isolated runtime. No wall-clock expiry for that reference, including extended pauses and continuous demand. Reset all transient RTT/counter/quality/gain state; fresh measurements and normal authorization remain mandatory. Unknown or changed generation, counter regression, route absence/change and new measurement epochs retain conservative invalidation. Do not learn a congested link as idle baseline or restore a reference across service restarts.
+- Report whether recovery preserved calibration or requires relearning in bounded diagnostics and GUI logs. Live target validation and final candidate packaging remain pending.
+
 ## 1.17.0-rc4 — controlled target candidate (not released)
 - Recover a fully committed but unconfirmed upward probe after ordinary ICMP quorum loss in the continuous isolated runtime. Reap the controller, retain the exact journal and original generation, wait without writes, require two fresh quorum rounds, and use the existing independent broker transaction to undo only the exact pending increase. Resume a new controller epoch with conservative holds and recalibration. Ambiguous source, route, counters, generation, live rates, journal or uncertain write remain fail-closed.
 - Log validated interrupted-probe rollback separately from throughput samples; clear uncertain learned gain evidence and preserve the original configured recovery anchor. Report checkout/installed version mismatches explicitly. Show rollback events in the GUI recovery log filter.
