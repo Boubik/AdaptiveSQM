@@ -1040,3 +1040,12 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Stop during old-source teardown prevents replacement setup. Extend
   virtual renewal matrix with quorum failure, teardown mutation/stop
   and reset between successful preflight and replacement prime.
+- [x] Combined native adapter integration for complete source renewal,
+  not just worker rotation. One CounterEpochOwner, three fresh counter
+  adapters/echo transports/collectors; actual echo codec and parity
+  logic, virtual kernel counters and transport. Successful 45-sample
+  run expects 51 bracketed reads, 102 CLI endpoints and 48 probe
+  rounds (144 requests), no writes, fresh calibration. Four scenarios
+  include stale packets in a new preflight and typed counter/echo
+  preparation failure before replacement worker creation. No target
+  or installed activation; native FreeBSD validation still needed.

@@ -1627,3 +1627,144 @@ class RotationTests(unittest.TestCase):
                     worker_budget=32,rotate_at=20,measurement_epochs=factory,**options)
         factory.assert_not_called()
         self.assertEqual(self.clients,[])
+
+    def test_native_owner_reuses_library_across_fresh_rotating_measurement_contexts(self):
+        import struct
+        from collections import deque
+        from unittest.mock import Mock
+        import native_counter_source as native
+        import native_library
+        import native_echo as echo
+        import trusted_measurements as tm
+        from broker_policy import CounterEpochFault,ProbeEpochFault
+        local=bytes((192,0,2,10))
+        targets=tuple(bytes((198,51,100,i)) for i in (1,2,3))
+        for fault in ('none','stale','counter','echo'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                owner=native_library.CounterEpochOwner(Mock())
+                adapters=[]
+                collectors=[]
+                probes=[]
+                clients=[]
+                rows=[]
+                events=[]
+                stale=[]
+                offset=[0.]
+                sent=[0]
+                random=iter(range(1,1000))
+                cli=Mock(side_effect=lambda:v.counts)
+                readers=[]
+                def create_reader(_library):
+                    reader=Mock()
+                    reader.collect.side_effect=lambda iface:dict(schema=1,
+                        ifindex=8 if fault=='counter' and len(adapters)==2 else 7,
+                        counters=list(v.counts))
+                    readers.append(reader)
+                    return reader
+                def reply(request,i):
+                    body=b'\0\0\0\0'+request[4:]
+                    body=body[:2]+struct.pack('!H',echo.checksum(body))+body[4:]
+                    return struct.pack('!BBHHHBBH4s4s',0x45,0,20+len(body),
+                        0,0,64,1,0,targets[i],local)+body
+                class Transport:
+                    def __init__(self,epoch):
+                        self.epoch=epoch
+                        self.queue=deque(stale if fault=='stale' and epoch==2 else [])
+                    def send(self,i,data):
+                        if fault=='echo' and self.epoch==2:
+                            raise OSError('fixture new echo transport fault')
+                        sent[0]+=1
+                        packet=(i,reply(data,i))
+                        if self.epoch==1:
+                            if i==0:
+                                stale.clear()
+                            stale.append(packet)
+                        self.queue.append(packet)
+                    def receive(self,timeout):
+                        if not self.queue:
+                            offset[0]+=timeout
+                            return None
+                        offset[0]+=.01
+                        return self.queue.popleft()
+                @contextmanager
+                def measurements(rates):
+                    self.assertEqual(rates,(200000,40000))
+                    if adapters:
+                        self.assertTrue(adapters[-1].closed)
+                        self.assertTrue(probes[-1].closed)
+                        self.assertTrue(collectors[-1].retired)
+                        self.assertTrue(clients[-1].closed)
+                    with owner.open('pppoe0',cli,lambda:None) as counter:
+                        adapters.append(counter)
+                        epoch=len(adapters)
+                        transport=Transport(epoch)
+                        rounds=echo.EchoRounds(local,targets,clock=lambda:v.now+offset[0],
+                            random_bytes=lambda n:next(random).to_bytes(n,'big'))
+                        probe=echo.EchoSource(rounds,transport)
+                        probes.append(probe)
+                        events.append('source_enter')
+                        try:
+                            with tm.owned_sources(counter,probe) as pair:
+                                c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                                collectors.append(c)
+                                yield c
+                        finally:
+                            probe.retire()
+                            events.append('source_exit')
+                @contextmanager
+                def worker(rates,holds,budget):
+                    self.assertEqual(probes[-1].completed,1)  # preflight, before IPC
+                    client=LocalClient(rates,holds)
+                    clients.append(client)
+                    events.append('worker_enter')
+                    try:
+                        yield client,lambda:None
+                    finally:
+                        client.close()
+                        events.append('worker_exit')
+                def wait(c):
+                    self.assertIs(c,collectors[-1])
+                    v.advance((.1,.1))
+                    offset[0]=0.
+                def run():
+                    return session_lifecycle.run_rotating(v.policy,v.backend,None,worker,
+                        count=45,stopping=lambda:False,wait=wait,publish=rows.append,
+                        progress=lambda:None,worker_budget=32,rotate_at=20,
+                        measurement_epochs=measurements)
+                with patch.object(native,'CounterReader',side_effect=create_reader):
+                    if fault in ('counter','echo'):
+                        with self.assertRaises(CounterEpochFault if fault=='counter' else ProbeEpochFault):
+                            run()
+                        self.assertEqual(len(clients),1)
+                        self.assertEqual(len(rows),20)
+                        self.assertEqual(len(adapters),2)
+                        self.assertTrue(owner.closed)
+                        self.assertEqual(v.journal()['allowed'],[[200.,40.]])
+                    else:
+                        result=run()
+                        self.assertEqual((result['rotations'],result['samples']),(2,45))
+                        self.assertTrue(result['restored'])
+                        self.assertEqual(events,['source_enter','worker_enter','worker_exit','source_exit']*3)
+                        self.assertEqual([a.native_reads for a in adapters],[22,22,7])
+                        self.assertEqual([a.parity_checks for a in adapters],[22,22,7])
+                        self.assertEqual([p.completed for p in probes],[21,21,6])
+                        self.assertEqual(cli.call_count,102)
+                        self.assertEqual(sent[0],144)
+                        self.assertFalse(rows[20]['baseline_ready'])
+                        self.assertFalse(rows[40]['baseline_ready'])
+                        # Stale packets were consumed in the new source's
+                        # preflight, never turned into a traffic sample.
+                        self.assertEqual(tuple(round(x,3) for x in rows[20]['probe_replies_ms']),
+                                         (10.,20.,30.))
+                        self.assertFalse(v.path.exists())
+                        self.assertFalse(owner.closed)
+                        self.assertEqual(owner._minimum,v.counts)
+                self.assertEqual(v.writes,[])
+                self.assertTrue(v.policy.closed)
+                self.assertTrue(all(c.closed for c in clients))
+                self.assertTrue(all(c.retired for c in collectors))
+                self.assertTrue(all(a.closed for a in adapters))
+                self.assertTrue(all(p.closed for p in probes))
+                self.assertEqual(len(readers),len(adapters))
+                owner.retire()
