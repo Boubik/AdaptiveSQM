@@ -69,6 +69,10 @@ class PinnedCounter:
         self.last_parity_at=self.last_read_at=None
         self.last_bracketed=False
 
+    def require_open(self):
+        if self.closed:
+            raise ValueError('Counter epoch retired during observation')
+
     def read(self,*,verify=False):
         if self.closed or type(verify) is not bool:
             raise ValueError('Counter epoch closed or invalid policy')
@@ -76,6 +80,7 @@ class PinnedCounter:
         try:
             stage='native_epoch'
             started=self.clock() if self.max_parity_seconds is not None else None
+            self.require_open()
             if self.max_parity_seconds is not None and (type(started) not in (int,float) or
                     not math.isfinite(started) or started<0 or
                     (self.last_read_at is not None and started<self.last_read_at)):
@@ -86,8 +91,10 @@ class PinnedCounter:
                     (self.parity_interval is not None and self.native_reads%self.parity_interval==0))
             stage='cli_before' if verify else 'native_read'
             first=self.cli() if verify else None
+            self.require_open()
             stage='native_read'
             row=self.reader.collect(self.interface)
+            self.require_open()
             stage='native_schema'
             if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
                     type(row['schema']) is not int or row['schema']!=1 or
@@ -107,6 +114,7 @@ class PinnedCounter:
                     raise ValueError('CLI counter epoch changed')
                 stage='cli_after'
                 last=self.cli()
+                self.require_open()
                 stage='cli_parity'
                 if (type(first) is not tuple or type(last) is not tuple or
                         not pair(first) or not pair(last) or
@@ -115,6 +123,7 @@ class PinnedCounter:
             if started is not None:
                 stage='native_epoch'
                 ended=self.clock()
+                self.require_open()
                 if (type(ended) not in (int,float) or not math.isfinite(ended) or ended<started or
                         (not verify and ended-self.last_parity_at>=self.max_parity_seconds)):
                     raise ValueError('Native counter parity deadline exceeded')
