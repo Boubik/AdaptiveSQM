@@ -40,7 +40,7 @@ def cadence(idle_seconds,low_seconds):
 
 def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warning,
          passive,active_age,active_quorum,idle_seconds=IDLE_MAX_AGE,
-         low_seconds=LOW_DEMAND_MAX_AGE):
+         low_seconds=LOW_DEMAND_MAX_AGE,deadline_margin=0.):
     """Choose a probe for an offline trace; no result implies write permission.
 
     Require a current active observation whenever the controller may act.
@@ -54,6 +54,8 @@ def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warni
             (active_age is not None and not number(active_age,0,2**53))):
         raise ValueError('Invalid shadow probe context')
     cadence(idle_seconds,low_seconds)
+    if not number(deadline_margin,0,2.5):
+        raise ValueError('Invalid research deadline margin')
     fresh=freshness(passive)
     if strict or pending or transition or not ready:
         return 'strict'
@@ -64,10 +66,12 @@ def plan(*,mode,ready,pending,transition,strict,passive_comparable,passive_warni
     if passive['saturated'] or passive_warning:
         return 'passive_uncertain'
     if mode=='idle':
-        return 'idle_periodic' if active_age>=idle_seconds else 'skip_idle'
+        return ('idle_periodic' if active_age>=idle_seconds else
+                'idle_deadline_margin' if active_age+deadline_margin>idle_seconds else 'skip_idle')
     if not passive_comparable or not fresh:
         return 'passive_insufficient'
-    return 'low_periodic' if active_age>=low_seconds else 'skip_low'
+    return ('low_periodic' if active_age>=low_seconds else
+            'low_deadline_margin' if active_age+deadline_margin>low_seconds else 'skip_low')
 
 
 class CadenceTracker:
@@ -79,11 +83,13 @@ class CadenceTracker:
     Caller must reset at every source/route/vendor measurement boundary.
     """
     def __init__(self,*,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE,
-                 cautious=False,high_ms=30.):
+                 cautious=False,high_ms=30.,deadline_margin=0.):
         cadence(idle_seconds,low_seconds)
-        if type(cautious) is not bool or not number(high_ms,1,1000):
+        if (type(cautious) is not bool or not number(high_ms,1,1000) or
+                not number(deadline_margin,0,2.5)):
             raise ValueError('Invalid cautious cadence policy')
         self.cautious,self.high_ms=cautious,high_ms
+        self.deadline_margin=deadline_margin
         self.clean_rounds=0
         self.previous_mode=None
         self.pending_qualifies=False
@@ -114,6 +120,7 @@ class CadenceTracker:
             active_age=None if self.last_active is None or gap else at-self.last_active,
             active_quorum=self.quorum and not gap,
             idle_seconds=self.idle_seconds,low_seconds=self.low_seconds,
+            deadline_margin=self.deadline_margin,
             **dict(fields,strict=True) if gap else fields)
         # For cautious scheduling, do not carry qualification from an
         # old demand mode, an unresolved write or invalid passive context.
@@ -255,7 +262,7 @@ class Episodes:
 
 
 def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_MAX_AGE,
-            cautious=False):
+            cautious=False,deadline_margin=0.):
     """Compare proposed cadence with an always-probe reference trace.
 
     Every row contains actual/reference active replies for evaluation.
@@ -269,7 +276,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
     cadence(idle_seconds,low_seconds)
     previous=last_active=None
     tracker=CadenceTracker(idle_seconds=idle_seconds,low_seconds=low_seconds,
-                           cautious=cautious,high_ms=high_ms)
+                           cautious=cautious,high_ms=high_ms,deadline_margin=deadline_margin)
     outages=Episodes()
     congestion=Episodes()
     max_active_gap=0.
@@ -328,7 +335,7 @@ def compare(rows,*,high_ms=30.,idle_seconds=IDLE_MAX_AGE,low_seconds=LOW_DEMAND_
         saved_ping_invocations=3*totals['skipped'],
         reasons=dict(sorted(reasons.items())),
         cadence_seconds=dict(idle=idle_seconds,low_demand=low_seconds),
-        cautious_requalification=cautious,
+        cautious_requalification=cautious,deadline_margin_seconds=deadline_margin,
         max_observed_active_gap_seconds=max_active_gap,
         reference_episodes=dict(quorum_loss=outages.report(),high_rtt=congestion.report()),
         note='Offline counterfactual only; reference RTT and quorum at skipped rows are not available to a live scheduler.')
