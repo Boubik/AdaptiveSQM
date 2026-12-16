@@ -11,7 +11,7 @@ import adaptive_sqm as sqm
 STATE = Path('/var/db/adaptive_sqm')
 
 def number(value):
-    return value if type(value) in (int,float) and math.isfinite(value) else None
+    return value if type(value) in (int,float) and -1e308<=value<=1e308 and math.isfinite(value) else None
 
 def pair(value):
     if not isinstance(value,(list,tuple)) or len(value)!=2:
@@ -34,7 +34,14 @@ def diagnostics(row):
     calls=calls if isinstance(calls,dict) else {}
     names=('route','ifconfig','netstat','ping','ipfw')
     measured=(all(type(calls.get(k)) is int and 0<=calls[k]<=2**53-1 for k in names))
+    samples=row.get('samples_total')
+    samples=samples if type(samples) is int and 0<samples<=2**53-1 else None
+    cpu=ratio(row.get('worker_cpu_seconds'),samples)
+    cadence=ratio(samples,elapsed)
     return dict(native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
+                native_calls_per_sample=ratio(sum(calls[k] for k in names),samples) if measured else None,
+                cpu_ms_per_sample=nonnegative(cpu*1000) if cpu is not None else None,
+                samples_per_minute=nonnegative(cadence*60) if cadence is not None else None,
                 worker_elapsed_seconds=elapsed,
                 cpu_core_fraction=ratio(row.get('worker_cpu_seconds'),elapsed),
                 ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),
@@ -182,6 +189,8 @@ def overview(state=STATE,range_name='recent'):
     if range_name!='recent' and range_name not in sqm.ARCHIVE_RANGES:
         raise ValueError('Unknown overview range')
     sample=sqm.load_metrics(state)
+    if type(sample) is not dict or nonnegative(sample.get('updated_at')) is None:
+        sample=None
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
                 supervisor=supervisor_status(state),
@@ -195,7 +204,11 @@ def overview(state=STATE,range_name='recent'):
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
         # Preserve raw records in storage/diagnostics; only chart projection
         # selects the latest physical row for each exact timestamp.
-        projected={row['updated_at']:project(row) for row in rows}
+        projected={}
+        for row in rows:
+            if type(row) is not dict or nonnegative(row.get('updated_at')) is None:
+                raise ValueError('Invalid history timestamp')
+            projected[row['updated_at']]=project(row)
         result['history']=[projected[stamp] for stamp in sorted(projected)]
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
