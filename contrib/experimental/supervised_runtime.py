@@ -1339,7 +1339,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 shorten_confirmed_rotation_hold=config.count is None,
                                 recover_pending_quorum=config.count is None,
                                 pending_rollback_notice=pending_rollback_notice if config.count is None else None,
-                                preserve_short_calibration=config.count is None,
+                                preserve_calibration=config.count is None,
                                 calibration_generation=(lambda:epoch) if config.count is None else None,
                                 **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
                                 **({'measurement_epochs':measurement_epochs} if renew_measurements else {}),
