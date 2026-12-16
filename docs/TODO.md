@@ -1170,3 +1170,39 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   remote path shifts not visible to local route identity remain a limitation.
 - [ ] Revisit recovery cooldown policy separately; do not weaken broker gain
   confirmation or write authorization to improve responsiveness.
+
+## RC6 development — bounded persistence and write budget
+
+- [x] Add private, bounded idle-reference checkpoints for verified same-boot,
+  same-source, same-route, same-topology and same vendor-generation service
+  restarts. Fresh quorum and non-regressed counters required before restoring
+  only RTT windows. No restored traffic intervals, quality history or write
+  intent. No age-only expiry. Unknown or invalid scope is not reused.
+- [x] Initial checkpoint after calibration; subsequent writes at most once per
+  30 minutes per uninterrupted epoch and only with at least 15 additional
+  eligible idle observations and >=1 ms percentile change or a newly ready
+  target. No write on stable continuous load. Explicit reference invalidation
+  removes the old checkpoint; normal retirement retains it. Storage errors
+  disable advisory persistence. New vendor generation conservatively disables
+  checkpointing in the current policy until a new policy/service epoch.
+- [x] Coalesce positive learned-rate changes in RAM for five minutes; keep
+  lowering/revocation durable immediately. Existing advice validity/age and
+  independent gain evidence remain unchanged.
+- [x] Keep minute recent history; batch five archive records into one durable
+  per-day rewrite without altering aggregation. At most four buffered records
+  may be lost from the long archive on exit; recent history is independent.
+- [x] Keep supervisor freshness at 10 s in isolated runtime, but durably sync
+  unchanged running/waiting status only every five minutes; every phase or
+  identity change is still durable. The generic ephemeral publication path
+  still rejects status and journal paths.
+- [ ] Complete combined RC6 CI and package/stopped target acceptance before
+  freezing candidate. Test actual service restart and same-scope reuse on
+  OPNsense; no native live write authority is granted by checkpoint state.
+- [ ] Re-enable persistent reference checkpoints after verified new generation
+  only after genuinely fresh idle reference in that generation. Reboot/source
+  changes and unobservable remote path changes remain conservative limits.
+- [ ] Evaluate actual disk I/O (filesystem/hypervisor counters), not just
+  application writes. Live metrics and heartbeat remain atomic non-fsync
+  publications at existing cadence; availability remains minute-level;
+  safety-critical recovery/binding/install receipts stay synchronous. Consider
+  availability batching and live publication storage separately with tests.
