@@ -551,6 +551,131 @@ class RotationTests(unittest.TestCase):
         self.assertIn('unconfirmed_increase',self.v.journal())
         self.assertEqual(self.v.writes,[(0,205.)])
 
+    def test_pending_gain_quorum_loss_rolls_back_after_fresh_quorum(self):
+        for direction in (0,1):
+            with self.subTest(direction=direction):
+                self.setUp()
+                notices=[]
+                events=[]
+                rollbacks=[]
+                polls=[]
+                def wait():
+                    if polls:
+                        self.v.advance((.1,.1))
+                        return
+                    traffic=(.5,.5) if self.v.now<16 else (
+                        (195.,1.) if direction==0 else (1.,39.))
+                    self.v.advance(traffic,(None,None,14.) if self.v.backend.gain.probe
+                                   is not None else (10.,12.,14.))
+                def paused():
+                    self.assertTrue(self.clients[-1].closed)
+                    self.assertEqual(len(self.v.writes),1)
+                    self.assertIn('unconfirmed_increase',self.v.journal())
+                    self.assertTrue(self.v.backend.gain.failed)
+                    polls.append(1)
+                    self.v.advance((.1,.1),(None,None,14.) if len(polls)<=3 else (10.,12.,14.))
+                self.wait=wait
+                result=self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
+                    quorum_wait=paused,recover_pending_quorum=True,
+                    lifecycle_notice=lambda **r:events.append(r),
+                    pending_rollback_notice=rollbacks.append)
+                self.assertEqual(polls,[1]*5)
+                self.assertEqual(notices,[('started','probe_quorum_lost'),('completed','probe_quorum_lost')])
+                self.assertEqual(result['samples'],40)
+                self.assertEqual(result['commits'],2)
+                self.assertEqual(result['gain_confirmations'],0)
+                self.assertEqual(len(self.v.writes),2)
+                self.assertEqual(self.v.writes[0][0],direction)
+                self.assertEqual(self.v.writes[1],(direction,(200.,40.)[direction]))
+                self.assertEqual(len(rollbacks),1)
+                self.assertEqual(rollbacks[0].desired,(200000,40000))
+                self.assertEqual([r['sequence'] for r in self.rows],list(range(1,41)))
+                self.assertEqual(sum(r['committed'] for r in self.rows),1)
+                self.assertEqual(sum(r['gain_confirmed'] for r in self.rows),0)
+                self.assertEqual(len([r for r in events if r['event']=='isolated_probe_rollback']),1)
+                recovered=[start for start in self.starts if start[4]==2]
+                self.assertTrue(recovered)
+                for _,rates,holds,journal,_ in recovered:
+                    self.assertEqual(rates,(200000,40000))
+                    self.assertNotIn('unconfirmed_increase',journal)
+                    self.assertGreaterEqual(holds[0],1800.)
+                self.assertTrue(all(c.closed for c in self.clients))
+                self.assertFalse(self.v.path.exists())
+
+    def test_pending_gain_quorum_recovery_refuses_drift_and_uncertain_writes(self):
+        from adaptive_sqm import atomic_json
+        for field in ('route','native','source','counter','journal','postwrite'):
+            with self.subTest(field=field):
+                self.setUp()
+                original=self.wait
+                def wait():
+                    original()
+                    if self.v.backend.gain.probe is not None:
+                        self.v.rtts=(None,None,14.)
+                self.wait=wait
+                calls=[]
+                write=self.v.backend.ops.write_rate
+                def uncertain(*args):
+                    result=write(*args)
+                    if len(self.v.writes)==2:
+                        self.v.rtts=(None,None,14.)
+                    return result
+                if field=='postwrite':
+                    self.v.backend.ops.write_rate=uncertain
+                def paused():
+                    calls.append(1)
+                    self.assertTrue(self.clients[-1].closed)
+                    self.assertEqual(self.v.writes,[(0,205.)])
+                    self.v.advance((.1,.1))
+                    if field=='route':
+                        self.v.route='d'*64
+                    elif field=='native':
+                        self.v.live=(self.v.live[0],(206.,40.),self.v.live[2])
+                    elif field=='source':
+                        self.v.source='e'*64
+                    elif field=='counter':
+                        self.v.counts=(0,0)
+                    elif field=='journal':
+                        j=self.v.journal()
+                        j['initial']=[199.,40.]
+                        atomic_json(self.v.path,j)
+                with self.assertRaises(ValueError):
+                    self.run_cycle(count=40,resync_notice=lambda *_:None,quorum_wait=paused,
+                                   recover_pending_quorum=True,
+                                   pending_rollback_notice=lambda _:self.fail('unsafe rollback receipt'))
+                self.assertTrue(calls)
+                self.assertEqual(self.v.writes,[(0,205.),(0,200.)] if field=='postwrite' else [(0,205.)])
+                self.assertTrue(self.v.path.exists())
+                self.assertIn('unconfirmed_increase',self.v.journal())
+                self.assertTrue(all(c.closed for c in self.clients))
+
+    def test_pending_gain_quorum_timeout_or_stop_keeps_receipt(self):
+        for stop in (False,True):
+            with self.subTest(stop=stop):
+                self.setUp()
+                original=self.wait
+                def wait():
+                    original()
+                    if self.v.backend.gain.probe is not None:
+                        self.v.rtts=(None,None,14.)
+                self.wait=wait
+                calls=[]
+                def paused():
+                    calls.append(1)
+                    self.assertTrue(self.clients[-1].closed)
+                    self.assertEqual(self.v.writes,[(0,205.)])
+                    self.v.advance((.1,.1),(None,None,14.))
+                    self.v.now+=2.
+                    if stop:
+                        self.stop=True
+                with self.assertRaisesRegex(ValueError,'Quorum pause (interrupted by stop|deadline exceeded)'):
+                    self.run_cycle(count=40,resync_notice=lambda *_:None,quorum_wait=paused,
+                                   recover_pending_quorum=True)
+                self.assertTrue(calls)
+                self.assertEqual(self.v.writes,[(0,205.)])
+                self.assertIn('unconfirmed_increase',self.v.journal())
+                self.assertTrue(all(c.closed for c in self.clients))
+
     def test_quorum_pause_stop_retains_receipt_without_writes(self):
         self.wait=lambda:self.v.advance((.5,.5),(None,None,14.))
         def paused():
