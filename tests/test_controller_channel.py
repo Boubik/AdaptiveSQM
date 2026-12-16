@@ -301,3 +301,29 @@ class ChannelTests(unittest.TestCase):
             e.step(dict(self.sample(8),traffic=[.1,.1],gain_state='idle',
                         learned_ceiling=[230000,45000],increase_allowed=[False,False]))
             self.assertEqual(e.ctl.learned_hint,[220. if ceiling[0] else None,45.])
+
+    def test_retired_client_detaches_socket_and_refuses_direct_exchange(self):
+        from unittest.mock import patch
+        for fail in (False,True):
+            sock=Mock()
+            cl=client.Client(sock,native.RATES,native.FLOORS,native.CAPS)
+            if fail:
+                sock.close.side_effect=OSError('fixture')
+                with self.assertRaises(OSError):
+                    cl.close()
+            else:
+                cl.close()
+            self.assertTrue(cl.closed)
+            self.assertIsNone(cl.sock)
+            cl.close()
+            sock.close.assert_called_once()
+            with patch.object(client.broker_ipc,'send_frame') as send, \
+                    patch.object(client.broker_ipc,'read_frame') as read:
+                with self.assertRaises(ValueError):
+                    cl.exchange(self.sample(1))
+                with self.assertRaises(ValueError):
+                    cl.step(self.sample(1))
+                with self.assertRaises(ValueError):
+                    cl.acknowledge_verified(native.RATES)
+                send.assert_not_called()
+                read.assert_not_called()

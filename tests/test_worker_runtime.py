@@ -177,3 +177,30 @@ class WorkerRuntimeTests(unittest.TestCase):
         proc.kill.assert_not_called()
         client.close.assert_called_once()
         emit.assert_called_once()
+
+    def test_escaped_worker_alive_callback_never_polls_after_teardown(self):
+        from unittest.mock import MagicMock,Mock
+        for fail in (False,True):
+            parent,child=MagicMock(),MagicMock()
+            proc=Mock()
+            proc.poll.return_value=None
+            client=Mock(closed=False)
+            with patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                    patch.object(runtime.socket,'socketpair',return_value=(parent,child)), \
+                    patch.object(runtime,'start',return_value=proc), \
+                    patch.object(runtime,'ready'), \
+                    patch.object(runtime.controller_client,'Client',return_value=client):
+                try:
+                    with runtime.session(1,1,10,RATES,FLOORS,CAPS) as (_,alive):
+                        alive()
+                        if fail:
+                            raise RuntimeError('fixture body')
+                except RuntimeError:
+                    self.assertTrue(fail)
+                polls=proc.poll.call_count
+                with self.assertRaisesRegex(ValueError,'Worker session retired'):
+                    alive()
+                self.assertEqual(proc.poll.call_count,polls)
+                proc.kill.assert_called_once()
+                proc.wait.assert_called_once_with(timeout=3)
+                client.close.assert_called_once()

@@ -191,19 +191,24 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
         proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned,
                    diagnostic_history=False)
         client=None
+        active=False
         try:
             child.close()
             client=controller_client.Client(parent,rates,floors,caps)
             ready(parent,True)
             def alive():
+                if not active:
+                    raise ValueError('Worker session retired')
                 status=proc.poll()
                 if status is not None:
                     raise WorkerExited(status)
                 if client.closed:
                     raise ValueError('Worker no longer available')
+            active=True
             alive()
             yield client,alive
         finally:
+            active=False
             # Cleanup is mandatory even if IPC close or advisory logging
             # fails. Never allow a broken log sink to leave a child alive.
             exited=proc.poll()

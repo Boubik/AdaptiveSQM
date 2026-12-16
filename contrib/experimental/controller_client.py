@@ -24,10 +24,15 @@ class Client:
         self.recovery=0
 
     def close(self):
+        if self.closed:
+            return
         self.closed=True
-        self.sock.close()
+        sock,self.sock=self.sock,None
+        sock.close()
 
     def exchange(self,row):
+        if self.closed:
+            raise ValueError('Controller client closed')
         broker_ipc.send_frame(self.sock,channel.encode(row),timeout=1)
         return channel.decode(broker_ipc.read_frame(self.sock,timeout=1))
 

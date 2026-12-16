@@ -905,3 +905,14 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   private staging removal and stale adapter refusal; skip only where
   the ELF compiler is unavailable. This verifies ownership and actual
   ABI execution, not dlclose or resident-memory bounds on FreeBSD.
+
+## RC3 follow-up — controller IPC lifecycle
+
+- [x] Make trusted controller IPC close idempotent and detach socket
+  access before the actual close, including close errors. Refuse direct
+  exchange after retirement. Revoke escaped worker liveness callbacks
+  at session teardown before cleanup; do not poll a retired process.
+  Preserve existing worker kill/reap and journal recovery behavior.
+  Two regression methods; offline and native validation pending.
+- [x] Resource parser correction 638f716 passed full offline CI
+  49782743292; supersedes failed intermediate parser builds.
