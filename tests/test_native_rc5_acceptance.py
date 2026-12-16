@@ -140,10 +140,11 @@ class AcceptanceTests(unittest.TestCase):
             with patch.object(gate.native_integrity,'collect',return_value={}), \
                     patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
                     patch.object(gate,'stopped_state',return_value=initial), \
-                    patch.object(gate,'run_one',return_value={'ok':True}), \
+                    patch.object(gate,'run_one',return_value={'ok':True}) as run, \
                     patch.object(gate.shadows,'run',return_value={'ok':passed,'stages':[]}) as shadow:
                 result=gate.collect('nobody',True,True,True,development=True)
                 self.assertTrue(shadow.call_args.kwargs['guard']())
+                self.assertIn('scripts/native_owned_rotation.py',run.call_args.args[0])
             # A nominal success without actual stage results must fail.
             self.assertFalse(result['ok'])
             self.assertTrue(result['core_ok'])
@@ -197,6 +198,28 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(row['ok'])
         self.assertFalse(row['integrity']['unchanged'])
 
+    def test_native_ownership_report_requires_exact_counts_and_no_activation(self):
+        import json
+        import subprocess
+        argv=('python','-B','scripts/native_owned_rotation.py','--fixture-user','nobody')
+        fields=dict(samples=45,workers=3,rotations=2,virtual_writes=0,
+                    owned_worker_observations=3,native_observations=5,counter_parity_checks=5)
+        row=dict(schema=1,ok=True,production_authorization=False,native_backend_active=False,**fields)
+        for changes in ({},dict(workers=2),dict(virtual_writes=False),dict(native_observations=4),
+                        dict(counter_parity_checks=True),dict(native_backend_active=True)):
+            with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                    [],0,json.dumps(dict(row,**changes)).encode(),b'')):
+                result=gate.run_one(argv,True,90)
+            self.assertEqual(result['ok'],not changes)
+            self.assertEqual(result.get('native_ownership'),fields if not changes else None)
+        with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                [],0,b'{"schema":1,"ok":true}',b'')):
+            self.assertFalse(gate.run_one(argv,True,90)['ok'])
+        compact=gate.compact_report(dict(checks={'native_owned_rotation':{
+            'ok':True,'native_ownership':fields,'private':'discard'}}))
+        self.assertEqual(compact['native_ownership'],dict(ok=True,native_ownership=fields))
+        self.assertNotIn('discard',str(compact))
+
     def test_explicit_fixture_activation_claim_is_never_accepted(self):
         import json
         import subprocess
@@ -223,6 +246,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(result['summary']['experimental']['not_run'],len(gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES))
         self.assertEqual(run.call_count,result['summary']['core']['passed'])
         self.assertEqual(run.call_count,len(list(gate.commands('nobody',True,True,True))))
+        self.assertTrue(all('scripts/native_owned_rotation.py' not in call.args[0] for call in run.call_args_list))
         shadow.assert_not_called()
 
     def test_full_suite_requires_every_experimental_stage(self):
