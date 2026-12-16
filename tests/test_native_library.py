@@ -115,3 +115,82 @@ class NativeLibraryTests(unittest.TestCase):
             self.assertEqual(cli.call_count,4)
             with self.assertRaises(ValueError):
                 source()
+
+    def test_owner_reuses_one_library_across_serial_clean_epochs_only(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        loaded=Mock()
+        entries=[]
+        retired=[]
+        @contextmanager
+        def library(*args):
+            entries.append(args)
+            try:
+                yield loaded
+            finally:
+                self.assertTrue(owner.closed)
+                self.assertIsNone(owner._library)
+        def new_reader(value):
+            self.assertIs(value,loaded)
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            return reader
+        cli=Mock(return_value=(100,200))
+        guard=Mock()
+        with patch.object(lib,'counter_library',side_effect=library), \
+                patch.object(counters,'CounterReader',side_effect=new_reader) as reader:
+            with lib.counter_epoch_owner(self.source,self.sha,guard) as owner:
+                for _ in range(32):
+                    with owner.open('pppoe0',cli,guard) as source:
+                        self.assertEqual(source.native_reads,0)
+                        self.assertIsNone(source.index)
+                        self.assertEqual(source(),(100,200))
+                        with self.assertRaises(ValueError):
+                            with owner.open('pppoe0',cli,guard):
+                                self.fail('overlapping epoch')
+                    self.assertTrue(source.closed)
+                    self.assertIsNone(source.reader)
+                    retired.append(source)
+                self.assertFalse(owner.closed)
+            self.assertEqual(reader.call_count,32)
+        self.assertEqual(len(entries),1)
+        self.assertEqual(cli.call_count,64)
+        self.assertEqual(guard.call_count,64)
+        with self.assertRaises(ValueError):
+            with owner.open('pppoe0',cli,guard):
+                self.fail('retired owner')
+        for source in retired:
+            with self.assertRaises(ValueError):
+                source()
+
+    def test_owner_fails_closed_after_guard_fault_or_caught_native_fault(self):
+        import native_counter_source as counters
+        for failure in ('before','after','caught','body','external'):
+            with self.subTest(failure=failure):
+                reader=Mock()
+                reader.collect.side_effect=ValueError('fixture native failure')
+                guard=Mock(side_effect=ValueError('fixture guard') if failure=='before' else
+                           [None,ValueError('fixture guard')] if failure=='after' else None)
+                owner=lib.CounterEpochOwner(Mock())
+                cli=Mock(return_value=(100,200))
+                with patch.object(counters,'CounterReader',return_value=reader) as create:
+                    if failure in ('caught','external'):
+                        with owner.open('pppoe0',cli,guard) as source:
+                            if failure=='caught':
+                                with self.assertRaises(counters.CounterEpochFault):
+                                    source()
+                            else:
+                                owner.retire()
+                            self.assertTrue(source.closed)
+                    else:
+                        with self.assertRaises(ValueError):
+                            with owner.open('pppoe0',cli,guard):
+                                raise ValueError('fixture body')
+                    self.assertTrue(owner.closed)
+                    self.assertIsNone(owner._active)
+                    self.assertIsNone(owner._library)
+                    calls=create.call_count
+                    with self.assertRaises(ValueError):
+                        with owner.open('pppoe0',cli,guard):
+                            self.fail('unexpected replacement')
+                    self.assertEqual(create.call_count,calls)

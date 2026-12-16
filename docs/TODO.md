@@ -881,3 +881,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   regression methods; FreeBSD output and target trend validation open.
   Excludes isolated controller child, kernel and shared-page attribution;
   endpoint differences are not evidence of a memory leak.
+
+## RC3 follow-up — process-owned native counter library
+
+- [x] Separate one trusted library load from serial, independently
+  prepared, fully CLI-bracketed counter epochs. Reject overlapping
+  or retired access; discard adapter history on every clean exit;
+  fail closed on guard, body, or swallowed native source failure.
+  Existing explicit finite factory uses one epoch through this owner.
+  No installed invocation or continuous selector; no forced dlclose.
+  Two regression methods (including 32 serial epochs, one mocked
+  library build/load) and unchanged independent preparation gates.
+  Native mapping lifetime and process resource trends remain open.

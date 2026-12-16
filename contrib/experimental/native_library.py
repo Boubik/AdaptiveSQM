@@ -106,6 +106,74 @@ def counter_library(source,expected_digest,guard):
         yield library
 
 
+class CounterEpochOwner:
+    """One pinned library, serial independent fully bracketed epochs.
+
+    Source-only lifecycle helper. No policy, journal, automatic fallback,
+    or authority to reuse a library after a failed epoch. Actual loader
+    mapping lifetime belongs to the hosting process, not this object.
+    """
+    def __init__(self,library):
+        self._library=library
+        self._active=None
+        self._opening=False
+        self.closed=False
+
+    def retire(self):
+        self.closed=True
+        active,self._active=self._active,None
+        self._library=None
+        if active is not None:
+            active.retire()
+
+    @contextmanager
+    def open(self,interface,cli,guard):
+        from native_counter_source import CounterReader,PinnedCounter
+        if self.closed or self._opening or self._active is not None or not callable(guard):
+            raise ValueError('Counter library owner unavailable')
+        self._opening=True
+        source=None
+        try:
+            guard()
+            if self.closed:
+                raise ValueError('Counter library owner retired during preparation')
+            source=PinnedCounter(CounterReader(self._library),interface,cli,
+                                 parity_interval=1,max_parity_seconds=10)
+            self._active=source
+            guard()
+            if self.closed or source.closed:
+                raise ValueError('Counter epoch retired during preparation')
+            self._opening=False
+            yield source
+            if source.closed:
+                # A caught terminal fault or premature external retirement
+                # does not authorize another epoch in the same owner.
+                self.retire()
+        except BaseException:
+            self.retire()
+            raise
+        finally:
+            self._opening=False
+            if source is not None:
+                source.retire()
+            self._active=None
+
+
+@contextmanager
+def counter_epoch_owner(source,expected_digest,guard):
+    """Build/load once, retire all access paths before removing staging.
+
+    Caller must independently authorize every new epoch and hold the
+    required native lifecycle leases. Never force dlclose through ctypes.
+    """
+    with counter_library(source,expected_digest,guard) as library:
+        owner=CounterEpochOwner(library)
+        try:
+            yield owner
+        finally:
+            owner.retire()
+
+
 def finite_counter_factory(source,expected_digest):
     """Trusted, explicit finite-trial factory. Never called by installed entry.
 
@@ -115,12 +183,7 @@ def finite_counter_factory(source,expected_digest):
     """
     @contextmanager
     def open_epoch(interface,cli,guard):
-        from native_counter_source import CounterReader,PinnedCounter
-        with counter_library(source,expected_digest,guard) as library:
-            source_reader=PinnedCounter(CounterReader(library),interface,cli,
-                                       parity_interval=1)
-            try:
+        with counter_epoch_owner(source,expected_digest,guard) as owner:
+            with owner.open(interface,cli,guard) as source_reader:
                 yield source_reader
-            finally:
-                source_reader.retire()
     return open_epoch
