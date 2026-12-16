@@ -24,6 +24,7 @@ class PinnedScope:
         self.closed=False
         self.native_reads=0
         self.parity_checks=0
+        self.address_checks=0
 
     def retire(self):
         self.closed=True
@@ -73,6 +74,7 @@ class PinnedScope:
         try:
             if interface!=self.interface or self.addresses()!=self.expected[:2]:
                 raise ValueError('Pinned native address changed')
+            self.address_checks+=1
             return self.local
         except BaseException:
             self.retire()
