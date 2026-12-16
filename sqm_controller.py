@@ -41,11 +41,23 @@ def same_rates(a, b):
     return len(a)==len(b) and all(round(x*1000)==round(y*1000) for x,y in zip(a,b))
 
 
+def spaced_anchors(rows):
+    """Five chronological observations separated by at least 0.75 seconds."""
+    if len(rows)<5:
+        return []
+    chosen=[rows[-1]]
+    for row in reversed(rows[:-1]):
+        if chosen[-1][0]-row[0]>=.75:
+            chosen.append(row)
+            if len(chosen)==5:
+                return list(reversed(chosen))
+    return []
+
 
 class CapacityEvidence:
     """Passive sustained delivered-throughput evidence, not physical line capacity.
 
-    Nonoverlapping five-cycle medians avoid treating individual bursts as
+    Nonoverlapping time-spaced medians avoid treating individual bursts as
     capacity. No new system calls, and no rate decision depends on this class.
     """
     def __init__(self):
@@ -71,8 +83,12 @@ class CapacityEvidence:
                            not same_rates(rates,window[-1][1])):
                 window.clear()
             window.append((now,tuple(rates),traffic[i]))
-            if len(window)==5:
-                self.blocks[i].append((now,statistics.median(v for _,_,v in window)))
+            # Keep memory and the measurement horizon bounded even if
+            # observations arrive much faster than the normal control loop.
+            window[:]=[row for row in window[-32:] if now-row[0]<=5.5]
+            anchors=spaced_anchors(window)
+            if anchors:
+                self.blocks[i].append((now,statistics.median(v for _,_,v in anchors)))
                 window.clear()
 
     def summary(self,now):
@@ -175,17 +191,9 @@ class Controller:
         if self.increase_ready_samples<5:
             return [],[]
         rows=self.window(now,5.5)[-self.increase_ready_samples:]
-        if not rows:
+        anchors=spaced_anchors(rows)
+        if not anchors:
             return [],[]
-        selected=[rows[-1]]
-        for row in reversed(rows[:-1]):
-            if selected[-1][0]-row[0]>=.75:
-                selected.append(row)
-                if len(selected)==5:
-                    break
-        if len(selected)!=5:
-            return [],[]
-        anchors=list(reversed(selected))
         return anchors,[row for row in rows if row[0]>=anchors[0][0]]
 
     def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False):
