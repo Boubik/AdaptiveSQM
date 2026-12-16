@@ -461,3 +461,47 @@ intentionally refuses an increase when those samples span less than
 three seconds; a future higher-frequency control design needs
 explicit time-spaced evidence on both controller and broker, not a
 weaker qualification guard. No installed backend or RC3 changes.
+
+
+## Time-spaced qualification for faster observations
+
+The controller and the independent broker now select five chronological
+anchors, each separated by at least 0.75 seconds, from a bounded history
+of at most 32 qualified observations. The newest observation is always
+an anchor; select earlier anchors backwards. The full span must remain
+within the existing 5.5-second evidence horizon, and the broker retains
+its independent freshness, exact-rate epoch and lease verification.
+All intervening observations must be qualified; demand must be present
+in at least four of five anchors AND at least 80% of observations in
+the selected span. The throughput baseline uses the demanded anchors.
+The controller's cautious RTT factor uses the entire span. A bad
+intervening observation cannot be discarded by anchor selection.
+
+This preserves the normal one-second schedule and permits synthetic
+2 Hz and 4 Hz observation traces to qualify after actual elapsed time,
+rather than permanently blocking on the last five dense samples.
+At 4 Hz, the first clean anchor window is complete at sample 13
+(3 seconds after the first observation). The trusted post-increase
+confirmation keeps its original elapsed-time and quality requirements;
+new synthetic tests exercise those requirements at 4 Hz.
+
+The passive capacity telemetry uses the same local spacing principle,
+bounded to 32 pending rows and 5.5 seconds, and clears partial windows
+on quality, rate or timing discontinuity. It remains advisory only.
+The broker's selection implementation is independent of the controller
+helper. No write limits, freshness guards, recovery policy or
+privileges were relaxed.
+
+The existing trusted counter collector still refuses intervals below
+0.5 seconds. The high-frequency tests are synthetic controller and
+broker evidence tests, NOT approval for 4 Hz live regulation. No
+runtime scheduler, collector timing bounds or installed backend has
+changed. The 32-observation cap and greedy selection intentionally
+fail conservatively if evidence arrives too quickly or irregularly.
+
+Offline CI passed for 5cdec0a (previous block) and 5d42ef2 (controller
+and independent broker time-spacing with updated regression tests).
+Intermediate commits retained obsolete fast-sampling expectations
+and failed those two tests; later commits updated the expectations
+and added explicit negative interstitial tests. Final exact-head CI
+is still required, as is stopped FreeBSD acceptance. RC3 is unchanged.
