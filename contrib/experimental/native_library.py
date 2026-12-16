@@ -153,3 +153,86 @@ def finite_counter_factory(source,expected_digest):
             finally:
                 source_reader.retire()
     return open_epoch
+
+
+class CounterEpochOwner:
+    """Sequential laboratory epochs over one pinned library.
+
+    The caller holds the outer lifecycle lease for the owner's lifetime
+    and supplies a fresh, independent epoch guard at every open. This
+    object is synchronous and single-threaded, not a runtime selector.
+    Every endpoint retains strict independent CLI parity.
+    """
+    def __init__(self,library,guard,max_epochs):
+        if not callable(guard) or type(max_epochs) is not int or not 1<=max_epochs<=16:
+            raise ValueError('Invalid native owner budget')
+        self.library,self.guard=library,guard
+        self.max_epochs=max_epochs
+        self.epochs=0
+        self.closed=False
+        self.busy=False
+        self.active=None
+
+    def check(self):
+        if self.closed:
+            raise ValueError('Native counter owner retired')
+        try:
+            self.guard()
+        except BaseException:
+            self.retire()
+            raise
+
+    def retire(self):
+        self.closed=True
+        if self.active is not None:
+            self.active.retire()
+        self.active=None
+        self.library=self.guard=None
+
+    @contextmanager
+    def epoch(self,interface,cli,guard):
+        from native_counter_source import CounterReader,PinnedCounter
+        if (self.closed or self.busy or self.epochs>=self.max_epochs or
+                not callable(cli) or not callable(guard)):
+            raise ValueError('Native counter epoch unavailable')
+        self.busy=True
+        self.epochs+=1  # Failed setup also consumes the bounded budget.
+        source=None
+        try:
+            self.check()
+            guard()
+            def guarded_cli():
+                self.check()
+                guard()
+                value=cli()
+                guard()
+                self.check()
+                return value
+            source=PinnedCounter(CounterReader(self.library),interface,guarded_cli,
+                                 parity_interval=1)
+            self.active=source
+            guard()
+            self.check()
+            yield source
+            if not self.closed:
+                guard()
+                self.check()
+        finally:
+            if source is not None:
+                source.retire()
+            self.active=None
+            self.busy=False
+
+
+@contextmanager
+def counter_epoch_owner(source,expected_digest,guard,*,max_epochs=8):
+    """One explicit, bounded lab build, no installation or native writes."""
+    if type(max_epochs) is not int or not 1<=max_epochs<=16 or not callable(guard):
+        raise ValueError('Invalid native owner budget')
+    with counter_library(source,expected_digest,guard) as library:
+        owner=CounterEpochOwner(library,guard,max_epochs)
+        try:
+            owner.check()
+            yield owner
+        finally:
+            owner.retire()
