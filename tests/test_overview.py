@@ -153,3 +153,23 @@ class OverviewTests(unittest.TestCase):
         for value in (None,True,0,-1,1.5,10**100,32768):
             self.assertEqual(overview.diagnostics(dict(broker_peak_rss_kib=value))['broker_peak_rss_kib'],
                              32768 if value==32768 else None)
+
+
+    def test_command_outcome_summary_is_optional_bounded_and_validated(self):
+        names=sqm.NATIVE_COMMANDS
+        calls=dict.fromkeys(names,10)
+        failures={k:dict(timeout=0,nonzero_exit=0,os_error=0) for k in names}
+        row=dict(subprocess_calls_total=calls,subprocess_failures_total=failures)
+        self.assertEqual(overview.diagnostics(row)['command_failures'],
+                         dict(timeout=0,nonzero_exit=0,os_error=0))
+        failures['ping'].update(timeout=2,nonzero_exit=3)
+        failures['netstat']['os_error']=1
+        self.assertEqual(overview.diagnostics(row)['command_failures'],
+                         dict(timeout=2,nonzero_exit=3,os_error=1))
+        failures['ping']['timeout']=True
+        self.assertIsNone(overview.diagnostics(row)['command_failures'])
+        self.assertIsNone(overview.diagnostics({})['command_failures'])
+        for k in names:
+            calls[k]=2**53-1
+            failures[k]=dict(timeout=2**53-1,nonzero_exit=0,os_error=0)
+        self.assertIsNone(overview.diagnostics(row)['command_failures'])
