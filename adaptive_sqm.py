@@ -2394,7 +2394,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','broker_peak_rss_kib'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
                 keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
@@ -2409,6 +2409,9 @@ def isolated_metrics(state,status,now):
                 for k in ('samples_total','writes_total','independently_confirmed_gains')) or
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
+        return None
+    if 'broker_peak_rss_kib' in row and (type(row['broker_peak_rss_kib']) is not int or
+            not 0<row['broker_peak_rss_kib']<=2**53-1):
         return None
     if 'learned_advice' in row and not valid_learned_advice(row['learned_advice']):
         return None
