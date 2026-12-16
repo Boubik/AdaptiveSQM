@@ -340,6 +340,23 @@ class TrialReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial.interval_delta((key,dict(a,writes_total=2)),(key,b))
 
+    def test_peak_rss_is_optional_and_interval_high_water_cannot_regress(self):
+        key=('a'*64,10,11,'c'*40,'version')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=2.,
+            samples_total=90,writes_total=0,independently_confirmed_gains=0,
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100),broker_peak_rss_kib=32000)
+        b=dict(a,updated_at=1060.,worker_elapsed_seconds=160.,samples_total=150,
+               broker_peak_rss_kib=33024)
+        result=trial.interval_delta((key,a),(key,b))
+        self.assertEqual(result['broker_peak_rss'],dict(initial_kib=32000,final_kib=33024,
+                         high_water_increase_kib=1024))
+        for bad in (None,True,0,-1,1.5,10**100):
+            row=dict(b,broker_peak_rss_kib=bad)
+            self.assertIsNone(trial.performance_projection(row)['broker_peak_rss_kib'])
+            self.assertIsNone(trial.interval_delta((key,a),(key,row))['broker_peak_rss'])
+        with self.assertRaises(ValueError):
+            trial.interval_delta((key,a),(key,dict(b,broker_peak_rss_kib=31999)))
+
     def test_interval_commit_mismatch_does_not_sleep(self):
         from unittest.mock import Mock
         sleep=Mock()
