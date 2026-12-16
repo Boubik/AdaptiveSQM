@@ -27,6 +27,8 @@ DEFAULT_TARGETS = ('1.1.1.1', '8.8.8.8', '9.9.9.9')
 TARGETS = DEFAULT_TARGETS
 COMMAND_COUNTS = {}
 COMMAND_WALL_SECONDS = {}
+COMMAND_FAILURE_COUNTS = {}
+COMMAND_FAILURE_KINDS = ('timeout','nonzero_exit','os_error')
 NATIVE_COMMANDS = ('route','ifconfig','netstat','ping','ipfw')
 COMMAND_LOCK = threading.Lock()
 IFACE = 'pppoe0'
@@ -45,14 +47,37 @@ def run(*args, timeout=2):
     with COMMAND_LOCK:
         COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
     started=time.monotonic()
+    failure=None
     try:
         return subprocess.check_output(args, text=True, timeout=timeout,
                                        stderr=subprocess.PIPE, env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+    except subprocess.TimeoutExpired:
+        failure='timeout'
+        raise
+    except subprocess.CalledProcessError:
+        failure='nonzero_exit'
+        raise
+    except OSError:
+        failure='os_error'
+        raise
     finally:
         if command in NATIVE_COMMANDS:
             elapsed=max(0.,time.monotonic()-started)
             with COMMAND_LOCK:
                 COMMAND_WALL_SECONDS[command]=COMMAND_WALL_SECONDS.get(command,0.)+elapsed
+                if failure is not None:
+                    key=(command,failure)
+                    COMMAND_FAILURE_COUNTS[key]=COMMAND_FAILURE_COUNTS.get(key,0)+1
+
+
+def valid_command_failures(failures,calls):
+    """Fixed local command categories, never arguments or stderr."""
+    return (type(failures) is dict and type(calls) is dict and
+            set(failures)==set(calls)==set(NATIVE_COMMANDS) and all(
+                type(calls[k]) is int and 0<=calls[k]<=2**53-1 and
+                type(row) is dict and set(row)==set(COMMAND_FAILURE_KINDS) and
+                all(type(v) is int and 0<=v<=calls[k] for v in row.values()) and
+                sum(row.values())<=calls[k] for k,row in failures.items()))
 
 
 def probe_targets(value):
@@ -2394,7 +2419,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','broker_peak_rss_kib'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','broker_peak_rss_kib','subprocess_failures_total'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
                 keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
@@ -2442,6 +2467,9 @@ def isolated_metrics(state,status,now):
         if (type(calls) is not dict or set(calls)!={'route','ifconfig','netstat','ping','ipfw'} or
                 any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX for v in calls.values())):
             return None
+    if 'subprocess_failures_total' in row and not valid_command_failures(
+            row['subprocess_failures_total'],row.get('subprocess_calls_total')):
+        return None
     if 'subprocess_wall_seconds_total' in row:
         durations=row['subprocess_wall_seconds_total']
         if (type(durations) is not dict or set(durations)!=set(NATIVE_COMMANDS) or
