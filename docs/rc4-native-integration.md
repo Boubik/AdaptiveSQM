@@ -1113,3 +1113,59 @@ successfully completed. No automatic native rebind, service selector,
 new privileges or RC3 changes. Latest paired cleanup and exact-head
 CI require confirmation; live FreeBSD and soak validation remain
 outstanding.
+
+
+## Shared native pair in the finite rotating broker
+
+The previous exact head 976be40 completed offline CI successfully.
+The source-only supervised_runtime.run adapter now accepts an explicit
+paired_source_factory, exclusively with native_rotation_trial=True,
+rotate_workers=True and 21–120 samples. It refuses separate source
+factories, fallback, unbounded sessions and nonrotating execution
+before preflight. There is no serialized configuration, GUI, CLI or
+installed entry selector. Existing default paths are unchanged.
+
+The shared MeasurementSources pair is prepared under the exact
+vendor generation and before any recovery receipt is created:
+one validated counter observation with strict parity and current
+active echo quorum are required. The phase-aware guard retains
+the existing independent startup proof and no-journal condition
+until the backend is created. After that it checks the pinned
+source and route plus existing lifecycle/identity checks, without
+requiring the journal to disappear or pinning rates to the starting
+value. The normal collector, gain guard, transaction broker and
+recovery journal independently retain rate authority. The pair is
+bound to the actual strict Collector in the rotating adapter, not
+just observed as side evidence. It persists across worker rotation;
+no CLI pool, source fallback or inherited counter calibration is
+introduced. This is deliberately strict and not a performance
+optimization claim: independent guards still incur CLI overhead.
+
+The new single-use finite_pair_factory pins the current local
+address before opening one counter-library owner and paired
+measurement epoch. Failure consumes the attempt. Successful
+finite return additionally requires pair/Collector retirement under
+the original vendor generation. A failed cleanup or changed final
+generation refuses success; the outer stack still unwinds on faults.
+No automatic retry of any failed native transaction or restoration
+is permitted. Clean restoration, when reached, remains owned by
+the existing session_lifecycle code.
+
+Offline tests drive the real paired ownership/Collector callbacks
+through the supervisor adapter with mocked privileged operations
+and rotating lifecycle. They verify strict preparation, no journal
+or worker on bad parity/quorum, shared socket lifetime across two
+simulated worker launches, scope/fault refusal, no CLI pool, and
+the finite/mixed-mode eligibility gates. They do not execute actual
+native shaper writes, real FreeBSD raw socket I/O or continuous
+WAN rebind. Additional factory and guarded teardown regressions
+cover failed initialization, duplicate factory use, final generation
+loss and cleanup failure. Offline CI passed for be797eb (initial
+paired integration); the latest additions require exact-head CI.
+
+Do not run this mode on the operator's active firewall. Before any
+actual writable trial, require an independently approved disposable
+FreeBSD/OPNsense VM and full stopped acceptance, followed by
+explicit recovery validation. Native continuous selection, hybrid
+cadence, production permissions, installed RC3 and release marker
+remain unchanged.
