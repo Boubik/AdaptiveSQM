@@ -634,6 +634,134 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
     raise ValueError('Reload did not settle or service stopping')
 
 
+class CalibrationCheckpoint:
+    """Bounded advisory idle RTT history, scoped to a verified local epoch.
+
+    Never a rate, recovery receipt, counter interval or command authority.
+    A cache is eligible only within the same boot, source, route, topology
+    and vendor generation. Time alone does not expire its idle reference.
+    """
+    PERIOD=1800.
+    MIN_NEW_SAMPLES=15
+    CHANGE_MS=1.
+    LIMIT=65536
+
+    @staticmethod
+    def scope(boot,source,identity,route,stamp):
+        if (not all(broker_policy.token(v) for v in (boot,source,identity,route)) or
+                type(stamp) is not tuple or len(stamp)!=5 or
+                any(type(v) is not int for v in stamp)):
+            return None
+        return broker_evidence.fingerprint(['idle-rtt-cli-v1',boot,source,identity,route,stamp])
+
+    @staticmethod
+    def validated(row):
+        if (type(row) is not dict or set(row)!={'schema','scope','counters','windows'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                not broker_policy.token(row['scope']) or
+                type(row['counters']) is not list or len(row['counters'])!=2 or
+                not all(broker_policy.integer(v,0,2**64-1) for v in row['counters']) or
+                type(row['windows']) is not list or len(row['windows'])!=3 or
+                any(type(w) is not list or len(w)>600 for w in row['windows']) or
+                sum(len(w)>=15 for w in row['windows'])<2 or
+                any(type(v) not in (int,float) or not 0<=v<=60000
+                    for w in row['windows'] for v in w)):
+            raise ValueError('Invalid idle calibration checkpoint')
+        return row
+
+    @staticmethod
+    def reference(windows):
+        return tuple(trusted_measurements.Collector.base(w) if len(w)>=15 else None
+                     for w in windows)
+
+    def __init__(self,path,scope,*,clock=time.monotonic):
+        self.path,self.token,self.clock=Path(path),scope,clock
+        self.writable=broker_policy.token(scope)
+        self.persisted=False
+        self.last_attempt=-math.inf
+        self.last_updates=0
+        self.last_reference=None
+
+    def invalidate(self):
+        # Rare true epoch discontinuity. Never discard normal retired
+        # collectors' checkpoints, or silently reuse an invalidated reference.
+        self.last_updates=0
+        self.last_reference=None
+        if self.persisted:
+            try:
+                self.path.unlink(missing_ok=True)
+                fd=os.open(self.path.parent,os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self.persisted=False
+            except OSError:
+                self.writable=False
+
+    def restore(self,collector,rates,*,allow=True):
+        if not self.writable:
+            return False
+        try:
+            row=self.validated(sqm.bounded_private_json(self.path,self.LIMIT))
+        except FileNotFoundError:
+            return False
+        except (OSError,ValueError,TypeError,OverflowError,RecursionError):
+            self.writable=False
+            return False
+        self.persisted=True
+        if not allow or row['scope']!=self.token:
+            self.invalidate()
+            return False
+        # Caller holds original writer/vendor leases and has verified
+        # the configured initial pair. Recheck fresh local quorum/counters;
+        # never use persisted counters to construct a traffic interval.
+        available,counters=collector.quorum_check(rates,None)
+        if any(a<b for a,b in zip(counters,row['counters'])):
+            self.invalidate()
+            return False
+        if not available:
+            return False
+        collector.restore_reference(row['windows'])
+        self.last_reference=self.reference(row['windows'])
+        self.last_attempt=self.clock()
+        return True
+
+    def observe(self,collector,*,same_generation=True):
+        if not same_generation:
+            self.invalidate()
+            self.writable=False
+            return False
+        if not self.writable or collector.previous is None or not collector.calibrated_reference():
+            return False
+        now=self.clock()
+        if (now-self.last_attempt<self.PERIOD or
+                collector.reference_updates-self.last_updates<self.MIN_NEW_SAMPLES):
+            return False
+        self.last_attempt=now
+        self.last_updates=collector.reference_updates
+        reference=self.reference(collector.baseline)
+        if self.last_reference is not None and not any(
+                (a is None)!=(b is None) or
+                (a is not None and b is not None and abs(a-b)>=self.CHANGE_MS)
+                for a,b in zip(reference,self.last_reference)):
+            return False
+        row=dict(schema=1,scope=self.token,counters=list(collector.previous[1]),
+                 windows=[list(w) for w in collector.baseline])
+        try:
+            self.validated(row)
+            if len(json.dumps(row,separators=(',',':'),allow_nan=False).encode())>self.LIMIT:
+                raise ValueError('Calibration checkpoint exceeds size bound')
+            sqm.atomic_json(self.path,row)
+        except (OSError,ValueError,TypeError,OverflowError):
+            # Advisory storage is not allowed to interrupt regulation.
+            self.writable=False
+            return False
+        self.persisted=True
+        self.last_reference=reference
+        return True
+
+
 class LearnedRates:
     """Private advisory history, never recovery authority or a write intent.
 
@@ -1072,6 +1200,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         sequence=0
         reset_times=[]
         learned=None
+        calibration=None
+        calibration_stamp=None
         fallback_used=False
         finite_samples=finite_commits=finite_gains=0
         def finite_publish(row):
@@ -1092,6 +1222,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         # Advisory logging must not interrupt regulation.
                         pass
                 row=dict(row,learned_advice=learned.advice())
+            if calibration is not None:
+                calibration.observe(collector,same_generation=epoch==calibration_stamp)
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
@@ -1252,6 +1384,20 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
                         identity_check()
+                        calibration=None
+                        if config.count is None:
+                            calibration_stamp=epoch
+                            token=CalibrationCheckpoint.scope(boot,reader.source,
+                                policy.identity,policy.route,calibration_stamp)
+                            calibration=CalibrationCheckpoint(STATE/'isolated-calibration.json',token)
+                            collector.on_reference_discard=calibration.invalidate
+                            with gate.hold(epoch):
+                                backend.guard()
+                                restored_reference=calibration.restore(collector,policy.rates,
+                                    allow=expected_restart is None)
+                                backend.guard()
+                            if restored_reference:
+                                sqm.emit(event='isolated_calibration_checkpoint',outcome='restored')
                         def worker(rates,holds,budget):
                             identity_check()
                             hints=learned.hints() if learned is not None else (None,None)
@@ -1347,6 +1493,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
+                            if calibration is not None:
+                                calibration.invalidate()
                             rebase()
                             pause_notice('started','wan_route_unavailable')
                             try:
@@ -1373,6 +1521,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
+                            if calibration is not None:
+                                calibration.invalidate()
                             now=time.monotonic()
                             reset_times=[t for t in reset_times if now-t<300.]
                             if len(reset_times)>=6:
