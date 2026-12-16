@@ -40,6 +40,12 @@ class NativeScopeTests(unittest.TestCase):
         self.assertEqual(cli_route.call_count,4)
         self.assertEqual(cli_address.call_count,4)
         scope.retire()
+        scope.retire()
+        for key in ('route_reader','address_reader','cli_routes','cli_addresses'):
+            self.assertIsNone(getattr(scope,key))
+        with self.assertRaises(ValueError):
+            scope.addresses()
+        self.assertEqual(address.collect.call_count,64)
         with self.assertRaises(ValueError):
             scope.read()
         with self.assertRaises(ValueError):
