@@ -51,15 +51,20 @@ class PinnedCounter:
     still reject index changes, resets and malformed native results.
     """
     def __init__(self,reader,interface,cli,*,parity_interval=None,max_parity_seconds=None,
-                 clock=time.monotonic):
+                 clock=time.monotonic,expected_index=None,minimum_counters=None):
         if (type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface)
                 or not callable(cli) or
                 (parity_interval is not None and not integer(parity_interval,1,60)) or
                 (max_parity_seconds is not None and (type(max_parity_seconds) not in (int,float) or
-                    not 1<=max_parity_seconds<=60)) or not callable(clock)):
+                    not 1<=max_parity_seconds<=60)) or not callable(clock) or
+                ((expected_index is None)!=(minimum_counters is None)) or
+                (expected_index is not None and (not integer(expected_index,1,2**32-1) or
+                    type(minimum_counters) is not tuple or not pair(minimum_counters)))):
             raise ValueError('Invalid counter scope')
         self.reader,self.interface,self.cli=reader,interface,cli
-        self.index=self.previous=self.minimum=None
+        self.index=self.previous=None
+        self.expected_index=expected_index
+        self.minimum=minimum_counters
         self.closed=False
         self.native_reads=self.parity_checks=0
         self.failure=None
@@ -100,7 +105,8 @@ class PinnedCounter:
                     type(row['counters']) is not list or not pair(row['counters'])):
                 raise ValueError('Invalid native counters')
             current=tuple(row['counters'])
-            if (self.index is not None and row['ifindex']!=self.index or
+            if ((self.index is not None and row['ifindex']!=self.index) or
+                    (self.expected_index is not None and row['ifindex']!=self.expected_index) or
                     self.minimum is not None and any(a<b for a,b in zip(current,self.minimum))):
                 stage='native_epoch'
                 raise ValueError('Native counter epoch changed')

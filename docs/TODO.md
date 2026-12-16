@@ -1004,3 +1004,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   prevents subsequent IPC dispatch. Two real virtual-journal tests.
 - [x] Corrected native rotation and high-water commits b0ba97c and
   a173a72 passed full offline CI (49788742647, 49788881313).
+- [x] Pin one interface and retain independent trailing CLI high-water
+  plus interface index in the serial native library owner across clean
+  epochs. New adapters still start with zero samples, no previous
+  interval and no calibration. Reject incomplete seeds, changed scope,
+  early leading regression or changed native identity; empty epochs
+  cannot erase a prior bound. Keep independent stopped outer guard.
+  Two regression methods; no automatic native recovery or selection.

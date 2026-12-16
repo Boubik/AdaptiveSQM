@@ -236,3 +236,59 @@ int asqm_read_counters(const char *name, uint32_t *index,
             load.assert_called_once()
             self.assertFalse(Path(load.call_args.args[0]).exists())
         self.assertEqual(cli.call_count,128)
+
+    def test_owner_preserves_independent_highwater_and_index_across_clean_epochs(self):
+        import native_counter_source as counters
+        for fault in ('none','interface','index','leading','native','empty'):
+            with self.subTest(fault=fault):
+                owner=lib.CounterEpochOwner(Mock())
+                first=Mock()
+                first.collect.return_value=dict(schema=1,ifindex=7,counters=[110,210])
+                second=Mock()
+                second.collect.return_value=dict(schema=1,ifindex=8 if fault=='index' else 7,
+                    counters=[119,230] if fault=='native' else [130,230])
+                guard=Mock()
+                cli=Mock(side_effect=[(100,200),(120,220),
+                    (119,220) if fault=='leading' else (120,220),(140,240)])
+                with patch.object(counters,'CounterReader',side_effect=[first,second]) as create:
+                    with owner.open('pppoe0',cli,guard) as source:
+                        self.assertEqual(source(),(110,210))
+                    self.assertTrue(source.closed)
+                    self.assertEqual(owner._minimum,(120,220))
+                    self.assertEqual(owner._index,7)
+                    if fault in ('none','empty'):
+                        with owner.open('pppoe0',cli,guard) as next_source:
+                            self.assertIsNone(next_source.index)
+                            self.assertIsNone(next_source.previous)
+                            self.assertEqual(next_source.native_reads,0)
+                            if fault=='none':
+                                self.assertEqual(next_source(),(130,230))
+                        self.assertFalse(owner.closed)
+                        self.assertEqual(owner._minimum,(140,240) if fault=='none' else (120,220))
+                        self.assertEqual(owner._index,7)
+                    else:
+                        with self.assertRaises(ValueError):
+                            with owner.open('wan0' if fault=='interface' else 'pppoe0',cli,guard) as next_source:
+                                next_source()
+                        self.assertTrue(owner.closed)
+                        self.assertIsNone(owner._minimum)
+                        self.assertIsNone(owner._library)
+                        if fault=='interface':
+                            self.assertEqual(create.call_count,1)
+                        if fault in ('interface','leading'):
+                            second.collect.assert_not_called()
+                        self.assertEqual(cli.call_count,2 if fault=='interface' else 3)
+                owner.retire()
+                self.assertIsNone(owner._index)
+                self.assertIsNone(owner._minimum)
+
+    def test_counter_seed_requires_complete_typed_identity_and_floor(self):
+        import native_counter_source as counters
+        reader,cli=Mock(),Mock()
+        for index,minimum in ((None,(1,2)),(7,None),(True,(1,2)),(0,(1,2)),
+                              (7,(True,2)),(7,[1,2]),(7,(1,)),(7,(1,2**64))):
+            with self.assertRaises(ValueError):
+                counters.PinnedCounter(reader,'pppoe0',cli,
+                    expected_index=index,minimum_counters=minimum)
+        reader.collect.assert_not_called()
+        cli.assert_not_called()

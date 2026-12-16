@@ -116,6 +116,8 @@ class CounterEpochOwner:
     def __init__(self,library):
         self._library=library
         self._active=None
+        self._interface=None
+        self._index=self._minimum=None
         self._opening=False
         self.closed=False
 
@@ -123,6 +125,7 @@ class CounterEpochOwner:
         self.closed=True
         active,self._active=self._active,None
         self._library=None
+        self._interface=self._index=self._minimum=None
         if active is not None:
             active.retire()
 
@@ -137,8 +140,12 @@ class CounterEpochOwner:
             guard()
             if self.closed:
                 raise ValueError('Counter library owner retired during preparation')
+            if self._interface is not None and interface!=self._interface:
+                raise ValueError('Counter library owner interface changed')
             source=PinnedCounter(CounterReader(self._library),interface,cli,
-                                 parity_interval=1,max_parity_seconds=10)
+                                 parity_interval=1,max_parity_seconds=10,
+                                 expected_index=self._index,minimum_counters=self._minimum)
+            self._interface=interface
             self._active=source
             guard()
             if self.closed or source.closed:
@@ -149,6 +156,12 @@ class CounterEpochOwner:
                 # A caught terminal fault or premature external retirement
                 # does not authorize another epoch in the same owner.
                 self.retire()
+            elif source.native_reads:
+                # Carry only independent identity and a lower bound,
+                # never an interval, calibration or policy evidence.
+                if not source.last_bracketed or source.parity_checks!=source.native_reads:
+                    raise ValueError('Counter owner endpoint not independently verified')
+                self._index,self._minimum=source.index,source.minimum
         except BaseException:
             self.retire()
             raise
