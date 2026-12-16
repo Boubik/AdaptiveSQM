@@ -291,21 +291,37 @@ class Collector:
 
     def retire(self):
         """Permanently discard calibration before changing measurement sources."""
-        self.retired=True
-        self.discard_calibration()
+        if not self.retired:
+            self.discard_calibration()
+            self.retired=True
         self.counters=self.probes=self.verified_counters=None
 
-    def discard_calibration(self):
-        """Do not use any pre-discontinuity sample or RTT calibration."""
+    def reset_interval(self):
+        """Drop all interval/quality history, not the trusted idle RTT reference.
+
+        Only the lifecycle may retain a baseline across a discontinuity,
+        after independently proving the same measurement epoch. No cached
+        sample, counter delta, gain evidence or worker state is retained.
+        """
+        self.require_open()
         self.previous=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
         self.baseline_hints=[0,0,0]
-        for baseline in self.baseline:
-            baseline.clear()
         self.recent.clear()
         self.quality.clear()
+
+    def discard_calibration(self):
+        """Do not use any pre-discontinuity sample or RTT calibration."""
+        # Retirement also needs to clear the data, before marking closed.
+        self.reset_interval()
+        for baseline in self.baseline:
+            baseline.clear()
+
+    def calibrated_reference(self):
+        self.require_open()
+        return sum(len(b)>=15 for b in self.baseline)>=2
 
     def state(self,rates):
         # Strict standalone observation, also used by recovery/prime.
