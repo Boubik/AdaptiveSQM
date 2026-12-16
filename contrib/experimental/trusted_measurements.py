@@ -40,23 +40,27 @@ class MeasurementSources:
         if self.closed:
             raise ValueError('Measurement sources retired')
 
-    def counters(self):
+    def _read(self,callback):
         self.require_open()
-        return self._counters()
+        result=callback()
+        self.require_open()
+        return result
+
+    def counters(self):
+        return self._read(self._counters)
 
     def verified_counters(self):
         self.require_open()
-        return (self._counters if self._verified_counters is None else self._verified_counters)()
+        return self._read(self._counters if self._verified_counters is None else self._verified_counters)
 
     def counter_bracketed(self):
         self.require_open()
         if self._counter_bracketed is None:
             raise ValueError('No counter provenance source')
-        return self._counter_bracketed()
+        return self._read(self._counter_bracketed)
 
     def probes(self):
-        self.require_open()
-        return self._probes()
+        return self._read(self._probes)
 
     def collector(self,reader,identity,route,floors,**options):
         self.require_open()
