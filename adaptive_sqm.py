@@ -2989,6 +2989,7 @@ def main():
                         if publisher is not None: publisher.aggregate.add(traffic,rates)
                         quorum_episodes.missing(now)
                         failures+=1; recovery_streak=0; recent.clear(); ctl.hist.clear()
+                        ctl.increase_ready_samples=0
                         ctl.feedback=None
                         ctl.capacity_evidence.interrupt()
                         queue_telemetry.reset()
