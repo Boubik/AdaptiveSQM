@@ -379,3 +379,32 @@ class CounterShadowTests(unittest.TestCase):
             self.assertEqual(reader.collect.call_count,native_calls)
             self.assertEqual(cli.call_count,3)
             self.assertFalse(source.last_bracketed)
+
+    def test_slow_initial_or_forced_bracket_cannot_publish_new_epoch(self):
+        for initial in (True,False):
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            cli=Mock(return_value=(100,200))
+            now=[0.]
+            source=shadow.PinnedCounter(reader,'pppoe0',cli,max_parity_seconds=5,
+                clock=lambda:now[0])
+            if not initial:
+                source()
+                now[0]=1.
+            before=(source.native_reads,source.parity_checks,source.last_parity_at)
+            def trailing():
+                now[0]+=5.
+                return (100,200)
+            # Advance the clock only on the trailing independent read.
+            calls=[0]
+            def read_cli():
+                calls[0]+=1
+                return trailing() if calls[0]==2 else (100,200)
+            cli.side_effect=read_cli
+            with self.assertRaises(shadow.CounterEpochFault) as caught:
+                source.read(verify=True)
+            self.assertEqual(caught.exception.reason,'native_epoch')
+            self.assertTrue(source.closed)
+            self.assertFalse(source.last_bracketed)
+            self.assertEqual((source.native_reads,source.parity_checks,source.last_parity_at),before)
+            self.assertEqual(calls[0],2)

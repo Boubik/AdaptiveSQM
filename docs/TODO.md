@@ -830,3 +830,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   one-shot policy, source retirement, exact restart identity/rates
   and conservative holds. Extend mocked finite trial tests. No
   production source selector, continuous fallback or restart policy.
+- [x] Enforce native counter parity elapsed deadline on full independent
+  brackets too, including initial/forced checks. Never publish stale
+  endpoint provenance after an over-budget bracket.
+- [x] Check native echo send completion against the original round
+  monotonic high-water mark and deadline, including the final send.
+  Reject replies at the exact expiry boundary; retain normal missing
+  replies and fixed request/read budgets. Three regression methods
+  across both adapters. Source-only/finite trial scope unchanged.

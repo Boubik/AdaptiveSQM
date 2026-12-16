@@ -120,8 +120,11 @@ class EchoRounds:
                 if not previous<=at or at-start>=DEADLINE:
                     raise ValueError('Echo send deadline or clock violation')
                 transport.send(i,request)
+                after=tick(self.clock)
+                if after<at or after-start>=DEADLINE:
+                    raise ValueError('Echo send completion deadline or clock violation')
                 sent.append(at)
-                previous=at
+                previous=after
             replies=[None,None,None]
             for _ in range(MAX_READS):
                 now=tick(self.clock)
@@ -136,7 +139,7 @@ class EchoRounds:
                 if at<now:
                     raise ValueError('Echo clock regressed')
                 previous=at
-                if received is None or at-start>DEADLINE:
+                if received is None or at-start>=DEADLINE:
                     break
                 if (type(received) is not tuple or len(received)!=2 or
                         type(received[0]) is not int or not 0<=received[0]<3):

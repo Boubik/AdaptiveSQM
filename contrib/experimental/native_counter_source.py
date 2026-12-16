@@ -119,7 +119,7 @@ class PinnedCounter:
                 stage='native_epoch'
                 ended=self.clock()
                 if (type(ended) not in (int,float) or not math.isfinite(ended) or ended<started or
-                        (not verify and ended-self.last_parity_at>=self.max_parity_seconds)):
+                        ended-(started if verify else self.last_parity_at)>=self.max_parity_seconds):
                     raise ValueError('Native counter parity deadline exceeded')
                 self.last_read_at=ended
                 if verify:

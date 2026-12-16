@@ -309,3 +309,32 @@ class EchoTests(unittest.TestCase):
             self.assertEqual(caught.exception.reason,'echo_setup')
             self.assertNotIn('/private/path',str(caught.exception))
             guard.assert_called_once()
+
+    def test_send_completion_must_fit_round_deadline_and_monotonic_clock(self):
+        for index in range(3):
+            for delay in (-.01,echo.DEADLINE):
+                io,rounds=self.fixture()
+                send=io.send
+                def delayed(i,data):
+                    send(i,data)
+                    if i==index:
+                        io.now+=delay
+                io.send=delayed
+                with self.assertRaises(ValueError):
+                    rounds.collect(io)
+                self.assertTrue(rounds.closed)
+                self.assertEqual(len(io.sent),index+1)
+                with self.assertRaises(ValueError):
+                    rounds.collect(io)
+                self.assertEqual(len(io.sent),index+1)
+
+    def test_reply_at_exact_deadline_is_not_current_evidence(self):
+        io,rounds=self.fixture()
+        receive=io.receive
+        def delayed(timeout):
+            result=receive(timeout)
+            io.now=echo.DEADLINE
+            return result
+        io.receive=delayed
+        self.assertEqual(rounds.collect(io),(None,None,None))
+        self.assertFalse(rounds.closed)
