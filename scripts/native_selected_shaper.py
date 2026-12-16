@@ -145,7 +145,7 @@ def collect(count):
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,samples=count,native=counter.timing(times),
                 full_cli_snapshot=counter.timing(cli_times),
-                native_scope_reads=pinned.reads,shaper_cli_anchor_checks=2,
+                shaper_native_reads=pinned.reads,shaper_cli_anchor_checks=2,
                 shaper_inner_ipfw_commands=inner_commands,maximum_rounding_bps=rounding,
                 dummynet_inventory_dumps_per_batch=4,subprocesses_per_native_read=0,
                 note='Selected native rates, topology and FQ only; CLI anchors validate full rule ownership. Not an atomic snapshot, matched-load comparison or write authorization.')
