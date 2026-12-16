@@ -433,6 +433,24 @@ class PublicationTests(unittest.TestCase):
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
+    def test_archive_batch_preserves_recent_minutes_and_survives_rebase(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                                            clock=lambda:self.clock,archive_batch=5)
+        with patch.object(sqm,'append_archive_batch') as archive:
+            for i in range(5):
+                self.clock=60.*i
+                self.now+=60.
+                self.status['updated_at']=self.now
+                sqm.atomic_json(self.state/'status.json',self.status)
+                if i==2:
+                    self.publisher.rebase()
+                self.publish(sample(sequence=i+1))
+                self.assertEqual(len(sqm.read_history(self.state,10)),i+1)
+                self.assertEqual(archive.call_count,int(i==4))
+            rows=archive.call_args.args[1]
+            self.assertEqual(len(rows),5)
+            self.assertEqual(self.publisher.archive_pending,[])
+
     def test_corrupt_archive_does_not_stop_live_measurements_or_recent_history(self):
         with patch.object(sqm,'append_archive',side_effect=RecursionError('corrupt')), \
                 patch.object(sqm,'emit') as emit:
