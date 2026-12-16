@@ -409,6 +409,10 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if (name in ECHO_PROFILES and not item['ok'] and
                     row.get('probe_failure') in ('echo_setup','echo_scope','echo_transport','echo_result')):
                 item['probe_failure']=row['probe_failure']
+            if (name=='guarded_native_scope' and not item['ok'] and row.get('scope_failure') in (
+                    'scope_unpinned','scope_cli_before','scope_address','scope_route',
+                    'scope_cli_after','scope_parity','scope_epoch')):
+                item['scope_failure']=row['scope_failure']
             if name in PROFILE_FLAGS and row.get('measurement_failure') in (
                     'trusted_state','local_settings','native_epoch','projection_benchmark','measurement_epoch'):
                 item['measurement_failure']=row['measurement_failure']
