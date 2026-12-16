@@ -415,3 +415,28 @@ class AcceptanceTests(unittest.TestCase):
                  passive_comparison={'period_ms':250})])))
         self.assertEqual(out['experimental_stages'][0]['scope_failure'],'scope_deadline')
         self.assertEqual(out['experimental_stages'][0]['passive_comparison'],{'period_ms':250})
+
+    def test_counter_owner_explicit_development_stage_and_compact_projection(self):
+        for options in (dict(counter_owner=True),
+                        dict(development=True,candidate_only=True,counter_owner=True)):
+            with self.assertRaises(ValueError):
+                gate.collect('nobody',True,True,True,**options)
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        stages=[dict(stage=name,ok=True) for name,_,_ in
+                gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES+
+                gate.shadows.COUNTER_OWNER_STAGES]
+        stages[-1]['counter_owner']=dict(epochs=4,native_reads=20)
+        for rows,expected in ((stages,True),(stages[:-1],False),(stages+[stages[-1]],False)):
+            with patch.object(gate.native_integrity,'collect',return_value={}), \
+                    patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                    patch.object(gate,'stopped_state',return_value=initial), \
+                    patch.object(gate,'run_one',return_value={'ok':True}), \
+                    patch.object(gate.shadows,'run',return_value=dict(ok=True,stages=rows)) as run:
+                result=gate.collect('nobody',True,True,True,development=True,counter_owner=True)
+            self.assertEqual(result['ok'],expected)
+            self.assertEqual(result['experimental_ok'],expected)
+            self.assertTrue(result['core_ok'])
+            self.assertTrue(run.call_args.kwargs['include_counter_owner'])
+            if expected:
+                self.assertEqual(gate.compact_report(result)['experimental_stages'][-1]['counter_owner'],
+                                 stages[-1]['counter_owner'])

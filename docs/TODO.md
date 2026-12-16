@@ -932,3 +932,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   do not publish partial success on drift. Two regression methods.
   Target command and criteria documented; no default suite or
   installed runtime change. Actual FreeBSD verification remains open.
+- [x] Optional --counter-owner full development acceptance stage,
+  exact 4 epochs / 20 native reads / 40 CLI reads / one library context,
+  ordered stage accounting, bounded bracket timings, fixed fault
+  projection and compact report. Three regression methods; default
+  and candidate plans unchanged. Actual FreeBSD acceptance pending.
+- [x] Controller resource diagnostics 52cfade passed full offline CI
+  49783684266. FreeBSD command compatibility remains open.

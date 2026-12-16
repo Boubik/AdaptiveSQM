@@ -233,7 +233,9 @@ def source_check(expected,*,root=ROOT,run=subprocess.run):
 
 
 def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False,
-            candidate_only=False,expected_source=None,passive_comparison=False):
+            candidate_only=False,expected_source=None,passive_comparison=False,counter_owner=False):
+    if type(counter_owner) is not bool or (counter_owner and (not development or candidate_only)):
+        raise ValueError('Counter ownership shadow requires full development suite')
     if (type(passive_comparison) is not bool or
             (passive_comparison and (not development or candidate_only))):
         raise ValueError('Passive comparison requires full development suite')
@@ -286,7 +288,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
             if development and not candidate_only:
                 result['native_shadows']=shadows.run(include_latency=True,
                     guard=shadow_guard,continue_on_failure=True,sandbox_user=user,include_profiles=True,
-                    **({'include_passive_comparison':True} if passive_comparison else {}))
+                    **({'include_passive_comparison':True} if passive_comparison else {}),
+                    **({'include_counter_owner':True} if counter_owner else {}))
     finally:
         final=check()
         result['checks'][prefix+'_after']=public(final)
@@ -312,7 +315,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                       (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
         native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES+
-                        (shadows.PASSIVE_COMPARISON_STAGES if passive_comparison else ())]
+                        (shadows.PASSIVE_COMPARISON_STAGES if passive_comparison else ())+
+                        (shadows.COUNTER_OWNER_STAGES if counter_owner else ())]
         native_rows=result['native_shadows']['stages']
         native_results={r['stage']:r for r in native_rows}
         exact_stages=([r['stage'] for r in native_rows]==native_planned)
@@ -386,7 +390,7 @@ def compact_report(row):
               'windows_with_rtt','windows_with_fresh_coverage','reference_rounds',
               'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
               'median_absolute_reference_difference_ms','cpu_seconds','median_collect_wall_ms',
-              'max_collect_wall_ms','cadence','collection_commands','collection_guard_calls','reference_exclusions','counter_failure','probe_failure','measurement_failure','passive_comparison','scope_failure')}
+              'max_collect_wall_ms','cadence','collection_commands','collection_guard_calls','reference_exclusions','counter_failure','probe_failure','measurement_failure','passive_comparison','scope_failure','counter_owner')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
@@ -406,6 +410,8 @@ def main():
                         help='same core and offline regressions, omit non-installed native research backends')
     parser.add_argument('--passive-comparison',action='store_true',
                         help='add four stopped no-reference sandbox timer/readiness profiles')
+    parser.add_argument('--counter-owner',action='store_true',
+                        help='add stopped serial native counter library ownership validation')
     parser.add_argument('--expect-source-commit',help='require exact reviewed clean Git checkout before and after checks')
     parser.add_argument('--compact',action='store_true',help='short report with unchanged acceptance verdict and exit code')
     args=parser.parse_args()
@@ -414,12 +420,15 @@ def main():
     extended=args.development_suite or args.candidate_suite
     if args.passive_comparison and not args.development_suite:
         parser.error('Passive comparison requires --development-suite')
+    if args.counter_owner and not args.development_suite:
+        parser.error('Counter ownership shadow requires --development-suite')
     if extended and not args.stopped_service:
         parser.error('Extended suite requires explicit --stopped-service')
     row=collect(args.fixture_user,args.live_measurements or extended,
                 args.stopped_service,args.require_boot_recovery or extended,
                 development=extended,candidate_only=args.candidate_suite,
-                expected_source=args.expect_source_commit,passive_comparison=args.passive_comparison)
+                expected_source=args.expect_source_commit,passive_comparison=args.passive_comparison,
+                counter_owner=args.counter_owner)
     print(json.dumps(compact_report(row) if args.compact else row,sort_keys=True,
                      indent=None if args.compact else 2,allow_nan=False))
     return 0 if row['ok'] else 2

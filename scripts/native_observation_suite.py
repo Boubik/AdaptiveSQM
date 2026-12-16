@@ -33,6 +33,8 @@ PASSIVE_COMPARISON={
 PASSIVE_COMPARISON_STAGES=tuple((name,'native_passive_shadow.py',20)
                                 for name in PASSIVE_COMPARISON)
 PASSIVE_STAGES=('passive',)+tuple(PASSIVE_COMPARISON)
+COUNTER_OWNER_STAGES=(('counter_owner','native_counter_shadow.py',20),)
+COUNTER_OWNER_EPOCHS=4
 COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native')
 ECHO_PROFILES=('guarded_echo','guarded_native')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
@@ -270,8 +272,23 @@ def profile_projection(row,name,count):
     return out
 
 
+def counter_owner_projection(row,count):
+    expected=dict(epochs=COUNTER_OWNER_EPOCHS,native_reads=count,cli_parity_checks=count,
+                  cli_counter_reads=2*count,library_contexts=1)
+    if any(type(row.get(k)) is not int or row[k]!=v for k,v in expected.items()):
+        return None
+    wall=row.get('bracket_wall')
+    if (type(wall) is not dict or set(wall)!={'median_ms','max_ms'} or
+            any(type(v) not in (int,float) or not 0<=v<=10000 for v in wall.values()) or
+            wall['median_ms']>wall['max_ms']):
+        return None
+    return dict(expected,bracket_wall=wall)
+
+
 def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None,
-        include_profiles=False,include_passive_comparison=False):
+        include_profiles=False,include_passive_comparison=False,include_counter_owner=False):
+    if type(include_counter_owner) is not bool or (include_counter_owner and guard is None):
+        raise ValueError('Counter ownership shadow requires stopped-state guard')
     if (type(include_passive_comparison) is not bool or
             (include_passive_comparison and (guard is None or sandbox_user is None or not include_latency))):
         raise ValueError('Passive comparison requires explicit guarded sandbox policy')
@@ -287,7 +304,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 note='Independent stopped-service checks; not a continuous lease or production authorization.')
     stages=(STAGES+(LATENCY_STAGES if include_latency else ())+
             (PROFILE_STAGES if include_profiles else ())+
-            (PASSIVE_COMPARISON_STAGES if include_passive_comparison else ()))
+            (PASSIVE_COMPARISON_STAGES if include_passive_comparison else ())+
+            (COUNTER_OWNER_STAGES if include_counter_owner else ()))
     for name,script,count in stages:
         # A failed experimental decoder need not prevent the next independent
         # experiment, but changed stopped state always does.
@@ -312,6 +330,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 argv.extend(('--sandbox-user='+sandbox_user,'--native-scope-guard','--period-ms',str(period)))
                 if event:
                     argv.append('--event-driven')
+            if name=='counter_owner':
+                argv.extend(('--owner-epochs',str(COUNTER_OWNER_EPOCHS)))
             proc=subprocess.run(argv,cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
                 capture_output=True,timeout=180,close_fds=True)
             if not 1<=len(proc.stdout)<=16384:
@@ -331,6 +351,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             if name in PASSIVE_STAGES and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
+            if name=='counter_owner':
+                owner=counter_owner_projection(row,count)
+                item['ok']=item['ok'] and owner is not None
+                if item['ok']:
+                    item['counter_owner']=owner
             if name in PROFILE_FLAGS:
                 profile=profile_projection(row,name,count)
                 item['ok']=item['ok'] and profile is not None
@@ -446,7 +471,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
                     'capture_open','capture_read','final_state','setup','measurement','scope_setup'):
                 item['failed_stage']=row['failed_stage']
-            if name in COUNTER_PROFILES and row.get('counter_failure') in (
+            if (name in COUNTER_PROFILES or name=='counter_owner') and not item['ok'] and row.get('counter_failure') in (
                     'cli_before','native_read','native_schema','native_epoch','cli_after','cli_parity'):
                 item['counter_failure']=row['counter_failure']
             if (name in ECHO_PROFILES and not item['ok'] and

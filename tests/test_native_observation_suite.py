@@ -500,3 +500,35 @@ class ObservationSuiteTests(unittest.TestCase):
             self.assertEqual('--event-driven' in argv,event)
             self.assertEqual(argv[argv.index('--period-ms')+1],str(period))
             self.assertEqual(stage['passive_comparison']['period_ms'],period)
+
+    def test_counter_owner_opt_in_and_exact_accounting(self):
+        for bad in (True,1):
+            with self.assertRaises(ValueError):
+                suite.run(include_counter_owner=bad)
+        extra=dict(epochs=4,native_reads=20,cli_parity_checks=20,cli_counter_reads=40,
+                   library_contexts=1,bracket_wall=dict(median_ms=20.,max_ms=30.))
+        for change in ({},dict(epochs=3),dict(native_reads=19),dict(cli_counter_reads=39),
+                       dict(library_contexts=True),dict(cli_parity_checks=19),
+                       dict(bracket_wall=dict(median_ms=31.,max_ms=30.)),
+                       dict(bracket_wall=dict(median_ms=10.,max_ms=10001.))):
+            fields=dict(extra,**change)
+            replies=[self.child(n) for _,_,n in suite.STAGES]+[self.child(20,**fields)]
+            with patch.object(suite.subprocess,'run',side_effect=replies) as run:
+                result=suite.run(guard=lambda:True,include_counter_owner=True)
+            self.assertEqual(result['ok'],not change)
+            last=result['stages'][-1]
+            self.assertEqual(last['stage'],'counter_owner')
+            self.assertEqual(run.call_args.args[0][-4:],['--samples','20','--owner-epochs','4'])
+            self.assertEqual('counter_owner' in last,not change)
+
+    def test_counter_owner_failure_has_only_fixed_diagnostics(self):
+        replies=[self.child(n) for _,_,n in suite.STAGES]+[
+            self.child(20,ok=False,failed_stage='observation',counter_failure='native_epoch',
+                       private='/private/path')]
+        with patch.object(suite.subprocess,'run',side_effect=replies):
+            result=suite.run(guard=lambda:True,include_counter_owner=True)
+        last=result['stages'][-1]
+        self.assertFalse(result['ok'])
+        self.assertEqual(last['counter_failure'],'native_epoch')
+        self.assertNotIn('counter_owner',last)
+        self.assertNotIn('/private/path',str(result))
