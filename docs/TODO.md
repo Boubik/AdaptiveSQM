@@ -722,8 +722,12 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   installer preflight paths. Independent negative fixtures reject links,
   FIFO, writable and special-mode files and retain a safe private receipt.
   No runtime writer, regulation, version or release publication change.
-- [ ] Verify follow-up CI and package gate before selecting any new exact
-  candidate; existing pinned target runs remain unchanged.
+- [x] Follow-up CI and package gate passed through e3bd144 (run
+  49778955377, all three Python jobs, security and candidate-package).
+  This closes offline verification of that exact source only; existing
+  pinned target runs remain unchanged.
+- [ ] Repeat stopped target acceptance at the next exact reviewed
+  candidate; no transfer of native acceptance from an older commit.
 - [x] Match the durable stop receipt to the last reported isolated session
   using a private typed session/PID/version tuple; project only a nullable
   Boolean. A historical receipt can still survive new sessions, and a
@@ -743,7 +747,7 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   CPU improvement. Reject an invalid or regressed leading CLI result
   before calling the native reader; reject native below leading CLI before
   spending a trailing CLI call. Preserve terminal fault and provenance
-  semantics. Four regression tests; CI and native validation pending.
+  semantics. Four regression tests; CI 49778645133 passed; native validation pending.
 - [x] Add an optional balanced offline fault matrix: 30 offsets (common
   multiple of 2/3/5 second periods), 600 completed episodes per variant,
   four cadence pairs and both cautious/original policies. Aggregate
@@ -751,7 +755,7 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and nominal saved ping invocations over identical synthetic traces.
   Retain existing five-offset output. Refuse paired-change budget
   overflow before modifying counters or the timestamp high-water mark.
-  Two regression tests. No production probe reduction or WAN fault
+  Two regression tests; CI 49778746837 passed. No production probe reduction or WAN fault
   probability claim.
 - [x] Remove duplicate immediate ifconfig from each stopped measurement
   profile guard: derive the existing CLI route fingerprint and exact local
@@ -761,4 +765,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   observations around each raw round. Reject address/route drift and
   malformed route output. No change to active broker scope or write
   authority. Mock five-profile command counts and original fingerprint
-  parity; target CPU and timing remain to be measured.
+  parity; CI 49778955377 passed. Target CPU and timing remain to be measured.
+- [x] Apply the same renewed read-count budget to the optional native
+  passive scope guard (maximum ten checks between brackets, independent
+  two-second deadline). Keep every native check and mandatory final CLI
+  verification. Fail immediately on a leading CLI mismatch against the
+  pinned scope, or on first native/CLI mismatch before trailing CLI.
+  Tests verify exact counts, timing and terminal refusal; offline CI
+  and target retest pending. No installed backend change.

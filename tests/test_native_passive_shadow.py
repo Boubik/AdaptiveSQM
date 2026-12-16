@@ -324,3 +324,42 @@ class PassiveShadowTests(unittest.TestCase):
             scope()
         self.assertTrue(scope.closed)
         self.assertEqual(scope.parity_checks,0)
+
+    def test_scope_guard_forced_and_timed_brackets_renew_count_budget(self):
+        from passive_scope_shadow import ScopeGuard
+        now=[0.]
+        native=Mock(return_value=(7,('address',),('route',)))
+        cli=Mock(return_value=native.return_value)
+        scope=ScopeGuard(native,cli,clock=lambda:now[0])
+        brackets=[]
+        for i in range(24):
+            now[0]=0. if i<8 else 2.
+            before=scope.parity_checks
+            scope(force=i==6)
+            if scope.parity_checks!=before:
+                brackets.append(i)
+            self.assertLess(i-brackets[-1],10)
+        self.assertEqual(brackets,[0,6,8,18])
+        self.assertEqual((scope.checks,scope.parity_checks,cli.call_count),(24,4,8))
+        self.assertEqual(native.call_count,24)
+
+    def test_scope_guard_leading_mismatch_stops_before_unnecessary_reads(self):
+        from passive_scope_shadow import ScopeGuard
+        for established in (False,True):
+            native=Mock(return_value=(7,('address',),('route',)))
+            cli=Mock(return_value=native.return_value)
+            scope=ScopeGuard(native,cli,clock=lambda:0.)
+            if established:
+                scope()
+            cli.return_value=(8,(),())
+            before=(native.call_count,cli.call_count,scope.checks,scope.parity_checks)
+            with self.assertRaises(ValueError):
+                scope(force=True)
+            self.assertEqual(scope.failure,'scope_parity')
+            self.assertTrue(scope.closed)
+            self.assertEqual(native.call_count,before[0]+int(not established))
+            self.assertEqual(cli.call_count,before[1]+1)
+            self.assertEqual((scope.checks,scope.parity_checks),before[2:])
+            with self.assertRaises(ValueError):
+                scope()
+            self.assertEqual(cli.call_count,before[1]+1)

@@ -37,6 +37,7 @@ class ScopeGuard:
         self.pinned=None
         self.last=None
         self.last_parity=None
+        self.last_parity_check=None
         self.checks=0
         self.parity_checks=0
         self.closed=False
@@ -51,20 +52,27 @@ class ScopeGuard:
             if (type(force) is not bool or type(at) not in (int,float) or
                     not math.isfinite(at) or at<0 or (self.last is not None and at<self.last)):
                 raise ValueError('Invalid passive scope clock')
-            bracket=(force or self.pinned is None or self.checks%10==0 or
+            bracket=(force or self.pinned is None or
+                     self.checks-self.last_parity_check>=10 or
                      at-self.last_parity>=2.)
             stage='scope_cli_before'
             first=self.cli() if bracket else None
+            if bracket and self.pinned is not None and first!=self.pinned:
+                stage='scope_parity'
+                raise ValueError('Passive leading CLI scope changed')
             stage='scope_native'
             observed=self.native()
             stage='scope_changed'
             if self.pinned is not None and observed!=self.pinned:
                 raise ValueError('Passive native scope changed')
             if bracket:
+                stage='scope_parity'
+                if first!=observed:
+                    raise ValueError('Passive leading CLI scope mismatch')
                 stage='scope_cli_after'
                 last=self.cli()
                 stage='scope_parity'
-                if first!=observed or last!=observed:
+                if last!=observed:
                     raise ValueError('Passive native scope parity mismatch')
             stage='scope_deadline'
             end=self.clock()
@@ -77,6 +85,7 @@ class ScopeGuard:
             self.checks+=1
             if bracket:
                 self.last_parity=at
+                self.last_parity_check=self.checks-1
                 self.parity_checks+=1
         except BaseException:
             self.failure=stage
