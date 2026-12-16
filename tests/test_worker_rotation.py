@@ -607,9 +607,8 @@ class RotationTests(unittest.TestCase):
         for field in ('route','native','source','counter','journal','postwrite'):
             with self.subTest(field=field):
                 self.setUp()
-                original=self.wait
                 def wait():
-                    original()
+                    RotationTests.wait(self)
                     if self.v.backend.gain.probe is not None:
                         self.v.rtts=(None,None,14.)
                 self.wait=wait
@@ -653,9 +652,8 @@ class RotationTests(unittest.TestCase):
         for stop in (False,True):
             with self.subTest(stop=stop):
                 self.setUp()
-                original=self.wait
                 def wait():
-                    original()
+                    RotationTests.wait(self)
                     if self.v.backend.gain.probe is not None:
                         self.v.rtts=(None,None,14.)
                 self.wait=wait
