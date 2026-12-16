@@ -15,7 +15,7 @@ class NativeShadowTests(unittest.TestCase):
     def test_counter_bracket_requires_unique_valid_epoch(self):
         row=dict(schema=1,ifindex=7,counters=[120,240])
         self.assertEqual(shadow.counters(row,(100,200),(140,280)),7)
-        for invalid in (dict(row,ifindex=True),dict(row,counters=[99,240]),
+        for invalid in (dict(row,ifindex=True),dict(row,schema=True),dict(row,schema=2),dict(row,counters=[99,240]),
                         dict(row,counters=[120,281]),dict(row,counters=[120,True]),
                         dict(row,counters=[2**64,240]),dict(row,private='bad')):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
@@ -34,6 +34,16 @@ class NativeShadowTests(unittest.TestCase):
                         dict(row,bandwidth_bits=16),dict(row,bps=[True,30000000])):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 shadow.bandwidth(invalid,(10,20),(1500.,30.))
+
+    def test_bandwidth_never_accepts_partial_cli_pair_or_invalid_schema(self):
+        row=dict(schema=1,ids=[10,20],bps=[155000000,30000000],bandwidth_bits=32)
+        for rates in ((155.,),(155.,30.,1.),[155.,30.],(155.,True),
+                      (155.,float('nan')),(155.,float('inf')),(155.,10**400)):
+            with self.assertRaises(ValueError):
+                shadow.bandwidth(row,(10,20),rates)
+        for bad in (dict(row,schema=True),dict(row,schema=2),dict(row,ids=[10,10])):
+            with self.assertRaises(ValueError):
+                shadow.bandwidth(bad,tuple(bad['ids']),(155.,30.))
 
     def test_decoder_rejects_invalid_size_schema_and_duplicates(self):
         for data in (b'',b'x'*1025,b'{"schema":true}',b'{"schema":1,"schema":1}',
