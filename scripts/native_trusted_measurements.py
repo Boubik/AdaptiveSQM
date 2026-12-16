@@ -390,7 +390,8 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
         raise
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,verify_all=False):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,verify_all=False,
+                   native_scope=False):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -406,6 +407,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     counter_native=use_native if native_counters is None else native_counters
     echo_native=use_native if native_echo is None else native_echo
     if (type(verify_full) is not bool or type(verify_all) is not bool or
+            type(native_scope) is not bool or (native_scope and not verify_all) or
             (verify_full and (not counter_native or echo_native or verify_all)) or
             (verify_all and not (counter_native and echo_native))):
         raise ValueError('Invalid full counter bracket profile')
@@ -414,7 +416,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     if verify_full:
         mode='guarded_counter_full'
     if verify_all:
-        mode='guarded_native_strict'
+        mode='guarded_native_scope' if native_scope else 'guarded_native_strict'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -443,11 +445,20 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             targets=tuple(IPv4Address(v).packed for v in names)
             echo.scope(local,targets)
             gate=echo.FirewallEpoch()
-            def guard():
+            def cli_guard():
                 lease()
                 if (sqm.IFACE!=iface or tuple(sqm.TARGETS)!=names or sqm.route_identity()!=route or
                         echo.local_address(sqm.wan_interface_observation())!=local):
                     raise ValueError('Measurement profile epoch changed')
+            pinned_scope=None
+            def guard():
+                if pinned_scope is None:
+                    cli_guard()
+                else:
+                    lease()
+                    if sqm.IFACE!=iface or tuple(sqm.TARGETS)!=names:
+                        raise ValueError('Measurement profile epoch changed')
+                    pinned_scope.read()
             def cli_counters():
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
             native_reads=parity=echo_rounds=0
@@ -458,16 +469,37 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 stage='load'
                 pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=1 if verify_all else 10,max_parity_seconds=10)
                 stack.callback(pinned.retire)
+            if native_scope:
+                import native_scope_observation as scope_observation
+                import native_route_shadow as route_shadow
+                import native_address_shadow as address_shadow
+                stage='compile'
+                readers=[]
+                for kind,module,wrapper in (('route',route_shadow,route_shadow.RouteReader),
+                                            ('address',address_shadow,address_shadow.AddressReader)):
+                    data=shadow.read_source(module.SOURCE)
+                    library=stack.enter_context(native_library.scope_library(kind,data,
+                        hashlib.sha256(data).hexdigest(),cli_guard))
+                    readers.append(wrapper(library))
+                candidate_scope=scope_observation.PinnedScope(iface,names,local,*readers,
+                    lambda:tuple(route_shadow.cli_route(t) for t in names),
+                    lambda:address_shadow.cli_addresses(sqm.wan_interface_observation()))
+                stack.callback(candidate_scope.retire)
             if not echo_native:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
             stage='setup'
             with gate.hold() as generation:
-                guard()
+                cli_guard()
+                if native_scope:
+                    candidate_scope.read(verify=True)
+                    cli_guard()
+                    pinned_scope=candidate_scope
                 if echo_native:
                     def observe_local(interface):
                         if sqm.IFACE!=interface:
                             raise ValueError('Echo interface changed')
-                        return echo.local_address(sqm.wan_interface_observation())
+                        return (pinned_scope.local_address(interface) if pinned_scope is not None
+                                else echo.local_address(sqm.wan_interface_observation()))
                     factory=native_echo.finite_echo_factory(local,observe_local)
                     echo_probe=stack.enter_context(factory(iface,names,guard))
                 guard()
@@ -509,11 +541,19 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     pinned.read(verify=True)
                     native_reads=pinned.native_reads
                     parity=pinned.parity_checks
+                if pinned_scope is not None:
+                    cli_guard()
+                    pinned_scope.read(verify=True)
+                    cli_guard()
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
             result.update(measured,measurement_mode=mode,
                 native_counter_reads_including_final=native_reads,counter_cli_parity_checks=parity,
                 probe_rounds=echo_rounds,production_authorization=False,native_backend_active=False)
+            if pinned_scope is not None:
+                result.update(native_scope_reads=pinned_scope.native_reads,
+                    native_scope_cli_parity_checks=pinned_scope.parity_checks,
+                    native_echo_address_checks=pinned_scope.address_checks)
             result['note']='Stopped guarded laboratory profile; setup and final parity excluded from measurement CPU. Guard commands included during measurement. Sequential load may differ; no write authority or production activation.'
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError) as exc:
@@ -531,11 +571,13 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-strict-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-strict-poll'],['--native-scope-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode==['--native-strict-poll']:
+    if mode==['--native-scope-poll']:
+        report=native_profile(use_native=True,verify_all=True,native_scope=True)
+    elif mode==['--native-strict-poll']:
         report=native_profile(use_native=True,verify_all=True)
     elif mode==['--native-counter-full-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True)
