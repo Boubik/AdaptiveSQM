@@ -71,7 +71,8 @@ def project_event(row):
                   'revoked':('verified_reduction','advice_expired_or_out_of_bounds',
                              'rollback_demand_or_traffic_uncertain','rollback_uncertain_or_congested'),
                   'confirmed':('independent_gain',),
-                  'lowered':('rollback_confirmed_step',)}
+                  'lowered':('rollback_confirmed_step',),
+                  'refreshed':('sustained_clean_load',)}
         outcome,reason,direction=(row.get(k) for k in ('outcome','reason','direction'))
         if (type(outcome) is not str or outcome not in outcomes or
                 reason not in outcomes[outcome] or direction not in ('down','up') or
@@ -85,6 +86,7 @@ def project_event(row):
                 (outcome=='revoked' and (hint is not None or prior is None or prior<=rate)) or
                 (outcome=='retained' and (prior is None or hint!=prior)) or
                 (outcome=='confirmed' and hint!=rate) or
+                (outcome=='refreshed' and (prior!=rate or hint!=rate)) or
                 (outcome=='lowered' and (prior is None or prior<=rate or hint!=rate))):
             return None
         return dict(out,direction=direction,outcome=outcome,reason=reason,
