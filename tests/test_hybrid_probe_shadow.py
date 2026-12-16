@@ -275,6 +275,7 @@ class HybridProbeTests(unittest.TestCase):
 
     def test_cautious_ineligible_rounds_cannot_requalify_skipping(self):
         for fault in (dict(pending=True),dict(ready=False),dict(passive_warning=True),
+                      dict(strict=True),dict(transition=True),
                       dict(passive_comparable=False),
                       dict(passive=dict(recent_samples=0,latest_age_seconds=None,saturated=False))):
             tracker=CadenceTracker(cautious=True)
@@ -293,3 +294,30 @@ class HybridProbeTests(unittest.TestCase):
                 self.assertEqual(tracker.begin(float(i),**fields),'active_requalification')
                 tracker.complete(float(i),3,excess_ms=1.)
             self.assertEqual(tracker.begin(8.,**fields),'skip_low')
+
+
+    def test_gap_round_does_not_count_as_cautious_requalification(self):
+        tracker=CadenceTracker(cautious=True)
+        fields=context(mode='idle')
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        tracker.begin(0.,**fields)
+        tracker.complete(0.,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(4.,**fields),'strict')
+        tracker.complete(4.,3,excess_ms=1.)
+        self.assertEqual(tracker.clean_rounds,0)
+        for at in (5.,6.):
+            self.assertEqual(tracker.begin(at,**fields),'active_requalification')
+            tracker.complete(at,3,excess_ms=1.)
+        self.assertEqual(tracker.begin(7.,**fields),'skip_idle')
+
+    def test_pair_budget_refusal_does_not_mutate_statistics(self):
+        tracker=PairedChanges()
+        for i in range(60):
+            tracker.observe(i*3.,i*3.+.1,10.,11.)
+        before=tracker.report()
+        end=tracker.last_end
+        with self.assertRaises(ValueError):
+            tracker.observe(180.,180.1,10.,11.)
+        self.assertEqual(tracker.report(),before)
+        self.assertEqual(tracker.last_end,end)
