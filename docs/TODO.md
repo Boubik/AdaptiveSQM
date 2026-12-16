@@ -856,3 +856,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   counters. Three new regression methods plus context teardown checks.
   This does not claim that ctypes unloads a mapped shared library or
   that continuous native library reload is safe.
+- [x] Break owned source-pair/collector reference cycles on retirement,
+  revoke collector callbacks and refuse direct state/route methods
+  on retired collectors. Weak-reference tests over 128 epochs and
+  retained stale callback/pair cases, plus 64 real local-socket
+  transport context iterations (success and partial setup faults).
+  The socket fixtures exercise actual descriptor closure without raw
+  sockets or network traffic; not a FreeBSD resource soak.

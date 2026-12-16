@@ -146,3 +146,33 @@ class SourceOwnershipTests(unittest.TestCase):
                 self.assertIs(caught.exception,fault)
                 self.assertTrue(pair.closed and c.retired)
                 self.assertIsNone(c.previous)
+
+    def test_retired_epochs_do_not_retain_source_pair_or_collector(self):
+        import weakref
+        for _ in range(128):
+            with tm.owned_sources(lambda:(1,2),lambda:(10.,12.,14.)) as pair:
+                collector=pair.collector(Mock(),'a'*64,'b'*64,(31000,6000))
+                escaped=collector.read_counters
+                ref=weakref.ref(pair)
+                self.assertEqual(escaped(),(1,2))
+            self.assertIsNone(pair._collector)
+            self.assertIsNone(collector.counters)
+            self.assertIsNone(collector.probes)
+            self.assertIsNone(collector.verified_counters)
+            del pair
+            self.assertIsNone(ref())
+            with self.assertRaises(ValueError):
+                escaped()
+            with self.assertRaises(ValueError):
+                collector.check_route()
+            with self.assertRaises(ValueError):
+                collector._state((155000,30000),route_before=False,route_after=False)
+
+    def test_closed_pair_does_not_keep_collector_alive(self):
+        import weakref
+        with tm.owned_sources(lambda:(1,2),lambda:(10.,12.,14.)) as pair:
+            collector=pair.collector(Mock(),'a'*64,'b'*64,(31000,6000))
+            ref=weakref.ref(collector)
+        del collector
+        self.assertIsNone(ref())
+        self.assertTrue(pair.closed)

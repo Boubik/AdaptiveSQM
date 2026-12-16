@@ -70,9 +70,10 @@ class MeasurementSources:
         if self.closed:
             return
         self.closed=True
-        if self._collector is not None:
-            self._collector.retire()
+        collector,self._collector=self._collector,None
         self._counters=self._probes=self._verified_counters=None
+        if collector is not None:
+            collector.retire()
 
 
 @contextmanager
@@ -272,6 +273,7 @@ class Collector:
         """Permanently discard calibration before changing measurement sources."""
         self.retired=True
         self.discard_calibration()
+        self.counters=self.probes=self.verified_counters=None
 
     def discard_calibration(self):
         """Do not use any pre-discontinuity sample or RTT calibration."""
@@ -291,6 +293,7 @@ class Collector:
         return self._state(rates,route_before=True,route_after=True)
 
     def _state(self,rates,*,route_before,route_after):
+        self.require_open()
         r=self.reader
         if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed')
@@ -305,6 +308,7 @@ class Collector:
             raise ValueError('Measurement source or route changed during snapshot')
 
     def check_route(self):
+        self.require_open()
         observed=self.reader.route()
         if not token(observed):
             raise ValueError('Invalid route evidence')

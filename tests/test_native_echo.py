@@ -381,3 +381,43 @@ class EchoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 source()
             self.assertEqual(rounds.collect.call_count,int(fail))
+
+    def test_repeated_transport_contexts_close_real_descriptors_on_all_setup_paths(self):
+        # Real local sockets, never raw sockets or network traffic.
+        import socket
+        real_socket=socket.socket
+        for failure in (None,0,1,2):
+            for _ in range(16):
+                opened=[]
+                class Local:
+                    def __init__(self):
+                        self.sock=real_socket(socket.AF_UNIX,socket.SOCK_STREAM)
+                        self.index=len(opened)
+                        opened.append(self.sock)
+                    def __enter__(self):
+                        return self
+                    def __exit__(self,*args):
+                        self.sock.close()
+                    def set_inheritable(self,value):
+                        self.sock.set_inheritable(value)
+                    def bind(self,address):
+                        if self.index==failure:
+                            raise OSError('fixture setup failure')
+                    def connect(self,address):
+                        pass
+                    def setblocking(self,value):
+                        self.sock.setblocking(value)
+                with patch.object(echo.platform,'system',return_value='FreeBSD'), \
+                        patch.object(echo.os,'geteuid',return_value=0), \
+                        patch.object(echo.socket,'socket',side_effect=lambda *a:Local()):
+                    if failure is None:
+                        with echo.freebsd_echo_transport(LOCAL,TARGETS) as transport:
+                            self.assertEqual(len(opened),3)
+                            self.assertTrue(all(s.fileno()>=0 and not s.get_inheritable() for s in opened))
+                        self.assertTrue(transport.closed)
+                    else:
+                        with self.assertRaises(OSError):
+                            with echo.freebsd_echo_transport(LOCAL,TARGETS):
+                                self.fail('unexpected transport')
+                        self.assertEqual(len(opened),failure+1)
+                self.assertTrue(all(s.fileno()==-1 for s in opened))
