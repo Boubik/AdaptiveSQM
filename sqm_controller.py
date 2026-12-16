@@ -133,6 +133,7 @@ class Controller:
         self.low, self.high = low, high
         self.severe = (severe+10, severe)
         self.hist = deque(maxlen=120)
+        self.increase_ready_samples=0
         self.telemetry = deque(maxlen=1800)
         self.capacity = [deque(maxlen=1800), deque(maxlen=1800)]
         self.capacity_evidence = CapacityEvidence()
@@ -152,6 +153,7 @@ class Controller:
     def reset(self):
         self.learned_hint=[None,None]
         self.hist.clear()
+        self.increase_ready_samples=0
         self.telemetry.clear()
         for window in self.capacity: window.clear()
         self.capacity_evidence.reset()
@@ -253,7 +255,7 @@ class Controller:
                 out.append((i,kind,score))
         return out
 
-    def assess_feedback(self, now, traffic, raw, rates):
+    def assess_feedback(self, now, traffic, raw, rates, *, eligible=True):
         p=self.feedback
         if p is None: return
         i=p['i']
@@ -261,7 +263,7 @@ class Controller:
         # traffic can masquerade as a successful reduction in this direction.
         other=p['other_traffic']
         comparable=abs(traffic[1-i]-other)<=.15*rates[1-i]
-        if (now-p['start']>=.9 and comparable and
+        if (eligible and now-p['start']>=.9 and comparable and
                 traffic[i]>=.70*min(p['traffic'],rates[i])):
             p['delays'].append(raw)
         if now-p['start']<6: return
@@ -330,16 +332,30 @@ class Controller:
             return self.finish_probe(now,'trusted_evidence_lost',30,retain_hint=keep)
         raw=delay if raw is None else raw
         if raw is None:
+            self.increase_ready_samples=0
+            if self.feedback is not None:
+                self.feedback['delays'].clear()
             self.capacity_evidence.interrupt()
             self.reason='learning_or_probe_failure'; self.hist.clear()
             if self.probe and now-self.probe['start']>=8:
                 return self.finish_probe(now,'missing_rtt',30)
             return None
-        if self.hist and now-self.hist[-1][0]>2.5: self.hist.clear()
+        if self.hist and not 0<now-self.hist[-1][0]<=2.5:
+            self.hist.clear()
+            self.increase_ready_samples=0
+            if self.feedback is not None:
+                self.feedback['delays'].clear()
+        if baseline_ready is True and probe_quality_ok is True and delay is not None:
+            self.increase_ready_samples=min(5,self.increase_ready_samples+1)
+        else:
+            self.increase_ready_samples=0
+            if self.feedback is not None:
+                self.feedback['delays'].clear()
         self.hist.append((now,traffic,raw,delay))
         if self.diagnostic_history:
             self.observe_diagnostics(now,rates,traffic,raw,delay,baseline_ready,probe_quality_ok)
-        self.assess_feedback(now,traffic,raw,rates)
+        self.assess_feedback(now,traffic,raw,rates,
+                             eligible=baseline_ready is True and probe_quality_ok is True and delay is not None)
         congested=self.classify(now,rates,baseline_ready)
         if self.probe:
             p=self.probe; i=p['i']; elapsed=now-p['start']
@@ -391,7 +407,10 @@ class Controller:
         if not probe_quality_ok:
             self.reason='increase_blocked_probe_quality'; return None
         recent=self.window(now,5.5)[-5:]
-        if len(recent)<5 or delay is None or any(x[2]>=self.high for x in recent): return None
+        # Congestion history intentionally includes raw pre-baseline spikes.
+        # An increase, however, requires five consecutive qualified samples.
+        # A recovered probe or baseline must not promote old unqualified RTT.
+        if len(recent)<5 or self.increase_ready_samples<5 or delay is None or any(x[2]>=self.high for x in recent): return None
         if self.feedback is not None: return None
         # Avoid increasing while the other direction may be generating RTT.
         candidates=[]
@@ -440,6 +459,7 @@ class Controller:
         # Never attribute pre-write traffic to a new rate. Main retains its
         # independent RTT filter; controller evidence starts fresh.
         self.hist.clear()
+        self.increase_ready_samples=0
         self.capacity_evidence.interrupt()
 
 
