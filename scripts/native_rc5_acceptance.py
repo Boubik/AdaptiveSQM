@@ -351,6 +351,9 @@ def compact_report(row):
             result[name]=checks[name]
     if 'native_isolation' in checks:
         result['isolation']=isolation_projection(checks['native_isolation'])
+    if 'native_owned_rotation' in checks:
+        check=checks['native_owned_rotation']
+        result['native_ownership']={k:check[k] for k in ('ok','native_ownership') if k in check}
     result['measurements']={}
     for name in ('measurement_profile','measurement_profile_compact','measurement_profile_lean'):
         if name in checks:
