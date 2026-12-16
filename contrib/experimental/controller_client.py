@@ -5,6 +5,7 @@ authorize, journal, execute and verify a write before acknowledging it.
 """
 import broker_ipc
 import controller_channel as channel
+from broker_policy import observable_rate_kbit
 
 
 class Client:
@@ -31,6 +32,25 @@ class Client:
         broker_ipc.send_frame(self.sock,channel.encode(row),timeout=1)
         return channel.decode(broker_ipc.read_frame(self.sock,timeout=1,max_size=512))
 
+    def check_proposal(self,row,decision):
+        """Defense in depth; the independent broker still owns authority."""
+        if decision is None:
+            return
+        i,rate,reason=decision
+        old=self.rates[i]
+        if reason.startswith('increase_'):
+            if (rate-old>min(5000,max(1,old*3//100)) or
+                    not observable_rate_kbit(rate)):
+                raise ValueError('Out-of-envelope increase proposal')
+            if (not row.get('increase_allowed',[True,True])[i] or
+                    row.get('gain_state','idle')!='idle'):
+                raise ValueError('Unqualified increase proposal')
+        elif reason.startswith('decrease_'):
+            if old-rate>max(1,old*15//100) or not observable_rate_kbit(rate):
+                raise ValueError('Out-of-envelope decrease proposal')
+        elif row.get('gain_state')=='idle':
+            raise ValueError('Rollback without trusted gain epoch')
+
     def step(self,row):
         if self.closed:
             raise ValueError('Controller client closed')
@@ -56,23 +76,7 @@ class Client:
             decision=channel.proposal(response,row['sequence'],self.rates,self.floors,self.caps)
             if self.missing and decision is not None:
                 raise ValueError('Proposal without recovered quorum')
-            if decision is not None:
-                i,rate,reason=decision
-                old=self.rates[i]
-                # Refuse a compromised worker's out-of-envelope proposal
-                # before handing it to the independent transaction broker.
-                if reason.startswith('increase_'):
-                    if (not row.get('increase_allowed',[True,True])[i] or
-                            row.get('gain_state','idle')!='idle' or
-                            rate-old>min(5000,max(1,old*3//100)) or
-                            channel.observable_step(old,rate,True)!=rate):
-                        raise ValueError('Unqualified increase proposal')
-                elif reason.startswith('decrease_'):
-                    if (old-rate>max(1,old*15//100) or
-                            channel.observable_step(old,rate,False)!=rate):
-                        raise ValueError('Out-of-envelope decrease proposal')
-                elif row.get('gain_state')=='idle':
-                    raise ValueError('Rollback without trusted gain epoch')
+            self.check_proposal(row,decision)
             self.sequence=row['sequence']
             self.last_at=row['at']
             self.pending=decision
