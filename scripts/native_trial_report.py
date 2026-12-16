@@ -51,6 +51,8 @@ COMMANDS=('route','ifconfig','netstat','ping','ipfw')
 def performance_projection(row):
     def number(value,cap):
         return value if type(value) in (int,float) and 0<=value<=cap and math.isfinite(value) else None
+    peak=row.get('broker_peak_rss_kib')
+    peak=peak if type(peak) is int and 0<peak<=2**53-1 else None
     elapsed=number(row.get('worker_elapsed_seconds'),10**10)
     cpu=number(row.get('worker_cpu_seconds'),10**10)
     calls=row.get('subprocess_calls_total')
@@ -79,6 +81,7 @@ def performance_projection(row):
                 if elapsed and elapsed>=1 else None,
             note='Estimate only: one default-size IPv4 echo per invocation; excludes link framing, failed sends and other ICMP.')
     return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
+                broker_peak_rss_kib=peak,
                 average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
                 cpu_ms_per_sample=round(cpu*1000/samples,3)
@@ -322,7 +325,7 @@ def brief_report(row):
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
             'elapsed_seconds','average_cpu_percent_of_one_core','cpu_ms_per_sample','native_commands_per_second',
-            'native_total_calls_per_sample','average_samples_per_minute','native_command_counts')
+            'native_total_calls_per_sample','average_samples_per_minute','native_command_counts','broker_peak_rss_kib')
             if k in p}
     events=row.get('events')
     out['events']=None if events is None else compact_events(events)
@@ -393,6 +396,9 @@ def interval_delta(first,second):
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
         raise ValueError('Incomplete interval accounting')
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
+    peak_a,peak_b=pa['broker_peak_rss_kib'],pb['broker_peak_rss_kib']
+    peak=None if peak_a is None or peak_b is None else dict(initial_kib=peak_a,final_kib=peak_b,
+        high_water_increase_kib=delta(peak_a,peak_b))
     load=None
     def traffic_sums(row):
         values=row.get('traffic_sample_sum_milli_mbps')
@@ -427,6 +433,7 @@ def interval_delta(first,second):
         clock_difference_seconds=round(wall_elapsed-elapsed,3),
         samples=samples,writes=writes,confirmed_gains=gains,
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
+        broker_peak_rss=peak,
         cpu_ms_per_sample=round(cpu*1000/samples,3),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
         native_calls_per_sample=round(sum(calls.values())/samples,3),
