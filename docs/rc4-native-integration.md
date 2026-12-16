@@ -1069,3 +1069,47 @@ and b73906c (offline comparison). Latest GUI and delayed deadline
 regressions require exact-head CI. No active runtime, cadence,
 privileges or RC3 changes. Actual FreeBSD measurement remains
 blocked by the ongoing RC3 soak; no operator action is required now.
+
+
+## Renewal cancellation and uncertain native teardown
+
+The previous exact head 9be01ab completed offline CI successfully.
+WAN renewal and configured-reset settlement now recheck the stop
+request and the applicable monotonic recovery deadline after each
+potentially slow observation. The final quiet-interval observation
+must still be current for the recovery phase to proceed. In the
+continuous WAN path, a stop during that final observation remains
+a precommit WanRenewalStopped event.
+
+The existing archive/reset helper now accepts a trusted cancellation
+check, called immediately before writing the bounded archive and after
+the final independent backend guard, before removing the active
+receipt. The adapted WAN path also checks again immediately before
+replacing the active route receipt. Cancellation before receipt
+mutation leaves the original receipt intact; a diagnostic archive
+may already have been written. This is not atomic against arbitrary
+external root operations, and no new restore authority is introduced.
+The existing 15-second quiet interval, 120-second finite recovery
+budget, and continuous waiting policy are unchanged.
+
+Fault-injection regressions cover stop and deadline expiry during
+either observation, a continuous precommit stop, and cancellation
+before archive creation or after the final guard with a real
+temporary receipt file. The old quiet-generation fixture now invokes
+the added cancellation callback while the vendor lease is held.
+Intermediate CI failed because its mock did not accept the new
+keyword, not because the runtime check was relaxed. Corrected
+head 25962c4 passed offline CI.
+
+The paired native measurement context also retires its whole counter
+library owner when an ExitStack cleanup callback raises. The remaining
+cleanup callbacks are still attempted by ExitStack. This prevents
+opening another epoch after uncertain resource teardown. A body
+exception with successful cleanup does not by itself retire the
+owner. Tests distinguish normal exit, body error and socket teardown
+failure; the latter cannot open another pair. This is a conservative
+laboratory ownership policy, not proof that a failed OS cleanup was
+successfully completed. No automatic native rebind, service selector,
+new privileges or RC3 changes. Latest paired cleanup and exact-head
+CI require confirmation; live FreeBSD and soak validation remain
+outstanding.
