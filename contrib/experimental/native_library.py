@@ -134,8 +134,16 @@ def finite_counter_factory(source,expected_digest):
     integration stage. No native-only write evidence or silent fallback.
     The prepared source is retired before its build context is removed.
     """
+    used=False
     @contextmanager
     def open_epoch(interface,cli,guard):
+        nonlocal used
+        # A finite experiment owns one build/load. Never recompile after
+        # a failure or rotation. Dropping CDLL references is not proof
+        # that the platform dynamic loader unmapped the object.
+        if used:
+            raise ValueError('Native counter factory already consumed')
+        used=True
         from native_counter_source import CounterReader,PinnedCounter
         with counter_library(source,expected_digest,guard) as library:
             source_reader=PinnedCounter(CounterReader(library),interface,cli,
