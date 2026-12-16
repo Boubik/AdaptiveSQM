@@ -51,8 +51,10 @@ def measurement_epoch(owner,interface,names,local,observe_local,cli,guard):
             return invoke(counter)
         def read_echo():
             return invoke(echo)
+        def provenance():
+            return invoke(lambda:counter.last_bracketed)
         pair=MeasurementSources(read_counter,read_echo,
-                                counter_bracketed=lambda:counter.last_bracketed)
+                                counter_bracketed=provenance)
         try:
             check()
             yield pair
