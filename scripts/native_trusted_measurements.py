@@ -428,6 +428,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     import native_api_shadow as shadow
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False,
                 measurement_mode=mode)
+    candidate_scope=None
     stage='platform'
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
@@ -534,6 +535,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     refused['counter_failure']=pinned.failure
                 if probe_failure is not None:
                     refused['probe_failure']=probe_failure
+                if candidate_scope is not None and candidate_scope.failure is not None:
+                    refused['scope_failure']=candidate_scope.failure
                 return refused
             stage='final_state'
             with boundary():
@@ -565,6 +568,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             result['counter_failure']=exc.reason
         if isinstance(exc,ProbeEpochFault):
             result['probe_failure']=exc.reason
+        if candidate_scope is not None and candidate_scope.failure is not None:
+            result['scope_failure']=candidate_scope.failure
     return result
 
 
