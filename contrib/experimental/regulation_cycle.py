@@ -4,9 +4,11 @@ No installed entry point. Only the local collector supplies measurements; the
 worker can propose rates, never supply measurements, evidence or telemetry.
 """
 import math
+import json
 from contextlib import nullcontext
 
 import controller_bridge
+import broker_ipc
 from broker_policy import DIRECTIONS,CounterEpochFault
 from sqm_controller import NO_GAIN_RETRY_MAX
 from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
@@ -104,23 +106,38 @@ class Cycle:
             raise ValueError('Rotation recovery journal changed')
         return row
 
-    def pause_receipt(self,initial):
+    def pause_receipt(self,initial,*,pending_gain=False):
         """Verify exact settled ownership without requiring Internet quorum.
 
         Caller owns the writer and vendor leases. Never use this weaker
         observation to authorize a write or replace a worker.
         """
         p=self.policy
-        if (self.closed or p.closed or p.pending is not None or
+        if (type(pending_gain) is not bool or self.closed or p.closed or p.pending is not None or
                 self.client.pending is not None or self.backend.prepared is not None or
-                self.backend.gain.probe is not None or tuple(self.client.rates)!=p.rates):
+                (self.backend.gain.probe is not None)!=pending_gain or tuple(self.client.rates)!=p.rates):
             raise ValueError('Quorum pause requires settled state')
+        marker=None
+        if pending_gain:
+            # Only a fully committed upward probe, never an in-flight write
+            # or an untrusted worker proposal, may enter this no-write pause.
+            intent=self.backend.gain.probe[0]
+            i=DIRECTIONS.index(intent.direction)
+            if (intent.desired!=p.rates or intent.previous[i]>=p.rates[i] or
+                    intent.previous[1-i]!=p.rates[1-i] or
+                    not all(lo<=v<=hi for v,lo,hi in zip(intent.previous,p.floors,p.caps))):
+                raise ValueError('Quorum pause requires settled state')
+            marker=dict(direction=i,before=[v/1000 for v in intent.previous],
+                        after=[v/1000 for v in intent.desired])
         self.backend.guard()
         self.collector.state(p.rates)
         live=self.backend.snapshot(p.rates)
         row=self.backend.journal(live)
         fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
+        if pending_gain:
+            fields.add('unconfirmed_increase')
         if (set(row)-fields-{'suspended','boot_epoch'} or not fields<=set(row) or
+                row.get('unconfirmed_increase')!=marker or
                 row.get('suspended',False) is not False or
                 row['initial']!=[v/1000 for v in initial] or
                 row['allowed']!=[list(live[1])]):
@@ -130,6 +147,58 @@ class Cycle:
         if self.backend.ops.read_recovery(self.backend.path)!=row:
             raise ValueError('Quorum pause recovery journal changed')
         return row
+
+    def rollback_paused_gain(self,initial,receipt,stopping):
+        """One exact rollback after recovered quorum, through the normal broker.
+
+        Caller holds the original writer/vendor leases and has reaped the
+        controller. No old measurement, IPC proposal or worker ACK is reused.
+        """
+        p=self.policy
+        try:
+            if (not self.client.closed or self.pause_receipt(initial,pending_gain=True)!=receipt or
+                    self.backend.dispatch_check is not None or self.backend.authorized is not None):
+                raise ValueError('Quorum pause recovery state unresolved')
+            original=self.backend.gain.probe[0]
+            i=DIRECTIONS.index(original.direction)
+            frame=json.dumps(dict(schema=1,session=p.session,sequence=p.sequence+1,
+                operation='set_rate',direction=original.direction,rate_kbit=original.previous[i]),
+                separators=(',',':'),allow_nan=False).encode('ascii')
+            def guard():
+                if stopping():
+                    raise ValueError('Stop requested during pending gain recovery')
+                self.backend.guard()
+                # Before durable prepare, the receipt must remain exact.
+                # Afterwards the ordinary backend verifies the prepared
+                # receipt, full snapshot and fresh route/quorum itself.
+                if (self.backend.prepared is None and
+                        self.backend.ops.read_recovery(self.backend.path)!=receipt):
+                    raise ValueError('Quorum pause recovery journal changed')
+            self.backend.dispatch_check=guard
+            try:
+                result=broker_ipc.execute(p,self.backend,frame,live_check=guard)
+            finally:
+                self.backend.dispatch_check=None
+            if (result.previous!=original.desired or result.desired!=original.previous or
+                    p.rates!=original.previous or self.backend.gain.probe is not None):
+                raise ValueError('Quorum pause recovery state unresolved')
+            expected=dict(receipt,allowed=[[v/1000 for v in p.rates]])
+            expected.pop('unconfirmed_increase')
+            self.collector.state(p.rates)
+            live=self.backend.snapshot(p.rates)
+            if self.backend.journal(live)!=expected:
+                raise ValueError('Quorum pause recovery journal changed')
+            self.backend.guard()
+            if self.backend.ops.read_recovery(self.backend.path)!=expected:
+                raise ValueError('Quorum pause recovery journal changed')
+            self.confirmed_rotation_write=None
+            self.confirmed_rotation_at=None
+            self.adverse_rotation_until=max(self.adverse_rotation_until,
+                p.last_write-self.origin+NO_GAIN_RETRY_MAX)
+            return expected,result
+        except BaseException:
+            self.close()
+            raise
 
     def config_pause_candidate(self,initial,*,kind='Config'):
         """Capture a settled receipt without reading locked config.
