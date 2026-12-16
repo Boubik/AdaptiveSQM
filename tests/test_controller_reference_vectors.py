@@ -52,7 +52,7 @@ class ReferenceVectorTests(unittest.TestCase):
                 self.assertEqual(expected['next_rates_kbit'],next_rates)
                 previous=next_rates
             counts[name]=decisions
-        for name in ('idle','missing_rtt','mixed_congestion','fast_samples','short_spike'):
+        for name in ('idle','missing_rtt','mixed_congestion','short_spike'):
             self.assertEqual(counts[name],[])
         for name in ('upload_congestion','download_congestion','upward_probe','slow_link','gigabit_link'):
             self.assertTrue(counts[name],name)
@@ -64,5 +64,7 @@ class ReferenceVectorTests(unittest.TestCase):
             self.assertEqual(first['input']['at_ms'],at)
         self.assertTrue(any(p['reason'].startswith('rollback_probe_') for p in counts['load_disappears']))
         self.assertTrue(counts['capacity_cliff'][0]['reason'].startswith('decrease_down'))
+        first_fast=next(row for row in cases['fast_samples']['steps'] if row['expected']['proposal'] is not None)
+        self.assertEqual(first_fast['input']['at_ms'],3250)
         self.assertEqual(counts['exact_integer_step'][0]['rate_kbit'],159650)
         self.assertEqual(counts['filtered_caution'][0]['rate_kbit'],202000)
