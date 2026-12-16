@@ -899,3 +899,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   commands and target acceptance criteria. Corrected CI pending.
 - [x] Prior teardown commits 507c24a, 8d500fb and 564d71e passed
   complete offline CI (49781745553, 49781853097, 49782023545).
+- [x] Add real ELF compiler/ctypes integration fixture for 64 independent
+  fully bracketed epochs through one library build/load. Fixed harmless
+  C counters, no kernel calls, no root/network/shaper access. Check
+  private staging removal and stale adapter refusal; skip only where
+  the ELF compiler is unavailable. This verifies ownership and actual
+  ABI execution, not dlclose or resident-memory bounds on FreeBSD.

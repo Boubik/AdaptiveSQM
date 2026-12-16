@@ -1,4 +1,4 @@
-"""Mocked compiler/loader only; no privileged commands or actual native execution."""
+"""Native library ownership tests, including a harmless local C fixture."""
 import hashlib
 import os
 from pathlib import Path
@@ -194,3 +194,45 @@ class NativeLibraryTests(unittest.TestCase):
                         with owner.open('pppoe0',cli,guard):
                             self.fail('unexpected replacement')
                     self.assertEqual(create.call_count,calls)
+
+    @unittest.skipUnless(sys.platform.startswith(('linux','freebsd')) and
+                         os.access(lib.CC,os.X_OK),'ELF C compiler unavailable')
+    def test_real_compiled_fixture_reuses_one_load_for_independent_epochs(self):
+        # Exercise the actual compiler, loader and ctypes ABI on a tiny
+        # fixed fixture. No kernel interface reads or privileged actions.
+        source=b"""
+#include <stdint.h>
+#include <string.h>
+__attribute__((visibility("default")))
+uint32_t asqm_counter_abi(void) { return 1; }
+__attribute__((visibility("default")))
+int asqm_read_counters(const char *name, uint32_t *index,
+                       uint64_t *rx, uint64_t *tx) {
+    if (strcmp(name, "pppoe0") != 0) return 1;
+    *index = 7; *rx = 100; *tx = 200;
+    return 0;
+}
+"""
+        sha=lib.digest(source)
+        guard=Mock()
+        cli=Mock(return_value=(100,200))
+        with patch.object(lib,'counter_library',side_effect=lib._build_counter), \
+                patch.object(lib.subprocess,'run',wraps=lib.subprocess.run) as build, \
+                patch.object(lib.ctypes,'CDLL',wraps=lib.ctypes.CDLL) as load:
+            with lib.counter_epoch_owner(source,sha,guard) as owner:
+                for _ in range(64):
+                    with owner.open('pppoe0',cli,guard) as epoch:
+                        self.assertEqual(epoch.native_reads,0)
+                        self.assertEqual(epoch(),(100,200))
+                        self.assertEqual((epoch.index,epoch.native_reads,epoch.parity_checks),(7,1,1))
+                    self.assertTrue(epoch.closed)
+                    self.assertIsNone(epoch.reader)
+                    with self.assertRaises(ValueError):
+                        epoch()
+                self.assertFalse(owner.closed)
+            self.assertTrue(owner.closed)
+            self.assertIsNone(owner._library)
+            build.assert_called_once()
+            load.assert_called_once()
+            self.assertFalse(Path(load.call_args.args[0]).exists())
+        self.assertEqual(cli.call_count,128)
