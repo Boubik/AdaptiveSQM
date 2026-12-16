@@ -99,6 +99,16 @@ def run_one(argv,report_json,timeout):
                 # scripts. Expose only migration summary and performance data.
                 # Preserve Boolean case results from fixed fixture reports,
                 # never their free-form diagnostic messages or state hashes.
+                if 'scripts/native_counter_epochs.py' in argv:
+                    expected=dict(epochs=3,retired_epochs=3,native_reads=6,
+                        cli_parity_checks=6,owner_build_contexts=1,probe_rounds=3)
+                    valid=(row.get('production_authorization') is False and
+                        row.get('native_backend_active') is False and
+                        row.get('echo_enabled') is True and all(
+                        type(row.get(k)) is int and row[k]==v for k,v in expected.items()))
+                    result['ok']=result['ok'] and valid
+                    if result['ok']:
+                        result['native_epochs']=dict(expected,echo_enabled=True)
                 if 'scripts/native_owned_rotation.py' in argv:
                     expected=dict(samples=45,workers=3,rotations=2,virtual_writes=0,
                         owned_worker_observations=3,native_observations=5,counter_parity_checks=5)
@@ -252,6 +262,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         return result
     plan=list(commands(user,live,require_boot_recovery,development))
     if development and not candidate_only:
+        plan.append(('native_counter_epochs',(sys.executable,'-E','-s','-B',
+            'scripts/native_counter_epochs.py','--epochs','3','--with-echo'),True,90))
         plan.append(('native_owned_rotation',(sys.executable,'-E','-s','-B',
             'scripts/native_owned_rotation.py','--fixture-user',user),True,90))
     if development:
@@ -373,6 +385,9 @@ def compact_report(row):
             result[name]=checks[name]
     if 'native_isolation' in checks:
         result['isolation']=isolation_projection(checks['native_isolation'])
+    if 'native_counter_epochs' in checks:
+        check=checks['native_counter_epochs']
+        result['native_epochs']={k:check[k] for k in ('ok','native_epochs') if k in check}
     if 'native_owned_rotation' in checks:
         check=checks['native_owned_rotation']
         result['native_ownership']={k:check[k] for k in ('ok','native_ownership') if k in check}
