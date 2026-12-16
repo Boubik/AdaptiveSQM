@@ -9,7 +9,7 @@ from contextlib import nullcontext
 import controller_bridge
 from broker_policy import DIRECTIONS,CounterEpochFault
 from sqm_controller import NO_GAIN_RETRY_MAX
-from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
+from trusted_measurements import (CounterTimingFault,CounterProvenanceGap,ProbeQuorumFault,RouteEpochChanged,
                                   IdleObservation,LowDemandObservation)
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
@@ -193,7 +193,7 @@ class Cycle:
             raise
 
     def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,
-             allow_wan_pause=False,allow_orderly_stop=False):
+             allow_wan_pause=False,allow_orderly_stop=False,allow_provenance_resync=False):
         pre_dispatch=True
         local_measurement_fault=False
         local_config_fault=False
@@ -224,7 +224,7 @@ class Cycle:
                 except IdentitySourceError as exc:
                     local_config_fault=config_lock_busy(exc)
                     raise
-                except (CounterTimingFault,ProbeQuorumFault):
+                except (CounterTimingFault,CounterProvenanceGap,ProbeQuorumFault):
                     local_measurement_fault=True
                     raise
                 low_only=type(sample.evidence) is LowDemandObservation
@@ -334,9 +334,10 @@ class Cycle:
             if not (allow_config_pause and local_config_fault):
                 self.close()
             raise
-        except (CounterTimingFault,ProbeQuorumFault) as exc:
+        except (CounterTimingFault,CounterProvenanceGap,ProbeQuorumFault) as exc:
             # Only the local poll before dispatch is eligible.
             allowed=(allow_timing_resync if isinstance(exc,CounterTimingFault)
+                     else allow_provenance_resync if isinstance(exc,CounterProvenanceGap)
                      else allow_quorum_pause)
             if not (allowed and local_measurement_fault):
                 self.close()
