@@ -45,9 +45,25 @@ class NativeLibraryTests(unittest.TestCase):
             compiler.assert_not_called()
             guard.assert_not_called()
 
+    def test_shaper_library_refuses_unapproved_kinds_and_digest(self):
+        guard=Mock()
+        with patch.object(lib.platform,'system',return_value='FreeBSD'), \
+                patch.object(lib.os,'geteuid',return_value=0), \
+                patch.object(lib.subprocess,'run') as compiler:
+            for kind in ('counter','route','address','../fq',True,None):
+                with self.assertRaises(ValueError):
+                    with lib.shaper_library(kind,self.source,self.sha,guard):
+                        self.fail('unexpected')
+            for kind in ('topology','fq'):
+                with self.assertRaises(ValueError):
+                    with lib.shaper_library(kind,self.source,'0'*64,guard):
+                        self.fail('unexpected')
+            compiler.assert_not_called()
+            guard.assert_not_called()
+
     def test_scope_build_uses_private_fixed_names(self):
         guard=Mock()
-        for kind in ('route','address'):
+        for kind in ('route','address','topology','fq'):
             paths=[]
             def compile_fixture(argv,**kwargs):
                 directory=kwargs['cwd']
