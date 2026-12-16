@@ -178,6 +178,8 @@ class CounterEpochOwner:
             raise ValueError('Native counter owner retired')
         try:
             self.guard()
+            if self.closed:
+                raise ValueError('Native counter owner retired during guard')
         except BaseException:
             self.retire()
             raise
@@ -201,9 +203,11 @@ class CounterEpochOwner:
         try:
             self.check()
             guard()
+            self.check()
             def guarded_cli():
                 self.check()
                 guard()
+                self.check()
                 value=cli()
                 guard()
                 self.check()
