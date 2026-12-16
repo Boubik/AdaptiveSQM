@@ -214,7 +214,8 @@ class CounterCoverage:
 
 
 def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_source=None,
-            cycle_boundary=nullcontext,counter_bracketed=None,verified_counter_source=None):
+            cycle_boundary=nullcontext,counter_bracketed=None,verified_counter_source=None,
+            require_verified_intervals=False):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
     if ((counter_source is None)!=(probe_source is None) or
@@ -225,6 +226,9 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         raise ValueError('Invalid counter coverage policy')
     if verified_counter_source is not None and (counter_source is None or not callable(verified_counter_source)):
         raise ValueError('Invalid full counter bracket policy')
+    if (type(require_verified_intervals) is not bool or
+            (require_verified_intervals and counter_bracketed is None)):
+        raise ValueError('Invalid counter interval policy')
     coverage=CounterCoverage(counter_bracketed) if counter_bracketed is not None else None
     stage='trusted_state'
     result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
@@ -289,14 +293,16 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         cadence_rows=[]
         previous_cadence=None
         sources=(trusted_measurements.owned_sources(counter_source,probe_source,
-                    verified_counters=verified_counter_source)
+                    verified_counters=verified_counter_source,
+                    counter_bracketed=counter_bracketed if require_verified_intervals else None)
             if counter_source is not None else trusted_measurements.cli_sources(
                 lambda:sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE)),
                 tuple(sqm.TARGETS),sqm.ping))
         with sources as measurements:
             collector=measurements.collector(reader,
                 evidence.identity,evidence.route,tuple(round(v*1000) for v in floors),
-                compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll)
+                compact_poll=compact_poll,lean_idle=lean_poll,lean_demand=lean_poll,
+                require_verified_intervals=require_verified_intervals)
             with cycle_boundary():
                 collector.prime(evidence.rates)
                 if coverage is not None:
@@ -488,7 +494,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
                              probe_source=probe,cycle_boundary=boundary,
                              counter_bracketed=(lambda:pinned.last_bracketed) if counter_native else None,
-                             verified_counter_source=(lambda:pinned.read(verify=True)) if verify_full else None)
+                             verified_counter_source=(lambda:pinned.read(verify=True)) if verify_full else None,
+                             require_verified_intervals=verify_all)
             if measured.get('ok') is not True:
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
                 if counter_native and pinned.failure is not None:
