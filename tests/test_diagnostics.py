@@ -26,6 +26,11 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(row),dict(ts=STAMP,event=row['event'],reason='sigterm'))
         self.assertIsNone(d.project_event(dict(row,reason='unverified_sender')))
 
+    def test_stop_record_error_is_visible_without_raw_exception(self):
+        row=dict(ts=STAMP,event='supervisor_stop_record_error',reason='write_failed',error='private')
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event=row['event'],reason='write_failed'))
+        self.assertIsNone(d.project_event(dict(row,reason='private')))
+
     def test_supervisor_terminal_projection_is_bounded(self):
         row=dict(ts=STAMP,event='supervisor_finished',reason='sigint',outcome='stopped',
                  stop_signal='sigint',requested_stop=True,fault=False,worker_status=0,
