@@ -105,6 +105,12 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertFalse(result['checks']['stopped_after']['ok'])
         self.assertFalse(result['checks']['stopped_drift']['ok'])
+        plan=list(gate.commands('nobody',False))
+        window=result['checks']['stopped_drift']
+        self.assertEqual(window['last_completed_check'],plan[0][0])
+        self.assertEqual(window['next_check'],plan[1][0])
+        self.assertEqual(gate.compact_report(result)['failed_checks']['stopped_drift'],window)
+        self.assertNotIn('fingerprint',window)
         run.assert_called_once()
 
 
