@@ -301,3 +301,81 @@ class CounterShadowTests(unittest.TestCase):
                 pinned()
             self.assertTrue(pinned.closed)
             self.assertFalse(pinned.last_bracketed)
+
+    def test_explicit_and_time_brackets_renew_the_read_budget(self):
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        cli=Mock(return_value=(100,200))
+        now=[0.]
+        pinned=shadow.PinnedCounter(reader,'pppoe0',cli,parity_interval=4,
+            max_parity_seconds=10,clock=lambda:now[0])
+        brackets=[]
+        for i in range(12):
+            now[0]=float(i) if i<6 else float(i+10)
+            pinned.read(verify=i==3)
+            if pinned.last_bracketed:
+                brackets.append(i)
+        self.assertEqual(brackets,[0,3,6,10])
+        self.assertEqual((pinned.native_reads,pinned.parity_checks,cli.call_count),(12,4,8))
+
+    def test_full_brackets_save_redundant_cli_pairs_without_widening_budget(self):
+        # Same native endpoints, same explicit checks and time budget.
+        # The previous absolute-modulo policy is emulated independently.
+        def run(renew):
+            reader=Mock()
+            reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            cli=Mock(return_value=(100,200))
+            now=[0.]
+            source=shadow.PinnedCounter(reader,'pppoe0',cli,
+                parity_interval=10 if renew else None,max_parity_seconds=10,clock=lambda:now[0])
+            endpoints=[]
+            values=[]
+            for i in range(60):
+                now[0]=float(i)
+                full=i%10 in (7,8,9)
+                values.append(source.read(verify=full or (not renew and i%10==0)))
+                if source.last_bracketed:
+                    endpoints.append(i)
+                self.assertLessEqual(i-endpoints[-1],9)
+                self.assertTrue(not full or source.last_bracketed)
+            return values,endpoints,cli.call_count
+        new,brackets,calls=run(True)
+        old,old_brackets,old_calls=run(False)
+        self.assertEqual(new,old)
+        self.assertEqual(brackets,[0]+[i for i in range(60) if i%10 in (7,8,9)])
+        self.assertEqual((calls,old_calls),(38,48))
+        self.assertEqual(len(old_brackets)-len(brackets),5)
+
+    def test_bad_leading_cli_never_invokes_native_or_trailing_read(self):
+        for bad in ([100,200],(True,200),(-1,200),(2**64,200),None):
+            reader=Mock()
+            cli=Mock(return_value=bad)
+            source=shadow.PinnedCounter(reader,'pppoe0',cli)
+            with self.assertRaises(shadow.CounterEpochFault) as caught:
+                source()
+            self.assertEqual(caught.exception.reason,'cli_before')
+            self.assertTrue(source.closed)
+            self.assertFalse(source.last_bracketed)
+            self.assertEqual(source.native_reads,0)
+            reader.collect.assert_not_called()
+            cli.assert_called_once()
+
+    def test_regressed_cli_and_native_below_leading_cli_stop_early(self):
+        for reason,leading,current,native_calls in (
+                ('cli_before',(119,240),(150,250),1),
+                ('cli_parity',(140,240),(139,250),2)):
+            reader=Mock()
+            reader.collect.side_effect=[dict(schema=1,ifindex=7,counters=[110,210]),
+                dict(schema=1,ifindex=7,counters=list(current))]
+            cli=Mock(side_effect=[(100,200),(120,220),leading])
+            source=shadow.PinnedCounter(reader,'pppoe0',cli,parity_interval=1)
+            source()
+            with self.assertRaises(shadow.CounterEpochFault) as caught:
+                source()
+            self.assertEqual(caught.exception.reason,reason)
+            self.assertTrue(source.closed)
+            self.assertEqual(source.native_reads,1)
+            self.assertEqual(source.parity_checks,1)
+            self.assertEqual(reader.collect.call_count,native_calls)
+            self.assertEqual(cli.call_count,3)
+            self.assertFalse(source.last_bracketed)

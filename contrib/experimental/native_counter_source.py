@@ -67,6 +67,7 @@ class PinnedCounter:
         self.max_parity_seconds=max_parity_seconds
         self.clock=clock
         self.last_parity_at=self.last_read_at=None
+        self.last_parity_read=None
         self.last_bracketed=False
 
     def read(self,*,verify=False):
@@ -83,9 +84,13 @@ class PinnedCounter:
             verify=(verify or self.index is None or
                     (started is not None and (self.last_parity_at is None or
                         started-self.last_parity_at>=self.max_parity_seconds)) or
-                    (self.parity_interval is not None and self.native_reads%self.parity_interval==0))
+                    (self.parity_interval is not None and (self.last_parity_read is None or
+                        self.native_reads-self.last_parity_read>=self.parity_interval)))
             stage='cli_before' if verify else 'native_read'
             first=self.cli() if verify else None
+            if verify and (type(first) is not tuple or not pair(first) or
+                    (self.minimum is not None and any(a<b for a,b in zip(first,self.minimum)))):
+                raise ValueError('CLI counter epoch changed')
             stage='native_read'
             row=self.reader.collect(self.interface)
             stage='native_schema'
@@ -100,11 +105,9 @@ class PinnedCounter:
                 stage='native_epoch'
                 raise ValueError('Native counter epoch changed')
             if verify:
-                stage='cli_before'
-                if self.previous is not None and (type(first) is not tuple or len(first)!=2 or
-                        not all(integer(v,0,2**64-1) for v in first) or
-                        any(a<b for a,b in zip(first,self.minimum))):
-                    raise ValueError('CLI counter epoch changed')
+                stage='cli_parity'
+                if any(v<lo for lo,v in zip(first,current)):
+                    raise ValueError('Native counters disagree with CLI bracket')
                 stage='cli_after'
                 last=self.cli()
                 stage='cli_parity'
@@ -123,6 +126,10 @@ class PinnedCounter:
                     self.last_parity_at=started
             if verify:
                 self.parity_checks+=1
+                # A successful forced bracket renews the count budget too.
+                # Index is zero-based; never extend the independent time
+                # deadline or the maximum gap between verified endpoints.
+                self.last_parity_read=self.native_reads
             self.last_bracketed=verify
             self.index=row['ifindex']
             self.previous=current

@@ -731,3 +731,16 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   PID checks to historical samples and interval endpoints; no new native
   reads or runtime changes. Regression tests cover matching, mismatching
   and unavailable identity, missing version and float PID.
+
+## RC3 follow-up — native source measurement budget
+
+- [x] Renew the native counter read-count parity budget at every successful
+  independent CLI bracket, including forced full observations and elapsed
+  deadline checks. Preserve first/final checks, the maximum distance
+  between bracketed endpoints, the independent time limit and every-read
+  finite write trial policy. Synthetic 60-read mixed pattern expects 38
+  rather than 48 CLI reads with identical native results; not a measured
+  CPU improvement. Reject an invalid or regressed leading CLI result
+  before calling the native reader; reject native below leading CLI before
+  spending a trailing CLI call. Preserve terminal fault and provenance
+  semantics. Four regression tests; CI and native validation pending.
