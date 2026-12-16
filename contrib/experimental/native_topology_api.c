@@ -199,6 +199,7 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     return seen[0]==1 && seen[1]==1 ? 0:-1;
 }
 
+#ifdef ASQM_TOPOLOGY_FIXTURE
 static int
 decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fslen,
     const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2],int64_t *parameters)
@@ -215,6 +216,8 @@ decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fsl
         memcpy(parameters,rows,sizeof(rows));
     return 0;
 }
+
+#endif
 
 EXPORT uint32_t asqm_topology_abi(void) { return 1; }
 
@@ -251,19 +254,33 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
     const uint32_t ids[2]={down,up},queues[2]={dq,uq};
     if (!out || !valid_ids(ids) || !valid_ids(queues))
         return -1;
-    unsigned char *sch=calloc(1,LIMIT),*fs=calloc(1,LIMIT);
+    /* The two dumps are sequential, not an atomic kernel snapshot.
+     * Decode the first before reusing its scratch space. Publish neither
+     * result until both independent inventories have been validated. */
+    unsigned char *buf=calloc(1,LIMIT);
+    uint64_t rates[2];
+    int64_t rows[2*QUEUE_WIDTH]={0};
     int result=-1;
-    if (sch && fs) {
+    if (buf) {
         int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
         if (fd>=0) {
-            socklen_t sl,fl;
-            if (get_dump(fd,DN_SCH,sch,&sl)==0 && get_dump(fd,DN_FS,fs,&fl)==0)
-                result=decode(sch,sl,fs,fl,ids,queues,out,parameters);
+            socklen_t len;
+            if (get_dump(fd,DN_SCH,buf,&len)==0 &&
+                scheduler_dump(buf,len,ids,queues,rates)==0) {
+                memset(buf,0,LIMIT);
+                if (get_dump(fd,DN_FS,buf,&len)==0 &&
+                    queue_dump(buf,len,ids,queues,parameters?rows:NULL)==0) {
+                    out[0]=rates[0];
+                    out[1]=rates[1];
+                    if (parameters)
+                        memcpy(parameters,rows,sizeof(rows));
+                    result=0;
+                }
+            }
             close(fd);
         }
     }
-    free(sch);
-    free(fs);
+    free(buf);
     return result;
 }
 
