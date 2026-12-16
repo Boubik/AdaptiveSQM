@@ -435,6 +435,33 @@ class RotationTests(unittest.TestCase):
         self.assertIn(dict(event='isolated_calibration_recovery',reason='probe_quorum_lost',
                            outcome='preserved'),events)
 
+    def test_retained_calibration_can_reduce_congestion_and_refresh_at_idle(self):
+        calls=[]
+        def wait():
+            calls.append(1)
+            n=len(calls)
+            if n<=16:
+                self.v.advance((.5,.5),(10.,12.,14.))
+            elif n==17:
+                self.v.advance((195.,1.),(None,None,94.))
+            elif n<=27:
+                self.v.advance((195.,1.),(90.,92.,94.))
+            else:
+                self.v.advance((.1,.1),(5.,7.,9.))
+        def paused():
+            self.assertEqual(self.v.writes,[])
+            self.v.advance((195.,1.),(90.,92.,94.))
+        self.wait=wait
+        self.run_cycle(count=48,resync_notice=lambda *_:None,quorum_wait=paused,
+                       preserve_calibration=True)
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+        self.assertEqual(self.rows[16]['raw_excess_ms'],80.)
+        self.assertTrue(any(r['committed'] and r['verified_rates_kbit'][0]<
+                            r['observed_rates_kbit'][0] for r in self.rows[16:26]))
+        self.assertEqual([self.v.collector.base(b) for b in self.v.collector.baseline],
+                         [5.,7.,9.])
+        self.assertFalse(any(v>=90. for b in self.v.collector.baseline for v in b))
+
     def test_timing_recovery_retains_reference_but_not_recent_samples(self):
         calls=[]
         def wait():
@@ -693,7 +720,7 @@ class RotationTests(unittest.TestCase):
                     self.v.advance((.1,.1),(None,None,14.) if len(polls)<=3 else (10.,12.,14.))
                 self.wait=wait
                 result=self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
-                    quorum_wait=paused,recover_pending_quorum=True,
+                    quorum_wait=paused,recover_pending_quorum=True,preserve_calibration=True,
                     lifecycle_notice=lambda **r:events.append(r),
                     pending_rollback_notice=rollbacks.append)
                 self.assertEqual(polls,[1]*5)
@@ -710,6 +737,9 @@ class RotationTests(unittest.TestCase):
                 self.assertEqual(sum(r['committed'] for r in self.rows),1)
                 self.assertEqual(sum(r['gain_confirmed'] for r in self.rows),0)
                 self.assertEqual(len([r for r in events if r['event']=='isolated_probe_rollback']),1)
+                self.assertIn(dict(event='isolated_calibration_recovery',
+                                   reason='probe_quorum_lost',outcome='preserved'),events)
+                self.assertTrue(all(r['baseline_ready'] for r in self.rows[15:]))
                 recovered=[start for start in self.starts if start[4]==2]
                 self.assertTrue(recovered)
                 for _,rates,holds,journal,_ in recovered:
