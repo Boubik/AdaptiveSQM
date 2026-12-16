@@ -129,6 +129,7 @@ See [security model and native acceptance matrix](docs/security.md).
 - [x] Preserve original auto-floor anchor across same-route reconnect, validate bounded baseline cache, and seed only independently corroborated RTT targets (development; offline tests).
 - [ ] Estimate physical bottleneck capacity using verified demand/queue evidence; validate passive evidence on native variable-capacity links before using it as a control input.
 - [x] Instrument worker/child CPU time and subprocess attempts; optional passive snapshot interval 1–5 seconds, default 1; keep pre/post-write verification (1.5.0; native idle command reduction verified; longer 3-second runs measured about 2.9% of one CPU core; comparative and loaded benchmarks pending).
+- [x] Source-only offline paired interval report comparator with strict bounded input, configurable duration/traffic/initial-limit screen, command/CPU deltas and refusal to aggregate unmatched pairs (unit cases added; exact CI and native matched workload evidence pending).
 - [ ] Benchmark passive interval changes on native FreeBSD and select a measured default; retain guard checks.
 - [x] Configurable three IPv4 probe targets with route validation, cache identity and journal target pinning (1.5.0; native custom-target test pending).
 - [x] Observe bounded probe non-response and same-target successive RTT variation (1.11.0; offline tests, not a control input).
