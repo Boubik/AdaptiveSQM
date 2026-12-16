@@ -1829,7 +1829,7 @@ class RotationTests(unittest.TestCase):
                 def run():
                     return session_lifecycle.run_rotating(v.policy,v.backend,None,worker,
                         count=25 if fault=='pending' else 12,stopping=lambda:False,wait=wait,
-                        publish=rows.append,progress=lambda:None,worker_budget=32,
+                        publish=rows.append,progress=lambda:None,worker_budget=40 if fault=='pending' else 32,
                         rotate_at=23 if fault=='pending' else 10,measurement_epochs=measurements,
                         recover_probe_transport=fault!='disabled',
                         lifecycle_notice=lambda **row:events.append(row))
@@ -1851,6 +1851,9 @@ class RotationTests(unittest.TestCase):
                     self.assertEqual(len(clients),2 if fault=='twice' else 1)
                     self.assertEqual(len(collectors),2 if fault in ('twice','reset') else 1)
                     if fault=='pending':
+                        self.assertEqual(attempts[0],21)
+                        self.assertEqual(len(rows),20)
+                        self.assertEqual(v.writes,[(0,205.)])
                         self.assertIn('unconfirmed_increase',v.journal())
                     else:
                         self.assertEqual(v.journal()['allowed'],[[200.,40.]])

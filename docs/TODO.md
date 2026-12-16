@@ -1098,3 +1098,8 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [x] Previous supervisor/loader/profile/guard commits 687f142,
   24dd1b5, 82ed04a, 234a0e0 passed complete offline CI
   49791408822, 49791559740, 49791798517, 49791963561.
+- [x] Correct pending-gain recovery fixture budget (40 samples allows
+  rotation threshold 23 with the required 12-sample reserve).
+  Assert actual failed poll at 21, 20 published samples and one
+  unconfirmed write; CI 49792536140 initially refused invalid
+  fixture parameters before starting a worker. Corrected CI pending.
