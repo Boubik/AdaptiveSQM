@@ -816,8 +816,7 @@ class LearnedRates:
         if self.pending is not None:
             self.pending_clean=self.pending_clean and self.clean_probe_sample(row)
         if not (row.get('committed') or row.get('gain_confirmed')):
-            self.refresh(row)
-            return
+            return self.refresh(row)
         self.loaded=[None,None]
         before=tuple(row['observed_rates_kbit'])
         after=tuple(row['verified_rates_kbit'])
@@ -900,7 +899,7 @@ class LearnedRates:
         probes never renew a hint. No new rate is learned from this path.
         """
         if (self.pending is not None or self.policy.closed or self.policy.pending is not None or
-                row.get('full_observation',True) is not True or
+                row.get('full_observation') is not True or
                 row.get('baseline_ready') is not True or row.get('probe_quality') is not True or
                 tuple(row.get('observed_rates_kbit',()))!=self.policy.rates or
                 tuple(row.get('verified_rates_kbit',()))!=self.policy.rates):
@@ -915,7 +914,7 @@ class LearnedRates:
             return
         now=self.policy.clock()
         wall=self.clock()
-        updated=False
+        refreshed=None
         for i,entry in enumerate(self.entries):
             rates=self.policy.rates
             if (entry is None or entry['rate_kbit']!=rates[i] or
@@ -934,9 +933,11 @@ class LearnedRates:
                     wall-entry['confirmed_at']>=self.REFRESH_INTERVAL):
                 self.entries[i]=dict(rate_kbit=rates[i],confirmed_at=wall)
                 self.provenance[i]=(self.policy.identity,self.policy.route)
-                updated=True
-        if updated:
+                refreshed=(i,entry,rates[i])
+        if refreshed is not None:
             self.save()
+            i,prior,rate=refreshed
+            return self.decision(i,'refreshed','sustained_clean_load',prior,rate)
 
 
 def preparation_guard(reader,evidence,verify,stopping,*,probe=False):
