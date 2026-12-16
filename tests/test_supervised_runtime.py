@@ -706,6 +706,8 @@ class PreparedCounterTests(unittest.TestCase):
                 reader=Mock()
                 reader.collect.return_value=evidence
                 events=[]
+                gate=Mock()
+                gate.hold.return_value=nullcontext('stamp')
                 counter=Mock(return_value=(100,200))
                 if fault:
                     counter.side_effect=ValueError('fixture native read')
@@ -724,6 +726,9 @@ class PreparedCounterTests(unittest.TestCase):
                     events.append('journal')
                     yield Mock()
                 def drive(cycle,**_kwargs):
+                    self.assertIn('boundary',_kwargs)
+                    with _kwargs['boundary']():
+                        gate.hold.assert_called_once_with('stamp')
                     events.append('drive')
                     self.assertEqual(cycle.collector.read_counters(),(100,200))
                     return dict(ok=True)
@@ -735,9 +740,10 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.native_backend,'lifecycle_guard',{}),
                     (runtime.native_backend,'supervised_lease',dict(return_value=nullcontext(Mock()))),
                     (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
+                    (runtime.native_backend,'FirewallEpoch',dict(return_value=gate)),
                     (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
                     (runtime.broker_evidence,'Reader',dict(return_value=reader)),
-                    (runtime,'startup_observation',dict(return_value=nullcontext((None,evidence)))),
+                    (runtime,'startup_observation',dict(return_value=nullcontext(('stamp',evidence)))),
                     (runtime.sqm,'configure_targets',{}),
                     (runtime.sqm,'configure_binding',{}),
                     (runtime.sqm,'IFACE',dict(new='fixture')),
@@ -931,13 +937,14 @@ class PreparedCounterTests(unittest.TestCase):
         from contextlib import ExitStack,contextmanager,nullcontext
         from types import SimpleNamespace
         evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
-        for fault in ('none','setup','runtime'):
-            with self.subTest(fault=fault),ExitStack() as patches:
+        for fault,combined in ((f,b) for f in ('none','setup','runtime') for b in (False,True)):
+            with self.subTest(fault=fault,combined=combined),ExitStack() as patches:
                 events=[]
                 reader=Mock()
                 reader.collect.return_value=evidence
                 gate=Mock()
                 gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
+                counter=Mock(return_value=(100,200))
                 probe=Mock(return_value=(10.,12.,14.))
                 if fault=='setup':
                     probe.return_value=(None,None,14.)
@@ -954,13 +961,25 @@ class PreparedCounterTests(unittest.TestCase):
                     finally:
                         events.append('source_exit')
                 @contextmanager
+                def counter_factory(interface,cli,guard):
+                    self.assertEqual(interface,'pppoe0')
+                    guard()
+                    events.append('counter_enter')
+                    try:
+                        yield counter
+                    finally:
+                        events.append('counter_exit')
+                @contextmanager
                 def backend(*_args,**_kwargs):
                     self.assertEqual(probe.call_count,1)
+                    self.assertEqual(counter.call_count,int(combined))
                     events.append('journal')
                     yield Mock()
                 def drive(cycle,**kw):
                     self.assertIn('boundary',kw)
                     events.append('drive')
+                    if combined:
+                        self.assertEqual(cycle.collector.read_counters(),(100,200))
                     self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
                     return dict(ok=True)
                 def cycle(_client,_policy,_backend,collector,_alive):
@@ -987,14 +1006,15 @@ class PreparedCounterTests(unittest.TestCase):
                     patches.enter_context(patch.object(obj,name,**kw))
                 def run():
                     return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
-                        stopping=lambda:False,publish=Mock(),progress=Mock(),probe_source_factory=factory)
+                        stopping=lambda:False,publish=Mock(),progress=Mock(),probe_source_factory=factory,
+                        counter_source_factory=counter_factory if combined else None)
                 if fault=='none':
                     self.assertTrue(run()['ok'])
                 else:
                     with self.assertRaises(ValueError):
                         run()
-                self.assertEqual(events,['source_enter','source_exit'] if fault=='setup' else
-                    ['source_enter','journal','drive','source_exit'])
+                expected=['source_enter','source_exit'] if fault=='setup' else ['source_enter','journal','drive','source_exit']
+                self.assertEqual(events,(['counter_enter']+expected+['counter_exit']) if combined else expected)
                 if fault=='setup':
                     runtime.native_backend.begin_backend.assert_not_called()
                     runtime.worker_runtime.session.assert_not_called()
