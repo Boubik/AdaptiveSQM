@@ -16,6 +16,10 @@ class ObservationSuiteTests(unittest.TestCase):
     def child(self,count,**extra):
         row=dict(schema=1,ok=True,samples=count,production_authorization=False,
                  native_backend_active=False,native=dict(median_ms=.5,max_ms=1.),datalink='null')
+        if count==5:
+            row.update(shaper_native_reads=7,shaper_cli_anchor_checks=2,
+                shaper_inner_ipfw_commands=0,dummynet_inventory_dumps_per_batch=4,
+                subprocesses_per_native_read=0,full_cli_snapshot=dict(median_ms=20.,max_ms=30.))
         if count==10:
             row.update(target_comparison=[dict(slot=i,paired=10,native_only=0,cli_only=0,
                 neither=0,median_difference_ms=.5,max_difference_ms=1.) for i in (1,2,3)],
@@ -46,11 +50,26 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertFalse(row['production_authorization'])
         self.assertFalse(row['native_backend_active'])
         self.assertNotIn('not exported',str(row))
-        self.assertEqual(len(row['stages']),10)
+        self.assertEqual(len(row['stages']),len(suite.STAGES))
+        self.assertEqual(row['stages'][-1]['shaper_native_reads'],7)
+        self.assertNotIn('shaper_native_reads',row['stages'][0])
         for call,(_,script,n) in zip(run.call_args_list,suite.STAGES):
             self.assertEqual(call.args[0][-3:],[str(ROOT/'scripts'/script),'--samples',str(n)])
             self.assertEqual(call.kwargs['timeout'],180)
             self.assertTrue(call.kwargs['close_fds'])
+
+    def test_selected_shaper_requires_complete_bounded_native_accounting(self):
+        for change in (dict(shaper_native_reads=6),dict(shaper_cli_anchor_checks=1),
+                       dict(shaper_inner_ipfw_commands=1),dict(shaper_inner_ipfw_commands=False),
+                       dict(dummynet_inventory_dumps_per_batch=2),
+                       dict(full_cli_snapshot=dict(median_ms=30.,max_ms=20.))):
+            replies=[self.child(n) for _,_,n in suite.STAGES]
+            replies[-1]=self.child(5,**change)
+            with patch.object(suite.subprocess,'run',side_effect=replies):
+                row=suite.run()
+            self.assertFalse(row['ok'])
+            self.assertEqual(row['stages'][-1]['stage'],'selected_shaper')
+            self.assertNotIn('shaper_native_reads',row['stages'][-1])
 
     def test_refuses_failure_and_does_not_continue(self):
         for second in (self.child(5,ok=False),self.child(5,production_authorization=True),
