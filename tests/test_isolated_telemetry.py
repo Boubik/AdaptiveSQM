@@ -85,3 +85,25 @@ class TelemetryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.project(sample(probe_replies_ms=replies))
             self.assertEqual(p.sequence,0)
+
+
+    def test_broker_peak_rss_units_and_unavailable_values(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        for platform in ('freebsd15','linux','darwin'):
+            for value in (32768,True,0,-1,1.5,10**100):
+                with patch.object(telemetry.sys,'platform',platform), \
+                     patch.object(telemetry.resource,'getrusage',return_value=SimpleNamespace(ru_maxrss=value)) as usage:
+                    result=telemetry.Publisher.peak_rss_kib()
+                    self.assertEqual(result,32768 if platform!='darwin' and value==32768 else None)
+                    if platform=='darwin':
+                        usage.assert_not_called()
+                    else:
+                        usage.assert_called_once_with(telemetry.resource.RUSAGE_SELF)
+        with patch.object(telemetry.sys,'platform','freebsd15'), \
+             patch.object(telemetry.resource,'getrusage',side_effect=OSError):
+            self.assertIsNone(telemetry.Publisher.peak_rss_kib())
+
+    def test_worker_cannot_supply_broker_memory_telemetry(self):
+        with self.assertRaises(ValueError):
+            telemetry.Projection().project(sample(broker_peak_rss_kib=32768))
