@@ -37,15 +37,18 @@ def exercise(directory,worker_factory,observe,*,boundary):
     starts=0
     exits=0
     seen=0
+    current_alive=None
     rows=[]
     @contextmanager
     def worker(rates,holds,budget):
-        nonlocal starts,exits
+        nonlocal starts,exits,current_alive
         with worker_factory(rates,holds,budget) as (client,alive):
             starts+=1
+            current_alive=alive
             try:
                 yield client,alive
             finally:
+                current_alive=None
                 exits+=1
 
     def wait():
@@ -53,7 +56,11 @@ def exercise(directory,worker_factory,observe,*,boundary):
         if seen!=starts:
             # This runs outside the lifecycle's sample/rotation boundary.
             # The observer takes its own exact-generation lease.
+            if current_alive is None:
+                raise ValueError('No live fixture worker')
+            current_alive()
             observe()
+            current_alive()
             seen=starts
         v.advance((.1,.1))
 
