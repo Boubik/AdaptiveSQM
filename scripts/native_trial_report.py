@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import re
 import stat
+import subprocess
 import sys
 import time
 
@@ -429,6 +430,118 @@ def interval_delta(first,second):
         note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
 
 
+def process_rows(raw,pids):
+    """Fixed ps projection; keep start identity private, not in report."""
+    if type(raw) is not bytes or not 0<len(raw)<=4096:
+        raise ValueError('Invalid process observation')
+    rows={}
+    for line in raw.decode('ascii').splitlines():
+        fields=line.split(maxsplit=5)
+        if len(fields)!=6 or not all(re.fullmatch(r'[0-9]{1,12}',v) for v in fields[:5]):
+            raise ValueError('Invalid process row')
+        pid,ppid,uid,rss,vsz=map(int,fields[:5])
+        start=fields[5]
+        if (pid not in pids or pid in rows or uid!=0 or not 0<rss<=vsz<=2**40 or
+                not re.fullmatch(r'[A-Za-z]{3} [A-Za-z]{3} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}',start)):
+            raise ValueError('Unverified process row')
+        rows[pid]=dict(ppid=ppid,start=start,rss_kib=rss,vsz_kib=vsz)
+    if set(rows)!=set(pids):
+        raise ValueError('Missing process observation')
+    return rows
+
+
+def descriptor_count(raw,pid):
+    """Count numeric descriptors, not cwd/root/text or path rows."""
+    if type(raw) is not bytes or not 0<len(raw)<=1048576:
+        raise ValueError('Invalid descriptor observation')
+    lines=raw.splitlines()
+    if not lines or lines[0].split()[:4]!=[b'PID',b'COMM',b'FD',b'T']:
+        raise ValueError('Invalid descriptor header')
+    seen=set()
+    pseudo=set()
+    for line in lines[1:]:
+        fields=line.split(maxsplit=4)
+        if len(fields)<4 or fields[0]!=str(pid).encode('ascii'):
+            raise ValueError('Unverified descriptor row')
+        fd=fields[2]
+        if re.fullmatch(rb'[0-9]{1,10}',fd):
+            value=int(fd)
+            if value in seen or value>2**31-1 or len(seen)>=8192:
+                raise ValueError('Invalid descriptor number')
+            seen.add(value)
+        elif fd in (b'cwd',b'root',b'jail',b'text',b'ctty',b'trace'):
+            if fd in pseudo:
+                raise ValueError('Repeated descriptor metadata')
+            pseudo.add(fd)
+        else:
+            raise ValueError('Unknown descriptor row')
+    if not seen:
+        raise ValueError('No numeric descriptors observed')
+    return len(seen)
+
+
+def process_resources(key,*,run=subprocess.run):
+    """Read only the two privileged processes named by the selected session."""
+    broker,supervisor=key[1:3]
+    if (any(type(v) is not int or not 1<v<=2**31-1 for v in (broker,supervisor)) or
+            broker==supervisor):
+        raise ValueError('Invalid resource process identity')
+    pids=(broker,supervisor)
+    def command(argv):
+        result=run(argv,stdin=subprocess.DEVNULL,capture_output=True,timeout=3,
+            close_fds=True,check=True,env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin',
+                                         'LC_ALL':'C','TZ':'UTC'})
+        return result.stdout
+    def observe():
+        rows=process_rows(command(('/bin/ps','-p',','.join(map(str,pids)),
+            '-o','pid=','-o','ppid=','-o','uid=','-o','rss=','-o','vsz=','-o','lstart=')),pids)
+        if rows[broker]['ppid']!=supervisor:
+            raise ValueError('Broker parent changed')
+        return rows
+    before=observe()
+    counts={pid:descriptor_count(command(('/usr/bin/procstat','-f',str(pid))),pid)
+            for pid in pids}
+    after=observe()
+    def identity(rows):
+        return tuple((rows[pid]['ppid'],rows[pid]['start']) for pid in pids)
+    if identity(before)!=identity(after):
+        raise ValueError('Process identity changed')
+    return identity(after),{role:dict(rss_kib=after[pid]['rss_kib'],vsz_kib=after[pid]['vsz_kib'],
+        open_descriptors=counts[pid]) for role,pid in (('broker',broker),('supervisor',supervisor))}
+
+
+def resource_snapshot(*,capture=interval_snapshot,observe=process_resources):
+    first=capture()
+    identity,resources=observe(first[0])
+    last=capture()
+    if last[0]!=first[0]:
+        raise ValueError('Installed session changed during resource observation')
+    return last,identity,resources
+
+
+def resource_report(seconds,expected=None,*,capture=resource_snapshot,sleep=time.sleep):
+    """Optional two-endpoint resource trend, not a continuous leak detector."""
+    if seconds is not None and (type(seconds) is not int or not 10<=seconds<=300):
+        raise ValueError('Interval must be 10–300 seconds')
+    first=capture()
+    key=first[0][0]
+    if expected is not None and key[3]!=expected:
+        raise ValueError('Installed commit mismatch')
+    result=dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
+                resources=first[2])
+    if seconds is not None:
+        sleep(seconds)
+        second=capture()
+        if first[1]!=second[1]:
+            raise ValueError('Resource process identity changed')
+        result=interval_delta(first[0],second[0])
+        result['resources']=second[2]
+        result['resource_delta']={role:{k:second[2][role][k]-first[2][role][k]
+            for k in ('rss_kib','vsz_kib','open_descriptors')} for role in ('broker','supervisor')}
+    result['resource_note']='Broker and supervisor only; excludes isolated worker, children and kernel allocations. RSS includes shared pages; endpoints are sequential, not atomic. A delta is not proof of a leak. No paths, process IDs, start times or network probes exported.'
+    return result
+
+
 def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):
     if type(seconds) is not int or not 10<=seconds<=300:
         raise ValueError('Interval must be 10–300 seconds')
@@ -445,7 +558,11 @@ def main():
     parser.add_argument('--brief',action='store_true',help='short status projection; interval reports unchanged')
     parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
     parser.add_argument('--interval-seconds',type=int,help='read-only 10–300 second same-session counter comparison')
+    parser.add_argument('--resources',action='store_true',
+                        help='opt-in selected broker/supervisor RSS, VSZ and numeric descriptor observation')
     args=parser.parse_args()
+    if args.resources and args.brief:
+        parser.error('Resource observation is separate from brief status')
     if args.expect_commit is not None and not re.fullmatch(r'[a-f0-9]{40}',args.expect_commit):
         parser.error('Expected a full lowercase Git commit SHA')
     if args.interval_seconds is not None and not 10<=args.interval_seconds<=300:
@@ -454,14 +571,15 @@ def main():
         print(json.dumps(dict(schema=1,error='native_root_report_required')))
         return 2
     try:
-        if args.interval_seconds is not None:
-            row=interval_report(args.interval_seconds,args.expect_commit)
+        if args.resources or args.interval_seconds is not None:
+            row=(resource_report(args.interval_seconds,args.expect_commit) if args.resources else
+                 interval_report(args.interval_seconds,args.expect_commit))
             print(json.dumps(row,sort_keys=True,allow_nan=False,
                              separators=(',',':') if args.compact else None,
                              indent=None if args.compact else 2))
             return 0
         row=report(compact=args.compact or args.brief)
-    except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
+    except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError,subprocess.SubprocessError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2
     if args.expect_commit is not None:

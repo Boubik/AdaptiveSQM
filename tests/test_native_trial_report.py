@@ -453,3 +453,75 @@ class TrialReportTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             trial.interval_snapshot(state,meta,1000.)
+
+    def test_resource_projection_rejects_foreign_duplicate_or_malformed_processes(self):
+        good=b'10 11 0 20480 65536 Wed Dec 16  7:00:00 2026\n11 1 0 10240 32768 Wed Dec 16 07:00:00 2026\n'
+        good=good.replace(b' 7:00:',b' 07:00:')
+        self.assertEqual(trial.process_rows(good,(10,11))[10]['rss_kib'],20480)
+        for bad in (good.replace(b'10 11 0',b'12 11 0'),
+                    good.replace(b'10 11 0',b'10 11 1998'),
+                    good.replace(b'20480',b'999999'),
+                    good.splitlines()[0],good+good.splitlines()[0]+b'\n',
+                    good.replace(b'2026',b'/private/path')):
+            with self.assertRaises(ValueError):
+                trial.process_rows(bad,(10,11))
+
+    def test_numeric_descriptor_projection_excludes_metadata_and_private_paths(self):
+        header=b'PID COMM FD T V FLAGS REF OFFSET PRO NAME\n'
+        body=b'10 python3 cwd v d r 1 0 - /private/path\n10 python3 0 v c r 1 0 - /dev/null\n10 python3 9 s - rw 1 0 UDS /private/socket\n'
+        self.assertEqual(trial.descriptor_count(header+body,10),2)
+        for bad in (header,header+body+body,header+body.replace(b'10 python3 9',b'11 python3 9'),
+                    header+body.replace(b'python3 9',b'python3 unknown'),b''):
+            with self.assertRaises(ValueError):
+                trial.descriptor_count(bad,10)
+
+    def test_resource_observation_brackets_exact_pid_and_parent(self):
+        from unittest.mock import Mock
+        import subprocess
+        key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
+        ps=b'10 11 0 20480 65536 Wed Dec 16 07:00:00 2026\n11 1 0 10240 32768 Wed Dec 16 07:00:00 2026\n'
+        def fds(pid):
+            return b'PID COMM FD T V FLAGS REF OFFSET PRO NAME\n'+str(pid).encode()+b' python3 0 v c r 1 0 - /private/path\n'
+        for change in (None,ps.replace(b'07:00:00',b'07:00:01',1),ps.replace(b'10 11',b'10 12')):
+            run=Mock(side_effect=[subprocess.CompletedProcess([],0,v,b'') for v in
+                                  (ps,fds(10),fds(11),ps if change is None else change)])
+            if change is not None:
+                with self.assertRaises(ValueError):
+                    trial.process_resources(key,run=run)
+            else:
+                identity,out=trial.process_resources(key,run=run)
+                self.assertEqual(out['broker'],dict(rss_kib=20480,vsz_kib=65536,open_descriptors=1))
+                self.assertEqual(out['supervisor']['rss_kib'],10240)
+                self.assertNotIn('/private/path',str(out))
+            self.assertEqual(run.call_count,4)
+            self.assertEqual(run.call_args_list[1].args[0],('/usr/bin/procstat','-f','10'))
+            self.assertTrue(all(call.kwargs['check'] and call.kwargs['close_fds'] for call in run.call_args_list))
+
+    def test_resource_snapshot_refuses_session_change_and_interval_reports_signed_deltas(self):
+        from unittest.mock import Mock
+        key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=20.,
+            samples_total=100,writes_total=0,independently_confirmed_gains=0,
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100))
+        b=dict(a,updated_at=1060.,worker_elapsed_seconds=160.,worker_cpu_seconds=23.,
+            samples_total=150,subprocess_calls_total=dict.fromkeys(trial.COMMANDS,150))
+        identity=((11,'start'),(1,'start'))
+        first=dict(broker=dict(rss_kib=20000,vsz_kib=50000,open_descriptors=10),
+                   supervisor=dict(rss_kib=10000,vsz_kib=30000,open_descriptors=5))
+        second=dict(first,broker=dict(rss_kib=19000,vsz_kib=51000,open_descriptors=12))
+        observe=Mock(return_value=(identity,first))
+        capture=Mock(side_effect=[(key,a),(('b'*64,*key[1:]),b)])
+        with self.assertRaises(ValueError):
+            trial.resource_snapshot(capture=capture,observe=observe)
+        rows=[((key,a),identity,first),((key,b),identity,second)]
+        out=trial.resource_report(60,key[3],capture=Mock(side_effect=rows),sleep=Mock())
+        self.assertEqual(out['resource_delta']['broker'],dict(rss_kib=-1000,vsz_kib=1000,open_descriptors=2))
+        self.assertEqual(out['samples'],50)
+        self.assertNotIn('a'*64,str(out))
+        self.assertNotIn("'start'",str(out))
+        sleep=Mock()
+        with self.assertRaises(ValueError):
+            trial.resource_report(60,'d'*40,capture=Mock(return_value=rows[0]),sleep=sleep)
+        sleep.assert_not_called()
+        with self.assertRaises(ValueError):
+            trial.resource_report(60,capture=Mock(side_effect=[rows[0],(rows[1][0],((11,'other'),),second)]),sleep=Mock())

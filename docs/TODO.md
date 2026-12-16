@@ -869,3 +869,15 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   direct frame reads; retain only bounded timing and count diagnostics.
   Socket closing and child reaping remain the launch context's duty.
   Regression test covers all three retirement paths.
+
+## RC3 follow-up — resource trend reporting
+
+- [x] Optional native_trial_report.py --resources, standalone or with
+  --interval-seconds 10..300, for selected broker and supervisor RSS,
+  VSZ and numeric FD counts. Bracket exact root PID/parent/start and
+  session identity; reject stale or changed identity and malformed
+  observations. Fixed read-only ps/procstat commands, no WAN traffic,
+  paths, socket names or private identifiers in output. Four offline
+  regression methods; FreeBSD output and target trend validation open.
+  Excludes isolated controller child, kernel and shared-page attribution;
+  endpoint differences are not evidence of a memory leak.
