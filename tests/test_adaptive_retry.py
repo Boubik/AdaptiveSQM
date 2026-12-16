@@ -98,6 +98,8 @@ class AdaptiveRetryTests(unittest.TestCase):
                         raw=1.,delay=1.,ready=True,quality=True,
                         quorum=not(fault=='quorum' and t==200),gain_state='idle',
                         increase_allowed=[t>=401,False])
+                    if not row['quorum']:
+                        row.update(raw=None,delay=None,ready=False,quality=False)
                     proposal=engine.step(row)['decision']
                     if fault is None and t==401:
                         self.assertIsNotNone(proposal)
