@@ -113,3 +113,75 @@ class IdleProbeTrialTests(unittest.TestCase):
                 self.assertFalse(row['ok'])
                 self.assertFalse(row['production_authorization'])
                 lease.assert_not_called()
+
+
+    def test_target_driver_checks_retirement_and_final_state(self):
+        from contextlib import nullcontext
+        for fault in ('none','parity','cleanup','final_state','shaper'):
+            with self.subTest(fault=fault):
+                state=dict(ok=True,fingerprint='private')
+                source=Mock(native_reads=61,parity_checks=60 if fault=='parity' else 61,
+                            closed=False)
+                owner=Mock(active=source,closed=False)
+                pair=Mock(closed=False)
+                opened=[]
+                @contextmanager
+                def owned():
+                    opened.append('owner')
+                    try:
+                        yield owner
+                    finally:
+                        self.assertEqual(opened.pop(),'owner')
+                        owner.closed=True
+                @contextmanager
+                def paired():
+                    opened.append('pair')
+                    try:
+                        yield pair
+                    finally:
+                        self.assertEqual(opened.pop(),'pair')
+                        pair.closed=source.closed=True
+                        if fault=='cleanup':
+                            raise OSError('private cleanup')
+                gate=Mock()
+                @contextmanager
+                def hold(generation=None):
+                    self.assertIn(generation,(None,'fixture'))
+                    yield 'fixture'
+                gate.hold.side_effect=hold
+                snapshot=((10000,10001),(200.,40.),((),()))
+                def measure(*args,**kwargs):
+                    self.assertEqual(opened,['owner','pair'])
+                    with kwargs['boundary']():
+                        pass
+                    return dict(cycles=60,active_rounds=30,skipped_idle_cycles=30)
+                live=Mock(return_value=snapshot)
+                if fault=='shaper':
+                    live.side_effect=[snapshot,((10000,10001),(190.,40.),((),()))]
+                with patch.object(trial.platform,'system',return_value='FreeBSD'), \
+                     patch.object(trial.os,'geteuid',return_value=0), \
+                     patch.object(trial.acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                     patch.object(trial.acceptance,'stopped_observation',side_effect=[
+                         state,dict(state,ok=False) if fault=='final_state' else state]), \
+                     patch.object(trial.sqm,'snapshot',live), \
+                     patch.object(trial.sqm,'route_identity',return_value='private'), \
+                     patch.object(trial.sqm,'wan_interface_observation',return_value='private'), \
+                     patch.object(trial.echo,'local_address',return_value=b'\xc0\x00\x02\x04'), \
+                     patch.object(trial.shadow,'read_source',return_value=b'fixture'), \
+                     patch.object(trial,'FirewallEpoch',return_value=gate), \
+                     patch.object(trial.native_library,'counter_epoch_owner',side_effect=lambda *a,**k:owned()), \
+                     patch.object(trial.native_measurement_epoch,'measurement_epoch',side_effect=lambda *a:paired()), \
+                     patch.object(trial,'exercise',side_effect=measure), \
+                     patch.object(trial.sqm,'run') as command:
+                    row=trial.collect()
+                self.assertEqual(row['ok'],fault=='none',row)
+                self.assertFalse(opened)
+                self.assertTrue(owner.closed)
+                self.assertTrue(pair.closed)
+                self.assertTrue(source.closed)
+                self.assertFalse(row['production_authorization'])
+                self.assertFalse(row['native_backend_active'])
+                self.assertNotIn('private',str(row))
+                command.assert_not_called()
+                if fault!='none':
+                    self.assertNotIn('active_rounds',row)
