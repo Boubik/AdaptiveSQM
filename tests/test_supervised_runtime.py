@@ -492,6 +492,47 @@ class LearnedRatesTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(),before)
         self.assertEqual(self.learned.hints(),(159650,None))
 
+    def test_expired_advice_cannot_be_revived_by_clean_load(self):
+        for changed in (False,True):
+            for near_expiry in (False,True):
+                with self.subTest(changed=changed,near_expiry=near_expiry):
+                    self.setUp()
+                    row=self.refresh_fixture()
+                    if changed:
+                        self.learned.provenance[0]=('e'*64,'f'*64)
+                    age=(self.learned.CHANGED_EPOCH_MAX_AGE if changed
+                         else self.learned.MAX_AGE)
+                    self.now=self.learned.entries[0]['confirmed_at']+age+(-4 if near_expiry else 1)
+                    before=self.path.read_bytes()
+                    self.feed_refresh(row,20)
+                    self.assertEqual(self.path.read_bytes(),before)
+                    self.assertEqual(self.learned.hints(),(None,None))
+                    self.assertEqual(self.learned.loaded,[None,None])
+
+    def test_wall_clock_jump_requires_new_refresh_window(self):
+        for jump in (-120.,120.):
+            with self.subTest(jump=jump):
+                self.setUp()
+                row=self.refresh_fixture()
+                self.now+=600.
+                mono=[10.]
+                self.policy.clock=lambda:mono[0]
+                before=self.path.read_bytes()
+                def feed(n):
+                    for _ in range(n):
+                        self.learned.observe(row)
+                        mono[0]+=1
+                        self.now+=1
+                feed(9)
+                self.now+=jump
+                feed(1)
+                self.assertEqual(self.path.read_bytes(),before)
+                feed(8)
+                self.assertEqual(self.path.read_bytes(),before)
+                feed(1)
+                self.assertNotEqual(self.path.read_bytes(),before)
+                self.assertEqual(self.learned.entries[0]['confirmed_at'],self.now-1)
+
     def test_idle_mixed_load_gap_and_bad_quality_cannot_renew_hint(self):
         row=self.refresh_fixture()
         before=self.path.read_bytes()
