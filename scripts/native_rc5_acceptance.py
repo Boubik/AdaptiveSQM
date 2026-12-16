@@ -49,7 +49,7 @@ DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
     'test_security_contract.py','test_broker_policy.py','test_broker_journal.py',
-    'test_native_measurement_profiles.py','test_native_library.py','test_native_scope_observation.py','test_native_selected_shaper.py','test_native_topology.py','test_passive_sandbox.py','test_native_counter_shadow.py')
+    'test_native_measurement_profiles.py','test_native_library.py','test_native_scope_observation.py','test_native_owned_rotation.py','test_native_selected_shaper.py','test_native_topology.py','test_passive_sandbox.py','test_native_counter_shadow.py')
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
@@ -98,6 +98,15 @@ def run_one(argv,report_json,timeout):
                 # scripts. Expose only migration summary and performance data.
                 # Preserve Boolean case results from fixed fixture reports,
                 # never their free-form diagnostic messages or state hashes.
+                if 'scripts/native_owned_rotation.py' in argv:
+                    expected=dict(samples=45,workers=3,rotations=2,virtual_writes=0,
+                        owned_worker_observations=3,native_observations=5,counter_parity_checks=5)
+                    valid=(row.get('production_authorization') is False and
+                        row.get('native_backend_active') is False and all(
+                        type(row.get(k)) is int and row[k]==v for k,v in expected.items()))
+                    result['ok']=result['ok'] and valid
+                    if valid:
+                        result['native_ownership']=expected
                 cases=row.get('cases')
                 if (type(cases) is dict and len(cases)<=64 and
                         all(type(k) is str and re.fullmatch(r'[a-z0-9_]{1,80}',k) and
@@ -241,6 +250,9 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     if not initial['ok']:
         return result
     plan=list(commands(user,live,require_boot_recovery,development))
+    if development and not candidate_only:
+        plan.append(('native_owned_rotation',(sys.executable,'-B',
+            'scripts/native_owned_rotation.py','--fixture-user',user),True,90))
     if development:
         result['development_suite']=not candidate_only
         result['candidate_suite']=candidate_only
