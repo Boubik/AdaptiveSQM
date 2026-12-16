@@ -1023,3 +1023,49 @@ tests). The additional stopped target driver tests and latest exact
 head still require CI confirmation. Actual FreeBSD idle savings,
 native writes/recovery, true WAN rebind and long-term memory remain
 target validation gates.
+
+
+## Actual idle reference comparison and diagnostic outcomes
+
+The previous head 122ecaf completed offline CI successfully. The
+stopped idle trial now has an explicit --always-probe reference
+mode using the same measurement loop, strict counter parity and
+scope/shaper guards. The default remains the adaptive research mode.
+Both record actual active callback start and completion spacing;
+a deadline miss is counted rather than silently attributed to the
+counter timestamp. The callback start is not a wire timestamp.
+The configured margin is not a hard real-time guarantee.
+
+In the approved stopped FreeBSD test window, from the same reviewed
+source checkout and with comparable natural traffic, save separate
+reports outside the checkout (check each exit status):
+
+    python3 -E -s -B scripts/native_idle_probe_trial.py --cycles 60 --idle-seconds 3 --always-probe > /root/idle-reference.json
+    python3 -E -s -B scripts/native_idle_probe_trial.py --cycles 60 --idle-seconds 3 > /root/idle-adaptive.json
+    python3 -E -s -B scripts/native_idle_probe_compare.py /root/idle-reference.json /root/idle-adaptive.json
+
+The offline comparison validates successful read-only reports, exact
+counter/round accounting, calibration, timing and command count
+shapes. It screens both directional mean/peak traffic, idle mix,
+settings, duration and active-start deadline misses. Differences
+suppress percentage reductions while retaining absolute costs.
+Even comparable summaries do not establish matched-load proof,
+equivalent fault coverage or authorization. Run both orders and
+repeat under comparable conditions before drawing conclusions.
+Planned requests are not measured wire packet counts, and the
+guard overhead is deliberately included in both modes.
+
+The overview's optional runtime diagnostics now show aggregate
+external command timeouts, nonzero exits and OS errors only when
+the complete fixed command accounting is valid and totals fit safe
+integer bounds. Measured zero is distinct from missing data. These
+are observed outcomes, not necessarily application faults. The
+existing detailed per-command report remains available. No extra
+polling, process invocation, history series or permissions were
+added for this display.
+
+Offline CI passed for d1ba9f6 (reference mode and callback timing)
+and b73906c (offline comparison). Latest GUI and delayed deadline
+regressions require exact-head CI. No active runtime, cadence,
+privileges or RC3 changes. Actual FreeBSD measurement remains
+blocked by the ongoing RC3 soak; no operator action is required now.
