@@ -60,6 +60,8 @@ def performance_projection(row):
     if type(calls) is dict and set(calls)==set(COMMANDS) and all(
             type(v) is int and 0<=v<=2**53-1 for v in calls.values()):
         counts={k:calls[k] for k in COMMANDS}
+    failures=row.get('subprocess_failures_total')
+    failures=failures if sqm.valid_command_failures(failures,counts) else None
     durations=row.get('subprocess_wall_seconds_total')
     wall=None
     if (counts is not None and type(durations) is dict and set(durations)==set(COMMANDS) and
@@ -86,7 +88,7 @@ def performance_projection(row):
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
                 cpu_ms_per_sample=round(cpu*1000/samples,3)
                     if cpu is not None and valid_samples else None,
-                native_command_counts=counts,
+                native_command_counts=counts,native_command_failures=failures,
                 nominal_icmp_traffic=nominal,
                 native_commands_per_second=round(sum(counts.values())/elapsed,2)
                     if counts is not None and elapsed and elapsed>=1 else None,
@@ -327,7 +329,7 @@ def brief_report(row):
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
             'elapsed_seconds','average_cpu_percent_of_one_core','cpu_ms_per_sample','native_commands_per_second',
-            'native_total_calls_per_sample','average_samples_per_minute','native_command_counts','broker_peak_rss_kib')
+            'native_total_calls_per_sample','average_samples_per_minute','native_command_counts','native_command_failures','broker_peak_rss_kib')
             if k in p}
     events=row.get('events')
     out['events']=None if events is None else compact_events(events)
@@ -424,6 +426,9 @@ def interval_delta(first,second):
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
         raise IntervalRefused('accounting_invalid')
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
+    fa,fb=pa['native_command_failures'],pb['native_command_failures']
+    failures=None if fa is None or fb is None else {k:{kind:delta(fa[k][kind],fb[k][kind])
+        for kind in sqm.COMMAND_FAILURE_KINDS} for k in COMMANDS}
     peak_a,peak_b=pa['broker_peak_rss_kib'],pb['broker_peak_rss_kib']
     peak=None if peak_a is None or peak_b is None else dict(initial_kib=peak_a,final_kib=peak_b,
         high_water_increase_kib=delta(peak_a,peak_b))
@@ -463,7 +468,7 @@ def interval_delta(first,second):
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
         broker_peak_rss=peak,
         cpu_ms_per_sample=round(cpu*1000/samples,3),
-        native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
+        native_command_counts=calls,native_command_failures=failures,native_commands_per_second=round(sum(calls.values())/elapsed,3),
         native_calls_per_sample=round(sum(calls.values())/samples,3),
         native_calls_per_sample_by_command={k:round(v/samples,3) for k,v in calls.items()},
         native_command_wall_seconds=wall,
