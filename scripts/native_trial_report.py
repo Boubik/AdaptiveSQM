@@ -206,7 +206,7 @@ def learned_projection(state,now):
     return result
 
 
-def last_stop_projection(state,now):
+def last_stop_projection(state,now,*,status=None):
     """Last completed monitor outcome, not proof of the current service state."""
     path=state/'last-isolated-stop.json'
     result=dict(present=os.path.lexists(path),readable=False)
@@ -229,8 +229,19 @@ def last_stop_projection(state,now):
         stamp=datetime.fromisoformat(projected['ts'].replace('Z','+00:00')).timestamp()
     except (ValueError,OverflowError,OSError):
         return result
+    relation='unknown'
+    if (type(status) is dict and status.get('runtime')=='isolated' and
+            type(status.get('runtime_session')) is str and
+            re.fullmatch(r'[a-f0-9]{64}',status['runtime_session']) and
+            type(status.get('supervisor_pid')) is int and status['supervisor_pid']>1):
+        if status['runtime_session']!=row['runtime_session']:
+            relation='different_reported_session'
+        elif (status['supervisor_pid']==row['supervisor_pid'] and
+                status.get('version')==row['version']):
+            relation='same_reported_session'
     return dict(result,readable=True,version=row['version'],age_seconds=age(stamp,now),
-                outcome=projected,note='Historical terminal outcome only; sender and current health not established.')
+                session_relation=relation,outcome=projected,
+                note='Historical terminal outcome only; session relation refers to status on disk, not liveness or signal sender.')
 
 
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
@@ -286,7 +297,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     return dict(schema=1,installed_version=version,installed_commit=commit,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
-                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now),
+                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status=status),
                 learned_rates=learned_projection(state,now),pause_history=pause_history,
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
