@@ -197,3 +197,53 @@ class WorkerRuntimeTests(unittest.TestCase):
         proc.kill.assert_not_called()
         client.close.assert_called_once()
         emit.assert_called_once()
+
+
+    def test_failed_worker_readiness_reaps_process_and_closes_socketpair(self):
+        from unittest.mock import Mock,MagicMock
+        for failure in (ValueError('bad readiness'),TimeoutError('readiness timeout'),EOFError()):
+            with self.subTest(failure=type(failure).__name__):
+                parent,child=MagicMock(),MagicMock()
+                proc=Mock()
+                proc.poll.return_value=None
+                client=Mock(closed=False)
+                with patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                        patch.object(runtime.socket,'socketpair',return_value=(parent,child)), \
+                        patch.object(runtime,'start',return_value=proc), \
+                        patch.object(runtime,'ready',side_effect=failure), \
+                        patch.object(runtime.controller_client,'Client',return_value=client):
+                    with self.assertRaises(type(failure)):
+                        with runtime.session(1,1,10,RATES,FLOORS,CAPS):
+                            self.fail('Unready worker was exposed')
+                client.close.assert_called_once()
+                proc.kill.assert_called_once()
+                proc.wait.assert_called_once_with(timeout=3)
+                parent.__exit__.assert_called_once()
+                child.__exit__.assert_called_once()
+
+    def test_repeated_worker_sessions_reap_before_next_launch(self):
+        from unittest.mock import Mock,MagicMock
+        previous=[]
+        for _ in range(100):
+            parent,child=MagicMock(),MagicMock()
+            proc=Mock()
+            proc.poll.return_value=None
+            client=Mock(closed=False)
+            def start(*args,**kwargs):
+                if previous:
+                    previous[-1].wait.assert_called_once_with(timeout=3)
+                return proc
+            with patch.object(runtime.platform,'system',return_value='FreeBSD'), \
+                    patch.object(runtime.socket,'socketpair',return_value=(parent,child)), \
+                    patch.object(runtime,'start',side_effect=start), \
+                    patch.object(runtime,'ready'), \
+                    patch.object(runtime.controller_client,'Client',return_value=client):
+                with runtime.session(1,1,10,RATES,FLOORS,CAPS) as (active,alive):
+                    self.assertIs(active,client)
+                    alive()
+            proc.kill.assert_called_once()
+            proc.wait.assert_called_once_with(timeout=3)
+            client.close.assert_called_once()
+            parent.__exit__.assert_called_once()
+            child.__exit__.assert_called_once()
+            previous.append(proc)
