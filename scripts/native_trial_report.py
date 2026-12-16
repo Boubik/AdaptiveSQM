@@ -81,6 +81,8 @@ def performance_projection(row):
     return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
                 average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
+                cpu_ms_per_sample=round(cpu*1000/samples,3)
+                    if cpu is not None and valid_samples else None,
                 native_command_counts=counts,
                 nominal_icmp_traffic=nominal,
                 native_commands_per_second=round(sum(counts.values())/elapsed,2)
@@ -308,7 +310,7 @@ def brief_report(row):
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
-            'elapsed_seconds','average_cpu_percent_of_one_core','native_commands_per_second',
+            'elapsed_seconds','average_cpu_percent_of_one_core','cpu_ms_per_sample','native_commands_per_second',
             'native_total_calls_per_sample','average_samples_per_minute','native_command_counts')
             if k in p}
     events=row.get('events')
@@ -402,15 +404,18 @@ def interval_delta(first,second):
     return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
         interval_seconds=round(elapsed,3),samples=samples,writes=writes,confirmed_gains=gains,
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
+        cpu_ms_per_sample=round(cpu*1000/samples,3),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
         native_calls_per_sample=round(sum(calls.values())/samples,3),
         native_calls_per_sample_by_command={k:round(v/samples,3) for k,v in calls.items()},
         native_command_wall_seconds=wall,
+        native_command_wall_ms_per_sample={k:round(v*1000/samples,3) for k,v in wall.items()}
+            if wall is not None else None,
         traffic_sample_mean_mbps=load,
         samples_per_minute=round(samples*60/elapsed,2),observation=observation,
         nominal_icmp_request_kbit_per_second=round(calls['ping']*84*8/elapsed/1000,4),
         initial_limit_mbps=pair(a.get('limit_mbps')),final_limit_mbps=pair(b.get('limit_mbps')),
-        note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
+        note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Command wall times may overlap and include waits; not CPU attribution. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
 
 
 def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):
