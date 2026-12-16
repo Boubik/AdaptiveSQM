@@ -374,7 +374,10 @@ class CycleTests(unittest.TestCase):
             v.advance((150.,1.))
             reply=dict(schema=1,kind='proposal',sequence=20,
                        decision=[0,159700,'increase_down'],state='a'*64)
-            with patch.object(client,'exchange',return_value=reply):
+            # Bypass the early client guard only in this fixture to exercise
+            # the independent transaction broker's envelope rejection.
+            with patch.object(client,'exchange',return_value=reply), \
+                    patch.object(client,'check_proposal'):
                 with self.assertRaisesRegex(ValueError,'envelope'):
                     cycle.step()
             self.assertEqual(v.writes,[])
