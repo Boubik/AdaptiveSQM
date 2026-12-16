@@ -377,3 +377,79 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(result['last_confirmed_steps'][0]['age_seconds'],100.)
             for key in ('a','b','c'):
                 self.assertNotIn(key*64,str(result))
+
+    def test_stop_matches_reported_session_without_exposing_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            receipt=dict(schema=1,version=sqm.VERSION,event='supervisor_finished',
+                reason='sigterm',outcome='stopped',runtime_session='a'*64,
+                supervisor_pid=1234,worker_status=0,stop_signal='sigterm',
+                requested_stop=True,fault=False,ts='1970-01-01T00:15:00+00:00')
+            sqm.atomic_json(state/'last-isolated-stop.json',receipt)
+            status=dict(runtime='isolated',runtime_session='a'*64,
+                        supervisor_pid=1234,version=sqm.VERSION,phase='stopped')
+            cases=[(status,True),(dict(status,runtime_session='b'*64),False),
+                   (dict(status,supervisor_pid=4321),False),
+                   (dict(status,version='99.0.0'),False),
+                   (dict(status,supervisor_pid=1234.0),None),
+                   (dict(status,version=None),None),({},None)]
+            for snapshot,expected in cases:
+                with self.subTest(expected=expected,snapshot=snapshot):
+                    sqm.atomic_json(state/'status.json',snapshot)
+                    with patch.object(sqm,'runtime_health',return_value={'ready':False}), \
+                            patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                        row=trial.report(state,state/'installed.json',1000.)
+                    result=row['last_stop']
+                    self.assertTrue(result['readable'])
+                    self.assertIs(result['matches_last_reported_session'],expected)
+                    self.assertFalse(row['health']['ready'])
+                    self.assertNotIn('a'*64,str(result))
+                    self.assertNotIn('b'*64,str(result))
+                    self.assertNotIn('supervisor_pid',str(result))
+                    self.assertEqual(trial.brief_report(row)['last_stop'],result)
+
+    def test_historical_sample_requires_typed_matching_session_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            status=dict(runtime='isolated',runtime_session='a'*64,supervisor_pid=12,
+                        phase='fault',version=sqm.VERSION,updated_at=900.)
+            envelope=dict(session='a'*64,supervisor_pid=12,
+                          metrics=dict(version=sqm.VERSION,samples_total=4,updated_at=899.))
+            with patch.object(sqm,'runtime_health',return_value={'ready':False}), \
+                    patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                for st,env,expected in (
+                    (status,envelope,True),
+                    (status,dict(envelope,supervisor_pid=12.0),False),
+                    (dict(status,version=None),dict(envelope,metrics={'version':None}),False),
+                    (dict(status,version='invalid'),dict(envelope,metrics={'version':'invalid'}),False),
+                ):
+                    sqm.atomic_json(state/'status.json',st)
+                    sqm.atomic_json(state/'isolated-metrics.json',env)
+                    row=trial.report(state,state/'installed.json',1000.)
+                    self.assertEqual(row['last_sample'] is not None,expected)
+
+    def test_interval_snapshot_rejects_missing_version_and_float_pid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            meta=state/'installed.json'
+            status=dict(runtime='isolated',runtime_session='a'*64,supervisor_pid=12,
+                        worker_pid=13,phase='running',version=sqm.VERSION)
+            installed=dict(version=sqm.VERSION,source_commit='c'*40)
+            metrics=dict(worker_pid=13,supervisor_pid=12,version=sqm.VERSION,
+                         probe_quorum=True,updated_at=999.)
+            for st,md,sample,expected in (
+                (status,installed,metrics,True),
+                (dict(status,version=None),dict(installed,version=None),dict(metrics,version=None),False),
+                (status,installed,dict(metrics,supervisor_pid=12.0),False),
+                (status,installed,dict(metrics,worker_pid=13.0),False),
+            ):
+                sqm.atomic_json(state/'status.json',st)
+                sqm.atomic_json(meta,md)
+                with patch.object(sqm,'load_metrics',return_value=sample):
+                    if expected:
+                        key,result=trial.interval_snapshot(state,meta,1000.)
+                        self.assertEqual(key[3:],('c'*40,sqm.VERSION))
+                        self.assertEqual(result,metrics)
+                    else:
+                        with self.assertRaises(ValueError):
+                            trial.interval_snapshot(state,meta,1000.)

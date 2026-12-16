@@ -724,3 +724,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   No runtime writer, regulation, version or release publication change.
 - [ ] Verify follow-up CI and package gate before selecting any new exact
   candidate; existing pinned target runs remain unchanged.
+- [x] Match the durable stop receipt to the last reported isolated session
+  using a private typed session/PID/version tuple; project only a nullable
+  Boolean. A historical receipt can still survive new sessions, and a
+  match is not health or sender proof. Apply the same strict version and
+  PID checks to historical samples and interval endpoints; no new native
+  reads or runtime changes. Regression tests cover matching, mismatching
+  and unavailable identity, missing version and float PID.

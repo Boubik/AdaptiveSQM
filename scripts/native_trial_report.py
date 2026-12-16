@@ -204,7 +204,21 @@ def learned_projection(state,now):
     return result
 
 
-def last_stop_projection(state,now):
+def isolated_status_identity(status):
+    """Private identity of the last reported isolated session, not liveness."""
+    session=status.get('runtime_session')
+    pid=status.get('supervisor_pid')
+    version=status.get('version')
+    if (status.get('runtime')!='isolated' or
+            type(session) is not str or not re.fullmatch(r'[a-f0-9]{64}',session) or
+            type(pid) is not int or pid<=1 or
+            type(version) is not str or
+            not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?',version)):
+        return None
+    return session,pid,version
+
+
+def last_stop_projection(state,now,status=None):
     """Last completed monitor outcome, not proof of the current service state."""
     path=state/'last-isolated-stop.json'
     result=dict(present=os.path.lexists(path),readable=False)
@@ -227,8 +241,12 @@ def last_stop_projection(state,now):
         stamp=datetime.fromisoformat(projected['ts'].replace('Z','+00:00')).timestamp()
     except (ValueError,OverflowError,OSError):
         return result
+    identity=isolated_status_identity(status) if type(status) is dict else None
+    matches=None if identity is None else identity==(
+        row['runtime_session'],row['supervisor_pid'],row['version'])
     return dict(result,readable=True,version=row['version'],age_seconds=age(stamp,now),
-                outcome=projected,note='Historical terminal outcome only; sender and current health not established.')
+                matches_last_reported_session=matches,
+                outcome=projected,note='Historical terminal outcome only; comparison is to the reported session, not current health or sender verification.')
 
 
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
@@ -250,13 +268,11 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     envelope=read(state/'isolated-metrics.json')
     last=envelope.get('metrics')
     sample=None
-    if (status.get('runtime')=='isolated' and
-            type(status.get('runtime_session')) is str and
-            re.fullmatch(r'[a-f0-9]{64}',status['runtime_session']) and
-            envelope.get('session')==status['runtime_session'] and
-            type(status.get('supervisor_pid')) is int and status['supervisor_pid']>1 and
-            envelope.get('supervisor_pid')==status['supervisor_pid'] and
-            type(last) is dict and last.get('version')==status.get('version')):
+    identity=isolated_status_identity(status)
+    if (identity is not None and envelope.get('session')==identity[0] and
+            type(envelope.get('supervisor_pid')) is int and
+            envelope['supervisor_pid']==identity[1] and
+            type(last) is dict and last.get('version')==identity[2]):
         sample=sample_projection(last,now)
     journal_path=state/'recovery.json'
     recovery={'present':os.path.lexists(journal_path),
@@ -284,7 +300,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     return dict(schema=1,installed_version=version,installed_commit=commit,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
-                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now),
+                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status),
                 learned_rates=learned_projection(state,now),pause_history=pause_history,
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
@@ -328,18 +344,18 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
         status=read(state/'status.json')
         installed=read(metadata)
         commit=installed.get('source_commit')
-        session=status.get('runtime_session')
-        if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
-                type(session) is not str or not re.fullmatch(r'[a-f0-9]{64}',session) or
+        selected=isolated_status_identity(status)
+        if (selected is None or status.get('phase')!='running' or
                 type(commit) is not str or not re.fullmatch(r'[a-f0-9]{40}',commit) or
-                installed.get('version')!=status.get('version') or
-                any(type(status.get(k)) is not int or status[k]<=1 for k in ('worker_pid','supervisor_pid'))):
+                installed.get('version')!=selected[2] or
+                type(status.get('worker_pid')) is not int or status['worker_pid']<=1):
             raise ValueError('No selected installed session')
-        return (session,status['worker_pid'],status['supervisor_pid'],commit,status['version'])
+        return (selected[0],status['worker_pid'],selected[1],commit,selected[2])
     key=identity()
     metrics=sqm.load_metrics(state,now)
     if (type(metrics) is not dict or identity()!=key or
-            metrics.get('worker_pid')!=key[1] or metrics.get('supervisor_pid')!=key[2] or
+            type(metrics.get('worker_pid')) is not int or metrics['worker_pid']!=key[1] or
+            type(metrics.get('supervisor_pid')) is not int or metrics['supervisor_pid']!=key[2] or
             metrics.get('version')!=key[4] or metrics.get('probe_quorum') is not True or
             age(metrics.get('updated_at'),now) is None or age(metrics['updated_at'],now)>3):
         raise ValueError('No fresh selected measurement')
