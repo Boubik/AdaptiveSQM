@@ -520,3 +520,29 @@ class TrialReportTests(unittest.TestCase):
                     stage=stage,reason=reason))
         with self.assertRaises(ValueError):
             trial.IntervalRefused('/private/path')
+
+
+    def test_optional_command_failures_lifetime_and_interval(self):
+        from copy import deepcopy
+        key=('a'*64,10,11,'c'*40,sqm.VERSION)
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=2.,
+            samples_total=90,writes_total=0,independently_confirmed_gains=0,
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100),
+            subprocess_failures_total={k:dict(timeout=0,nonzero_exit=0,os_error=0)
+                                       for k in trial.COMMANDS})
+        a['subprocess_failures_total']['ping']['timeout']=2
+        b=deepcopy(a)
+        b.update(updated_at=1060.,worker_elapsed_seconds=160.,samples_total=150)
+        b['subprocess_calls_total']['ping']=280
+        b['subprocess_failures_total']['ping']['timeout']=5
+        b['subprocess_failures_total']['ping']['nonzero_exit']=1
+        self.assertEqual(trial.performance_projection(b)['native_command_failures']['ping'],
+                         dict(timeout=5,nonzero_exit=1,os_error=0))
+        self.assertEqual(trial.interval_delta((key,a),(key,b))['native_command_failures']['ping'],
+                         dict(timeout=3,nonzero_exit=1,os_error=0))
+        bad=deepcopy(b)
+        bad['subprocess_failures_total']['ping']['timeout']=1
+        with self.assertRaises(trial.IntervalRefused):
+            trial.interval_delta((key,a),(key,bad))
+        del b['subprocess_failures_total']
+        self.assertIsNone(trial.interval_delta((key,a),(key,b))['native_command_failures'])
