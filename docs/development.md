@@ -18,4 +18,20 @@ sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm
 
 Tests use synthetic traffic and mocked system commands; they never invoke live IPFW or networking. CI runs offline on Linux with Python 3.11–3.13. FreeBSD integration, prolonged real-life reduction tests and OPNsense GUI/configd packaging remain open work. Contributions should include reproducible sanitized fixtures and tests. See [SECURITY.md](../SECURITY.md).
 
+## Offline paired interval comparison
+
+Collect separate successful interval reports using the exact installed commit on each test arm, for example on the appliance:
+
+```sh
+python3 -B scripts/native_trial_report.py --interval-seconds 60 --compact > interval-a1.json
+```
+
+On a development machine, compare already collected reports (no root, native commands or network required):
+
+```sh
+python3 -B scripts/compare_trial_intervals.py --pair interval-a1.json interval-b1.json --pair interval-a2.json interval-b2.json
+```
+
+The source-only comparator recomputes CPU percent of one core, native calls and ping calls per sample, sample cadence, and writes/gains per minute. A and B are explicitly supplied arms; differences are B minus A. It requires the same source identity within each arm and screens each pair for duration (10%), initial rates (5%) and each direction's measured sample-mean traffic (1 Mbit/s or 10%, whichever is larger). These configurable defaults are heuristic, not validated experimental tolerances. An unmatched pair or malformed input returns exit 2; no aggregate is emitted if any pair fails the screen. The tool does not silently select favorable pairs. Use repeated alternating-order controlled tests and keep settings/hardware/workload identical. This is not a test of goodput, latency, causation or safety. No appliance operations or runtime activation are performed. The tool is not an installed service command.
+
 License: [MIT](../LICENSE).
