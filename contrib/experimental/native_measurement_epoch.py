@@ -1,0 +1,63 @@
+"""Explicit laboratory ownership of a native counter/echo pair.
+
+No service selector, automatic rebind, rate writes or persistent state.
+The caller holds the lifecycle and independent vendor/route/shaper guard.
+"""
+from contextlib import contextmanager, ExitStack
+
+from native_library import CounterEpochOwner
+from native_echo import finite_echo_factory
+from trusted_measurements import MeasurementSources
+
+
+@contextmanager
+def measurement_epoch(owner,interface,names,local,observe_local,cli,guard):
+    """Open fresh paired sources, sharing only the owner's counter library.
+
+    One terminal failure invalidates both sources' public callbacks.
+    A subsequent epoch requires explicit caller authorization and a
+    newly pinned local address. No calibration or interval is inherited.
+    """
+    if (type(owner) is not CounterEpochOwner or
+            not all(callable(v) for v in (observe_local,cli,guard))):
+        raise ValueError('Invalid native measurement epoch')
+    def check():
+        owner.check()
+        guard()
+        owner.check()
+    check()
+    with ExitStack() as stack:
+        counter=stack.enter_context(owner.epoch(interface,cli,check))
+        factory=finite_echo_factory(local,observe_local)
+        echo=stack.enter_context(factory(interface,names,check))
+        pair=None
+        def invoke(read):
+            try:
+                pair.require_open()
+                check()
+                if counter.closed:
+                    raise ValueError('Native counter epoch retired')
+                value=read()
+                check()
+                pair.require_open()
+                if counter.closed:
+                    raise ValueError('Native counter epoch retired')
+                return value
+            except BaseException:
+                pair.retire()
+                counter.retire()
+                raise
+        def read_counter():
+            return invoke(counter)
+        def read_echo():
+            return invoke(echo)
+        pair=MeasurementSources(read_counter,read_echo,
+                                counter_bracketed=lambda:counter.last_bracketed)
+        try:
+            check()
+            yield pair
+            if not pair.closed:
+                check()
+        finally:
+            pair.retire()
+            counter.retire()
