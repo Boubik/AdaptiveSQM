@@ -384,7 +384,7 @@ def lab_cli_replacement(old,rates,*,counters,probes,boundary,guard,minimum_count
         raise
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,verify_all=False):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -399,12 +399,16 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
         raise ValueError('Ambiguous native source selection')
     counter_native=use_native if native_counters is None else native_counters
     echo_native=use_native if native_echo is None else native_echo
-    if type(verify_full) is not bool or (verify_full and (not counter_native or echo_native)):
+    if (type(verify_full) is not bool or type(verify_all) is not bool or
+            (verify_full and (not counter_native or echo_native or verify_all)) or
+            (verify_all and not (counter_native and echo_native))):
         raise ValueError('Invalid full counter bracket profile')
     mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
         (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
     if verify_full:
         mode='guarded_counter_full'
+    if verify_all:
+        mode='guarded_native_strict'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -446,7 +450,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 data=shadow.read_source(counters.SOURCE)
                 library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
                 stage='load'
-                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10,max_parity_seconds=10)
+                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=1 if verify_all else 10,max_parity_seconds=10)
                 stack.callback(pinned.retire)
             if not echo_native:
                 pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
@@ -520,11 +524,13 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-strict-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode==['--native-counter-full-poll']:
+    if mode==['--native-strict-poll']:
+        report=native_profile(use_native=True,verify_all=True)
+    elif mode==['--native-counter-full-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True)
     elif mode in (['--native-counter-poll'],['--native-echo-poll']):
         report=native_profile(use_native=False,native_counters=mode==['--native-counter-poll'],
