@@ -55,6 +55,49 @@ class RotationTests(unittest.TestCase):
             self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
             publish=self.rows.append,progress=lambda:None,worker_budget=32,rotate_at=20,**kwargs)
 
+    def test_owned_strict_sources_survive_rotations_and_retire_at_end(self):
+        import trusted_measurements as tm
+        for fail in (False,True):
+            with self.subTest(fail=fail):
+                self.setUp()
+                reads=[]
+                probes=[]
+                self.wait=lambda:self.v.advance((.1,.1))
+                def counters():
+                    reads.append(self.v.now)
+                    return self.v.counts
+                def probe():
+                    probes.append(self.v.now)
+                    if fail and len(self.clients)>1:
+                        raise ValueError('Synthetic native probe failure after rotation')
+                    return self.v.rtts
+                with tm.owned_sources(counters,probe,counter_bracketed=lambda:True) as pair:
+                    collector=pair.collector(self.v.reader,self.v.policy.identity,
+                        self.v.policy.route,self.v.policy.floors,require_verified_intervals=True)
+                    self.v.collector=collector
+                    if fail:
+                        with self.assertRaisesRegex(ValueError,'Synthetic native probe failure'):
+                            self.run_cycle(count=45)
+                        self.assertTrue(self.v.path.exists())
+                        self.assertEqual(len(self.rows),20)
+                    else:
+                        result=self.run_cycle(count=45)
+                        self.assertEqual(result['rotations'],2)
+                        self.assertEqual(result['samples'],45)
+                        self.assertFalse(self.v.path.exists())
+                        self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+                    self.assertFalse(pair.closed)
+                    self.assertGreaterEqual(len(self.clients),2)
+                    self.assertTrue(all(client.closed for client in self.clients))
+                    self.assertEqual(self.v.writes,[])
+                self.assertTrue(pair.closed)
+                self.assertTrue(collector.retired)
+                before=(len(reads),len(probes))
+                for callback in (pair.counters,pair.probes,collector.read_counters):
+                    with self.assertRaises(ValueError):
+                        callback()
+                self.assertEqual((len(reads),len(probes)),before)
+
     def test_learned_ceiling_is_applied_before_dispatch_and_across_rotation(self):
         original=self.worker
         @contextmanager
