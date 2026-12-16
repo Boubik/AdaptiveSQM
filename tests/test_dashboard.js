@@ -126,6 +126,19 @@ archive.requests[1].complete();
 assert.match(archive.requests[2].options.url,/range=week$/);
 archive.finish(2);
 assert.equal(archive.timers.size,0);
+const cacheUI=harness();
+cacheUI.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    {updated_at:Date.now()/1000-1,diagnostics:{cpu_core_fraction:.5}}
+]}});
+cacheUI.requests[0].complete();
+cacheUI.event("range","change",{value:"1440"});
+cacheUI.nodes.get("asqm-advanced").open=true;
+cacheUI.event("advanced","toggle");
+assert.equal(cacheUI.control("cpu-panel").props.hidden,true,"old cached history cannot reappear while new range loads");
+assert.equal(cacheUI.requests.length,2);
+cacheUI.requests[1].failure();
+cacheUI.requests[1].complete();
+assert.equal(cacheUI.control("cpu-panel").props.hidden,true);
 console.log("Archive range and refresh tests passed");
 
 for (const id of ["runtime","advanced"]) {
