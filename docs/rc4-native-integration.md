@@ -904,3 +904,47 @@ No production backend, rate authority, privileges, cadence, release
 marker or RC3 changes. The next important milestone remains the
 controlled stopped target acceptance and independent disposable-VM
 write/recovery test, not automatic activation of these lab sources.
+
+
+## Trial report refusals and paired rotation ownership
+
+The previous exact head 8df1af0 completed offline CI successfully,
+including the local socket descriptor test. During the RC3 soak,
+the operator reported ready health at approximately 2h21m broker
+uptime, the original supervisor and broker PIDs, and a newer worker.
+Broker RSS was 66184 KiB, supervisor 29000 KiB and worker 22128 KiB.
+These are single process snapshots, not a memory-leak verdict or
+a session CPU benchmark. The missing original checkout and generic
+report_refused response prevent a verified interval conclusion;
+the exact report-source commit/version must be checked first.
+
+RC4 interval reports now distinguish fixed reasons for rejected
+state/metadata, source version, selected session, quorum, freshness,
+counter accounting and clock disagreement. A typed refusal also
+identifies start, end or delta where applicable. Unexpected errors
+remain generic. Never print raw exception text, PID or session token.
+The existing sample freshness, same-session and counter validation
+requirements are unchanged. The source-version comparison is only
+a compatibility hint, not a source commit attestation. Historical
+sample reads now use the same bounded 64 KiB envelope limit as the
+selected metrics reader. Full/brief reports include report_version
+and report_version_matches.
+
+The existing stopped native_owned_rotation fixture now opens a
+single paired native measurement epoch over a single counter owner
+across its three real fixture workers. Native observations remain
+side evidence, never input to virtual regulation or permission for
+live writes. After the five observations it closes the pair and
+owner under the exact generation guard, requires retirement, and
+then independently rechecks stopped state. The original virtual
+45-sample/two-rotation contract and acceptance counts are unchanged.
+Generic owned-source callbacks also recheck their lifetime after
+return, refusing data returned by a callback that retired its pair.
+
+Offline CI passed for e633feb (report classifications and redaction).
+The rotation fixture and generic callback changes require exact-head
+CI and actual stopped FreeBSD acceptance. No production selection,
+permissions, scheduler or installed RC3 changes. Preserve the active
+RC3 soak; recover an exact pinned report checkout without installation
+or service restart. A successful report remains diagnostic evidence,
+not authorization for a native backend.
