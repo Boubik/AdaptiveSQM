@@ -372,12 +372,22 @@ def interval_delta(first,second):
             raise ValueError('Missing or regressed interval counter')
         return y-x
     elapsed=delta(pa['elapsed_seconds'],pb['elapsed_seconds'])
-    if not 1<=elapsed<=310 or not 1<=delta(a.get('updated_at'),b.get('updated_at'))<=310:
+    wall_elapsed=delta(a.get('updated_at'),b.get('updated_at'))
+    if not 1<=elapsed<=310 or not 1<=wall_elapsed<=310:
         raise ValueError('Invalid interval duration')
+    # Both counters refer to published samples. Reject substantial wall
+    # clock changes or inconsistent endpoints instead of normalizing a
+    # questionable interval into a performance claim.
+    if abs(wall_elapsed-elapsed)>3:
+        raise ValueError('Interval clock discrepancy')
     cpu=delta(pa['broker_and_reaped_children_cpu_seconds'],pb['broker_and_reaped_children_cpu_seconds'])
     samples=delta(a.get('samples_total'),b.get('samples_total'))
     writes=delta(a.get('writes_total'),b.get('writes_total'))
     gains=delta(a.get('independently_confirmed_gains'),b.get('independently_confirmed_gains'))
+    for row in (a,b):
+        n,w,g=(row.get(k) for k in ('samples_total','writes_total','independently_confirmed_gains'))
+        if (not all(type(v) is int for v in (n,w,g)) or not 0<=g<=w<=n<=2**53-1):
+            raise ValueError('Inconsistent cumulative interval counters')
     if (not all(type(v) is int for v in (samples,writes,gains)) or
             not 0<samples or writes>samples or gains>samples or cpu/elapsed>1024 or
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
@@ -413,7 +423,9 @@ def interval_delta(first,second):
         observation=dict(counts,telemetry_only_percent=round(
             100*(counts['idle_samples']+counts['low_demand_samples'])/samples,2))
     return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
-        interval_seconds=round(elapsed,3),samples=samples,writes=writes,confirmed_gains=gains,
+        interval_seconds=round(elapsed,3),published_wall_interval_seconds=round(wall_elapsed,3),
+        clock_difference_seconds=round(wall_elapsed-elapsed,3),
+        samples=samples,writes=writes,confirmed_gains=gains,
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
         cpu_ms_per_sample=round(cpu*1000/samples,3),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
