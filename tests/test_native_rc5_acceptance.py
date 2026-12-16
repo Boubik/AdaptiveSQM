@@ -272,7 +272,7 @@ class AcceptanceTests(unittest.TestCase):
                               (stages+[dict(stage='unexpected',ok=True)],False),
                               (list(reversed(stages)),False),
                               (stages[:-1]+[dict(stage=stages[-1]['stage'],ok=1)],False),
-                              (stages+[None],False)):
+                              (stages+[None],False),(None,False),({},False)):
             with patch.object(gate.native_integrity,'collect',return_value={}), \
                     patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
                     patch.object(gate,'stopped_state',return_value=initial), \
@@ -282,6 +282,11 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(result['ok'],expected)
             self.assertEqual(result['experimental_ok'],expected)
             self.assertTrue(result['core_ok'])
+            compact=gate.compact_report(result)
+            self.assertEqual(compact['ok'],expected)
+            if rows is None or type(rows) is not list:
+                self.assertEqual(compact['experimental_error'],'invalid_stage_sequence')
+                self.assertEqual(compact['experimental_stages'],[])
 
     def test_candidate_suite_never_bypasses_integrity_or_failed_core(self):
         initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
