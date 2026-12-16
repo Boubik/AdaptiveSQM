@@ -26,6 +26,33 @@ def args():
         increase_rtt=None,decrease_rtt=None,severe_rtt=None)
 
 
+class StatusCheckpointTests(unittest.TestCase):
+    def test_only_stable_liveness_refreshes_skip_durable_sync(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            now=[0.]
+            writer=supervise.StatusPublisher(tmp,clock=lambda:now[0])
+            row=dict(phase='running',version=sqm.VERSION,runtime='isolated',
+                     runtime_session='a'*64,worker_pid=123,supervisor_pid=122,
+                     updated_at=1000.,reconnect_wait={})
+            with patch.object(sqm.os,'fsync') as sync:
+                writer.publish(row)
+                self.assertEqual(sync.call_count,2)
+                for n in range(1,30):
+                    now[0]=10.*n
+                    writer.publish(dict(row,updated_at=1000.+now[0],
+                                        reconnect_wait={'completed_seconds':n}))
+                self.assertEqual(sync.call_count,2)
+                self.assertEqual(sqm.read_json(Path(tmp)/'status.json')['updated_at'],1290.)
+                now[0]=300.
+                writer.publish(dict(row,updated_at=1300.))
+                self.assertEqual(sync.call_count,4)
+                now[0]=310.
+                writer.publish(dict(row,updated_at=1310.,worker_pid=124))
+                self.assertEqual(sync.call_count,6)
+                writer.publish(dict(row,phase='stopped',updated_at=1311.))
+                self.assertEqual(sync.call_count,8)
+
+
 class SupervisorConfigTests(unittest.TestCase):
     def config(self):
         return runtime.from_supervisor(args(),'a'*64,32)
