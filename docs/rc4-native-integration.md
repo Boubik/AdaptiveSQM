@@ -82,3 +82,38 @@ Stopped acceptance also reports the last completed and next planned
 check when it detects state drift between checks. These are fixed plan
 labels, not evidence that the earlier check caused the configuration
 change. The strict integrity gate is unchanged.
+
+
+## Trusted endpoint provenance and support diagnostics
+
+The optional Collector policy require_verified_intervals tracks the
+bracket provenance of each accepted endpoint, independently of the
+laboratory coverage report. An unverified prime is refused. A native-only
+light sample can remain telemetry, but it cannot be promoted into full
+regulation evidence by verifying only the next endpoint. Such a full
+interval is refused before probe acquisition or worker dispatch, and
+calibration is discarded. No automatic resync, fallback or write
+authorization is introduced. This is intentionally conservative and not
+yet a usable optimized continuous policy: a later design needs explicit
+settled re-prime behavior before native-only light sampling can be used
+in the active runtime.
+
+The strict stopped combined profile and internal finite combined broker
+trial enable this policy. The latter requires a verified prepared
+counter endpoint before opening any journal and keeps the existing
+no-fallback and finite/non-rotating restrictions. The CLI-only runtime
+does not enable the new policy. Tests exercise unverified prime,
+idle-to-busy promotion, retired callbacks, and combined source setup and
+runtime failures. Actual finite writable VM acceptance remains open.
+
+Support reports now normalize CPU milliseconds by successful samples
+and interval command wall milliseconds by successful samples; these
+are based on existing counters, not extra probes. Overlapping command
+wait times are not CPU attribution or matched-load evidence. A failed
+durable stop record write is explicitly projected in diagnostics and
+compact reports, without exposing raw exceptions. Mocked stop tests
+verify that receipt persistence failure does not alter a clean or
+faulted terminal verdict. No automatic service restart is introduced.
+
+Offline CI passed for 154a58a (endpoint policy and strict stopped
+profile); later changes require their own exact-commit CI.
