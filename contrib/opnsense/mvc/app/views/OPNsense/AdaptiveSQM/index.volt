@@ -108,11 +108,11 @@
                 <tbody>
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
-                    <tr id="asqm-detail-cost"><th>CPU ms / sample</th><td id="asqm-cpu-sample">—</td><th>Commands / sample</th><td id="asqm-commands-sample">—</td></tr>
+                    <tr id="asqm-detail-cost"><th>CPU ms / sample</th><td id="asqm-cpu-sample">—</td><th>External commands / sample</th><td id="asqm-commands-sample">—</td></tr>
                     <tr id="asqm-detail-cadence"><th>Samples / min</th><td id="asqm-cadence">—</td><td colspan="2"></td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
-                    <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
+                    <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>External commands/s</th><td id="asqm-native-calls">—</td></tr>
                     <tr id="asqm-detail-observation" hidden><th>Full / idle / light samples</th><td id="asqm-observation-counts">—</td><th>Telemetry-only share</th><td id="asqm-observation-share">—</td></tr>
                     <tr id="asqm-detail-capacity"><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity" colspan="3">—</td></tr>
                     <tr id="asqm-detail-sustained"><th>Recent sustained throughput (DL / UL Mbps)</th><td id="asqm-sustained">—</td><th>Evidence age (DL / UL s)</th><td id="asqm-capacity-age">—</td></tr>
@@ -127,7 +127,7 @@
                     <tr id="asqm-detail-p90"><th>Excess RTT P90 (10 / 30 / 120 s)</th><td id="asqm-p90" colspan="3">—</td></tr>
                 </tbody>
             </table></div>
-            <p class="text-muted">Counters and timing depend on the runtime. Missing metrics are not zero. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
+            <p class="text-muted">CPU and command costs are session averages, not instantaneous utilization. Counters and timing depend on the runtime. Missing metrics are not zero. ICMP non-response covers recorded samples, not total WAN availability. Observed throughput is not physical line capacity.</p>
                     </div>
         </details>
         <details id="asqm-advanced" class="asqm-disclosure"><summary>Advanced graphs and history</summary>
@@ -528,7 +528,7 @@ $(function () {
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
-    $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
+    $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{loadedRange=null;lastRows=[];historyAvailable=false;history([],false);refresh();}}});
     var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
     chartIds.forEach(bindInspection);
     $("#asqm-advanced").on("toggle",function(){
