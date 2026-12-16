@@ -25,10 +25,11 @@ STAGES=(
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
 PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
                'guarded_echo':'--native-echo-poll','guarded_counter_full':'--native-counter-full-poll',
-               'guarded_native':'--native-poll','guarded_native_strict':'--native-strict-poll'}
+               'guarded_native':'--native-poll','guarded_native_strict':'--native-strict-poll',
+               'guarded_native_scope':'--native-scope-poll'}
 PROFILE_STAGES=tuple((mode,'native_trusted_measurements.py',20) for mode in PROFILE_FLAGS)
-COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native','guarded_native_strict')
-ECHO_PROFILES=('guarded_echo','guarded_native','guarded_native_strict')
+COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native','guarded_native_strict','guarded_native_scope')
+ECHO_PROFILES=('guarded_echo','guarded_native','guarded_native_strict','guarded_native_scope')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
 
 
@@ -222,11 +223,21 @@ def profile_projection(row,name,count):
             return None
         if name=='guarded_counter_full' and (coverage['full']['neither'] or coverage['full']['previous_only']):
             return None
-        if name=='guarded_native_strict' and (checks!=reads or any(
+        if name in ('guarded_native_strict','guarded_native_scope') and (checks!=reads or any(
                 counts['both']!=observations[kind] for kind,counts in coverage.items())):
             return None
         out['counter_endpoint_coverage']=coverage
     elif 'counter_endpoint_coverage' in row:
+        return None
+    scope_keys=('native_scope_reads','native_scope_cli_parity_checks','native_echo_address_checks')
+    if name=='guarded_native_scope':
+        if any(type(row.get(k)) is not int for k in scope_keys):
+            return None
+        if (not 2*count+2<=row[scope_keys[0]]<=4*count+40 or
+                row[scope_keys[1]]!=2 or row[scope_keys[2]]!=2*count+2):
+            return None
+        out.update({k:row[k] for k in scope_keys})
+    elif any(k in row for k in scope_keys):
         return None
     return out
 
