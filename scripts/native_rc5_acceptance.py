@@ -53,7 +53,7 @@ DEVELOPMENT_TESTS=('test_controller_reference_vectors.py','test_lean_measurement
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
-    py=(sys.executable,'-B')
+    py=(sys.executable,'-E','-s','-B')
     for pattern in TESTS+(DEVELOPMENT_TESTS if development else ()):
         yield pattern,py+('-m','unittest','discover','-s','tests','-p',pattern),False,90
     yield 'installation_plan',('/bin/sh','install.sh','--check'),False,90
@@ -77,7 +77,7 @@ def run_one(argv,report_json,timeout):
     try:
         p=subprocess.run(argv,cwd=ROOT,capture_output=True,timeout=timeout,
             env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C',
-                 'PYTHONDONTWRITEBYTECODE':'1'},close_fds=True)
+                 'PYTHONDONTWRITEBYTECODE':'1'},stdin=subprocess.DEVNULL,close_fds=True)
         result=dict(ok=p.returncode==0,exit_code=p.returncode)
         if report_json:
             if len(p.stdout)>65536:
@@ -251,7 +251,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         return result
     plan=list(commands(user,live,require_boot_recovery,development))
     if development and not candidate_only:
-        plan.append(('native_owned_rotation',(sys.executable,'-B',
+        plan.append(('native_owned_rotation',(sys.executable,'-E','-s','-B',
             'scripts/native_owned_rotation.py','--fixture-user',user),True,90))
     if development:
         result['development_suite']=not candidate_only
@@ -306,7 +306,24 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                       (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
         native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES]
-        native_results={r['stage']:r for r in result['native_shadows']['stages']}
+        native_rows=result['native_shadows']['stages']
+        native_results={}
+        invalid_stages=False
+        for row in native_rows:
+            if (type(row) is not dict or type(row.get('stage')) is not str or
+                    type(row.get('ok')) is not bool):
+                invalid_stages=True
+                continue
+            name=row['stage']
+            if name in native_results or name not in native_planned:
+                invalid_stages=True
+            native_results[name]=row
+        # Reject duplicate, unknown or reordered successful stages. A
+        # final-state refusal remains a failure even after every planned
+        # measurement was successfully executed.
+        if ([r['stage'] for r in native_rows if type(r) is dict and 'stage' in r]
+                !=native_planned[:len(native_rows)]):
+            invalid_stages=True
         def counts(names,rows):
             return dict(planned=len(names),passed=sum(rows[n]['ok'] is True for n in names if n in rows),
                         failed=sum(rows[n]['ok'] is not True for n in names if n in rows),
@@ -315,7 +332,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                                experimental=counts(native_planned,native_results))
         result['core_ok']=core_ok
         result['experimental_ok']=None if candidate_only or result['native_shadows'].get('not_run') else (
-            result['native_shadows']['ok'] is True and
+            not invalid_stages and result['native_shadows']['ok'] is True and
             result['summary']['experimental']['passed']==len(native_planned))
         if not candidate_only:
             result['ok']=bool(core_ok and result['experimental_ok'] is True)
