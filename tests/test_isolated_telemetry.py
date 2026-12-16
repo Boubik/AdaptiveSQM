@@ -107,3 +107,47 @@ class TelemetryTests(unittest.TestCase):
     def test_worker_cannot_supply_broker_memory_telemetry(self):
         with self.assertRaises(ValueError):
             telemetry.Projection().project(sample(broker_peak_rss_kib=32768))
+
+
+    def test_publisher_memory_is_local_only_and_reader_validates_it(self):
+        import tempfile
+        from unittest.mock import patch
+        sqm=telemetry.sqm
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            session='a'*64
+            publisher=telemetry.Publisher(state,session,12,13,'performance',clock=lambda:100.)
+            status=dict(runtime='isolated',phase='running',version=sqm.VERSION,
+                        updated_at=100.,runtime_session=session,worker_pid=12,
+                        supervisor_pid=13,profile='performance')
+            (state/'heartbeat').touch()
+            import os
+            os.utime(state/'heartbeat',(100.,100.))
+            with patch.object(publisher,'selected'), \
+                 patch.object(publisher,'peak_rss_kib',return_value=32768), \
+                 patch.object(sqm,'publish_ephemeral_json') as publish, \
+                 patch.object(publisher,'write_history') as history:
+                publisher.publish(sample(),now=100.)
+            envelope=publish.call_args.args[2]
+            self.assertEqual(envelope['metrics']['broker_peak_rss_kib'],32768)
+            self.assertNotIn('broker_peak_rss_kib',history.call_args.args[2])
+            def read(path,limit):
+                return envelope if path.name=='isolated-metrics.json' else dict(
+                    schema=1,session=session,broker_pid=12)
+            with patch.object(sqm,'bounded_private_json',side_effect=read),patch.object(sqm.os,'kill'):
+                row=sqm.isolated_metrics(state,status,100.)
+                self.assertEqual(row['broker_peak_rss_kib'],32768)
+                for bad in (True,0,-1,1.5,10**100,None):
+                    envelope['metrics']['broker_peak_rss_kib']=bad
+                    self.assertIsNone(sqm.isolated_metrics(state,status,100.))
+                del envelope['metrics']['broker_peak_rss_kib']
+                self.assertIsNotNone(sqm.isolated_metrics(state,status,100.))
+
+    def test_publication_window_retains_only_bounded_rows_and_differences(self):
+        w=telemetry.PublicationProbeWindow()
+        for i in range(10000):
+            w.add((10.+i%13, None if i%7==0 else 12.+i%19,14.+i%11))
+            self.assertLessEqual(len(w._rows),120)
+            self.assertLessEqual(len(w._ordered),357)
+        self.assertEqual(w.summary()['probe_attempts'],360)
+        self.assertEqual(w._missing,sum(v is None for row in w._rows for v in row))
