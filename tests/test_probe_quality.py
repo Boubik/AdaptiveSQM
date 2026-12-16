@@ -61,8 +61,19 @@ class ProbeQualityTests(unittest.TestCase):
         result = replay.replay("quorum_outage")
         self.assertEqual(result["missing_quorum_cycles"], 4)
         self.assertFalse(any(6 <= a["cycle"] <= 10 for a in result["actions"]))
-        self.assertTrue(any(a["reason"] == "rollback_probe_unstable_probe_replies"
-                            for a in result["actions"]))
+        # At startup the outage now precedes a fully qualified increase
+        # window. There must be no imaginary pending probe or rollback.
+        self.assertFalse(any(a["cycle"]<10 for a in result["actions"]))
+        self.assertFalse(any(a["reason"].startswith("rollback_probe_") and a["cycle"]<18
+                             for a in result["actions"]))
+        # Independently exercise outage after a real applied probe.
+        active=replay.replay("quorum_outage_during_probe")
+        self.assertEqual(active["missing_quorum_cycles"],4)
+        self.assertTrue(any(a["reason"].startswith("increase_") and a["cycle"]<10
+                            for a in active["actions"]))
+        self.assertFalse(any(10<=a["cycle"]<=14 for a in active["actions"]))
+        self.assertTrue(any(a["reason"]=="rollback_probe_unstable_probe_replies"
+                            for a in active["actions"]))
 
     def test_corroborated_congestion_still_allows_decrease(self):
         ctl = sqm.Controller((20., 4.), (200., 40.))
