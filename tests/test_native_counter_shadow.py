@@ -432,3 +432,61 @@ class CounterShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 source()
             self.assertEqual((reader.collect.call_count,cli.call_count),calls)
+
+    def test_owner_shadow_reuses_library_and_checks_cross_epoch_highwater(self):
+        from contextlib import nullcontext
+        import native_library
+        import native_counter_source
+        state=dict(ok=True,fingerprint='a'*64)
+        for fault in ('none','index','reset','final'):
+            reader=Mock()
+            rows=[dict(schema=1,ifindex=7,counters=[100,200]) for _ in range(4)]
+            if fault=='index':
+                rows[2]['ifindex']=8
+            reader.collect.side_effect=rows
+            cli=[(100,200)]*8
+            if fault=='reset':
+                cli[4]=(99,200)
+            gate=Mock()
+            gate.hold.side_effect=lambda *a,**kw:nullcontext('generation')
+            after=dict(state,fingerprint='b'*64) if fault=='final' else state
+            lease=Mock()
+            library=Mock(return_value=nullcontext(Mock()))
+            with patch.object(shadow.acceptance,'stopped_lease',return_value=nullcontext(lease)), \
+                    patch.object(shadow.acceptance,'stopped_observation',side_effect=[state,after]), \
+                    patch.object(shadow.acceptance.native_backend,'FirewallEpoch',return_value=gate), \
+                    patch.object(shadow.shadow,'read_source',return_value=b'fixture'), \
+                    patch.object(shadow.sqm,'IFACE','pppoe0'), \
+                    patch.object(shadow.sqm,'route_identity',return_value='c'*64), \
+                    patch.object(shadow.sqm,'snapshot',return_value=('fixture',)), \
+                    patch.object(shadow.sqm,'run',return_value='fixture'), \
+                    patch.object(shadow.sqm,'parse_counters',side_effect=cli), \
+                    patch.object(native_library,'counter_library',library), \
+                    patch.object(native_counter_source,'CounterReader',return_value=reader) as create:
+                result=shadow.collect_owner(4,2)
+            self.assertEqual(result['ok'],fault=='none')
+            library.assert_called_once()
+            self.assertEqual(create.call_count,2)
+            if fault=='none':
+                self.assertEqual((result['samples'],result['epochs'],result['native_reads'],
+                    result['cli_parity_checks'],result['cli_counter_reads'],result['library_contexts']),
+                    (4,2,4,4,8,1))
+                self.assertFalse(result['production_authorization'])
+            else:
+                self.assertNotIn('samples',result)
+                self.assertNotIn('bracket_wall',result)
+                self.assertEqual(result['failed_stage'],'final_state' if fault=='final' else 'observation')
+            self.assertEqual(gate.hold.call_args_list[0].args,())
+            self.assertTrue(all(call.args==('generation',) for call in gate.hold.call_args_list[1:]))
+
+    def test_owner_shadow_refuses_invalid_budget_and_unverified_lease_before_build(self):
+        import native_library
+        with patch.object(native_library,'counter_epoch_owner') as owner, \
+                patch.object(shadow.acceptance,'stopped_lease',side_effect=BlockingIOError):
+            for args in ((True,2),(4,True),(4,1),(3,2),(5,2),(101,2)):
+                with self.assertRaises(ValueError):
+                    shadow.collect_owner(*args)
+            result=shadow.collect_owner(4,2)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['failed_stage'],'lease')
+            owner.assert_not_called()

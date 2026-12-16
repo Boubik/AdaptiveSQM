@@ -924,3 +924,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and regressed in-snapshot telemetry time. Three regression methods.
   FreeBSD command compatibility and actual resource trends unverified.
 - [x] Real ELF integration commit ce96497 passed CI 49782893694.
+- [x] Optional stopped native counter ownership shadow, fixed 2–10
+  serial epochs, 2+ fully bracketed samples per epoch, total <=100.
+  One trusted library context, fresh per-epoch adapters; outer CLI
+  high-water and interface index remain pinned across epochs.
+  Preserve exact vendor generation, route, shaper and stopped scope;
+  do not publish partial success on drift. Two regression methods.
+  Target command and criteria documented; no default suite or
+  installed runtime change. Actual FreeBSD verification remains open.
