@@ -505,3 +505,47 @@ Intermediate commits retained obsolete fast-sampling expectations
 and failed those two tests; later commits updated the expectations
 and added explicit negative interstitial tests. Final exact-head CI
 is still required, as is stopped FreeBSD acceptance. RC3 is unchanged.
+
+
+## Experimental demand-episode retry and learned advice expiry
+
+The pure controller has a default-off adaptive_retry experiment. No
+installed entry, GUI or persistent setting selects it. Only an applied
+rollback of a no-confirmed-gain probe with a local deadline longer
+than 300 seconds can arm a retry episode. The exact rolled-back pair
+and deadline are recorded. The episode requires a continuous clean
+60-second idle period (both directions below 5% of current rates),
+followed by at least 30 seconds of clean isolated directional demand.
+The earliest release remains 300 seconds after rollback. Each episode
+can release only its own local deadline once; the exponential retry
+delay and increase scale are unchanged. Continuous demand alone never
+shortens the deadline. Rate changes, reset, quorum loss, time gaps,
+missing/poor-quality RTT and elevated latency invalidate the episode;
+other traffic interrupts the idle/demand streak.
+
+The existing channel passes its inherited hold to the controller and
+reapplies that hold before every proposal. Early release cannot bypass
+it, the independent increase eligibility gate, rate bounds, native
+proof or the rollback journal. The experiment is not persisted across
+worker rotation or restart. A virtual broker/shaper fixture compares
+the same two failed probes, idle period and subsequent synthetic
+capacity upgrade with the option disabled/enabled. Tests require an
+earlier independently confirmed gain with no additional writes, and
+at least 300 seconds after rollback. This is not a WAN speed benchmark.
+The input traffic episode does not establish a physical capacity gain.
+
+LearnedRates.refresh now requires a currently valid entry under its
+exact or changed-epoch age limit before accumulating or renewing
+sustained clean evidence. An expired record cannot be revived by that
+refresh path. Refresh qualification compares monotonic and wall-clock
+progression, resetting the window on substantial discrepancy or a
+backward wall clock. It does not claim that all historical timestamps
+can be made trustworthy across system-clock changes or reboot.
+No new persisted schema or direct rate restoration is introduced.
+
+The stopped development acceptance includes adaptive retry and
+time-spaced sustained-capacity tests. Offline CI passed for 55400e8
+(previous qualification block), 8a3e7b7 (retry logic and first virtual
+broker comparison) and 399fb31 (learned refresh hardening). Latest
+expiry/clock and inherited-hold tests still require exact-head CI.
+Production timing, privileges, active backend and RC3 remain unchanged.
