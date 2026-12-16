@@ -145,6 +145,7 @@ def digest(ctl):
     # Bounded histories and explicit controller state; never authorization.
     data=json.dumps([ctl.metrics,ctl.last_result,ctl.feedback_result,ctl.probe,
         ctl.feedback,ctl.retry_delay,ctl.increase_scale,ctl.blocked_until,
+        ctl.adaptive_retry,ctl.retry_episode,ctl.retry_rearms,
         ctl.down_until,ctl.no_response,ctl.learned_hint,ctl.increase_ready_samples,list(ctl.hist),list(ctl.telemetry),
         [list(w) for w in ctl.capacity],ctl.capacity_evidence.pending,
         [list(w) for w in ctl.capacity_evidence.blocks]],
@@ -205,6 +206,7 @@ class Engine:
                 self.recovery=0
                 self.ctl.hist.clear()
                 self.ctl.increase_ready_samples=0
+                self.ctl.retry_episode=None
                 self.ctl.feedback=None
                 self.ctl.capacity_evidence.interrupt()
                 if self.missing>=5:
@@ -225,7 +227,7 @@ class Engine:
                     d=self.ctl.step(row['at'],tuple(v/1000 for v in self.rates),
                         tuple(row['traffic']),row['delay'],row['ready'],
                         row['raw'],row['quality'],trusted_gain=gain_state,
-                        trusted_hint_ceiling='learned_ceiling' in row)
+                        trusted_hint_ceiling='learned_ceiling' in row,retry_floor=self.holds[0])
             # Do not propose an increase the independent trusted history
             # has already ruled out. Never suppress a decrease or rollback.
             if (d is not None and d[2].startswith('increase_') and
