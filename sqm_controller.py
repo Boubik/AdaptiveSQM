@@ -345,12 +345,14 @@ class Controller:
             self.increase_ready_samples=0
             if self.feedback is not None:
                 self.feedback['delays'].clear()
-        if baseline_ready is True and probe_quality_ok is True and delay is not None:
+        qualified=baseline_ready is True and probe_quality_ok is True and delay is not None
+        # Match the independent broker's clean pre-increase window.
+        if qualified and max(raw,delay)<self.high:
             self.increase_ready_samples=min(5,self.increase_ready_samples+1)
         else:
             self.increase_ready_samples=0
-            if self.feedback is not None:
-                self.feedback['delays'].clear()
+        if not qualified and self.feedback is not None:
+            self.feedback['delays'].clear()
         self.hist.append((now,traffic,raw,delay))
         if self.diagnostic_history:
             self.observe_diagnostics(now,rates,traffic,raw,delay,baseline_ready,probe_quality_ok)
@@ -410,7 +412,9 @@ class Controller:
         # Congestion history intentionally includes raw pre-baseline spikes.
         # An increase, however, requires five consecutive qualified samples.
         # A recovered probe or baseline must not promote old unqualified RTT.
-        if len(recent)<5 or self.increase_ready_samples<5 or delay is None or any(x[2]>=self.high for x in recent): return None
+        if (len(recent)<5 or self.increase_ready_samples<5 or
+                recent[-1][0]-recent[0][0]<3 or delay is None or
+                any(x[2]>=self.high for x in recent)): return None
         if self.feedback is not None: return None
         # Avoid increasing while the other direction may be generating RTT.
         candidates=[]
@@ -445,7 +449,7 @@ class Controller:
     def applied(self, now, old, decision):
         i,new,reason=decision
         if reason.startswith('increase_'):
-            samples=[x[1][i] for x in self.window(now,5.5)[-5:] if x[1][i]>=(.90,.85)[i]*old[i]]
+            samples=[x[1][i] for x in self.window(now,5.5)[-5:] if x[1][i]>=(.90,.85)[i]*old[i] and x[1][1-i]<.60*old[1-i]]
             self.probe={'i':i,'old':old[i],'new':new,'before':statistics.median(samples),
                         'start':now,'samples':[], 'delays':[], 'low_load':0}
         elif reason.startswith('decrease_'):
