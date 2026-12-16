@@ -151,3 +151,38 @@ Offline CI passed for 08bbf0d and the initial recovery tests at
 2cac5a8. The subsequent hardening and reporting changes require their
 own exact-commit CI. Actual rotating native source lifetime, active
 selector and disposable-VM acceptance are still open.
+
+
+## Native scope profile: removing redundant route and interface commands
+
+The new stopped-only guarded_native_scope (--native-scope-poll) profile
+uses strict counter parity and native echo as before, but replaces
+supplementary profile-boundary route/ifconfig subprocesses and the
+echo round's address checks with fresh pinned native observations.
+The underlying collector's independent CLI route identity, shaper
+snapshots and source checks remain unchanged. No cached native result
+or native scope token is accepted as write authorization.
+
+Route and address libraries share the existing private, digest-checked
+build boundary; only fixed kinds are accepted. The initial native
+scope is compared to CLI before and after the batch, pinned to one
+unambiguous IPv4 address and interface index, and checked against all
+three configured routes. Every native batch brackets route lookups with
+fresh address observations. Echo address checks are fresh, not cached.
+The final stopped comparison repeats CLI parity and the original CLI
+route identity under the same vendor generation. Any mismatch retires
+the observer; no fallback or active service selector is added.
+
+The new profile is included in development acceptance. Reports count
+native scope batches, independent parity checks and echo address checks;
+only fixed failure categories are exported. Unit tests cover wrong
+interface/index, address or gateway drift, mid-read change, CLI parity,
+invalid build kinds and retired sources. Synthetic measurement tests
+compare supplemental CLI call counts; the actual CPU and total
+subprocess savings on FreeBSD remain unmeasured.
+
+This work does not replace the production route fingerprint, native
+IPFW write checks, or continuous native-source ownership. Keep RC3
+pinned and run the new stopped-only acceptance in a later maintenance
+window. Offline CI passed for 0bbead9 and the initial scope integration
+at e8f271d; the subsequent tests and diagnostics require exact-head CI.
