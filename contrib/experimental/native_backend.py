@@ -310,7 +310,7 @@ def lifecycle_guard():
 
 
 @contextmanager
-def begin_backend(policy,reader,high,verify_lease,*,boot_epoch=None):
+def begin_backend(policy,reader,high,verify_lease,*,boot_epoch=None,before_journal=None):
     def guard():
         verify_lease()
         lifecycle_guard()
@@ -325,6 +325,12 @@ def begin_backend(policy,reader,high,verify_lease,*,boot_epoch=None):
         live=backend.snapshot(policy.rates)
         sqm.checked_route(policy.route)
         guard()
+        if before_journal is not None:
+            # Explicit prepared-source trials may have been cancelled
+            # while the final independent evidence was collected.
+            before_journal()
+            if os.path.lexists(backend.path):
+                raise ValueError('Recovery journal appeared during preparation')
         if boot_epoch is None:
             sqm.begin_journal(backend.path,policy.route,live)
         else:

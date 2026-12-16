@@ -984,3 +984,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Combined source wiring/fault regression, invalid option matrix and
   real virtual-journal rotation with typed probe failure at replacement.
   Target native verification pending; no public activation command.
+- [x] Recheck explicit prepared-source cancellation and recovery receipt
+  immediately before journal creation, after final independent backend
+  evidence and route verification. Preserve default production call
+  path and fail closed on a reappearing receipt. Add disposable real
+  journal regression and late-stop/receipt combined-trial cases.
+  Correct misplaced mock helper in initial rotation test commit.

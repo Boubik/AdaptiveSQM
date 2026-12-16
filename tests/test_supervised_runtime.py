@@ -731,18 +731,6 @@ class PreparedCounterTests(unittest.TestCase):
                         events.append('drive')
                     self.assertEqual(cycle.collector.read_counters(),(100,200))
                     return dict(ok=True)
-                def drive_rotating(policy,backend,collector,worker,**kw):
-                    self.assertEqual((kw['worker_budget'],kw['rotate_at'],kw['count']),(24,10,32))
-                    self.assertFalse(kw['recover_worker_exit'])
-                    self.assertIsNone(kw['resync_notice'])
-                    self.assertIsNone(kw['sample_boundary'])
-                    for _ in range(2):
-                        with worker(list(policy.rates),(0.,0.),24):
-                            events.append('rotating_drive')
-                            with kw['boundary']():
-                                self.assertEqual(collector.read_counters(),(100,200))
-                                self.assertEqual(collector.probe_replies(),(10.,12.,14.))
-                    return dict(ok=True,rotations=1)
                 def cycle(_client,_policy,_backend,collector,_alive):
                     return SimpleNamespace(collector=collector)
                 for obj,name,kw in (
@@ -1010,7 +998,6 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.worker_runtime,'session',dict(return_value=nullcontext((Mock(),Mock())))),
                     (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
                     (runtime.session_lifecycle,'run',dict(side_effect=drive)),
-                    (runtime.session_lifecycle,'run_rotating',dict(side_effect=drive_rotating)),
                     (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
                     patches.enter_context(patch.object(obj,name,**kw))
                 def run():
@@ -1034,7 +1021,8 @@ class PreparedCounterTests(unittest.TestCase):
         from types import SimpleNamespace
         evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
         for fault in ('none','counter_setup','probe_setup','counter_runtime','probe_runtime',
-                      'stop_after_setup','receipt_after_setup','rotating','rotating_fault'):
+                      'stop_after_setup','receipt_after_setup','stop_before_journal','receipt_before_journal',
+                      'rotating','rotating_fault'):
             with self.subTest(fault=fault),ExitStack() as patches:
                 events=[]
                 stopped=[False]
@@ -1084,6 +1072,9 @@ class PreparedCounterTests(unittest.TestCase):
                 @contextmanager
                 def backend(*_args,**_kwargs):
                     self.assertEqual((counter.call_count,probe.call_count),(1,1))
+                    stopped[0]=fault=='stop_before_journal'
+                    receipt[0]=fault=='receipt_before_journal'
+                    _kwargs['before_journal']()
                     events.append('journal')
                     try:
                         yield Mock()
@@ -1102,6 +1093,18 @@ class PreparedCounterTests(unittest.TestCase):
                         self.assertEqual(cycle.collector.read_counters(),(100,200))
                         self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
                     return dict(ok=True)
+                def drive_rotating(policy,backend,collector,worker,**kw):
+                    self.assertEqual((kw['worker_budget'],kw['rotate_at'],kw['count']),(24,10,32))
+                    self.assertFalse(kw['recover_worker_exit'])
+                    self.assertIsNone(kw['resync_notice'])
+                    self.assertIsNone(kw['sample_boundary'])
+                    for _ in range(2):
+                        with worker(list(policy.rates),(0.,0.),24):
+                            events.append('rotating_drive')
+                            with kw['boundary']():
+                                self.assertEqual(collector.read_counters(),(100,200))
+                                self.assertEqual(collector.probe_replies(),(10.,12.,14.))
+                    return dict(ok=True,rotations=1)
                 def cycle(_client,_policy,_backend,collector,_alive):
                     return SimpleNamespace(collector=collector)
                 for obj,name,kw in (
@@ -1125,6 +1128,7 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.worker_runtime,'session',dict(side_effect=worker)),
                     (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
                     (runtime.session_lifecycle,'run',dict(side_effect=drive)),
+                    (runtime.session_lifecycle,'run_rotating',dict(side_effect=drive_rotating)),
                     (runtime.trusted_measurements,'cli_sources',dict(side_effect=AssertionError('unexpected CLI pool')))):
                     patches.enter_context(patch.object(obj,name,**kw))
                 def run():
@@ -1141,7 +1145,7 @@ class PreparedCounterTests(unittest.TestCase):
                 self.assertTrue(policies[0].closed)
                 if fault=='counter_setup':
                     self.assertEqual(events,['counter_enter','counter_exit'])
-                elif fault in ('probe_setup','stop_after_setup','receipt_after_setup'):
+                elif fault in ('probe_setup','stop_after_setup','receipt_after_setup','stop_before_journal','receipt_before_journal'):
                     self.assertEqual(events,['counter_enter','probe_enter','probe_exit','counter_exit'])
                 elif fault.startswith('rotating'):
                     expected=['counter_enter','probe_enter','journal','worker_enter','rotating_drive','worker_exit']
@@ -1153,6 +1157,9 @@ class PreparedCounterTests(unittest.TestCase):
                         'drive','worker_exit','backend_exit','probe_exit','counter_exit'])
                 if fault in ('counter_setup','probe_setup','stop_after_setup','receipt_after_setup'):
                     runtime.native_backend.begin_backend.assert_not_called()
+                    runtime.worker_runtime.session.assert_not_called()
+                if fault in ('stop_before_journal','receipt_before_journal'):
+                    runtime.native_backend.begin_backend.assert_called_once()
                     runtime.worker_runtime.session.assert_not_called()
                 runtime.trusted_measurements.cli_sources.assert_not_called()
 

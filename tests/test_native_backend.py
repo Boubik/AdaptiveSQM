@@ -340,3 +340,47 @@ class NativeLeaseTests(unittest.TestCase):
                     pass
                 with self.assertRaises(ValueError):
                     verify()
+
+    def test_prepared_trial_final_journal_gate_runs_after_fresh_evidence(self):
+        for fault in ('none','stop','receipt'):
+            with tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(Path(tmp)/'recovery.json')
+                f.path.unlink()
+                events=[]
+                def checked_route(route):
+                    events.append('route')
+                    return f.checked_route(route)
+                def before_journal():
+                    self.assertEqual(events[-1],'route')
+                    events.append('final_gate')
+                    if fault=='stop':
+                        raise ValueError('fixture stop')
+                    if fault=='receipt':
+                        sqm.begin_journal(f.path,ROUTE,f.live)
+                # The deliberately appearing receipt is created by the
+                # fixture callback, not by the backend under test.
+                original=sqm.begin_journal
+                def create(*args,**kwargs):
+                    events.append('begin')
+                    return original(*args,**kwargs)
+                with patch.object(native_backend,'STATE',Path(tmp)), \
+                        patch.object(native_backend.install_guard,'check'), \
+                        patch.object(native_backend,'lifecycle_guard'), \
+                        patch.object(sqm,'checked_route',side_effect=checked_route), \
+                        patch.object(sqm,'snapshot',side_effect=f.snapshot), \
+                        patch.object(sqm,'begin_journal',side_effect=create) as write:
+                    if fault=='none':
+                        with native_backend.begin_backend(f.policy,f.reader,30.,f.guard,
+                                before_journal=before_journal):
+                            self.assertTrue(f.path.exists())
+                        self.assertEqual(events[-3:],['route','final_gate','begin'])
+                        write.assert_called_once()
+                    else:
+                        with self.assertRaises(ValueError):
+                            with native_backend.begin_backend(f.policy,f.reader,30.,f.guard,
+                                    before_journal=before_journal):
+                                self.fail('unexpected backend')
+                        self.assertEqual(write.call_count,int(fault=='receipt'))
+                        self.assertEqual(f.path.exists(),fault=='receipt')
+                self.assertTrue(f.policy.closed)
+                self.assertEqual(f.writes,[])

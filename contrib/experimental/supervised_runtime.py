@@ -1149,13 +1149,17 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         if probe_source_factory is not None:
                             probe=prepare_probe_epoch(source_stack,probe_source_factory,
                                 config.interface,config.targets,reader,evidence,verify,stopping)
-                        if (counter_source_factory is not None and not fallback_used or
-                                probe_source_factory is not None):
+                        prepared_native=(counter_source_factory is not None and not fallback_used or
+                                         probe_source_factory is not None)
+                        def before_journal():
                             if stopping() or os.path.lexists(STATE/'recovery.json'):
                                 raise ValueError('Prepared native epoch interrupted before journal')
+                        if prepared_native:
+                            before_journal()
                         backend=stack.enter_context(native_backend.begin_backend(
                             policy,reader,config.thresholds[1],verify,
-                            **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {})))
+                            **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {}),
+                            **({'before_journal':before_journal} if prepared_native else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
                         low=config.thresholds[0],scope=reader.source) if config.count is None else None
                     if not rotate_workers:
