@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import adaptive_sqm as sqm
 
-SCENARIOS = ("healthy", "single_missing", "rotating_missing", "quorum_outage",
+SCENARIOS = ("healthy", "single_missing", "rotating_missing", "quorum_outage", "quorum_outage_during_probe",
              "upload_congestion", "mixed_congestion", "low_speed",
              "idle", "single_spike", "capacity_drop")
 
@@ -27,7 +27,8 @@ def scenario(name):
             replies[2] = None
         elif name == "rotating_missing":
             replies[cycle % 3] = None
-        elif name == "quorum_outage" and 6 <= cycle <= 9:
+        elif ((name == "quorum_outage" and 6 <= cycle <= 9) or
+                (name == "quorum_outage_during_probe" and 10 <= cycle <= 13)):
             replies = [None, None, 20.]
         elif name == "upload_congestion":
             traffic, excess = (4., 19.), 65.
@@ -68,6 +69,7 @@ def replay(name, guarded=True):
             ctl.feedback = None
             recent.clear()
             ctl.hist.clear()
+            ctl.increase_ready_samples=0
             continue
         if recovering:
             recovery_streak += 1
