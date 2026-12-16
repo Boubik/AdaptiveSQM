@@ -948,3 +948,78 @@ permissions, scheduler or installed RC3 changes. Preserve the active
 RC3 soak; recover an exact pinned report checkout without installation
 or service restart. A successful report remains diagnostic evidence,
 not authorization for a native backend.
+
+
+## RC3 soak evidence and bounded active-probe savings experiment
+
+The operator restored the exact detached RC3 report checkout
+a4647010dc6fc80f21437868ed3c37fe8788d773. The lifetime report
+confirmed that installed commit, ready health, 9167 samples over
+9342.834 seconds, 14 independently confirmed gains, 28 writes,
+two completed sample-budget rotations, and settled limits
+189.3/33.5 Mbps from the initial 155/30 Mbps. Recovery reported
+one authorized pair and no unconfirmed increase. No terminal
+receipt or completed pause was present in the reported bounded
+tail. This is a point-in-time operational check, not a proof of
+future stability or leak freedom.
+
+The same-session interval measured 59 samples over 59.747 seconds,
+2.9375 CPU seconds (4.92% of one core), 264 command invocations,
+including 177 ping and 59 netstat, with 96.61% telemetry-only
+samples, no writes and mean traffic 0.407/0.099 Mbps. Command
+counts are invocations, not attributed CPU costs; command wall
+times include waits and can overlap. The quiet interval is not a
+matched-load comparison. Keep RC3 running without installation
+or artificial traffic for the ongoing soak.
+
+The existing command wrapper now counts only three fixed failure
+categories (timeout, nonzero_exit, os_error) for the five native
+command names. Exception propagation and the existing timeout
+behavior are unchanged. The broker takes counts, wall durations
+and failure counts under the same lock, publishes optional validated
+session deltas and excludes the new counters from historical
+archives. Full/brief reports and interval comparisons retain the
+fixed categories; missing data remains null. A failure completion
+can belong to an invocation started before an interval endpoint.
+No command arguments, exception text, process identifiers or stderr
+are exported. These counters do not identify the sender of past
+DTrace signals.
+
+A new standalone scripts/native_idle_probe_trial.py executes actual
+idle-only scheduling in a stopped, read-only research context. It
+opens one pinned paired native epoch and keeps independently
+bracketed counter reads on every cycle. After 15 idle rounds with
+three valid replies and two new qualifying clean active rounds,
+the existing cautious cadence planner may skip quiet cycles.
+The experiment uses a fixed 20%-of-rate research floor, a conservative
+20 ms clean threshold and a one-second deadline margin. It never
+skips nonidle cycles, never substitutes passive TCP RTT, and requires
+a final active round. Missing current quorum, counter regression,
+invalid timing, parity loss or changed guard state refuses the
+experiment. Skipped cycles produce no broker Evidence, RTT or
+current health/quorum claim. It does not call the regulation worker.
+
+In a separately approved stopped FreeBSD test window:
+
+    python3 -E -s -B scripts/native_idle_probe_trial.py --cycles 60 --idle-seconds 3
+
+The output distinguishes active rounds, skipped idle cycles, counter
+reads, planned ICMP requests, observed active-start spacing,
+collection timings, aggregate traffic and combined CPU. The always-
+probe reference count is arithmetic, not a simultaneous reference
+run. The strict route/shaper/CLI parity checks intentionally add
+overhead. This is not a physical matched-load CPU benchmark or an
+outage detection coverage test; a short event occurring entirely
+between active rounds can be missed. Scheduling stalls can extend
+the observed gap. No claim of production equivalence or guaranteed
+deadline under arbitrary delays is made. The script is manual and
+stopped-only; the test module is in development acceptance and
+syntax/security CI. Production probe cadence, permissions, native
+backend selection and RC3 are unchanged.
+
+Offline CI passed for 58e4ebf (previous block), 7007908 (command
+failure counters and report regressions) and 30e4581 (idle scheduler
+tests). The additional stopped target driver tests and latest exact
+head still require CI confirmation. Actual FreeBSD idle savings,
+native writes/recovery, true WAN rebind and long-term memory remain
+target validation gates.
