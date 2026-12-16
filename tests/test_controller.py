@@ -165,6 +165,68 @@ class Tests(unittest.TestCase):
         s=Sim()
         for _ in range(12): s.sample((188,6),10,ready=False)
         self.assertEqual(s.actions,[])
+    def test_increase_requires_five_fresh_qualified_samples(self):
+        for fault in ('baseline','quality','filtered_missing','raw_missing','gap','clock'):
+            with self.subTest(fault=fault):
+                ctl=sqm.Controller((40.,8.),(300.,60.))
+                rates=(200.,41.)
+                ctl.learned_hint[0]=220.
+                def step(at,ready=True,quality=True,delay=1.,raw=1.):
+                    return ctl.step(at,rates,(195.,1.),delay,ready,raw,quality)
+                for t in range(1,5):
+                    self.assertIsNone(step(t))
+                if fault=='gap':
+                    t=8
+                    self.assertIsNone(step(t))
+                    qualified=1
+                elif fault=='clock':
+                    t=4
+                    self.assertIsNone(step(t))
+                    qualified=1
+                else:
+                    t=5
+                    options={'baseline':dict(ready=False),'quality':dict(quality=False),
+                        'filtered_missing':dict(delay=None),'raw_missing':dict(delay=None,raw=None)}
+                    self.assertIsNone(step(t,**options[fault]))
+                    qualified=0
+                self.assertEqual(ctl.increase_ready_samples,qualified)
+                for _ in range(4-qualified):
+                    t+=1
+                    self.assertIsNone(step(t))
+                self.assertEqual(step(t+1),(0,205.,'increase_down'))
+                ctl.applied(t+1,rates,(0,205.,'increase_down'))
+                self.assertEqual(ctl.increase_ready_samples,0)
+                ctl.reset()
+                self.assertEqual(ctl.increase_ready_samples,0)
+
+    def test_bad_quality_feedback_cannot_claim_improved_delay(self):
+        for fault in ('quality','baseline','gap','missing'):
+            with self.subTest(fault=fault):
+                ctl=sqm.Controller((40.,8.),(300.,60.))
+                rates=(200.,41.)
+                ctl.step(1.,rates,(1.,40.),80.)
+                d=ctl.step(2.,rates,(1.,40.),80.)
+                self.assertEqual(d,(1,34.9,'decrease_up_severe'))
+                ctl.applied(2.,rates,d)
+                rates=(200.,34.9)
+                for t in (3.,4.,5.):
+                    ctl.step(t,rates,(1.,34.),5.)
+                self.assertEqual(len(ctl.feedback['delays']),3)
+                if fault=='missing':
+                    ctl.step(6.,rates,(1.,34.),None)
+                elif fault=='gap':
+                    ctl.step(8.,rates,(1.,34.),5.)
+                else:
+                    ctl.step(6.,rates,(1.,34.),5.,fault!='baseline',
+                             probe_quality_ok=fault!='quality')
+                ctl.step(8. if fault!='gap' else 9.,rates,(1.,34.),5.)
+                if fault=='gap':
+                    # The deadline was already reached at the gap sample.
+                    self.assertIsNone(ctl.feedback)
+                else:
+                    self.assertEqual(ctl.feedback_result['outcome'],'inconclusive')
+                self.assertEqual(ctl.no_response[1],0)
+
     def test_external_write_refused(self):
         expected=((10000,10001),(200.,41.),('a','b'))
         with patch.object(sqm,'snapshot',return_value=((10000,10001),(200.,42.),('a','b'))),patch.object(sqm,'run') as run:
