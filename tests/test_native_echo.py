@@ -363,3 +363,53 @@ class EchoTests(unittest.TestCase):
                     with factory('pppoe0',names,Mock()):
                         self.fail('reused echo factory')
             self.assertEqual(opened,[True])
+
+
+    def test_local_socket_descriptors_close_after_success_and_partial_setup(self):
+        # Actual local kernel descriptors, not raw ICMP or network traffic.
+        # Only the FreeBSD bind/connect operation is simulated.
+        import socket
+        class Adapter:
+            def __init__(self,sock,fail):
+                self.sock,self.fail=sock,fail
+            def __enter__(self):
+                return self
+            def __exit__(self,*args):
+                self.sock.close()
+            def set_inheritable(self,value):
+                self.sock.set_inheritable(value)
+            def setblocking(self,value):
+                self.sock.setblocking(value)
+            def bind(self,address):
+                if self.fail:
+                    raise OSError('fixture setup failure')
+            def connect(self,address):
+                pass
+        for fail_at in (None,0,1,2)*5:
+            pairs=[socket.socketpair() for _ in range(3)]
+            adapters=[Adapter(left,i==fail_at) for i,(left,right) in enumerate(pairs)]
+            opened=[]
+            def create(*args):
+                adapter=adapters[len(opened)]
+                opened.append(adapter)
+                return adapter
+            try:
+                with patch.object(echo.platform,'system',return_value='FreeBSD'), \
+                     patch.object(echo.os,'geteuid',return_value=0), \
+                     patch.object(echo.socket,'socket',side_effect=create):
+                    if fail_at is None:
+                        with echo.freebsd_echo_transport(LOCAL,TARGETS) as transport:
+                            self.assertTrue(all(a.sock.fileno()>=0 for a in opened))
+                        self.assertTrue(transport.closed)
+                        self.assertEqual(transport.sockets,())
+                    else:
+                        with self.assertRaises(OSError):
+                            with echo.freebsd_echo_transport(LOCAL,TARGETS):
+                                self.fail('unexpected transport')
+                self.assertEqual(len(opened),3 if fail_at is None else fail_at+1)
+                for adapter in opened:
+                    self.assertEqual(adapter.sock.fileno(),-1)
+            finally:
+                for left,right in pairs:
+                    left.close()
+                    right.close()
