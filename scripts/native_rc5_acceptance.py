@@ -43,6 +43,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
 
 
 DEVELOPMENT_TESTS=('test_controller_reference_vectors.py','test_lean_measurements.py','test_virtual_restart_learning.py',
+    'test_adaptive_retry.py','test_capacity_evidence.py',
     'test_virtual_worker_budget.py','test_publication_probe_window.py','test_congestion_parity.py',
     'test_native_observation_suite.py','test_native_profile_compare.py','test_native_echo.py','test_native_echo_shadow.py',
     'test_native_passive_bpf.py','test_native_passive_reader.py','test_native_passive_shadow.py',
