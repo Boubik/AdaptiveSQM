@@ -1136,3 +1136,33 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Further bounded warm-start evaluation on real load. Manual recovery must
   still return to configured anchor; only fresh evidence may authorize rate
   retracing. No forced jump to the advisory learned pair.
+
+## RC5 follow-up — reference continuity under sustained demand
+
+- [x] Actual RC4 test 2026-12-16: quorum loss 21:13:10 CET, recovered
+  after 6 seconds at 176.8/30, new controller, no broker restart. Reference
+  discarded; 561 further samples and still calibrating at 21:23:23 under
+  continuous download and IPTV. Journal settled. This was not a pending
+  gain rollback and does not prove that new RC4 live path.
+- [x] Separate trusted idle reference from transient counter/RTT/quality
+  windows. Preserve already calibrated reference across local pre-dispatch
+  quorum/timing recovery with exact ownership, source/route and counter
+  continuity. Pin accepted vendor generation before pause, including first
+  recovery round; refuse retention after a changed/unknown generation or
+  counter reset, route absence or changed source. No age-based expiration:
+  sustained load and elapsed pause duration alone cannot erase reference.
+- [x] Retain only idle reference; no previous counter interval, filtered
+  delay, quality history, gain evidence or stale controller request survives.
+  Require normal fresh quorum and prime and all existing write guards;
+  update rolling reference only from eligible idle full observations.
+- [x] Tests for 640 samples under continuous demand, simulated seven-day
+  same-epoch quorum pause, timing fault, vendor/counter discontinuities,
+  diagnostic projection. Full offline CI passed 49897818083/49897894923.
+- [ ] Verify expanded congestion response/idle refresh and pending-gain
+  retention tests; final RC5 offline/package and stopped target acceptance.
+- [ ] Evaluate other verified unchanged lifecycle boundaries and robust
+  idle-only replacement of a genuinely shifted reference. No direct cached
+  baseline restore across daemon reboot/new route/measurement-source epoch;
+  remote path shifts not visible to local route identity remain a limitation.
+- [ ] Revisit recovery cooldown policy separately; do not weaken broker gain
+  confirmation or write authorization to improve responsiveness.
