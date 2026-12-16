@@ -202,12 +202,13 @@ class ObservationSuiteTests(unittest.TestCase):
         for name,_,n in suite.PROFILE_STAGES:
             replies.append(self.child(n,measurement_mode=name,
                 native_counter_reads_including_final=22 if name in suite.COUNTER_PROFILES else 0,
-                counter_cli_parity_checks=22 if name in ('guarded_counter_full','guarded_native_strict') else 4 if name in suite.COUNTER_PROFILES else 0,
+                counter_cli_parity_checks=22 if name in ('guarded_counter_full','guarded_native_strict','guarded_native_scope') else 4 if name in suite.COUNTER_PROFILES else 0,
                 probe_rounds=20,measurement_combined_cpu_ms=1000.,
                 measurement_elapsed_seconds=20.,measurement_commands={'netstat':8} if name in suite.ECHO_PROFILES else {'ping':60},
                 traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
                 observations=dict(full=15,idle=4,low_demand=1),
-                **(dict(counter_endpoint_coverage=self.coverage(name)) if name in suite.COUNTER_PROFILES else {})))
+                **(dict(counter_endpoint_coverage=self.coverage(name)) if name in suite.COUNTER_PROFILES else {}),
+                **self.scope_fields(name)))
         with patch.object(suite.subprocess,'run',side_effect=replies) as run:
             result=suite.run(include_profiles=True,guard=lambda:True)
         self.assertTrue(result['ok'])
@@ -217,8 +218,12 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertEqual(result['stages'][-1]['collector_profile']['native_counter_reads_including_final'],22)
 
     @staticmethod
+    def scope_fields(mode):
+        return dict(native_scope_reads=51,native_scope_cli_parity_checks=2,native_echo_address_checks=42) if mode=='guarded_native_scope' else {}
+
+    @staticmethod
     def coverage(mode=None):
-        if mode in ('guarded_counter_full','guarded_native_strict'):
+        if mode in ('guarded_counter_full','guarded_native_strict','guarded_native_scope'):
             return {kind:dict(both=n,previous_only=0,current_only=0,neither=0)
                     for kind,n in (('full',15),('idle',4),('low_demand',1))}
         return dict(full=dict(both=0,previous_only=2,current_only=2,neither=11),
@@ -242,6 +247,19 @@ class ObservationSuiteTests(unittest.TestCase):
         for timing in (dict(median_ms=300.,max_ms=200.),dict(median_ms=True,max_ms=200.),
                        dict(median_ms=1.,max_ms=float('inf')),dict(median_ms=1.,max_ms=2.,private=1)):
             self.assertIsNone(suite.profile_projection(dict(row,collection_timing=timing),'guarded_cli',20))
+
+    def test_native_scope_requires_bounded_parity_and_address_checks(self):
+        mode='guarded_native_scope'
+        row=dict(measurement_mode=mode,native_counter_reads_including_final=22,
+                 counter_cli_parity_checks=22,probe_rounds=20,measurement_combined_cpu_ms=1000.,
+                 measurement_elapsed_seconds=20.,measurement_commands={'netstat':42},
+                 traffic_mean_mbps=[1.,2.],traffic_peak_mbps=[3.,4.],
+                 observations=dict(full=15,idle=4,low_demand=1),
+                 counter_endpoint_coverage=self.coverage(mode),**self.scope_fields(mode))
+        self.assertIsNotNone(suite.profile_projection(row,mode,20))
+        for change in (dict(native_scope_reads=0),dict(native_scope_cli_parity_checks=1),
+                       dict(native_echo_address_checks=41),dict(native_scope_reads=True)):
+            self.assertIsNone(suite.profile_projection(dict(row,**change),mode,20))
 
     def test_strict_native_profile_requires_every_endpoint_and_no_ping(self):
         mode='guarded_native_strict'
@@ -361,8 +379,8 @@ class ObservationSuiteTests(unittest.TestCase):
         for mode in suite.PROFILE_FLAGS:
             row=dict(base,measurement_mode=mode,
                 native_counter_reads_including_final=22 if mode in suite.COUNTER_PROFILES else 0,
-                counter_cli_parity_checks=22 if mode in ('guarded_counter_full','guarded_native_strict') else 4 if mode in suite.COUNTER_PROFILES else 0,
-                measurement_commands={} if mode in suite.ECHO_PROFILES else {'ping':60})
+                counter_cli_parity_checks=22 if mode in ('guarded_counter_full','guarded_native_strict','guarded_native_scope') else 4 if mode in suite.COUNTER_PROFILES else 0,
+                measurement_commands={} if mode in suite.ECHO_PROFILES else {'ping':60},**self.scope_fields(mode))
             if mode in suite.COUNTER_PROFILES:
                 row['counter_endpoint_coverage']=self.coverage(mode)
             self.assertIsNotNone(suite.profile_projection(row,mode,20))
