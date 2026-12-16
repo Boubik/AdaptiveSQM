@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stopped-service in-process counter shadow. No install, no broker activation."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -24,6 +25,36 @@ def timing(values):
     return dict(median_ms=round(statistics.median(values),3),max_ms=round(max(values),3))
 
 
+class CounterScope:
+    """One stopped vendor generation and independently pinned WAN/shaper scope."""
+    def __init__(self,lease):
+        self.lease=lease
+        self.gate=acceptance.native_backend.FirewallEpoch()
+        with self.gate.hold() as self.generation:
+            lease()
+            self.interface=sqm.IFACE
+            self.names=tuple(sqm.TARGETS)
+            self.live=sqm.snapshot()
+            self.route=sqm.route_identity()
+
+    def check(self):
+        self.lease()
+        if (sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.names or
+                sqm.route_identity()!=self.route or sqm.snapshot()!=self.live):
+            raise ValueError('Native counter scope changed')
+
+    @contextmanager
+    def bracket(self):
+        with self.gate.hold(self.generation):
+            self.check()
+            yield
+            self.check()
+
+    def guard(self):
+        with self.gate.hold(self.generation):
+            self.check()
+
+
 def collect(count):
     if type(count) is not int or not 1<=count<=100:
         raise ValueError('Invalid counter shadow sample count')
@@ -38,23 +69,10 @@ def collect(count):
                 raise ValueError('Unverified stopped state')
             stage='source'
             data=shadow.read_source(SOURCE)
-            gate=acceptance.native_backend.FirewallEpoch()
-            with gate.hold() as generation:
-                lease()
-                interface=sqm.IFACE
-                names=tuple(sqm.TARGETS)
-                live=sqm.snapshot()
-                route=sqm.route_identity()
-            def check_scope():
-                lease()
-                if (sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names or
-                        sqm.route_identity()!=route or sqm.snapshot()!=live):
-                    raise ValueError('Native epoch changed')
-            def guard():
-                with gate.hold(generation):
-                    check_scope()
+            scope=CounterScope(lease)
+            interface=scope.interface
             stage='compile'
-            with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard) as library:
+            with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),scope.guard) as library:
                 stage='load'
                 reader=CounterReader(library)
                 index=None
@@ -63,32 +81,34 @@ def collect(count):
                 previous=None
                 for _ in range(count):
                     stage='observation'
-                    with gate.hold(generation):
-                        check_scope()
-                        started=time.monotonic()
+                    with scope.bracket():
+                        bracket_started=time.monotonic()
+                        started=bracket_started
                         first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
-                        cli_elapsed=time.monotonic()-started
+                        first_done=time.monotonic()
+                        cli_elapsed=first_done-started
                         if (not 0<=cli_elapsed<10 or type(first) is not tuple or
                                 not shadow.pair(list(first),0,2**64-1) or
                                 (previous is not None and any(a<b for a,b in zip(first,previous)))):
                             raise ValueError('Counter epoch changed')
-                        started=time.monotonic()
+                        started=first_done
                         row=reader.collect(interface)
-                        native_elapsed=time.monotonic()-started
+                        native_done=time.monotonic()
+                        native_elapsed=native_done-started
                         if not 0<=native_elapsed<10:
                             raise ValueError('Invalid native counter duration')
                         last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
-                        if not 0<=time.monotonic()-started<10:
+                        finished=time.monotonic()
+                        if not native_done<=finished< bracket_started+10:
                             raise ValueError('Counter bracket deadline exceeded')
                         observed=shadow.counters(row,first,last)
                         if index is not None and observed!=index:
                             raise ValueError('Counter epoch changed')
                         index=observed
                         previous=last
-                        check_scope()
                     cli_times.append(cli_elapsed*1000)
                     native_times.append(native_elapsed*1000)
-                guard()
+                scope.guard()
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
@@ -120,21 +140,8 @@ def collect_owner(count,epochs):
             before=acceptance.stopped_observation(lease)
             if before.get('ok') is not True:
                 raise ValueError('Unverified stopped state')
-            gate=acceptance.native_backend.FirewallEpoch()
-            with gate.hold() as generation:
-                lease()
-                interface=sqm.IFACE
-                names=tuple(sqm.TARGETS)
-                route=sqm.route_identity()
-                live=sqm.snapshot()
-            def check_scope():
-                lease()
-                if (sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names or
-                        sqm.route_identity()!=route or sqm.snapshot()!=live):
-                    raise ValueError('Counter owner scope changed')
-            def guard():
-                with gate.hold(generation):
-                    check_scope()
+            scope=CounterScope(lease)
+            interface=scope.interface
             highwater=None
             index=None
             cli_reads=0
@@ -152,15 +159,14 @@ def collect_owner(count,epochs):
             times=[]
             native_reads=parity=completed=0
             stage='compile'
-            with native_library.counter_epoch_owner(data,hashlib.sha256(data).hexdigest(),guard) as owner:
+            with native_library.counter_epoch_owner(data,hashlib.sha256(data).hexdigest(),scope.guard) as owner:
                 stage='observation'
                 for _ in range(epochs):
-                    with owner.open(interface,cli,guard) as counter:
+                    with owner.open(interface,cli,scope.guard) as counter:
                         if counter.native_reads!=0 or counter.index is not None:
                             raise ValueError('Counter owner retained old state')
                         for _ in range(count//epochs):
-                            with gate.hold(generation):
-                                check_scope()
+                            with scope.bracket():
                                 start=time.monotonic()
                                 counter()
                                 elapsed=time.monotonic()-start
@@ -169,14 +175,13 @@ def collect_owner(count,epochs):
                                 if index is not None and counter.index!=index:
                                     raise ValueError('Counter owner interface changed')
                                 index=counter.index
-                                check_scope()
                             times.append(elapsed*1000)
                         native_reads+=counter.native_reads
                         parity+=counter.parity_checks
                     if not counter.closed or owner.closed:
                         raise ValueError('Counter owner teardown failed')
                     completed+=1
-                guard()
+                scope.guard()
             stage='final_state'
             if (not owner.closed or acceptance.stopped_observation(lease)!=before or
                     (native_reads,parity,cli_reads,completed)!=(count,count,2*count,epochs)):

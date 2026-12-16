@@ -964,3 +964,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   counter/echo finite trial regression matrix: setup faults, typed
   runtime faults, stop/receipt appearance, reverse teardown and no CLI
   fallback/pool. No installed native selection or continuous activation.
+- [x] Share stopped counter scope and vendor generation checks across
+  single and serial owner benchmarks. Preserve before/after proof
+  and enforce complete CLI/native/CLI bracket deadline from the
+  leading endpoint; reject trailing clock regression. Two regression
+  methods; isolated timings still exclude scope checks.
+- [x] Hardened loader benchmark 6a615ea and prior acceptance/source
+  pin commits passed complete offline CI (49784647443, 49784370888,
+  49784519073). Native verification remains open.

@@ -505,3 +505,47 @@ class CounterShadowTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             self.assertEqual(result['failed_stage'],'lease')
             owner.assert_not_called()
+
+    def test_shared_counter_scope_pins_generation_and_checks_both_bracket_edges(self):
+        from contextlib import nullcontext
+        gate=Mock()
+        gate.hold.return_value=nullcontext('generation')
+        lease=Mock()
+        with patch.object(shadow.acceptance.native_backend,'FirewallEpoch',return_value=gate), \
+                patch.object(shadow.sqm,'IFACE','pppoe0'), \
+                patch.object(shadow.sqm,'route_identity',return_value='route') as route, \
+                patch.object(shadow.sqm,'snapshot',return_value='snapshot') as snapshot:
+            scope=shadow.CounterScope(lease)
+            with scope.bracket():
+                pass
+            self.assertEqual((route.call_count,snapshot.call_count),(3,3))
+            self.assertEqual(lease.call_count,3)
+            with self.assertRaises(ValueError):
+                with scope.bracket():
+                    route.return_value='changed'
+            self.assertEqual(gate.hold.call_args_list[0].args,())
+            self.assertTrue(all(call.args==('generation',) for call in gate.hold.call_args_list[1:]))
+
+    def test_counter_benchmark_refuses_slow_full_bracket_even_if_each_part_is_fast(self):
+        from contextlib import nullcontext
+        gate=Mock()
+        gate.hold.return_value=nullcontext('generation')
+        state=dict(ok=True,fingerprint='a'*64)
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        for ticks in ((0.,6.,7.,10.),(0.,1.,2.,1.5)):
+            with patch.object(shadow.acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                    patch.object(shadow.acceptance,'stopped_observation',return_value=state), \
+                    patch.object(shadow.acceptance.native_backend,'FirewallEpoch',return_value=gate), \
+                    patch.object(shadow.shadow,'read_source',return_value=b'fixture'), \
+                    patch.object(shadow.native_library,'counter_library',return_value=nullcontext(Mock())), \
+                    patch.object(shadow,'CounterReader',return_value=reader), \
+                    patch.object(shadow.sqm,'route_identity',return_value='route'), \
+                    patch.object(shadow.sqm,'snapshot',return_value='snapshot'), \
+                    patch.object(shadow.sqm,'run'), \
+                    patch.object(shadow.sqm,'parse_counters',return_value=(100,200)), \
+                    patch.object(shadow.time,'monotonic',side_effect=ticks):
+                result=shadow.collect(1)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['failed_stage'],'observation')
+            self.assertNotIn('native',result)
