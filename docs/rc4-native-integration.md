@@ -814,3 +814,54 @@ Exact-head CI for the new standalone check and acceptance wiring is
 still required. Continuous native integration must independently prove
 fresh WAN/shaper identity and journal settlement across real rebinds.
 No active backend, permissions, installed RC3 or version changes.
+
+
+## Paired native measurement epochs
+
+The previous sequential counter owner head d5c5334 completed offline
+CI successfully. The new native_measurement_epoch.measurement_epoch
+helper explicitly couples one fresh strict native counter epoch to
+one newly pinned native ICMP source. It reuses only the owner's
+counter library, never the counter baseline, local echo address,
+socket set or echo challenge state. The independent caller still
+supplies the lifecycle/vendor/route/shaper boundary, fresh local
+address and CLI observation. No automatic live rebind or write
+authorization is implemented.
+
+A failure in either source, the owner guard or the independent
+epoch guard invalidates the pair and retires the counter immediately.
+Retained pair callbacks refuse further reads; the context exit closes
+the owned ICMP descriptors and retires the counter before another
+epoch is opened. Partial ICMP setup failure unwinds the counter
+context too. There is no fallback to another source or automatic
+retry. This is a synchronous, trusted laboratory helper, not a
+thread-safe general-purpose API. The outer owner now also refuses
+authorization revoked inside a guard callback even if that callback
+returns normally.
+
+The stopped native_counter_epochs.py driver additionally accepts
+the explicit --with-echo flag. The default remains counter-only.
+With three paired epochs, expect six bracketed native counter
+reads, three active ICMP rounds (nine requests), one counter owner
+build context and three retired pairs. Each round must have current
+quorum; the same WAN identity, local address, configured targets,
+vendor generation and live shaper state must remain unchanged.
+Across these unchanged-WAN epochs the earliest CLI bracket endpoint
+also cannot regress below the preceding trailing CLI high-water.
+No raw identity or counter values are exported. Example for the
+approved stopped FreeBSD test window:
+
+    python3 -E -s -B scripts/native_counter_epochs.py --epochs 3 --with-echo
+
+The target test remains manual and is not authorized to stop or
+install a service. Offline mock tests include sequential local
+address changes, source faults, partial setup, stale callback
+refusal, missing quorum and scope drift. A simulated address change
+does not establish real PPPoE rebind safety. Successful cleanup
+does not establish absence of process or loader memory leaks.
+
+Offline CI passed for ae37aee (initial paired ownership regressions).
+Later driver, integration and callback revocation changes require
+exact-head CI. The module is included in syntax/security CI and
+its regression tests in stopped development acceptance. RC3 and
+production backend selection, permissions and cadence are unchanged.
