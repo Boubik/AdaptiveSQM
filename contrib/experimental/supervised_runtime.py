@@ -1128,6 +1128,13 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         if counter_source_factory is not None and not fallback_used:
                             counter=prepare_counter_epoch(source_stack,counter_source_factory,
                                 config.interface,cli_counters,reader,evidence,verify,stopping)
+                        # Combined finite trials require actual endpoint proof,
+                        # not just two callable sources. The supported native
+                        # counter factory independently brackets every read.
+                        strict_intervals=(counter_source_factory is not None and
+                                          probe_source_factory is not None)
+                        if strict_intervals and getattr(counter,'last_bracketed',None) is not True:
+                            raise ValueError('Unverified prepared counter endpoint')
                         probe=None
                         if probe_source_factory is not None:
                             probe=prepare_probe_epoch(source_stack,probe_source_factory,
@@ -1141,10 +1148,13 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         remaining=config.count-finite_samples if counter_fault_fallback else config.count
                         try:
                             sources=(trusted_measurements.cli_sources(counter,config.targets,sqm.ping)
-                                     if probe is None else trusted_measurements.owned_sources(counter,probe))
+                                     if probe is None else trusted_measurements.owned_sources(counter,probe,
+                                         counter_bracketed=(lambda:getattr(counter,'last_bracketed',None))
+                                         if strict_intervals else None))
                             with sources as measurements:
                                 collector=measurements.collector(reader,policy.identity,policy.route,floors,
-                                    compact_poll=False,lean_idle=False,lean_demand=False)
+                                    compact_poll=False,lean_idle=False,lean_demand=False,
+                                    require_verified_intervals=strict_intervals)
                                 identity_check()
                                 with worker_runtime.session(uid,gid,remaining,list(policy.rates),
                                         list(floors),list(caps),config.thresholds,
