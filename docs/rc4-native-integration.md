@@ -40,7 +40,8 @@ instead of relying on a separate operator command.
 
 - [x] Add strict combined stopped profile and report validation.
 - [x] Add regression coverage for strict source selection and projection.
-- [ ] Verify offline CI of the exact RC4 development commit.
+- [x] Strict-profile baseline 6396d90 passed offline CI.
+- [ ] Verify offline CI of the latest RC4 development commit.
 - [ ] Run stopped native strict profile during a future maintenance window,
       after the RC3 soak; keep RC3 untouched meanwhile.
 - [ ] Measure native/CLI agreement during idle, download, upload and mixed
@@ -62,3 +63,22 @@ instead of relying on a separate operator command.
 Do not run stopped-only experiments while RC3 is regulating. A passing
 offline test or a fast native microbenchmark does not authorize an
 active native backend.
+
+
+## Finite source ownership and vendor generation
+
+All explicit native counter/probe trials now require the vendor reload
+generation lease, including counter-only trials with fallback disabled.
+Preparation and journal creation share the startup lease; the existing
+bounded session takes that exact generation for prime, each dispatch
+and clean restoration. A changed generation is a refusal, not a
+permission to continue or retry. Combined-source mock integration
+covers invalid probe quorum before journal creation, runtime probe and
+counter failures, generation refusal before acquisition, reverse-order
+source retirement and no CLI ping pool. These checks do not replace a
+disposable-VM test with actual native writes and recovery.
+
+Stopped acceptance also reports the last completed and next planned
+check when it detects state drift between checks. These are fixed plan
+labels, not evidence that the earlier check caused the configuration
+change. The strict integrity gate is unchanged.
