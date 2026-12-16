@@ -439,3 +439,64 @@ class ObservationSuiteTests(unittest.TestCase):
                        dict(cadence=dict(base['cadence'],empty_header_windows=True)),
                        dict(cadence=dict(base['cadence'],max_start_gap_ms=100.))):
             self.assertIsNone(suite.passive_cost_projection(dict(base,**change),40))
+
+    def passive_comparison_child(self,name,**extra):
+        period,event=suite.PASSIVE_COMPARISON[name]
+        count=20
+        row=dict(sandboxed=True,final_scope_verified=True,elapsed_seconds=9.,
+            native_scope_checks=45,collection_scope_checks=40,collection_scope_parity_checks=5,
+            cadence=dict(period_ms=period,reference_stride=1000//period,empty_header_windows=count,
+                cycles_over_period=0,median_start_gap_ms=period+20.,max_start_gap_ms=period+30.,
+                cpu_percent_of_one_core=2.),collection_commands=dict(route=30,ifconfig=10),
+            collection_guard_calls=40,windows_with_rtt=0,windows_with_recent_rtt=0,
+            stale_only_windows=0,windows_with_fresh_coverage=0,fresh_coverage_percent=0.,
+            coverage_breakdown=dict(empty=count,stale_only=0,sparse=0,aged=0,fresh=0),
+            fresh_rtt_summary=dict(median_of_medians_ms=None,median_of_p90_ms=None,median_p90_spread_ms=None))
+        if event:
+            row['event_wait']=dict(timeout_ms=period,min_pause_ms=100,ready_wakes=8,timeout_wakes=12,
+                phase_timing={k:dict(median_ms=1.,max_ms=2.) for k in
+                    ('readiness','lease_acquire','guarded_drain')})
+        row.update(extra)
+        return self.child(count,**row)
+
+    def test_passive_comparison_requires_exact_scope_and_readiness_accounting(self):
+        for name in suite.PASSIVE_COMPARISON:
+            row=json.loads(self.passive_comparison_child(name).stdout)
+            result=suite.passive_comparison_projection(row,name,20)
+            self.assertIsNotNone(result,name)
+            self.assertEqual(result['event_driven'],suite.PASSIVE_COMPARISON[name][1])
+            for change in (dict(final_scope_verified=1),dict(collection_scope_checks=39),
+                           dict(collection_scope_parity_checks=3),dict(reference_echo_requests=0),
+                           dict(elapsed_seconds=0),dict(native_scope_checks=39)):
+                self.assertIsNone(suite.passive_comparison_projection(dict(row,**change),name,20))
+            if result['event_driven']:
+                for change in (dict(ready_wakes=7),dict(timeout_ms=True),
+                               dict(phase_timing={'private':'hidden'})):
+                    self.assertIsNone(suite.passive_comparison_projection(
+                        dict(row,event_wait=dict(row['event_wait'],**change)),name,20))
+            else:
+                self.assertIsNone(suite.passive_comparison_projection(dict(row,event_wait={}),name,20))
+
+    def test_passive_comparison_is_explicit_and_never_runs_active_reference(self):
+        for options in (dict(include_passive_comparison=True),
+                        dict(include_passive_comparison=True,include_latency=True,guard=lambda:True)):
+            with self.assertRaises(ValueError):
+                suite.run(**options)
+        lab=dict(samples=20,idle_samples=20,active_cycles=5,skipped_cycles=15,
+            quorum_cycles=5,nominal_echo_requests=15,avoided_echo_requests=45,
+            elapsed_seconds=20.,cpu_seconds=.1,traffic_peak_mbps=[0.,0.])
+        replies=[self.child(n,sandboxed=True,idle_cadence=lab)
+                 for _,_,n in suite.STAGES+suite.LATENCY_STAGES]
+        replies.extend(self.passive_comparison_child(name) for name in suite.PASSIVE_COMPARISON)
+        with patch.object(suite.subprocess,'run',side_effect=replies) as run:
+            row=suite.run(include_latency=True,guard=lambda:True,sandbox_user='nobody',
+                          include_passive_comparison=True)
+        self.assertTrue(row['ok'],row)
+        for call,stage in zip(run.call_args_list[-4:],row['stages'][-4:]):
+            period,event=suite.PASSIVE_COMPARISON[stage['stage']]
+            argv=call.args[0]
+            self.assertNotIn('--compare-active',argv)
+            self.assertIn('--native-scope-guard',argv)
+            self.assertEqual('--event-driven' in argv,event)
+            self.assertEqual(argv[argv.index('--period-ms')+1],str(period))
+            self.assertEqual(stage['passive_comparison']['period_ms'],period)

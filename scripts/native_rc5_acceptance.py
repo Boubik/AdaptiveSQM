@@ -233,7 +233,10 @@ def source_check(expected,*,root=ROOT,run=subprocess.run):
 
 
 def collect(user,live=False,stopped=False,require_boot_recovery=False,*,development=False,
-            candidate_only=False,expected_source=None):
+            candidate_only=False,expected_source=None,passive_comparison=False):
+    if (type(passive_comparison) is not bool or
+            (passive_comparison and (not development or candidate_only))):
+        raise ValueError('Passive comparison requires full development suite')
     if (type(development) is not bool or type(candidate_only) is not bool or
             (candidate_only and not development) or
             (development and not (live and stopped and require_boot_recovery))):
@@ -282,7 +285,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
         else:
             if development and not candidate_only:
                 result['native_shadows']=shadows.run(include_latency=True,
-                    guard=shadow_guard,continue_on_failure=True,sandbox_user=user,include_profiles=True)
+                    guard=shadow_guard,continue_on_failure=True,sandbox_user=user,include_profiles=True,
+                    **({'include_passive_comparison':True} if passive_comparison else {}))
     finally:
         final=check()
         result['checks'][prefix+'_after']=public(final)
@@ -307,8 +311,11 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
     result['ok']=bool(core_ok and
                       (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
-        native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES]
-        native_results={r['stage']:r for r in result['native_shadows']['stages']}
+        native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES+
+                        (shadows.PASSIVE_COMPARISON_STAGES if passive_comparison else ())]
+        native_rows=result['native_shadows']['stages']
+        native_results={r['stage']:r for r in native_rows}
+        exact_stages=([r['stage'] for r in native_rows]==native_planned)
         def counts(names,rows):
             return dict(planned=len(names),passed=sum(rows[n]['ok'] is True for n in names if n in rows),
                         failed=sum(rows[n]['ok'] is not True for n in names if n in rows),
@@ -317,7 +324,7 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                                experimental=counts(native_planned,native_results))
         result['core_ok']=core_ok
         result['experimental_ok']=None if candidate_only or result['native_shadows'].get('not_run') else (
-            result['native_shadows']['ok'] is True and
+            result['native_shadows']['ok'] is True and exact_stages and
             result['summary']['experimental']['passed']==len(native_planned))
         if not candidate_only:
             result['ok']=bool(core_ok and result['experimental_ok'] is True)
@@ -379,7 +386,7 @@ def compact_report(row):
               'windows_with_rtt','windows_with_fresh_coverage','reference_rounds',
               'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
               'median_absolute_reference_difference_ms','cpu_seconds','median_collect_wall_ms',
-              'max_collect_wall_ms','cadence','collection_commands','collection_guard_calls','reference_exclusions','counter_failure','probe_failure','measurement_failure')}
+              'max_collect_wall_ms','cadence','collection_commands','collection_guard_calls','reference_exclusions','counter_failure','probe_failure','measurement_failure','passive_comparison','scope_failure')}
             for stage in row['native_shadows'].get('stages',[])]
     return result
 
@@ -397,18 +404,22 @@ def main():
                         help='full stopped acceptance plus experimental observation suite; extra probes')
     suites.add_argument('--candidate-suite',action='store_true',
                         help='same core and offline regressions, omit non-installed native research backends')
+    parser.add_argument('--passive-comparison',action='store_true',
+                        help='add four stopped no-reference sandbox timer/readiness profiles')
     parser.add_argument('--expect-source-commit',help='require exact reviewed clean Git checkout before and after checks')
     parser.add_argument('--compact',action='store_true',help='short report with unchanged acceptance verdict and exit code')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD')
     extended=args.development_suite or args.candidate_suite
+    if args.passive_comparison and not args.development_suite:
+        parser.error('Passive comparison requires --development-suite')
     if extended and not args.stopped_service:
         parser.error('Extended suite requires explicit --stopped-service')
     row=collect(args.fixture_user,args.live_measurements or extended,
                 args.stopped_service,args.require_boot_recovery or extended,
                 development=extended,candidate_only=args.candidate_suite,
-                expected_source=args.expect_source_commit)
+                expected_source=args.expect_source_commit,passive_comparison=args.passive_comparison)
     print(json.dumps(compact_report(row) if args.compact else row,sort_keys=True,
                      indent=None if args.compact else 2,allow_nan=False))
     return 0 if row['ok'] else 2

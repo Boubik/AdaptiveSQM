@@ -386,3 +386,32 @@ class AcceptanceTests(unittest.TestCase):
         report=gate.compact_report(dict(checks=checks))
         self.assertEqual(report['unittest_counts'],dict(modules_reported=3,tests_run=18,tests_skipped=1))
         self.assertIn('test_controller.py',report['failed_checks'])
+
+    def test_passive_comparison_requires_full_development_and_exact_stage_sequence(self):
+        for options in (dict(passive_comparison=True),
+                        dict(development=True,candidate_only=True,passive_comparison=True)):
+            with self.assertRaises(ValueError):
+                gate.collect('nobody',True,True,True,**options)
+        initial=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        stages=[dict(stage=name,ok=True) for name,_,_ in
+                gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES+
+                gate.shadows.PASSIVE_COMPARISON_STAGES]
+        for rows,expected in ((stages,True),(stages[:-1],False),
+                              (stages+[stages[-1]],False),
+                              (stages+[dict(stage='unknown',ok=True)],False),
+                              (list(reversed(stages)),False)):
+            with patch.object(gate.native_integrity,'collect',return_value={}), \
+                    patch.object(gate.native_integrity,'compare',return_value={'changed':[]}), \
+                    patch.object(gate,'stopped_state',return_value=initial), \
+                    patch.object(gate,'run_one',return_value={'ok':True}), \
+                    patch.object(gate.shadows,'run',return_value=dict(ok=True,stages=rows)) as run:
+                result=gate.collect('nobody',True,True,True,development=True,passive_comparison=True)
+            self.assertEqual(result['ok'],expected)
+            self.assertEqual(result['experimental_ok'],expected)
+            self.assertTrue(result['core_ok'])
+            self.assertTrue(run.call_args.kwargs['include_passive_comparison'])
+        out=gate.compact_report(dict(native_shadows=dict(stages=[
+            dict(stage='passive_event_250',ok=False,scope_failure='scope_deadline',
+                 passive_comparison={'period_ms':250})])))
+        self.assertEqual(out['experimental_stages'][0]['scope_failure'],'scope_deadline')
+        self.assertEqual(out['experimental_stages'][0]['passive_comparison'],{'period_ms':250})

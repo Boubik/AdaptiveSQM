@@ -788,3 +788,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   or a real WAN outage probability estimate.
 - [ ] Verify new exact candidate CI and native acceptance; no deployment
   or change of the active CLI source.
+
+## RC3 follow-up — bounded passive comparison acceptance
+
+- [x] Optional full development acceptance --passive-comparison adds
+  four sandbox-only no-reference profiles: timer/readiness at 250/500 ms
+  with native scope checks and identical 20-cycle budgets. Keep all
+  default and candidate plans unchanged. Compare actual elapsed time,
+  CPU, coverage, CLI cost and readiness phases; sequential traffic
+  and duration can differ, no path-equivalence or production claim.
+- [x] Require exact sandbox, final scope parity, collection guard counts,
+  count-budget parity, wake totals and bounded phase timing. Retain
+  fixed scope failure codes and compact comparison fields. Refuse
+  duplicate, unknown, out-of-order or omitted experimental stages.
+  Three new regression methods. Native target verification pending.

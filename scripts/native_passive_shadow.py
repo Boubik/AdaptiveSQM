@@ -329,6 +329,7 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                         command_start=dict(sqm.COMMAND_COUNTS)
                     guard_count_start=guard_calls
                     parity_start=scope.parity_checks if scope is not None else 0
+                    scope_start=scope.checks if scope is not None else 0
                     report=measure(count,sample,reference=reference,period_ms=period_ms,
                         **({'sleep':lambda _:time.sleep(.1)} if event_driven else {}))
                     if event_driven:
@@ -345,11 +346,13 @@ def collect(count,*,compare_active=False,sandbox_user=None,period_ms=250,native_
                     report['collection_guard_calls']=guard_calls-guard_count_start
                     if scope is not None:
                         report['native_scope_checks']=scope.checks
+                        report['collection_scope_checks']=scope.checks-scope_start
                         report['collection_scope_parity_checks']=scope.parity_checks-parity_start
                         with gate.hold(generation):
                             lease()
                             scope(force=True)
                             lease()
+                        report['final_scope_verified']=True
                         report['note']+=' Native scope is advisory; periodic independent CLI parity and final check required.'
                     if pair.datalink not in ('raw','null'):
                         raise ValueError('Unverified capture datalink')

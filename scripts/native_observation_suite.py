@@ -27,6 +27,12 @@ PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-co
                'guarded_echo':'--native-echo-poll','guarded_counter_full':'--native-counter-full-poll',
                'guarded_native':'--native-poll'}
 PROFILE_STAGES=tuple((mode,'native_trusted_measurements.py',20) for mode in PROFILE_FLAGS)
+PASSIVE_COMPARISON={
+    'passive_timer_250':(250,False),'passive_event_250':(250,True),
+    'passive_timer_500':(500,False),'passive_event_500':(500,True)}
+PASSIVE_COMPARISON_STAGES=tuple((name,'native_passive_shadow.py',20)
+                                for name in PASSIVE_COMPARISON)
+PASSIVE_STAGES=('passive',)+tuple(PASSIVE_COMPARISON)
 COUNTER_PROFILES=('guarded_counter','guarded_counter_full','guarded_native')
 ECHO_PROFILES=('guarded_echo','guarded_native')
 ENV={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'}
@@ -100,6 +106,53 @@ def passive_cost_projection(row,count):
     if commands.get('ping',0)!=row.get('reference_echo_requests',0):
         return None
     return dict(cadence=cadence,collection_commands=commands,collection_guard_calls=guards)
+
+
+def passive_comparison_projection(row,name,count):
+    """Fixed no-reference sandbox profiles; never infer matched traffic."""
+    period,event=PASSIVE_COMPARISON[name]
+    cost=passive_cost_projection(row,count)
+    coverage=passive_coverage_projection(row,count)
+    if (cost is None or coverage is None or cost['cadence']['period_ms']!=period or
+            row.get('sandboxed') is not True or row.get('final_scope_verified') is not True or
+            any(k in row for k in ('reference_rounds','reference_echo_requests',
+                'reference_quorum_rounds','paired_fresh_windows','reference_exclusions',
+                'paired_changes')) or cost['collection_commands'].get('ping',0)):
+        return None
+    checks=row.get('collection_scope_checks')
+    total=row.get('native_scope_checks')
+    parity=row.get('collection_scope_parity_checks')
+    if (type(checks) is not int or checks!=cost['collection_guard_calls'] or
+            type(total) is not int or not checks<=total<=10000 or
+            type(parity) is not int or not 0<=parity<=checks or
+            # At most nine unchecked calls before the next count bracket.
+            parity<checks//10):
+        return None
+    elapsed=row.get('elapsed_seconds')
+    if type(elapsed) not in (int,float) or not 0<elapsed<=60:
+        return None
+    out=dict(period_ms=period,event_driven=event,elapsed_seconds=elapsed,
+        collection_scope_checks=checks,native_scope_checks=total,
+        collection_scope_parity_checks=parity,final_scope_verified=True)
+    if event:
+        wait=row.get('event_wait')
+        if (type(wait) is not dict or set(wait)!={'timeout_ms','min_pause_ms','ready_wakes',
+                'timeout_wakes','phase_timing'} or type(wait['timeout_ms']) is not int or
+                wait['timeout_ms']!=period or type(wait['min_pause_ms']) is not int or
+                wait['min_pause_ms']!=100 or any(type(wait[k]) is not int or
+                not 0<=wait[k]<=count for k in ('ready_wakes','timeout_wakes')) or
+                wait['ready_wakes']+wait['timeout_wakes']!=count):
+            return None
+        timing=wait['phase_timing']
+        if (type(timing) is not dict or set(timing)!={'readiness','lease_acquire','guarded_drain'} or
+                any(type(v) is not dict or set(v)!={'median_ms','max_ms'} or
+                    any(type(x) not in (int,float) or not 0<=x<=60000 for x in v.values()) or
+                    v['median_ms']>v['max_ms'] for v in timing.values())):
+            return None
+        out['event_wait']=wait
+    elif 'event_wait' in row:
+        return None
+    return out
 
 
 def passive_coverage_projection(row,count):
@@ -218,7 +271,10 @@ def profile_projection(row,name,count):
 
 
 def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None,
-        include_profiles=False):
+        include_profiles=False,include_passive_comparison=False):
+    if (type(include_passive_comparison) is not bool or
+            (include_passive_comparison and (guard is None or sandbox_user is None or not include_latency))):
+        raise ValueError('Passive comparison requires explicit guarded sandbox policy')
     if (type(include_profiles) is not bool or (include_profiles and guard is None) or
             type(include_latency) is not bool or type(continue_on_failure) is not bool) or (
             guard is not None and not callable(guard)) or (continue_on_failure and guard is None) or (
@@ -229,7 +285,9 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
     report=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False,stages=results,
                 note='Independent stopped-service checks; not a continuous lease or production authorization.')
-    stages=STAGES+(LATENCY_STAGES if include_latency else ())+(PROFILE_STAGES if include_profiles else ())
+    stages=(STAGES+(LATENCY_STAGES if include_latency else ())+
+            (PROFILE_STAGES if include_profiles else ())+
+            (PASSIVE_COMPARISON_STAGES if include_passive_comparison else ()))
     for name,script,count in stages:
         # A failed experimental decoder need not prevent the next independent
         # experiment, but changed stopped state always does.
@@ -249,6 +307,11 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 argv.append('--compare-active')
                 if sandbox_user is not None:
                     argv.append('--sandbox-user='+sandbox_user)
+            if name in PASSIVE_COMPARISON:
+                period,event=PASSIVE_COMPARISON[name]
+                argv.extend(('--sandbox-user='+sandbox_user,'--native-scope-guard','--period-ms',str(period)))
+                if event:
+                    argv.append('--event-driven')
             proc=subprocess.run(argv,cwd=ROOT,env=ENV,stdin=subprocess.DEVNULL,
                 capture_output=True,timeout=180,close_fds=True)
             if not 1<=len(proc.stdout)<=16384:
@@ -265,7 +328,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             # expose only expected stage/failure labels and numeric metrics.
             item['ok']=(proc.returncode==0 and row['ok'] is True and
                         type(row.get('samples')) is int and row['samples']==count)
-            if name=='passive' and sandbox_user is not None:
+            if name in PASSIVE_STAGES and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
             if name in PROFILE_FLAGS:
@@ -294,21 +357,26 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                 if type(value) is dict and set(value)=={'median_ms','max_ms'} and all(
                         type(v) in (int,float) and 0<=v<=10**9 for v in value.values()):
                     item[key]=value
-            if name=='passive':
+            if name in PASSIVE_STAGES:
                 if row.get('datalink') in ('raw','null'):
                     item['datalink']=row['datalink']
                 else:
                     item['ok']=False
-            if name=='passive' and (sandbox_user is not None or 'cadence' in row):
+            if name in PASSIVE_STAGES and (sandbox_user is not None or 'cadence' in row):
                 cost=passive_cost_projection(row,count)
-                item['ok']=item['ok'] and cost is not None and cost['cadence']['period_ms']==250
+                item['ok']=item['ok'] and cost is not None and cost['cadence']['period_ms']==PASSIVE_COMPARISON.get(name,(250,False))[0]
                 if cost is not None:
                     item.update(cost)
-            if name=='passive' and (sandbox_user is not None or 'coverage_breakdown' in row or 'fresh_rtt_summary' in row):
+            if name in PASSIVE_STAGES and (sandbox_user is not None or 'coverage_breakdown' in row or 'fresh_rtt_summary' in row):
                 coverage=passive_coverage_projection(row,count)
                 item['ok']=item['ok'] and coverage is not None
                 if coverage is not None:
                     item.update(coverage)
+            if name in PASSIVE_COMPARISON:
+                comparison=passive_comparison_projection(row,name,count)
+                item['ok']=item['ok'] and comparison is not None
+                if comparison is not None:
+                    item['passive_comparison']=comparison
             if name=='passive' and (sandbox_user is not None or 'reference_exclusions' in row):
                 exclusions=row.get('reference_exclusions')
                 keys=('no_quorum','insufficient_freshness','reference_too_slow','capture_too_late')
@@ -376,7 +444,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                         'elapsed_seconds','cpu_seconds','traffic_peak_mbps')}
             if row.get('failed_stage') in ('platform','identity','lease','initial_state','source','compile','load',
                     'observation','decoder_selftest','counter_observation','bandwidth_observation',
-                    'capture_open','capture_read','final_state','setup','measurement'):
+                    'capture_open','capture_read','final_state','setup','measurement','scope_setup'):
                 item['failed_stage']=row['failed_stage']
             if name in COUNTER_PROFILES and row.get('counter_failure') in (
                     'cli_before','native_read','native_schema','native_epoch','cli_after','cli_parity'):
@@ -392,7 +460,7 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'undeclared_identifier','type_mismatch','signedness','unused_declaration',
                     'link_failure','compiler_rejected'):
                 item['failure_code']=row['failure_code']
-            if name=='passive' and item.get('failed_stage')=='capture_open' and row.get('failure_code') in (
+            if name in PASSIVE_STAGES and item.get('failed_stage')=='capture_open' and row.get('failure_code') in (
                     'bpf_scope','bpf_version','bpf_buffer','bpf_attach','bpf_datalink',
                     'bpf_direction','bpf_timestamp','bpf_filter','bpf_rights','bpf_device','bpf_unknown',
                     'bpf_layout_changed','bpf_descriptor_metadata','bpf_reject_filter','bpf_buffer_mode',
@@ -403,11 +471,15 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
                     'sandbox_child_import','sandbox_child_library','sandbox_child_pair',
                     'sandbox_child_capsicum','sandbox_child_rights','sandbox_child_namespace'):
                 item['failure_code']=row['failure_code']
-            if name=='passive' and item.get('failed_stage')=='capture_read' and row.get('failure_code') in (
+            if name in PASSIVE_STAGES and item.get('failed_stage')=='capture_read' and row.get('failure_code') in (
                     'bpf_read_scope','bpf_stats_before','bpf_read_io','bpf_stats_after','bpf_drop','bpf_decode',
                     'bpf_read_unknown','capture_record','capture_drop','capture_batch','capture_timestamp',
                     'capture_budget','capture_drain','capture_merge','capture_internal','capture_wait'):
                 item['failure_code']=row['failure_code']
+            if name in PASSIVE_STAGES and not item['ok'] and row.get('scope_failure') in (
+                    'scope_clock','scope_cli_before','scope_native','scope_changed',
+                    'scope_cli_after','scope_parity','scope_deadline'):
+                item['scope_failure']=row['scope_failure']
         except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError,subprocess.SubprocessError):
             item.clear()
             item.update(stage=name,ok=False,error='shadow_failed_or_invalid_report')
