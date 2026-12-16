@@ -27,7 +27,7 @@ import adaptive_sqm as sqm
 import management as mg
 import native_backend
 TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
-       'test_isolated_publication.py','test_isolated_supervisor.py',
+       'test_isolated_publication.py','test_isolated_supervisor.py','test_isolated_stop.py',
        'test_supervised_runtime.py','test_session_lifecycle.py',
        'test_identity_system.py','test_identity_ownership_audit.py',
        'test_binding_migration.py','test_migration_coordinator.py',
