@@ -29,8 +29,11 @@ class PinnedScope:
 
     def retire(self):
         self.closed=True
+        self.route_reader=self.address_reader=self.cli_routes=self.cli_addresses=None
 
     def addresses(self):
+        if self.closed:
+            raise ValueError('Native scope retired')
         index,rows=self.address_reader.collect(self.interface)
         if (type(index) is not int or not 1<=index<=2**32-1 or
                 type(rows) is not tuple or checked_rows(rows)!=rows or
