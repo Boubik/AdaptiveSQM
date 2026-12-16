@@ -448,7 +448,7 @@ class LearnedRatesTests(unittest.TestCase):
         return dict(observed_rates_kbit=list(self.policy.rates),
                     verified_rates_kbit=list(self.policy.rates),
                     committed=False,gain_confirmed=False,baseline_ready=True,
-                    probe_quality=True,raw_excess_ms=4.,excess_ms=3.,
+                    full_observation=True,probe_quality=True,raw_excess_ms=4.,excess_ms=3.,
                     traffic_mbps=[155.,1.])
 
     def feed_refresh(self,row,count):
@@ -461,7 +461,11 @@ class LearnedRatesTests(unittest.TestCase):
         before=self.path.read_bytes()
         self.feed_refresh(row,9)
         self.assertEqual(self.path.read_bytes(),before)
-        self.feed_refresh(row,1)
+        decision=self.learned.observe(row)
+        self.now+=1
+        self.assertEqual(decision,dict(event='isolated_learned_decision',direction='down',
+            outcome='refreshed',reason='sustained_clean_load',prior_hint_mbps=159.65,
+            hint_mbps=159.65,verified_rate_mbps=159.65,writable=True))
         self.assertNotEqual(self.path.read_bytes(),before)
         confirmed_at=self.learned.entries[0]['confirmed_at']
         self.assertEqual(confirmed_at,self.now-1)
@@ -472,6 +476,21 @@ class LearnedRatesTests(unittest.TestCase):
         self.now=confirmed_at+self.learned.MAX_AGE-1
         self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),
                          (159650,None))
+
+    def test_learned_refresh_requires_explicit_full_sample_and_reports_save_failure(self):
+        row=self.refresh_fixture()
+        before=self.path.read_bytes()
+        for invalid in (dict(row,full_observation=False),dict(row,full_observation=1),
+                        {k:v for k,v in row.items() if k!='full_observation'}):
+            self.feed_refresh(invalid,20)
+            self.assertEqual(self.path.read_bytes(),before)
+        self.feed_refresh(row,9)
+        with patch.object(runtime.sqm,'atomic_json',side_effect=OSError('private')):
+            decision=self.learned.observe(row)
+        self.assertEqual(decision['outcome'],'refreshed')
+        self.assertFalse(decision['writable'])
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(self.learned.hints(),(159650,None))
 
     def test_idle_mixed_load_gap_and_bad_quality_cannot_renew_hint(self):
         row=self.refresh_fixture()
