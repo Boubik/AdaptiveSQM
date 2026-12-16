@@ -721,3 +721,43 @@ Offline CI passed for 4b42b85 (previous safety block), 4bc697a
 publisher integration, bounded-window and lifecycle tests require
 exact-head CI. RC3, cadence, experimental feature defaults, installed
 privileges and release marker are unchanged.
+
+
+## Native source retirement and hybrid requalification
+
+Retired native ICMP sources release their round and transport references.
+The connected transport itself is invalidated and drops its socket
+references before the existing ExitStack closes the owned descriptors.
+Retained transport objects refuse sends and receives. Native counter
+retirement (including failure) clears the reader, CLI and clock
+callbacks; route/address and selected shaper observers also release
+their reader references, and a retired direct address query refuses.
+The trusted measurement pair detaches its collector, and the collector
+discards calibration and releases reader/callback references. These
+changes break ownership cycles and prevent accidental use after
+retirement. Repeated retirement is harmless.
+
+The explicit finite counter factory is single-use, including failed
+setup. It cannot repeatedly compile/load distinct shared objects
+within one experiment; planned worker rotation retains the original
+source. This is not a global process loader quota. Dropping Python
+references or deleting the build directory does not prove that the
+dynamic loader has unmapped a CDLL. No private dlclose call is added:
+continuous native operation should reuse pinned libraries or reclaim
+them at a verified process exit rather than risk stale FFI pointers.
+
+The offline cautious hybrid planner no longer counts strict,
+transition or post-gap rounds toward the two clean rounds required
+before skipping a probe. The paired-change research budget now
+rejects a 61st successful pair before mutating counters or timestamps.
+These are conservative research-policy corrections, not live passive
+measurement integration. Existing active probe/quorum and write
+authority requirements are unchanged.
+
+Offline CI passed for 2384d4d (previous memory/lifecycle block) and
+32ec599 (native echo/counter retirement and hybrid regressions).
+Later single-use and reference cleanup tests require exact-head CI.
+Actual FreeBSD descriptor and loader residency, sustained memory
+usage, hybrid coverage and native write/recovery remain target gates.
+No changes to installed RC3, permissions, native runtime selection
+or release version.
