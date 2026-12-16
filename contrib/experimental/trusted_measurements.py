@@ -179,6 +179,16 @@ class CounterTimingFault(ValueError):
     """Trusted local timing discontinuity; never emitted by worker IPC."""
 
 
+class CounterProvenanceGap(ValueError):
+    """Previous endpoint was unverified, current endpoint independently verified."""
+    def __init__(self,counters):
+        if type(counters) is not tuple or len(counters)!=2 or not all(
+                integer(v,0,2**64-1) for v in counters):
+            raise ValueError('Invalid counter provenance floor')
+        super().__init__('Unverified counter interval')
+        self.counters=counters
+
+
 class RouteEpochChanged(ValueError):
     """A valid new route fingerprint, not a malformed or unavailable route."""
 
@@ -465,7 +475,7 @@ class Collector:
         if (self.require_verified_intervals and not light and
                 (self.previous_verified is not True or self.current_verified is not True)):
             self.discard_calibration()
-            raise ValueError('Unverified counter interval')
+            raise CounterProvenanceGap(counters)
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
