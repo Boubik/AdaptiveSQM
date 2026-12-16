@@ -38,6 +38,9 @@ class SelectedShaperTests(unittest.TestCase):
         shaper.collect.assert_called_with(live[0],(10002,10003))
         fq.collect.assert_called_with(live[0])
         p.retire()
+        p.retire()
+        self.assertIsNone(p.shaper)
+        self.assertIsNone(p.fq_reader)
         with self.assertRaises(ValueError):
             p.read()
         self.assertEqual(shaper.collect.call_count,12)
