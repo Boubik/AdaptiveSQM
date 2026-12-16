@@ -135,6 +135,23 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(sync.call_count,2)
             self.assertEqual(sqm.read_archive(d,'day',now=101)[0]['aggregate'],a.summary())
 
+    def test_archive_batch_matches_individual_observations_and_reduces_syncs(self):
+        with tempfile.TemporaryDirectory() as batched, tempfile.TemporaryDirectory() as individual:
+            observations=[]
+            for i,ts in enumerate((700,760,820,880,940)):
+                a=sqm.HistoryAggregate()
+                a.add([float(i+1),2.],[200.,41.])
+                observations.append(dict(sample(ts),aggregate=a.summary()))
+            with patch.object(sqm.os,'fsync') as sync:
+                sqm.append_archive_batch(batched,observations)
+                self.assertEqual(sync.call_count,2)
+            for row in observations:
+                sqm.append_archive(individual,row)
+            self.assertEqual(sqm.archive_document(sqm.archive_path(batched,0),0),
+                             sqm.archive_document(sqm.archive_path(individual,0),0))
+            with self.assertRaises(ValueError):
+                sqm.append_archive_batch(batched,observations+[observations[-1]])
+
     def test_archive_invalid_schema_and_deep_json_do_not_crash_overview(self):
         import overview
         with tempfile.TemporaryDirectory() as d:
