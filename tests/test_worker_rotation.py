@@ -401,6 +401,123 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[])
         self.assertFalse(self.v.path.exists())
 
+    def test_quorum_recovery_retains_idle_reference_during_sustained_load(self):
+        calls=[]
+        events=[]
+        notices=[]
+        def wait():
+            calls.append(1)
+            loaded=len(calls)>16
+            rtts=(None,None,39.) if len(calls)==17 else (35.,37.,39.) if loaded else (10.,12.,14.)
+            self.v.advance((100.,2.) if loaded else (.5,.5),rtts)
+        def paused():
+            self.assertTrue(self.clients[-1].closed)
+            self.assertEqual(self.v.writes,[])
+            self.assertIsNone(self.v.collector.previous)
+            self.assertEqual(len(self.v.collector.recent),0)
+            self.assertEqual(len(self.v.collector.quality),0)
+            self.assertEqual([len(b) for b in self.v.collector.baseline],[16]*3)
+            self.v.advance((100.,2.),(35.,37.,39.))
+        self.wait=wait
+        result=self.run_cycle(count=640,resync_notice=lambda *r:notices.append(r),
+            quorum_wait=paused,preserve_calibration=True,
+            lifecycle_notice=lambda **r:events.append(r))
+        self.assertEqual(result['samples'],640)
+        self.assertEqual(notices,[('started','probe_quorum_lost'),('completed','probe_quorum_lost')])
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+        self.assertEqual(self.rows[16]['raw_excess_ms'],25.)
+        self.assertIsNone(self.rows[16]['excess_ms'])
+        self.assertFalse(self.rows[16]['probe_quality'])
+        self.assertEqual(self.rows[18]['excess_ms'],25.)
+        self.assertTrue(self.rows[20]['probe_quality'])
+        self.assertEqual([list(b) for b in self.v.collector.baseline],[[10.]*16,[12.]*16,[14.]*16])
+        self.assertEqual(self.v.writes,[])
+        self.assertIn(dict(event='isolated_calibration_recovery',reason='probe_quorum_lost',
+                           outcome='preserved'),events)
+
+    def test_timing_recovery_retains_reference_but_not_recent_samples(self):
+        calls=[]
+        def wait():
+            calls.append(1)
+            loaded=len(calls)>16
+            self.v.advance((100.,2.) if loaded else (.5,.5),
+                           (35.,37.,39.) if loaded else (10.,12.,14.))
+            if len(calls)==17:
+                self.v.now+=2.
+        self.wait=wait
+        result=self.run_cycle(count=20,resync_notice=lambda *_:None,
+                              preserve_calibration=True)
+        self.assertEqual(result['rotations'],1)
+        self.assertTrue(self.rows[16]['baseline_ready'])
+        self.assertEqual(self.rows[16]['raw_excess_ms'],25.)
+        self.assertIsNone(self.rows[16]['excess_ms'])
+        self.assertFalse(self.rows[16]['probe_quality'])
+        self.assertEqual(self.v.writes,[])
+
+    def test_extended_quorum_pause_retains_reference_without_age_limit(self):
+        calls=[]
+        polls=[]
+        events=[]
+        def wait():
+            calls.append(1)
+            self.v.advance((.5,.5) if len(calls)<=16 else (100.,2.),
+                           (None,None,39.) if len(calls)==17 else (35.,37.,39.)
+                           if len(calls)>16 else (10.,12.,14.))
+        def paused(seconds):
+            polls.append(seconds)
+            self.v.advance((100.,2.),(35.,37.,39.))
+            if len(polls)==1:
+                self.v.now+=7*86400.
+        self.wait=wait
+        self.run_cycle(count=20,resync_notice=lambda *_:None,quorum_wait=lambda:None,
+            extended_quorum_wait=paused,preserve_calibration=True,
+            lifecycle_notice=lambda **r:events.append(r))
+        self.assertTrue(self.rows[15]['baseline_ready'])
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+        self.assertEqual(self.rows[16]['raw_excess_ms'],25.)
+        self.assertEqual([list(b) for b in self.v.collector.baseline],[[10.]*16,[12.]*16,[14.]*16])
+        self.assertIn(dict(event='isolated_calibration_recovery',reason='probe_quorum_lost',
+                           outcome='preserved'),events)
+        self.assertEqual(self.v.writes,[])
+
+    def test_continuous_quorum_reference_requires_original_generation_and_counter_epoch(self):
+        for fault in ('none','first_generation','later_generation','counter_reset','missing_generation'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                self.enable_local_shutdown_fixture()
+                calls=[]
+                polls=[]
+                accepted=[]
+                def wait():
+                    calls.append(1)
+                    self.v.advance((.5,.5) if len(calls)<=16 else (100.,2.),
+                                   (None,None,39.) if len(calls)==17 else (35.,37.,39.)
+                                   if len(calls)>16 else (10.,12.,14.))
+                    if len(self.rows)>=20:
+                        self.stop=True
+                def paused(seconds):
+                    polls.append(seconds)
+                    self.v.advance((100.,2.),(35.,37.,39.))
+                    if fault=='counter_reset' and len(polls)==1:
+                        self.v.counts=(0,0)
+                @contextmanager
+                def pause_boundary():
+                    yield 'new' if fault=='first_generation' or (
+                        fault=='later_generation' and len(polls)>1) else 'old'
+                self.wait=wait
+                result=self.run_cycle(count=None,local_shutdown=True,continuous_wan_wait=True,
+                    wan_wait=paused,quorum_wait=lambda:paused(2.),extended_quorum_wait=paused,
+                    resync_notice=lambda *_:None,pause_boundary=pause_boundary,
+                    accept_pause_generation=accepted.append,preserve_calibration=True,
+                    calibration_generation=None if fault=='missing_generation' else lambda:'old')
+                self.assertEqual(result['rotations'],1)
+                self.assertTrue(self.rows[15]['baseline_ready'])
+                self.assertEqual([r['baseline_ready'] for r in self.rows[16:]],
+                                 [fault=='none']*4)
+                self.assertEqual(self.rows[16]['raw_excess_ms'],25. if fault=='none' else None)
+                self.assertEqual(self.v.writes,[])
+                self.assertEqual(len(accepted),1)
+
     def test_pause_generation_change_requires_two_new_quorums(self):
         for kind in ('quorum','wan'):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
