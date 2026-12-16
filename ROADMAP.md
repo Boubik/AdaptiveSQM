@@ -179,3 +179,58 @@ See [security model and native acceptance matrix](docs/security.md).
 - [ ] Validate DSL, cable, fiber, wireless, cellular and satellite on different hardware and bandwidth ranges.
 
 Version 1.0.0 is the first general release, not a certification of production readiness. P0 checks remain required before recommending unattended production use; document reproducible results, resolve critical recovery or ownership bugs, and verify rollback. P1–P3 features can proceed independently unless they expose a safety defect. Do not publish private addresses or raw user logs.
+
+
+## AdaptiveSQM 2.0 — staged migration to Rust (planned)
+
+Decision: Rust is the preferred long-term implementation language for the
+daemon; continue stabilizing 1.x first. Do not start a wholesale rewrite
+or change the active runtime solely because the new language is faster in
+microbenchmarks. The 1.x code, deterministic fixtures and acceptance
+results are the executable reference, not disposable work.
+
+### Entry criteria (decision gate, not a calendar date)
+
+- [ ] Freeze a reproducible 1.x reference commit and document its actual
+  behavior, including the native source contracts and all remaining
+  limitations. Complete critical ownership/recovery/security acceptance,
+  target FreeBSD validation and a sustained soak before any production
+  replacement. An offline Rust proof of concept may precede the production
+  gate if it does not divert critical 1.x stabilization.
+- [ ] Capture matched-load CPU, memory, command-rate and latency
+  measurements; separate process-spawn cost from language/runtime cost.
+- [ ] Confirm Rust toolchain, supported OPNsense/FreeBSD ABIs, packaging,
+  build reproducibility and license/dependency maintenance.
+- [ ] Define shared versioned controller/IPC fixtures with deterministic
+  inputs, expected decisions, boundary cases and tolerated numeric error.
+
+### 2.0 implementation TODO
+
+- [ ] Safe-Rust controller core first, offline differential replay against
+  the Python reference (integer rate units, explicit clock and thresholds).
+- [ ] Bounded native FreeBSD adapters: counters, routing/address, ICMP,
+  Dummynet and optional passive BPF. Use a narrowly audited unsafe/FFI
+  boundary only where required; preserve exact-rate and generation proof.
+- [ ] Separate supervisor, privileged broker and unprivileged controller
+  processes; bounded IPC, descriptor allowlists, Capsicum and explicit
+  resource lifetimes. No new kernel module or worker network privileges.
+- [ ] Port recovery, writer exclusion, durable journal, learned advice,
+  health and diagnostic contracts; verify interruption at every write
+  boundary, clean upgrade/rollback and boot recovery.
+- [ ] Keep existing OPNsense PHP/Volt/JS GUI and configd/rc integration;
+  maintain migration compatibility, with Python remaining a test tool.
+- [ ] Compile outside production firewalls. Evaluate native pkg and
+  os-adaptive-sqm plugin packaging, signed reproducible artifacts,
+  supported architecture/ABI matrix and rollback.
+- [ ] Minimize dependencies; forbid unsafe in pure controller code;
+  document and review every unsafe block in platform adapters, fuzz
+  bounded parsers, audit dependencies and verify real Capsicum isolation.
+- [ ] Compare against 1.x under equivalent traffic; aspirational goals
+  below 1% of one CPU core and 20–40 MiB aggregate process RSS are
+  hypotheses, not acceptance evidence or performance promises.
+- [ ] Release 2.0 only after differential, native, security, migration,
+  fault injection and long-running acceptance are independently reviewed.
+
+No Rust runtime has been selected, installed or implemented by this
+roadmap entry. 1.x remains the supported development path until the
+entry criteria justify moving work to a separate 2.0 branch.
