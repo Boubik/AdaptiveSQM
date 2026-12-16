@@ -893,3 +893,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Two regression methods (including 32 serial epochs, one mocked
   library build/load) and unchanged independent preparation gates.
   Native mapping lifetime and process resource trends remain open.
+- [x] Normalize whitespace in private ps start identity; cover aligned
+  output and single-digit dates. Fix the new resource parser regression
+  reported by CI 49782467834. Document exact installed-commit-pinned
+  commands and target acceptance criteria. Corrected CI pending.
+- [x] Prior teardown commits 507c24a, 8d500fb and 564d71e passed
+  complete offline CI (49781745553, 49781853097, 49782023545).

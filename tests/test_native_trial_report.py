@@ -457,7 +457,13 @@ class TrialReportTests(unittest.TestCase):
     def test_resource_projection_rejects_foreign_duplicate_or_malformed_processes(self):
         good=b'10 11 0 20480 65536 Wed Dec 16  7:00:00 2026\n11 1 0 10240 32768 Wed Dec 16 07:00:00 2026\n'
         good=good.replace(b' 7:00:',b' 07:00:')
-        self.assertEqual(trial.process_rows(good,(10,11))[10]['rss_kib'],20480)
+        observed=trial.process_rows(good,(10,11))
+        self.assertEqual(observed[10]['rss_kib'],20480)
+        aligned=good.replace(b'Dec 16  07:',b'Dec   16 07:')
+        self.assertEqual(trial.process_rows(aligned,(10,11)),observed)
+        single_day=good.replace(b'Dec 16',b'Dec  6')
+        self.assertEqual(trial.process_rows(single_day,(10,11))[10]['start'],
+                         'Wed Dec 6 07:00:00 2026')
         for bad in (good.replace(b'10 11 0',b'12 11 0'),
                     good.replace(b'10 11 0',b'10 11 1998'),
                     good.replace(b'20480',b'999999'),

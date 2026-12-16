@@ -440,7 +440,7 @@ def process_rows(raw,pids):
         if len(fields)!=6 or not all(re.fullmatch(r'[0-9]{1,12}',v) for v in fields[:5]):
             raise ValueError('Invalid process row')
         pid,ppid,uid,rss,vsz=map(int,fields[:5])
-        start=fields[5]
+        start=' '.join(fields[5].split())
         if (pid not in pids or pid in rows or uid!=0 or not 0<rss<=vsz<=2**40 or
                 not re.fullmatch(r'[A-Za-z]{3} [A-Za-z]{3} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}',start)):
             raise ValueError('Unverified process row')
