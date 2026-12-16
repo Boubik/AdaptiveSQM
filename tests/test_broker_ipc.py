@@ -147,6 +147,29 @@ class BrokerIPCTests(unittest.TestCase):
         self.assertEqual(backend.events,[])
 
 
+    def test_final_liveness_callback_cannot_expire_or_revoke_authorization(self):
+        for fault in ('clock','closed','pending'):
+            with self.subTest(fault=fault):
+                backend=Backend()
+                now=[10.]
+                p=policy.Policy(SESSION,IDENTITY,ROUTE,(200000,40000),
+                    (40000,8000),(300000,60000),active=True,clock=lambda:now[0])
+                def alive():
+                    if backend.journal is None:
+                        return
+                    if fault=='clock':
+                        now[0]+=2.001
+                    elif fault=='closed':
+                        p.close()
+                    else:
+                        p.pending=None
+                with self.assertRaises(ValueError):
+                    ipc.execute(p,backend,request(),live_check=alive)
+                self.assertEqual(backend.events,['evidence','prepare'])
+                self.assertEqual(backend.rates,(200000,40000))
+                self.assertIsNotNone(backend.journal)
+                self.assertTrue(p.closed)
+
     def test_worker_death_after_prepare_blocks_dispatch(self):
         backend=Backend()
         session=self.session(backend)
