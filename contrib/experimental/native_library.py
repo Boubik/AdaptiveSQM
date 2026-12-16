@@ -52,22 +52,23 @@ def read_private(path,limit,*,mode=None):
 
 
 @contextmanager
-def _build_counter(source,expected_digest,guard):
-    if (type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
+def _build_counter(source,expected_digest,guard,*,kind='counter'):
+    if (type(kind) is not str or kind not in ('counter','route','address') or
+            type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
             type(expected_digest) is not str or
             not re.fullmatch(r'[0-9a-f]{64}',expected_digest) or
             digest(source)!=expected_digest or not callable(guard)):
         raise ValueError('Invalid pinned native source')
     guard()
-    with tempfile.TemporaryDirectory(prefix='asqm-counter-',dir='/tmp') as tmp:
+    with tempfile.TemporaryDirectory(prefix='asqm-'+kind+'-',dir='/tmp') as tmp:
         directory=Path(tmp)
         initial=protected_directory(directory)
         def check():
             if not os.path.samestat(initial,protected_directory(directory)):
                 raise ValueError('Native build directory replaced')
             guard()
-        cfile=directory/'counter.c'
-        library=directory/'counter.so'
+        cfile=directory/(kind+'.c')
+        library=directory/(kind+'.so')
         fd=os.open(cfile,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'wb') as stream:
             stream.write(source)
@@ -103,6 +104,16 @@ def counter_library(source,expected_digest,guard):
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root library build required')
     with _build_counter(source,expected_digest,guard) as library:
+        yield library
+
+
+@contextmanager
+def scope_library(kind,source,expected_digest,guard):
+    """Fixed read-only route/address build for stopped laboratory use."""
+    if (type(kind) is not str or kind not in ('route','address') or
+            platform.system()!='FreeBSD' or os.geteuid()!=0):
+        raise ValueError('Native root scope library build required')
+    with _build_counter(source,expected_digest,guard,kind=kind) as library:
         yield library
 
 
