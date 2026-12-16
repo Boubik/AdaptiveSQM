@@ -36,6 +36,34 @@ class HybridProbeTests(unittest.TestCase):
                         dict(recent_samples=0,latest_age_seconds=None,saturated=True)):
             self.assertFalse(plan(**context(passive=passive)).startswith('skip_'))
 
+    def test_deadline_margin_requests_early_active_rounds_without_cached_evidence(self):
+        for mode,age,expected in (('idle',4.2,'idle_deadline_margin'),
+                                  ('low_demand',2.2,'low_deadline_margin')):
+            fields=context(mode=mode,active_age=age)
+            self.assertTrue(plan(**fields).startswith('skip_'))
+            self.assertEqual(plan(**fields,deadline_margin=1.),expected)
+            self.assertEqual(plan(**dict(fields,pending=True),deadline_margin=1.),'strict')
+        for bad in (True,-.1,2.51,float('nan'),float('inf')):
+            with self.assertRaises(ValueError):
+                plan(**context(),deadline_margin=bad)
+            with self.assertRaises(ValueError):
+                CadenceTracker(deadline_margin=bad)
+
+    def test_deadline_margin_reduces_overrun_on_bounded_jitter_trace(self):
+        fields=context(mode='idle')
+        fields.pop('active_age')
+        fields.pop('active_quorum')
+        rows=[dict(fields,at=1.2*i,reference_replies=3,reference_excess_ms=1.)
+              for i in range(60)]
+        ordinary=compare(rows,idle_seconds=5,low_seconds=3,cautious=True)
+        margin=compare(rows,idle_seconds=5,low_seconds=3,cautious=True,deadline_margin=1.25)
+        self.assertGreater(ordinary['max_observed_active_gap_seconds'],5.)
+        self.assertLessEqual(margin['max_observed_active_gap_seconds'],5.)
+        self.assertGreater(margin['active_cycles'],ordinary['active_cycles'])
+        self.assertGreater(margin['saved_ping_invocations'],0)
+        self.assertGreater(margin['reasons']['idle_deadline_margin'],0)
+        self.assertEqual(margin['deadline_margin_seconds'],1.25)
+
     def test_invalid_inputs_fail_closed(self):
         for change in (dict(active_age=True),dict(active_age=float('nan')),dict(mode=[]),
                        dict(strict=1),dict(passive=dict(recent_samples=3,latest_age_seconds=None,saturated=False)),
