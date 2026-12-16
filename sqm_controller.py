@@ -6,6 +6,8 @@ import statistics
 TECH_MAX = 2000.0  # conservative supported native range, not measured capacity
 NO_GAIN_RETRY_INITIAL = 300
 NO_GAIN_RETRY_MAX = 1800
+RETRY_IDLE_SECONDS = 60
+RETRY_DEMAND_SECONDS = 30
 # The 32-bit dummynet ABI has a higher raw limit, but the CLI rounds
 # Gbit/s output to three decimals. Raising TECH_MAX requires exact native
 # observation and FreeBSD validation, not just a wider Python integer.
@@ -141,10 +143,13 @@ class Controller:
     All delay values are *excess* RTT, not absolute RTT. A single ICMP outlier
     never causes a reduction. Traffic is aggregate WAN throughput, not goodput.
     """
-    def __init__(self, floors, caps, low=20, high=30, severe=50, *, diagnostic_history=True):
-        if type(diagnostic_history) is not bool:
+    def __init__(self, floors, caps, low=20, high=30, severe=50, *, diagnostic_history=True, adaptive_retry=False):
+        if type(diagnostic_history) is not bool or type(adaptive_retry) is not bool:
             raise ValueError('Invalid controller diagnostics mode')
         self.diagnostic_history=diagnostic_history
+        self.adaptive_retry=adaptive_retry
+        self.retry_episode=None
+        self.retry_rearms=[0,0]
         self.floors, self.caps = floors, caps
         self.low, self.high = low, high
         self.severe = (severe+10, severe)
@@ -167,6 +172,8 @@ class Controller:
         self.feedback_result = None
 
     def reset(self):
+        self.retry_episode=None
+        self.retry_rearms=[0,0]
         self.learned_hint=[None,None]
         self.hist.clear()
         self.increase_ready_samples=0
@@ -195,6 +202,42 @@ class Controller:
         if not anchors:
             return [],[]
         return anchors,[row for row in rows if row[0]>=anchors[0][0]]
+
+    def observe_retry(self, now, rates, traffic, raw, delay, ready, quality, floor):
+        """Experimental one-shot early retry; never a capacity estimate."""
+        e=self.retry_episode
+        if e is None:
+            return
+        i=e['direction']
+        if (not self.adaptive_retry or self.probe is not None or self.feedback is not None or
+                not same_rates(rates,e['rates']) or not 0<now-e['last']<=2.5 or
+                now>=e['deadline'] or self.blocked_until[i]!=e['deadline'] or
+                ready is not True or quality is not True or
+                not all(type(v) in (int,float) and 0<=v<=self.low for v in (raw,delay)) or
+                not all(type(v) in (int,float) and 0<=v<=100000 for v in traffic)):
+            self.retry_episode=None
+            return
+        e['last']=now
+        idle=all(v<.05*r for v,r in zip(traffic,rates))
+        demand=traffic[i]>=(.90,.85)[i]*rates[i] and traffic[1-i]<.60*rates[1-i]
+        if idle:
+            if e['phase'] not in ('idle','idle_ready'):
+                e.update(phase='idle',since=now)
+            if now-e['since']>=RETRY_IDLE_SECONDS:
+                e['phase']='idle_ready'
+        elif demand and e['phase'] in ('idle_ready','demand'):
+            if e['phase']=='idle_ready':
+                e.update(phase='demand',since=now)
+            if (now-e['since']>=RETRY_DEMAND_SECONDS and
+                    now-e['failed_at']>=NO_GAIN_RETRY_INITIAL and now>=floor):
+                # Only release this exact local no-gain deadline. The
+                # normal clean-window, bounds and independent gain gates
+                # are still required; no retry scale or backoff reset.
+                self.blocked_until[i]=now
+                self.retry_rearms[i]+=1
+                self.retry_episode=None
+        else:
+            e.update(phase='waiting',since=now)
 
     def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False):
         p=self.probe; i=p['i']; self.probe=None
@@ -333,9 +376,11 @@ class Controller:
         self.metrics['window_samples']=self.metrics['samples_30s']
         self.metrics['observed_capacity_p90_15m']=[round(sorted(v for _,v in w)[math.ceil(.9*len(w))-1],2) if len(w)>=5 else None for w in self.capacity]
 
-    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None, trusted_hint_ceiling=False):
+    def step(self, now, rates, traffic, delay, baseline_ready=True, raw=None, probe_quality_ok=True, *, trusted_gain=None, trusted_hint_ceiling=False, retry_floor=0.):
         self.reason='hold'; self.last_result=self.feedback_result=None
         self.metrics={}
+        if self.adaptive_retry and (type(retry_floor) not in (int,float) or not math.isfinite(retry_floor) or retry_floor<0):
+            raise ValueError('Invalid trusted retry floor')
         if self.probe and trusted_gain=='hold':
             self.reason='trusted_write_cooldown'
             return None
@@ -357,6 +402,7 @@ class Controller:
                   all(0<=v<.50*r for v,r in zip(traffic,original)))
             return self.finish_probe(now,'trusted_evidence_lost',30,retain_hint=keep)
         raw=delay if raw is None else raw
+        self.observe_retry(now,rates,traffic,raw,delay,baseline_ready,probe_quality_ok,retry_floor)
         if raw is None:
             self.increase_ready_samples=0
             if self.feedback is not None:
@@ -477,6 +523,16 @@ class Controller:
 
     def applied(self, now, old, decision):
         i,new,reason=decision
+        self.retry_episode=None
+        if (self.adaptive_retry and reason=='rollback_probe_no_confirmed_gain' and
+                self.last_result is not None and self.last_result['outcome']=='no_confirmed_gain' and
+                self.last_result['direction']==NAMES[i] and self.last_result['old_mbps']==new and
+                self.last_result['tested_mbps']==old[i] and
+                self.blocked_until[i]>now+NO_GAIN_RETRY_INITIAL):
+            rates=list(old)
+            rates[i]=new
+            self.retry_episode=dict(direction=i,rates=tuple(rates),failed_at=now,last=now,
+                deadline=self.blocked_until[i],phase='waiting',since=now)
         if reason.startswith('increase_'):
             anchors,_=self.increase_window(now)
             samples=[x[1][i] for x in anchors if x[1][i]>=(.90,.85)[i]*old[i] and x[1][1-i]<.60*old[1-i]]
