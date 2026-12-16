@@ -166,6 +166,8 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertTrue(options['lean_poll'])
                 self.assertTrue(options['compact_poll'])
                 counter=options['verified_counter_source'] if verify_full else options['counter_source']
+                route_before=sqm.route_identity.call_count
+                address_before=sqm.wan_interface_observation.call_count
                 with options['cycle_boundary']():
                     self.assertTrue(held)
                     self.assertEqual(counter(),(100,200))
@@ -174,6 +176,15 @@ class MeasurementProfileTests(unittest.TestCase):
                         self.assertTrue(held)
                         self.assertEqual(counter(),(100,200))
                         self.assertEqual(options['probe_source'](),(10.,12.,14.))
+                # Only supplemental guard and echo checks are measured by
+                # this mock. The real collector still performs CLI evidence.
+                if native_scope:
+                    self.assertEqual(sqm.route_identity.call_count,route_before)
+                    self.assertEqual(sqm.wan_interface_observation.call_count,address_before)
+                else:
+                    self.assertEqual(sqm.route_identity.call_count-route_before,42)
+                    self.assertEqual(sqm.wan_interface_observation.call_count-address_before,
+                                     42+(40 if echo_native else 0))
                 return dict(schema=1,ok=True,samples=20)
             rounds=Mock()
             rounds.collect.return_value=(10.,12.,14.)
