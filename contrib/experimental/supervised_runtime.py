@@ -772,8 +772,16 @@ class LearnedRates:
     CHANGED_EPOCH_MAX_AGE=2*3600
     REFRESH_INTERVAL=300.
 
-    def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None):
+    def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None,
+                 checkpoint_period=0.,checkpoint_clock=time.monotonic):
+        if (type(checkpoint_period) not in (int,float) or
+                not 0<=checkpoint_period<=3600 or not callable(checkpoint_clock)):
+            raise ValueError('Invalid learned checkpoint cadence')
         self.path,self.policy,self.clock=Path(path),policy,clock
+        self.checkpoint_period=checkpoint_period
+        self.checkpoint_clock=checkpoint_clock
+        self.last_checkpoint=-math.inf
+        self.checkpoint_dirty=False
         self.entries=[None,None]
         # Latest independently confirmed step within this policy epoch.
         # Keep it separately from a higher persisted retracing target.
@@ -891,9 +899,18 @@ class LearnedRates:
         hints=self.hints()
         return dict(target_kbit=list(hints),reason=self.hint_reason(hints),writable=self.writable)
 
-    def save(self):
-        if not self.writable:
+    def save(self,*,urgent=False):
+        self.checkpoint_dirty=True
+        self.flush_due(urgent=urgent)
+
+    def flush_due(self,*,urgent=False):
+        """Batch positive advisory changes; revocations remain immediate."""
+        if not self.writable or not self.checkpoint_dirty:
             return
+        now=self.checkpoint_clock()
+        if not urgent and now-self.last_checkpoint<self.checkpoint_period:
+            return
+        self.last_checkpoint=now
         try:
             if self.scope is None:
                 row=dict(schema=1,identity=self.policy.identity,route=self.policy.route,entries=self.entries)
@@ -910,6 +927,7 @@ class LearnedRates:
                 if any(v is not None for v in secondary):
                     row.update(schema=3,last_confirmed=secondary)
             sqm.atomic_json(self.path,row)
+            self.checkpoint_dirty=False
         except (OSError,ValueError,TypeError,OverflowError):
             # Advisory persistence must never interrupt regulation.
             self.writable=False
@@ -973,7 +991,7 @@ class LearnedRates:
                             self.policy.identity,self.policy.route):
                         self.last_confirmed[i]=recent
                     elif recent is not None:
-                        self.save()
+                        self.save(urgent=True)
                     return self.decision(i,'retained','rollback_clean_load_ended',entry,after[i])
                 if entry is not None and entry['rate_kbit']>after[i]:
                     # Invalidate the higher target, but preserve a separate
@@ -988,19 +1006,19 @@ class LearnedRates:
                         self.entries[i]=recent[0]
                         self.provenance[i]=recent[1]
                         self.last_confirmed[i]=recent
-                        self.save()
+                        self.save(urgent=True)
                         return self.decision(i,'lowered','rollback_confirmed_step',entry,after[i])
                     self.entries[i]=None
                     self.provenance[i]=None
                     self.load_reason='expired_or_invalidated'
-                    self.save()
+                    self.save(urgent=True)
                     reason=('verified_reduction' if row.get('verified_rollback') is not True else
                             'advice_expired_or_out_of_bounds' if preserve else
                             'rollback_demand_or_traffic_uncertain' if clean else
                             'rollback_uncertain_or_congested')
                     return self.decision(i,'revoked',reason,entry,after[i])
                 if recent is not None and self.scope is not None:
-                    self.save()
+                    self.save(urgent=True)
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
@@ -1221,6 +1239,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     except (OSError,ValueError):
                         # Advisory logging must not interrupt regulation.
                         pass
+                learned.flush_due()
                 row=dict(row,learned_advice=learned.advice())
             if calibration is not None:
                 saved=calibration.observe(collector,same_generation=epoch==calibration_stamp)
@@ -1305,7 +1324,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {}),
                             **({'before_journal':before_journal} if prepared_native else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
-                        low=config.thresholds[0],scope=reader.source) if config.count is None else None
+                        low=config.thresholds[0],scope=reader.source,checkpoint_period=300.) if config.count is None else None
                     if not rotate_workers:
                         remaining=config.count-finite_samples if counter_fault_fallback else config.count
                         try:
