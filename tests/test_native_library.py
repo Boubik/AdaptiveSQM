@@ -347,3 +347,38 @@ class NativeLibraryTests(unittest.TestCase):
             self.assertFalse(owner.busy)
             self.assertIsNone(owner.active)
             reader.collect.assert_not_called()
+
+
+    def test_retirement_inside_counter_callback_cannot_publish_new_proof(self):
+        import native_counter_source as counters
+        for where in ('first','native','last','clock'):
+            with self.subTest(where=where):
+                reader=Mock()
+                row=dict(schema=1,ifindex=7,counters=[100,200])
+                reader.collect.return_value=row
+                cli=Mock(return_value=(100,200))
+                clock=Mock(return_value=10.)
+                source=counters.PinnedCounter(reader,'pppoe0',cli,
+                    parity_interval=1,max_parity_seconds=2.,clock=clock)
+                def revoke(value):
+                    source.retire()
+                    return value
+                if where=='first':
+                    cli.side_effect=lambda:revoke((100,200))
+                elif where=='last':
+                    cli.side_effect=[(100,200)]
+                    def read_cli():
+                        return (100,200) if cli.call_count==1 else revoke((100,200))
+                    cli.side_effect=read_cli
+                elif where=='native':
+                    reader.collect.side_effect=lambda _:revoke(row)
+                else:
+                    clock.side_effect=lambda:10. if clock.call_count==1 else revoke(10.)
+                with self.assertRaises(ValueError):
+                    source()
+                self.assertTrue(source.closed)
+                self.assertFalse(source.last_bracketed)
+                self.assertEqual(source.native_reads,0)
+                self.assertEqual(source.parity_checks,0)
+                self.assertIsNone(source.minimum)
+                self.assertIsNone(source.index)
