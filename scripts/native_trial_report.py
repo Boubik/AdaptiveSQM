@@ -263,7 +263,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     health=sqm.runtime_health(state,now)
     status=read(state/'status.json')
     phase=status.get('phase')
-    envelope=read(state/'isolated-metrics.json')
+    envelope=read(state/'isolated-metrics.json',65536)
     last=envelope.get('metrics')
     sample=None
     if (status.get('runtime')=='isolated' and
@@ -298,6 +298,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         events=None
     return dict(schema=1,installed_version=version,installed_commit=commit,
+                report_version=sqm.VERSION,report_version_matches=version==sqm.VERSION if version else None,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status=status),
@@ -312,6 +313,7 @@ def brief_report(row):
     learned decisions without exporting private session identifiers.
     """
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
+          'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
           'pause_history','last_stop','error')
     out={k:row[k] for k in keys if k in row}
@@ -336,7 +338,7 @@ def brief_report(row):
 class IntervalRefused(ValueError):
     """Fixed public refusal classification; never arbitrary exception text."""
     REASONS=frozenset(('unsafe_state','session_unavailable','metadata_unavailable',
-        'version_mismatch','session_changed','metrics_unavailable','metrics_identity',
+        'version_mismatch','report_version_mismatch','session_changed','metrics_unavailable','metrics_identity',
         'quorum_missing','sample_stale','commit_mismatch','counter_regression',
         'duration_invalid','clock_discrepancy','accounting_invalid','traffic_invalid',
         'observation_invalid','interval_invalid'))
@@ -344,6 +346,7 @@ class IntervalRefused(ValueError):
         if reason not in self.REASONS:
             raise ValueError('Unknown interval refusal')
         self.reason=reason
+        self.stage=None
         super().__init__(reason)
 
 
@@ -367,6 +370,8 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
             raise IntervalRefused('metadata_unavailable')
         if installed.get('version')!=status.get('version'):
             raise IntervalRefused('version_mismatch')
+        if status.get('version')!=sqm.VERSION:
+            raise IntervalRefused('report_version_mismatch')
         return (session,status['worker_pid'],status['supervisor_pid'],commit,status['version'])
     key=identity()
     metrics=sqm.load_metrics(state,now)
@@ -474,11 +479,24 @@ def interval_delta(first,second):
 def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):
     if type(seconds) is not int or not 10<=seconds<=300:
         raise IntervalRefused('interval_invalid')
-    first=capture()
+    def endpoint(stage):
+        try:
+            return capture()
+        except IntervalRefused as exc:
+            exc.stage=stage
+            raise
+    first=endpoint('start')
     if expected is not None and first[0][3]!=expected:
-        raise IntervalRefused('commit_mismatch')
+        exc=IntervalRefused('commit_mismatch')
+        exc.stage='start'
+        raise exc
     sleep(seconds)
-    return interval_delta(first,capture())
+    second=endpoint('end')
+    try:
+        return interval_delta(first,second)
+    except IntervalRefused as exc:
+        exc.stage='delta'
+        raise
 
 
 def main():
@@ -504,7 +522,10 @@ def main():
             return 0
         row=report(compact=args.compact or args.brief)
     except IntervalRefused as exc:
-        print(json.dumps(dict(schema=1,error='report_refused',reason=exc.reason)))
+        row=dict(schema=1,error='report_refused',reason=exc.reason)
+        if exc.stage in ('start','end','delta'):
+            row['stage']=exc.stage
+        print(json.dumps(row))
         return 2
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))
