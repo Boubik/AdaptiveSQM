@@ -21,6 +21,30 @@ class CapacityEvidenceTests(unittest.TestCase):
         self.assertEqual(c.summary(65)['sustained_age_seconds'],[60.,None])
         self.assertEqual(c.summary(906)['sustained_peak_15m_mbps'],[None,None])
 
+    def test_fast_capacity_samples_need_time_spaced_anchors(self):
+        c=sqm.CapacityEvidence()
+        for tick in range(1,13):
+            c.observe(tick*.25,RATES,(190.,1.),True)
+        self.assertEqual(c.summary(3.)['sustained_windows_15m'],[0,0])
+        c.observe(3.25,RATES,(190.,1.),True)
+        self.assertEqual(c.summary(3.25)['sustained_latest_mbps'],[190.,None])
+        self.assertEqual(c.summary(3.25)['sustained_windows_15m'],[1,0])
+        for tick in range(14,26):
+            c.observe(tick*.25,RATES,(190.,1.),True)
+        self.assertEqual(c.summary(6.25)['sustained_windows_15m'],[1,0])
+        c.observe(6.5,RATES,(190.,1.),True)
+        self.assertEqual(c.summary(6.5)['sustained_windows_15m'],[2,0])
+
+    def test_fast_capacity_burst_is_bounded_and_bad_quality_interrupts_window(self):
+        c=sqm.CapacityEvidence()
+        for tick in range(1,1001):
+            c.observe(tick*.001,RATES,(190.,1.),True)
+        self.assertLessEqual(len(c.pending[0]),32)
+        self.assertEqual(c.summary(1.)['sustained_windows_15m'],[0,0])
+        for tick in range(1,14):
+            c.observe(2+tick*.25,RATES,(190.,1.),tick!=11)
+        self.assertEqual(c.summary(5.25)['sustained_windows_15m'],[0,0])
+
     def test_latest_and_peak_separate_after_capacity_change(self):
         c=sqm.CapacityEvidence()
         for t in range(1,6): c.observe(t,RATES,(190.,1.),True)
