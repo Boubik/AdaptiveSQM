@@ -333,13 +333,27 @@ def brief_report(row):
     return out
 
 
+class IntervalRefused(ValueError):
+    """Fixed public refusal classification; never arbitrary exception text."""
+    REASONS=frozenset(('unsafe_state','session_unavailable','metadata_unavailable',
+        'version_mismatch','session_changed','metrics_unavailable','metrics_identity',
+        'quorum_missing','sample_stale','commit_mismatch','counter_regression',
+        'duration_invalid','clock_discrepancy','accounting_invalid','traffic_invalid',
+        'observation_invalid','interval_invalid'))
+    def __init__(self,reason):
+        if reason not in self.REASONS:
+            raise ValueError('Unknown interval refusal')
+        self.reason=reason
+        super().__init__(reason)
+
+
 def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     """Private in-memory identity plus a fresh, validated metrics snapshot."""
     now=time.time() if now is None else now
     state=Path(state)
     info=state.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
-        raise ValueError('Unsafe state directory')
+        raise IntervalRefused('unsafe_state')
     def identity():
         status=read(state/'status.json')
         installed=read(metadata)
@@ -347,18 +361,27 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
         session=status.get('runtime_session')
         if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
                 type(session) is not str or not re.fullmatch(r'[a-f0-9]{64}',session) or
-                type(commit) is not str or not re.fullmatch(r'[a-f0-9]{40}',commit) or
-                installed.get('version')!=status.get('version') or
                 any(type(status.get(k)) is not int or status[k]<=1 for k in ('worker_pid','supervisor_pid'))):
-            raise ValueError('No selected installed session')
+            raise IntervalRefused('session_unavailable')
+        if type(commit) is not str or not re.fullmatch(r'[a-f0-9]{40}',commit):
+            raise IntervalRefused('metadata_unavailable')
+        if installed.get('version')!=status.get('version'):
+            raise IntervalRefused('version_mismatch')
         return (session,status['worker_pid'],status['supervisor_pid'],commit,status['version'])
     key=identity()
     metrics=sqm.load_metrics(state,now)
-    if (type(metrics) is not dict or identity()!=key or
-            metrics.get('worker_pid')!=key[1] or metrics.get('supervisor_pid')!=key[2] or
-            metrics.get('version')!=key[4] or metrics.get('probe_quorum') is not True or
-            age(metrics.get('updated_at'),now) is None or age(metrics['updated_at'],now)>3):
-        raise ValueError('No fresh selected measurement')
+    if identity()!=key:
+        raise IntervalRefused('session_changed')
+    if type(metrics) is not dict:
+        raise IntervalRefused('metrics_unavailable')
+    if (metrics.get('worker_pid')!=key[1] or metrics.get('supervisor_pid')!=key[2] or
+            metrics.get('version')!=key[4]):
+        raise IntervalRefused('metrics_identity')
+    if metrics.get('probe_quorum') is not True:
+        raise IntervalRefused('quorum_missing')
+    freshness=age(metrics.get('updated_at'),now)
+    if freshness is None or freshness>3:
+        raise IntervalRefused('sample_stale')
     return key,metrics
 
 
@@ -367,22 +390,22 @@ def interval_delta(first,second):
     key,a=first
     other,b=second
     if key!=other:
-        raise ValueError('Installed session changed')
+        raise IntervalRefused('session_changed')
     pa,pb=performance_projection(a),performance_projection(b)
     def delta(x,y):
         if (type(x) not in (int,float) or type(y) not in (int,float) or
                 not 0<=x<=y<=2**53-1):
-            raise ValueError('Missing or regressed interval counter')
+            raise IntervalRefused('counter_regression')
         return y-x
     elapsed=delta(pa['elapsed_seconds'],pb['elapsed_seconds'])
     wall_elapsed=delta(a.get('updated_at'),b.get('updated_at'))
     if not 1<=elapsed<=310 or not 1<=wall_elapsed<=310:
-        raise ValueError('Invalid interval duration')
+        raise IntervalRefused('duration_invalid')
     # Both counters refer to published samples. Reject substantial wall
     # clock changes or inconsistent endpoints instead of normalizing a
     # questionable interval into a performance claim.
     if abs(wall_elapsed-elapsed)>3:
-        raise ValueError('Interval clock discrepancy')
+        raise IntervalRefused('clock_discrepancy')
     cpu=delta(pa['broker_and_reaped_children_cpu_seconds'],pb['broker_and_reaped_children_cpu_seconds'])
     samples=delta(a.get('samples_total'),b.get('samples_total'))
     writes=delta(a.get('writes_total'),b.get('writes_total'))
@@ -390,11 +413,11 @@ def interval_delta(first,second):
     for row in (a,b):
         n,w,g=(row.get(k) for k in ('samples_total','writes_total','independently_confirmed_gains'))
         if (not all(type(v) is int for v in (n,w,g)) or not 0<=g<=w<=n<=2**53-1):
-            raise ValueError('Inconsistent cumulative interval counters')
+            raise IntervalRefused('accounting_invalid')
     if (not all(type(v) is int for v in (samples,writes,gains)) or
             not 0<samples or writes>samples or gains>samples or cpu/elapsed>1024 or
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
-        raise ValueError('Incomplete interval accounting')
+        raise IntervalRefused('accounting_invalid')
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
     peak_a,peak_b=pa['broker_peak_rss_kib'],pb['broker_peak_rss_kib']
     peak=None if peak_a is None or peak_b is None else dict(initial_kib=peak_a,final_kib=peak_b,
@@ -405,12 +428,12 @@ def interval_delta(first,second):
         if (type(values) is not list or len(values)!=2 or
                 any(type(v) is not int or not 0<=v<=min(2**53-1,row['samples_total']*100000000)
                     for v in values)):
-            raise ValueError('Invalid interval traffic accounting')
+            raise IntervalRefused('traffic_invalid')
         return values
     if 'traffic_sample_sum_milli_mbps' in a and 'traffic_sample_sum_milli_mbps' in b:
         sums=[delta(x,y) for x,y in zip(traffic_sums(a),traffic_sums(b))]
         if max(sums)>samples*100000000:
-            raise ValueError('Inconsistent interval traffic accounting')
+            raise IntervalRefused('traffic_invalid')
         load=[round(v/samples/1000,3) for v in sums]
     wall=None
     if pa['native_command_wall_seconds'] is not None and pb['native_command_wall_seconds'] is not None:
@@ -425,7 +448,7 @@ def interval_delta(first,second):
         counts={k:delta(oa.get(k,0),ob.get(k,0)) for k in
                 ('full_samples','idle_samples','low_demand_samples')}
         if sum(counts.values())!=samples or counts['full_samples']<writes:
-            raise ValueError('Inconsistent interval observation counts')
+            raise IntervalRefused('observation_invalid')
         observation=dict(counts,telemetry_only_percent=round(
             100*(counts['idle_samples']+counts['low_demand_samples'])/samples,2))
     return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
@@ -450,10 +473,10 @@ def interval_delta(first,second):
 
 def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time.sleep):
     if type(seconds) is not int or not 10<=seconds<=300:
-        raise ValueError('Interval must be 10–300 seconds')
+        raise IntervalRefused('interval_invalid')
     first=capture()
     if expected is not None and first[0][3]!=expected:
-        raise ValueError('Installed commit mismatch')
+        raise IntervalRefused('commit_mismatch')
     sleep(seconds)
     return interval_delta(first,capture())
 
@@ -480,6 +503,9 @@ def main():
                              indent=None if args.compact else 2))
             return 0
         row=report(compact=args.compact or args.brief)
+    except IntervalRefused as exc:
+        print(json.dumps(dict(schema=1,error='report_refused',reason=exc.reason)))
+        return 2
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2
