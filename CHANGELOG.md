@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — RC5 development
+## 1.17.0-rc5 — controlled target candidate (not released)
 - Preserve the already learned idle RTT reference across verified same-epoch ICMP quorum recovery and bounded counter timing resynchronization in the continuous isolated runtime. No wall-clock expiry for that reference, including extended pauses and continuous demand. Reset all transient RTT/counter/quality/gain state; fresh measurements and normal authorization remain mandatory. Unknown or changed generation, counter regression, route absence/change and new measurement epochs retain conservative invalidation. Do not learn a congested link as idle baseline or restore a reference across service restarts.
 - Report whether recovery preserved calibration or requires relearning in bounded diagnostics and GUI logs. Live target validation and final candidate packaging remain pending.
 
