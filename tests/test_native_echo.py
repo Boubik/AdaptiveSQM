@@ -319,3 +319,47 @@ class EchoTests(unittest.TestCase):
             self.assertEqual(caught.exception.reason,'echo_setup')
             self.assertNotIn('/private/path',str(caught.exception))
             guard.assert_called_once()
+
+
+    def test_retirement_during_round_cannot_publish_success(self):
+        from unittest.mock import Mock
+        rounds=Mock()
+        source=echo.EchoSource(rounds,Mock())
+        def revoke(_):
+            source.retire()
+            return (10.,11.,12.)
+        rounds.collect.side_effect=revoke
+        with self.assertRaises(ValueError):
+            source()
+        self.assertTrue(source.closed)
+        self.assertEqual(source.completed,0)
+        self.assertIsNone(source.rounds)
+        self.assertIsNone(source.transport)
+
+    def test_finite_echo_factory_is_single_use_including_setup_failure(self):
+        from contextlib import contextmanager
+        from unittest.mock import Mock
+        names=tuple(echo.socket.inet_ntoa(v) for v in TARGETS)
+        for fail in (False,True):
+            opened=[]
+            @contextmanager
+            def transport(*args):
+                opened.append(True)
+                if fail:
+                    raise OSError('fixture')
+                yield Mock()
+            with patch.object(echo,'freebsd_echo_transport',side_effect=transport):
+                factory=echo.finite_echo_factory(LOCAL,Mock(return_value=LOCAL))
+                if fail:
+                    with self.assertRaises(ValueError):
+                        with factory('pppoe0',names,Mock()):
+                            self.fail('unexpected source')
+                else:
+                    with factory('pppoe0',names,Mock()):
+                        with self.assertRaisesRegex(ValueError,'already consumed'):
+                            with factory('pppoe0',names,Mock()):
+                                self.fail('overlapping echo')
+                with self.assertRaisesRegex(ValueError,'already consumed'):
+                    with factory('pppoe0',names,Mock()):
+                        self.fail('reused echo factory')
+            self.assertEqual(opened,[True])
