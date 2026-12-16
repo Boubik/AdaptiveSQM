@@ -166,3 +166,60 @@ class TelemetryTests(unittest.TestCase):
             p.project(sample(sequence=3,observed_rates_kbit=[205000,40000],
                 verified_rates_kbit=[205000,40000],gain_confirmed=True))
         self.assertEqual((p.sequence,p.writes,p.gains),(2,1,1))
+
+
+    def test_native_command_failures_preserve_exception_and_fixed_accounting(self):
+        from unittest.mock import patch
+        import subprocess
+        sqm=telemetry.sqm
+        failures=(subprocess.TimeoutExpired(['private'],.85),
+                  subprocess.CalledProcessError(2,['private'],stderr='private'),
+                  OSError('private'))
+        with patch.object(sqm,'COMMAND_COUNTS',{}), \
+             patch.object(sqm,'COMMAND_WALL_SECONDS',{}), \
+             patch.object(sqm,'COMMAND_FAILURE_COUNTS',{}):
+            for failure in failures:
+                with patch.object(sqm.subprocess,'check_output',side_effect=failure):
+                    with self.assertRaises(type(failure)) as caught:
+                        sqm.run('/sbin/ping','private',timeout=.85)
+                    self.assertIs(caught.exception,failure)
+            with patch.object(sqm.subprocess,'check_output',return_value='ok'):
+                self.assertEqual(sqm.run('/sbin/ping','private'),'ok')
+            with patch.object(sqm.subprocess,'check_output',side_effect=failures[0]):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    sqm.run('/usr/bin/other','private')
+            counts,wall,outcomes=telemetry.Publisher.command_accounting()
+            self.assertEqual(counts['ping'],4)
+            self.assertEqual(outcomes['ping'],dict(timeout=1,nonzero_exit=1,os_error=1))
+            self.assertTrue(sqm.valid_command_failures(outcomes,counts))
+            self.assertNotIn('private',str(outcomes))
+            self.assertNotIn('other',outcomes)
+            for change in (dict(outcomes,ping=dict(timeout=True,nonzero_exit=1,os_error=1)),
+                           dict(outcomes,ping=dict(timeout=3,nonzero_exit=1,os_error=1)),
+                           dict(outcomes,ping=dict(timeout=1,nonzero_exit=1,private=1))):
+                self.assertFalse(sqm.valid_command_failures(change,counts))
+
+    def test_publisher_reports_local_session_failures_only(self):
+        import tempfile
+        from unittest.mock import patch
+        sqm=telemetry.sqm
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(sqm,'COMMAND_COUNTS',{'ping':10}), \
+             patch.object(sqm,'COMMAND_WALL_SECONDS',{'ping':2.}), \
+             patch.object(sqm,'COMMAND_FAILURE_COUNTS',{('ping','timeout'):3}):
+            state=Path(tmp)
+            publisher=telemetry.Publisher(state,'a'*64,12,13,'performance',clock=lambda:100.)
+            sqm.COMMAND_COUNTS['ping']=13
+            sqm.COMMAND_FAILURE_COUNTS[('ping','timeout')]=4
+            sqm.COMMAND_FAILURE_COUNTS[('ping','nonzero_exit')]=1
+            with patch.object(publisher,'selected'), \
+                 patch.object(sqm,'publish_ephemeral_json') as publish, \
+                 patch.object(publisher,'write_history') as history,patch.object(sqm,'emit'):
+                publisher.publish(sample(probe_replies_ms=[1.,2.,3.]),now=100.)
+            metrics=publish.call_args.args[2]['metrics']
+            self.assertEqual(metrics['subprocess_calls_total']['ping'],3)
+            self.assertEqual(metrics['subprocess_failures_total']['ping'],
+                             dict(timeout=1,nonzero_exit=1,os_error=0))
+            self.assertNotIn('subprocess_failures_total',history.call_args.args[2])
+            with self.assertRaises(ValueError):
+                telemetry.Projection().project(sample(subprocess_failures_total={}))
