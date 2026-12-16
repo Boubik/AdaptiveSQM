@@ -25,6 +25,7 @@ class PinnedScope:
         self.native_reads=0
         self.parity_checks=0
         self.address_checks=0
+        self.failure=None
 
     def retire(self):
         self.closed=True
@@ -40,11 +41,15 @@ class PinnedScope:
     def read(self,*,verify=False):
         if self.closed or type(verify) is not bool:
             raise ValueError('Native scope unavailable')
+        stage='scope_unpinned'
         try:
             if self.expected is None and not verify:
                 raise ValueError('Native scope not pinned')
+            stage='scope_cli_before'
             first=(self.cli_routes(),self.cli_addresses()) if verify else None
+            stage='scope_address'
             index,rows=self.addresses()
+            stage='scope_route'
             routes=tuple(self.route_reader.collect(t) for t in self.targets)
             for route in routes:
                 if (type(route) is not tuple or len(route)!=3 or
@@ -52,13 +57,17 @@ class PinnedScope:
                         type(route[1]) is not str or
                         (route[1] and str(IPv4Address(route[1]))!=route[1])):
                     raise ValueError('Native route scope changed')
+            stage='scope_address'
             if self.addresses()!=(index,rows):
                 raise ValueError('Native address changed during route observation')
             observed=(index,rows,routes)
             if verify:
+                stage='scope_cli_after'
                 last=(self.cli_routes(),self.cli_addresses())
+                stage='scope_parity'
                 if first!=last or first!=(tuple(v[:2] for v in routes),rows):
                     raise ValueError('Native scope CLI parity failed')
+            stage='scope_epoch'
             if self.expected is not None and observed!=self.expected:
                 raise ValueError('Pinned native scope changed')
             self.expected=observed
@@ -66,6 +75,7 @@ class PinnedScope:
             self.parity_checks+=int(verify)
             return self.local
         except BaseException:
+            self.failure=stage
             self.retire()
             raise
 
@@ -79,5 +89,6 @@ class PinnedScope:
             self.address_checks+=1
             return self.local
         except BaseException:
+            self.failure='scope_address'
             self.retire()
             raise
