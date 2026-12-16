@@ -405,6 +405,31 @@ class LearnedRatesTests(unittest.TestCase):
         return self.learned.observe(dict(observed_rates_kbit=list(before),verified_rates_kbit=list(after),
                                  committed=committed,gain_confirmed=confirmed))
 
+    def test_positive_checkpoint_is_coalesced_but_lowering_is_immediate(self):
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,
+            checkpoint_period=300.,checkpoint_clock=lambda:self.now)
+        with patch.object(sqm,'atomic_json',wraps=sqm.atomic_json) as write:
+            self.event((155000,30000),(159650,30000),committed=True)
+            self.event((159650,30000),(159650,30000),confirmed=True)
+            self.assertEqual(write.call_count,1)
+            self.now+=10
+            self.event((159650,30000),(164400,30000),committed=True)
+            self.event((164400,30000),(164400,30000),confirmed=True)
+            self.assertEqual(self.learned.hints(),(164400,None))
+            self.assertEqual(write.call_count,1)
+            self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),
+                             (159650,None))
+            self.now+=290
+            self.learned.flush_due()
+            self.assertEqual(write.call_count,2)
+            self.learned.flush_due()
+            self.assertEqual(write.call_count,2)
+            self.now+=1
+            self.event((164400,30000),(155000,30000),committed=True)
+            self.assertEqual(write.call_count,3)
+            self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),
+                             (None,None))
+
     def test_only_independently_confirmed_gain_persists_and_latest_wins(self):
         self.event((155000,30000),(159650,30000),committed=True)
         self.assertFalse(self.path.exists())
