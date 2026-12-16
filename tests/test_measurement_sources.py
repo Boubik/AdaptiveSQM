@@ -24,6 +24,13 @@ class SourceOwnershipTests(unittest.TestCase):
                 raise RuntimeError('fixture')
         self.assertTrue(pair.closed)
         self.assertTrue(collector.retired)
+        self.assertIsNone(pair._collector)
+        for key in ('reader','clock','counters','probes','verified_counters','counter_bracketed'):
+            self.assertIsNone(getattr(collector,key))
+        pair.retire()
+        collector.retire()
+        with self.assertRaises(ValueError):
+            collector.check_route()
         self.assertIsNone(collector.previous)
         self.assertEqual(len(collector.baseline[0]),0)
         for call in (pair.counters,pair.probes,collector.read_counters,collector.probe_replies):
