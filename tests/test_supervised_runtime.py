@@ -1129,3 +1129,93 @@ class PreparedCounterTests(unittest.TestCase):
                 if fault=='generation':
                     self.assertEqual(counter.call_count,int(combined))
                 runtime.trusted_measurements.cli_sources.assert_not_called()
+
+
+class RenewalCancellationTests(unittest.TestCase):
+    def test_wan_and_reload_refuse_stop_or_expiry_during_observation(self):
+        from contextlib import nullcontext
+        for mode in ('wan','reload'):
+            for fault in ('stop','expiry'):
+                for trigger in (1,2):
+                    with self.subTest(mode=mode,fault=fault,trigger=trigger):
+                        now=[0.]
+                        stopped=[False]
+                        count=[0]
+                        gate=Mock()
+                        gate.hold.side_effect=lambda *a,**k:nullcontext('new')
+                        def observe(*args,**kwargs):
+                            count[0]+=1
+                            if count[0]==trigger:
+                                if fault=='stop':
+                                    stopped[0]=True
+                                else:
+                                    now[0]+=121.
+                            return ({},{},())
+                        def sleep(seconds):
+                            now[0]+=seconds
+                        with patch.object(runtime,'route_rebind_observation',side_effect=observe), \
+                             patch.object(runtime,'reset_observation',side_effect=observe), \
+                             patch.object(runtime,'archive_reset') as archive, \
+                             patch.object(runtime,'restore_rebound_pair') as restore:
+                            fn=runtime.settle_route_rebind if mode=='wan' else runtime.settle_reset
+                            with self.assertRaises(ValueError):
+                                fn(gate,'old',Mock(),Mock(),(155000,30000),
+                                    stopping=lambda:stopped[0],progress=Mock(),
+                                    clock=lambda:now[0],sleep=sleep)
+                            archive.assert_not_called()
+                            restore.assert_not_called()
+                        self.assertEqual(count[0],trigger)
+
+    def test_continuous_wan_stop_during_final_observation_is_precommit_stop(self):
+        from contextlib import nullcontext
+        now=[0.]
+        stopped=[False]
+        count=[0]
+        gate=Mock()
+        gate.hold.side_effect=lambda *a,**k:nullcontext('old')
+        def observe(*args,**kwargs):
+            count[0]+=1
+            if count[0]==2:
+                stopped[0]=True
+            return ({},{},())
+        def sleep(seconds):
+            now[0]+=seconds
+        with patch.object(runtime,'route_rebind_observation',side_effect=observe), \
+             patch.object(runtime,'archive_reset') as archive, \
+             patch.object(runtime,'restore_rebound_pair') as restore:
+            with self.assertRaises(runtime.WanRenewalStopped):
+                runtime.settle_route_rebind(gate,'old',Mock(),Mock(),(155000,30000),
+                    stopping=lambda:stopped[0],progress=Mock(),clock=lambda:now[0],
+                    sleep=sleep,continuous=True,follow_generation=True)
+            archive.assert_not_called()
+            restore.assert_not_called()
+
+    def test_archive_cancellation_preserves_original_journal(self):
+        for fault in ('before_archive','final_guard','none'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/'recovery.json'
+                journal=dict(initial=[155.,30.],allowed=[[155.,30.]])
+                path.write_text(json.dumps(journal))
+                backend=Mock(path=path)
+                stopped=[fault=='before_archive']
+                def guard():
+                    if fault=='final_guard':
+                        stopped[0]=True
+                backend.guard.side_effect=guard
+                def check():
+                    if stopped[0]:
+                        raise ValueError('cancelled')
+                observation=(journal,{'route':'fixture'},())
+                with patch.object(runtime,'sync_dir') as sync, \
+                     patch.object(runtime.sqm,'atomic_json',side_effect=lambda p,row:p.write_text(json.dumps(row))), \
+                     patch.object(runtime.sqm,'bounded_private_json',side_effect=lambda p,n:json.loads(p.read_text())):
+                    if fault=='none':
+                        runtime.archive_reset(backend,observation,lambda:observation,check=check)
+                        self.assertFalse(path.exists())
+                        sync.assert_called_once_with(path.parent)
+                    else:
+                        with self.assertRaises(ValueError):
+                            runtime.archive_reset(backend,observation,lambda:observation,check=check)
+                        self.assertEqual(json.loads(path.read_text()),journal)
+                        sync.assert_not_called()
+                self.assertEqual((path.parent/'last-reload-recovery.json').exists(),fault!='before_archive')
