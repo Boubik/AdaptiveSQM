@@ -196,6 +196,25 @@ class NativeBackendTests(unittest.TestCase):
         self.assertEqual(f.writes,[])
         self.assertTrue(f.policy.closed)
 
+    def test_native_final_dispatch_callback_cannot_expire_or_revoke_authorization(self):
+        for fault in ('clock','closed','pending'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(Path(tmp)/'recovery.json')
+                def dispatch():
+                    if fault=='clock':
+                        f.now+=2.001
+                    elif fault=='closed':
+                        f.policy.close()
+                    else:
+                        f.policy.pending=None
+                f.backend.dispatch_check=dispatch
+                with self.assertRaises(ValueError):
+                    f.execute()
+                self.assertTrue(f.policy.closed)
+                self.assertEqual(f.writes,[])
+                self.assertEqual(f.live[1],(200.,40.))
+                self.assertEqual(sqm.read_recovery(f.path)['allowed'],[[200.,40.],[195.,40.]])
+
     def test_external_change_never_prepares(self):
         f=self.f
         f.live=(f.live[0],(201.,40.),f.live[2])
