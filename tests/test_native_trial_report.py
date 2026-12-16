@@ -320,6 +320,26 @@ class TrialReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial.interval_delta((key,a),(('b'*64,*key[1:]),b))
 
+    def test_interval_rejects_clock_jump_and_invalid_cumulative_accounting(self):
+        key=('a'*64,10,11,'c'*40,'version')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=2.,
+            samples_total=90,writes_total=5,independently_confirmed_gains=3,
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100))
+        b=dict(a,updated_at=1062.,worker_elapsed_seconds=160.,worker_cpu_seconds=4.,
+            samples_total=150,writes_total=6,independently_confirmed_gains=4)
+        result=trial.interval_delta((key,a),(key,b))
+        self.assertEqual(result['interval_seconds'],60.)
+        self.assertEqual(result['published_wall_interval_seconds'],62.)
+        self.assertEqual(result['clock_difference_seconds'],2.)
+        for changed in (dict(b,updated_at=1064.),dict(b,updated_at=1056.),
+                        dict(b,samples_total=100,writes_total=101),
+                        dict(b,writes_total=6,independently_confirmed_gains=7),
+                        dict(b,samples_total=150.)):
+            with self.assertRaises(ValueError):
+                trial.interval_delta((key,a),(key,changed))
+        with self.assertRaises(ValueError):
+            trial.interval_delta((key,dict(a,writes_total=2)),(key,b))
+
     def test_interval_commit_mismatch_does_not_sleep(self):
         from unittest.mock import Mock
         sleep=Mock()
