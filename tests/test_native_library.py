@@ -54,7 +54,7 @@ class NativeLibraryTests(unittest.TestCase):
                 paths.append(directory)
                 self.assertEqual((directory/(kind+'.c')).read_bytes(),self.source)
                 self.assertEqual(directory.stat().st_mode&0o777,0o700)
-                (directory/(kind+'.so')).write_bytes(b'\\x7fELFfixture')
+                (directory/(kind+'.so')).write_bytes(b'\x7fELFfixture')
             with patch.object(lib.platform,'system',return_value='FreeBSD'), \
                     patch.object(lib.os,'geteuid',return_value=os.geteuid()), \
                     patch.object(lib.subprocess,'run',side_effect=compile_fixture), \
