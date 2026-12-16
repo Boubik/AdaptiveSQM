@@ -281,6 +281,18 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(confirmed),confirmed)
 
 
+    def test_refreshed_learned_decision_requires_exact_rate(self):
+        row=dict(ts=STAMP,event='isolated_learned_decision',direction='down',
+            outcome='refreshed',reason='sustained_clean_load',prior_hint_mbps=159.65,
+            hint_mbps=159.65,verified_rate_mbps=159.65,writable=False,error='private')
+        out=d.project_event(row)
+        self.assertEqual(out['outcome'],'refreshed')
+        self.assertFalse(out['writable'])
+        self.assertNotIn('error',out)
+        for changes in (dict(prior_hint_mbps=None),dict(hint_mbps=155.),
+                        dict(reason='independent_gain'),dict(verified_rate_mbps=155.)):
+            self.assertIsNone(d.project_event(dict(row,**changes)))
+
     def test_lowered_advice_is_exact_verified_rate_and_does_not_export_provenance(self):
         row=dict(ts=STAMP,event='isolated_learned_decision',direction='down',
             outcome='lowered',reason='rollback_confirmed_step',prior_hint_mbps=186.9,
