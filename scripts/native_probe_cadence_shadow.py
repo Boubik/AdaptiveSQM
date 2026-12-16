@@ -32,7 +32,7 @@ def workload(samples):
             reference_replies=replies,reference_excess_ms=excess)
 
 
-def fault_matrix(*,idle_seconds,low_seconds,cautious):
+def fault_matrix(*,idle_seconds,low_seconds,cautious,phase_offsets=5):
     """Sweep short faults over every phase of a quiet five-second period.
 
     The reference is synthetic and never available on a skipped cycle.
@@ -40,16 +40,18 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious):
     is deliberately optimistic; an active-only fault may not appear in TCP.
     """
     from collections import Counter
+    if type(phase_offsets) is not int or phase_offsets not in (5,30):
+        raise ValueError('Invalid fault matrix phase budget')
     result=[]
     for mode in ('idle','low_demand'):
         for fault in ('quorum_loss','high_rtt'):
             for duration in range(1,6):
                 counts=Counter()
                 worst=None
-                for offset in range(5):
+                for offset in range(phase_offsets):
                     start=15+offset
                     rows=[]
-                    for i in range(32):
+                    for i in range(27+phase_offsets):
                         bad=start<=i<start+duration
                         missing=bad and fault=='quorum_loss'
                         rows.append(dict(at=float(i),mode=mode,ready=True,pending=False,
@@ -68,7 +70,7 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious):
                     delay=event['max_detection_delay_seconds']
                     if delay is not None:
                         worst=delay if worst is None else max(worst,delay)
-                result.append(dict(mode=mode,fault=fault,duration_seconds=duration,cases=5,
+                result.append(dict(mode=mode,fault=fault,duration_seconds=duration,cases=phase_offsets,
                     detected=counts['detected'],missed=counts['missed'],
                     saved_ping_invocations=counts['saved_ping_invocations'],
                     max_detection_delay_seconds=worst))
@@ -76,15 +78,57 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious):
                 cautious_requalification=cautious,cases=sum(r['cases'] for r in result),groups=result)
 
 
+def balanced_matrix():
+    """Equal phase representation for 1, 2, 3 and 5 second cadences.
+
+    The 30 offset sweep is a common multiple of the candidate periods.
+    Every mode/fault/duration gets the same number of completed cases.
+    Report both policies on exactly the same synthetic traces. Never
+    extrapolate missed-episode frequency to a real WAN.
+    """
+    variants=[]
+    offsets=30
+    for cautious in (False,True):
+        for idle,low in ((1,1),(2,2),(3,2),(5,3)):
+            matrix=fault_matrix(idle_seconds=idle,low_seconds=low,cautious=cautious,
+                                phase_offsets=offsets)
+            groups=matrix['groups']
+            cases=matrix['cases']
+            detected=sum(r['detected'] for r in groups)
+            missed=sum(r['missed'] for r in groups)
+            saved=sum(r['saved_ping_invocations'] for r in groups)
+            reference=cases*(27+offsets)*3
+            delays=[r['max_detection_delay_seconds'] for r in groups
+                    if r['max_detection_delay_seconds'] is not None]
+            matrix['summary']=dict(detected=detected,missed=missed,
+                missed_one_second=sum(r['missed'] for r in groups if r['duration_seconds']==1),
+                max_detection_delay_seconds=max(delays) if delays else None,
+                reference_ping_invocations=reference,
+                saved_ping_invocations=saved,
+                saved_ping_percent=round(100*saved/reference,2))
+            if detected+missed!=cases or not 0<=saved<=reference:
+                raise ValueError('Invalid balanced fault accounting')
+            variants.append(matrix)
+    return dict(schema=1,production_authorization=False,phase_offsets=offsets,
+                cases_per_variant=600,variants=variants,
+                note='Balanced synthetic cases, not real outage probabilities or production authorization.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=3600)
     parser.add_argument('--compare-cadence',action='store_true',
                         help='Compare identical synthetic traces at 1/1, 2/2, 3/2 and 5/3 seconds')
-    parser.add_argument('--fault-matrix',action='store_true',help='Sweep synthetic short faults at all phase offsets')
+    parser.add_argument('--fault-matrix',action='store_true',help='Sweep synthetic short faults at five phase offsets')
+    parser.add_argument('--balanced-fault-matrix',action='store_true',
+                        help='Compare both policies on 30 phase offsets per fault group')
     parser.add_argument('--cautious',action='store_true',help='Require two clean full active rounds before skipping')
     args=parser.parse_args()
-    if args.fault_matrix:
+    if args.balanced_fault_matrix:
+        if args.fault_matrix or args.compare_cadence or args.cautious:
+            parser.error('Balanced fault matrix already includes all variants and both policies')
+        result=balanced_matrix()
+    elif args.fault_matrix:
         result=dict(schema=1,production_authorization=False,variants=[
             fault_matrix(idle_seconds=idle,low_seconds=low,cautious=args.cautious)
             for idle,low in ((1,1),(2,2),(3,2),(5,3))],

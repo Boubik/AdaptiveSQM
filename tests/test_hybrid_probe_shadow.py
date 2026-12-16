@@ -5,7 +5,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
-from native_probe_cadence_shadow import workload,fault_matrix
+from native_probe_cadence_shadow import workload,fault_matrix,balanced_matrix
 from hybrid_probe_shadow import plan,compare,CadenceTracker,PairedChanges
 
 
@@ -265,3 +265,46 @@ class HybridProbeTests(unittest.TestCase):
                 self.assertEqual(tracker.begin(float(i),**fields),'active_requalification')
                 tracker.complete(float(i),3,excess_ms=1.)
             self.assertEqual(tracker.begin(8.,**fields),'skip_low')
+
+    def test_balanced_fault_matrix_compares_equal_phase_budgets(self):
+        result=balanced_matrix()
+        self.assertFalse(result['production_authorization'])
+        self.assertEqual(result['phase_offsets'],30)
+        self.assertEqual(result['cases_per_variant'],600)
+        self.assertEqual(len(result['variants']),8)
+        for variant in result['variants']:
+            summary=variant['summary']
+            self.assertEqual(variant['cases'],600)
+            self.assertEqual(summary['detected']+summary['missed'],600)
+            self.assertEqual(summary['reference_ping_invocations'],600*57*3)
+            self.assertTrue(all(r['cases']==30 for r in variant['groups']))
+            self.assertEqual(summary['missed'],sum(r['missed'] for r in variant['groups']))
+            self.assertEqual(summary['missed_one_second'],sum(r['missed']
+                for r in variant['groups'] if r['duration_seconds']==1))
+            self.assertGreaterEqual(summary['saved_ping_percent'],0.)
+            self.assertLessEqual(summary['saved_ping_percent'],100.)
+            if variant['cadence_seconds']==dict(idle=1,low_demand=1):
+                self.assertEqual(summary['missed'],0)
+                self.assertEqual(summary['saved_ping_invocations'],0)
+                self.assertEqual(summary['max_detection_delay_seconds'],0.)
+            else:
+                self.assertGreater(summary['missed_one_second'],0)
+                self.assertLess(summary['max_detection_delay_seconds'],variant['cadence_seconds']['idle'])
+        for bad in (True,0,31,5.0):
+            with self.assertRaises(ValueError):
+                fault_matrix(idle_seconds=5,low_seconds=3,cautious=True,phase_offsets=bad)
+
+    def test_paired_change_budget_refusal_does_not_mutate_accounting(self):
+        tracker=PairedChanges()
+        for i in range(60):
+            tracker.observe(float(3*i),3*i+.1,10.,50.)
+        before=tracker.report()
+        previous=tracker.previous
+        last_end=tracker.last_end
+        for i in range(3):
+            with self.assertRaises(ValueError):
+                tracker.observe(180.+i*3,180.1+i*3,20.,60.)
+            self.assertEqual(tracker.report(),before)
+            self.assertEqual(tracker.previous,previous)
+            self.assertEqual(tracker.last_end,last_end)
+        self.assertEqual(before['pairs'],60)

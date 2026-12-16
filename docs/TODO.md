@@ -744,3 +744,12 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   before calling the native reader; reject native below leading CLI before
   spending a trailing CLI call. Preserve terminal fault and provenance
   semantics. Four regression tests; CI and native validation pending.
+- [x] Add an optional balanced offline fault matrix: 30 offsets (common
+  multiple of 2/3/5 second periods), 600 completed episodes per variant,
+  four cadence pairs and both cautious/original policies. Aggregate
+  detected/missed episodes, one-second misses, maximum observed delay
+  and nominal saved ping invocations over identical synthetic traces.
+  Retain existing five-offset output. Refuse paired-change budget
+  overflow before modifying counters or the timestamp high-water mark.
+  Two regression tests. No production probe reduction or WAN fault
+  probability claim.
