@@ -237,6 +237,8 @@ class ObservationSuiteTests(unittest.TestCase):
         self.assertEqual(out['commands_per_sample'],7.)
         self.assertEqual(out['commands_per_second'],7.)
         self.assertEqual(out['collection_timing'],row['collection_timing'])
+        for count in (0,-1,True,100):
+            self.assertIsNone(suite.profile_projection(row,'guarded_cli',count))
         for timing in (dict(median_ms=300.,max_ms=200.),dict(median_ms=True,max_ms=200.),
                        dict(median_ms=1.,max_ms=float('inf')),dict(median_ms=1.,max_ms=2.,private=1)):
             self.assertIsNone(suite.profile_projection(dict(row,collection_timing=timing),'guarded_cli',20))
