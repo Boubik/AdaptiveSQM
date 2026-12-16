@@ -323,12 +323,14 @@ for(const id of ["missed","capacity","sustained","sustained-peak","queue","decli
 assert.equal(details.control("writes").label,0);
 assert.equal(details.control("gains").label,0);
 details.event("refresh","click");
-detailReply(1,{diagnostics:{missed_quorum_total:0,cpu_ms_per_sample:0,native_calls_per_sample:2.5,samples_per_minute:60,broker_peak_rss_kib:32768},
+detailReply(1,{diagnostics:{missed_quorum_total:0,cpu_ms_per_sample:0,native_calls_per_sample:2.5,samples_per_minute:60,broker_peak_rss_kib:32768,command_failures:{timeout:0,nonzero_exit:2,os_error:0}},
     queue_stats:{directions:[{queued_packets:0,drop_delta:0},null]},
     sustained_decline:[false,null],regulation_stats:{writes:{increase:[0,0]}}});
 for(const id of ["missed","queue","decline","reg-writes"]){
     assert.equal(details.control("detail-"+id).props.hidden,false,id);
 }
+assert.equal(details.control("command-failures").label,"Timeouts 0 · Nonzero exits 2 · OS errors 0");
+assert.equal(details.control("detail-command-failures").props.hidden,false);
 assert.equal(details.control("peak-rss").label,"32.00 MiB");
 assert.equal(details.control("detail-memory").props.hidden,false);
 assert.equal(details.control("cpu-sample").label,"0.00");
@@ -338,6 +340,8 @@ assert.equal(details.control("detail-cost").props.hidden,false);
 assert.equal(details.control("detail-cadence").props.hidden,false);
 details.event("refresh","click");
 detailReply(2,null);
+assert.equal(details.control("detail-command-failures").props.hidden,true);
+assert.equal(details.control("command-failures").label,"—");
 assert.equal(details.control("detail-memory").props.hidden,true);
 assert.equal(details.control("peak-rss").label,"—");
 assert.equal(details.control("detail-cost").props.hidden,true);
