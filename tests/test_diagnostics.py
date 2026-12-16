@@ -20,6 +20,17 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(d.project_event(dict(ts=STAMP,mode='apply_service')))
         self.assertIsNone(d.project_event(dict(ts='<script>',event='applied')))
         self.assertNotIn('reason',d.project_event(dict(ts=STAMP,event='fatal',reason='<script>')))
+    def test_quorum_rollback_projection_is_bounded(self):
+        row=dict(ts=STAMP,event='isolated_probe_rollback',reason='probe_quorum_lost',
+                 outcome='completed',direction='down',before_mbps=193.1,after_mbps=191.8,
+                 limit_mbps=[191.8,33.8],runtime_session='private',error='private')
+        self.assertEqual(d.project_event(row),{k:v for k,v in row.items()
+                         if k not in ('runtime_session','error')})
+        for change in (dict(direction='up'),dict(before_mbps=191.8),
+                       dict(after_mbps=True),dict(limit_mbps=[193.1,33.8]),
+                       dict(reason='unknown'),dict(outcome='started')):
+            self.assertIsNone(d.project_event(dict(row,**change)))
+
     def test_supervisor_stop_projection_is_bounded(self):
         row=dict(ts=STAMP,event='supervisor_stop_requested',reason='sigterm',
                  supervisor_pid=1234,runtime_session='private',sender='private')
