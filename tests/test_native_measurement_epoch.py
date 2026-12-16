@@ -188,3 +188,48 @@ class PairedEpochTests(unittest.TestCase):
                             use()
                         self.assertEqual(events,['open','close'])
                 owner.retire()
+
+
+    def test_finite_pair_factory_pins_current_address_and_consumes_attempt(self):
+        for fault in ('none','address','build'):
+            with self.subTest(fault=fault):
+                owner=lib.CounterEpochOwner(Mock(),Mock(),1)
+                events=[]
+                observe=Mock(return_value=NEXT)
+                if fault=='address':
+                    observe.side_effect=ValueError('fixture address')
+                @contextmanager
+                def owned(*args,**kw):
+                    events.append('build')
+                    self.assertEqual(kw['max_epochs'],1)
+                    if fault=='build':
+                        raise ValueError('fixture build')
+                    try:
+                        yield owner
+                    finally:
+                        owner.retire()
+                pair=Mock()
+                @contextmanager
+                def measurement(o,interface,names,local,observer,cli,guard):
+                    self.assertIs(o,owner)
+                    self.assertEqual(local,NEXT)
+                    self.assertIs(observer,observe)
+                    events.append('pair')
+                    yield pair
+                guard=Mock()
+                with patch.object(epoch,'counter_epoch_owner',side_effect=owned), \
+                     patch.object(epoch,'measurement_epoch',side_effect=measurement):
+                    factory=epoch.finite_pair_factory(b'fixture','a'*64,observe)
+                    if fault=='none':
+                        with factory('pppoe0',NAMES,Mock(),guard) as selected:
+                            self.assertIs(selected,pair)
+                    else:
+                        with self.assertRaises(ValueError):
+                            with factory('pppoe0',NAMES,Mock(),guard):
+                                self.fail('unexpected pair')
+                    with self.assertRaisesRegex(ValueError,'already consumed'):
+                        with factory('pppoe0',NAMES,Mock(),guard):
+                            self.fail('duplicate build')
+                observe.assert_called_once_with('pppoe0')
+                self.assertEqual(events,[] if fault=='address' else
+                                 ['build'] if fault=='build' else ['build','pair'])
