@@ -231,3 +231,56 @@ Offline CI passed for 00377ce (previous native scope block) and
 shared decoder and strict-input changes require exact-head CI.
 No production snapshot replacement, extra installed permissions,
 native rule inventory expansion or changes to RC3 are authorized.
+
+
+## Bounded native ownership across worker rotations
+
+A new internal native_rotation_trial option in supervised_runtime.run
+permits both explicitly supplied native counter and echo factories in a
+finite rotating session of 21–120 samples. It requires rotate_workers,
+strict endpoint provenance, both callable factories and no counter
+fallback. It fixes the worker budget at 32 and rotation threshold at
+20; the existing settled receipt rules still decide whether rotation
+is safe. No installed entry, GUI, serialized Config or CLI selector
+enables it. Continuous native injection remains refused.
+
+Native preparation stays under the vendor generation before journaling;
+the same owned pair survives planned worker replacement. The finite
+trial keeps strict full observations and has no automatic worker fault,
+WAN or config reconciliation policy. The existing final restoration
+and failure journal semantics are unchanged. Tests cover invalid
+activation, setup/runtime faults, generation refusal, absence of the
+CLI ping pool and reverse-order source retirement. A separate virtual
+test runs the real rotating lifecycle for 45 samples with strict
+synthetic endpoints, including failure after rotation. Actual
+FreeBSD native writes and production continuous lifetime remain open.
+
+## Hybrid probe deadline margin
+
+The offline planner and synthetic workload/fault-matrix CLI now accept
+an optional deadline_margin (0–2.5 seconds, default 0). If waiting one
+assumed scheduling interval would exceed the research cadence age,
+request an active round now. Strict, transition, pending-write, lost
+quorum and passive uncertainty guards remain authoritative. A bounded
+1.2-second synthetic trace checks the tradeoff between extra probes
+and exceeding the 5-second research interval. This is not a real-time
+deadline guarantee: arbitrary scheduler stalls and short faults can
+still evade a skipped observation. No cached replies, passive write
+evidence, live scheduler or changed default are introduced.
+
+## Learned rate refresh diagnostics
+
+Renewing a stored exact-rate hint now requires an explicit full
+observation flag rather than treating an absent flag as full.
+The sustained clean directional load, baseline, quality, latency,
+rate and refresh interval checks otherwise remain unchanged. The
+existing advisory refresh returns a fixed refreshed/sustained_clean_load
+decision including prior and current identical rates and persistence
+writability. A write failure may leave in-memory advice refreshed but
+does not claim durable persistence or interrupt regulation. The report
+accepts this event only with identical prior/hint/verified rates.
+
+Offline CI passed for the preceding corrected Dummynet head f7cca5b,
+the bounded rotation wiring tests 7acda00 and the virtual rotation
+test 871342b. Latest cadence and learned diagnostics need exact-head CI.
+RC3 remains pinned; no deployment or changes to its running process.
