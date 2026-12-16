@@ -60,7 +60,7 @@ def advance(ctl, row, now=None, apply=True):
     # Hash all observable controller evidence rather than exposing telemetry.
     state = json.dumps([ctl.metrics, ctl.last_result, ctl.feedback_result,
                         ctl.probe, ctl.feedback, ctl.retry_delay, ctl.increase_scale,
-                        ctl.blocked_until, ctl.down_until, ctl.no_response],
+                        ctl.blocked_until, ctl.down_until, ctl.no_response, ctl.increase_ready_samples],
                         sort_keys=True, separators=(',', ':'), allow_nan=False)
     import hashlib
     return dict(schema=1, sequence=row['sequence'], decision=list(decision) if decision else None,
