@@ -49,7 +49,7 @@ DEVELOPMENT_TESTS=('test_lean_measurements.py','test_virtual_restart_learning.py
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
     'test_security_contract.py','test_broker_policy.py','test_broker_journal.py',
-    'test_native_measurement_profiles.py','test_native_library.py','test_native_scope_observation.py','test_passive_sandbox.py','test_native_counter_shadow.py')
+    'test_native_measurement_profiles.py','test_native_library.py','test_native_scope_observation.py','test_native_selected_shaper.py','test_passive_sandbox.py','test_native_counter_shadow.py')
 
 
 def commands(user,live,require_boot_recovery=False,development=False):
@@ -350,7 +350,8 @@ def compact_report(row):
         result['experimental_stages']=[
             {k:v for k,v in stage.items() if k in
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
-              'cli_batch','full_cli_snapshot','timing','sandboxed','datalink','windows_with_recent_rtt',
+              'cli_batch','full_cli_snapshot','shaper_native_reads','shaper_cli_anchor_checks',
+              'shaper_inner_ipfw_commands','dummynet_inventory_dumps_per_batch','subprocesses_per_native_read','timing','sandboxed','datalink','windows_with_recent_rtt',
               'stale_only_windows','fresh_coverage_percent','coverage_breakdown','fresh_rtt_summary','reference_fresh_pair_percent',
               'median_absolute_recent_reference_difference_ms','paired_changes','collector_profile',
               'samples','native_replies','cli_replies','native_quorum_samples','cli_quorum_samples',
