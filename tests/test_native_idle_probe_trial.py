@@ -102,6 +102,13 @@ class IdleProbeTrialTests(unittest.TestCase):
         self.assertAlmostEqual(row['max_active_completion_gap_seconds'],1.65)
         self.assertEqual(row['active_start_deadline_misses'],0)
 
+    def test_delayed_counter_guard_records_actual_deadline_miss(self):
+        row,probes=self.exercise(seconds=2,counter_delay=lambda i:.2 if i==19 else 0.)
+        self.assertIn(19,probes)
+        self.assertNotIn(18,probes)
+        self.assertGreater(row['max_active_start_gap_seconds'],2.)
+        self.assertGreaterEqual(row['active_start_deadline_misses'],1)
+
     def test_nonidle_demand_never_skips_even_after_idle_calibration(self):
         row,probes=self.exercise(traffic=lambda i:(190.,1.) if 25<=i<=35 else
                                  (.1,.1))
