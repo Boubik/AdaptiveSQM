@@ -335,6 +335,36 @@ class RotationTests(unittest.TestCase):
                 self.assertEqual(self.v.writes,[])
                 self.assertTrue(self.v.path.exists())
 
+    def test_provenance_recovery_shares_bounded_retry_budget(self):
+        self.provenance_fixture()
+        notices=[]
+        def wait():
+            self.v.advance((.1,.1))
+            self.v.collector.previous_verified=False
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'resync budget exhausted'):
+            self.run_cycle(count=3,recover_counter_provenance=True,
+                           resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[('started','counter_provenance_gap'),
+                                  ('completed','counter_provenance_gap')])
+        self.assertEqual(self.exits,[0,0])
+        self.assertEqual(self.rows,[])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_missing_provenance_is_not_recoverable(self):
+        self.provenance_fixture()
+        def wait():
+            self.v.advance((.1,.1))
+            self.v.collector.previous_verified=None
+        self.wait=wait
+        with self.assertRaisesRegex(ValueError,'Unverified counter interval'):
+            self.run_cycle(count=3,recover_counter_provenance=True,
+                           resync_notice=lambda *r:self.fail('unexpected recovery'))
+        self.assertEqual(self.exits,[0])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
     def test_gap_with_counter_regression_is_not_resynchronized(self):
         notices=[]
         calls=[0]
