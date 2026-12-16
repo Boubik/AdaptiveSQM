@@ -420,3 +420,44 @@ Controller state digests include the qualification count. The previous
 0b67e34 offline CI passed; intermediate controller CI identified two
 fixture expectations requiring updates. Final exact-head CI remains
 the gate. No change to the installed RC3 or Rust roadmap is implied.
+
+
+## Exact step pacing and capacity acquisition accounting
+
+The pure controller now clamps all proposed increases to the existing
+integer broker envelope (at most 3 percent and 5000 kbit/s, with the
+existing minimum 1 kbit/s), and all proposed reductions to at most
+15 percent with the same minimum unit. Observable-rate quantization
+still rounds inward at the Gbit/s boundary. The worker channel and
+independent broker keep their own checks. This removes a known local
+rounding discrepancy (155000 -> 159700 rather than 159650 kbit/s),
+without broadening write authority.
+
+A 3-percent increase factor now requires both raw and filtered RTT
+to be at or below the low threshold across the five qualified rows.
+A modest filtered latency excursion causes the existing 1-percent
+factor and prevents the larger warm-start step, even if the latest
+RTT has recovered. The existing per-direction ceilings, scale, hints,
+cooldowns and confirmation policy otherwise stay unchanged. This may
+slow learning in borderline conditions; no throughput improvement is
+claimed without matched-load measurements.
+
+The virtual capacity-transition fixture now reports per-phase loaded
+sample counts, time above the simulated physical capacity (sample
+counts at 1 Hz), high-delay exposure, rate writes, verified gains,
+rollbacks, mean delivered rate, and the first settled observation
+within 90–102 percent of the lesser of simulated capacity and cap.
+An unconfirmed increase cannot count as settled acquisition. First
+arrival is not proof of sustained convergence. The synthetic latency
+and throughput model is deliberately simple, not a physical WAN
+benchmark. Restoration writes are excluded from phase churn metrics.
+
+The portable reference corpus adds exact integer and filtered-caution
+scenarios (20 total), tests every increase/decrease envelope, and the
+target acceptance includes the pacing and probe-quality suites.
+Offline CI passed for 968b038 and 31f4dbe. Later metric and reference
+changes require exact-head CI. The current five-latest-samples rule
+intentionally refuses an increase when those samples span less than
+three seconds; a future higher-frequency control design needs
+explicit time-spaced evidence on both controller and broker, not a
+weaker qualification guard. No installed backend or RC3 changes.
