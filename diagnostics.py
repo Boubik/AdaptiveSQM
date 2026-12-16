@@ -15,7 +15,7 @@ LOG=Path('/var/log/adaptive_sqm/service.jsonl')
 MAX_BYTES=512*1024
 MAX_EVENTS=200
 EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_finished',
-    'supervisor_stop_requested','supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
+    'supervisor_stop_requested','supervisor_stop_record_error','supervisor_fatal','waiting_for_shaper','wan_wait_retry','wan_reconnect_wait',
     'wan_suspended','wan_unavailable','probe_quorum_missing','probe_quorum_restored','wan_readiness_restored',
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
@@ -39,6 +39,8 @@ def project_event(row):
     if not isinstance(ts,str) or not STAMP.fullmatch(ts):
         return None
     out=dict(ts=ts,event=row['event'])
+    if row['event']=='supervisor_stop_record_error':
+        return dict(out,reason='write_failed') if row.get('reason')=='write_failed' else None
     if row['event']=='supervisor_stop_requested':
         reason=row.get('reason')
         if reason not in ('sigterm','sigint','stop_requested'):
