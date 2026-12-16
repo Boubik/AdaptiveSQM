@@ -247,6 +247,52 @@ class Tests(unittest.TestCase):
                     self.assertEqual(ctl.feedback_result['outcome'],'inconclusive')
                 self.assertEqual(ctl.no_response[1],0)
 
+    def test_filtered_latency_history_slows_next_step_even_after_latest_recovery(self):
+        for caution,expected in ((False,205.),(True,202.)):
+            ctl=sqm.Controller((40.,8.),(300.,60.))
+            ctl.learned_hint[0]=220.
+            for t in range(1,6):
+                decision=ctl.step(t,(200.,41.),(195.,1.),
+                                  25. if caution and t==2 else 1.,raw=1.)
+            self.assertEqual(decision,(0,expected,'increase_down'))
+
+    def test_local_proposals_never_exceed_broker_integer_envelope(self):
+        from sqm_controller import observable_rate_kbit
+        # Both directions, slow DSL through high rates, and awkward rounding.
+        for old in (1,2,7,33,99,101,999,1001,9999,10001,155000,
+                    155001,999900,1000000,1500000,1999000,2000000):
+            for i in (0,1):
+                for increasing in (False,True):
+                    with self.subTest(old=old,direction=i,increasing=increasing):
+                        pair=[41000,41000]
+                        pair[i]=old
+                        rates=tuple(v/1000 for v in pair)
+                        traffic=[0.,0.]
+                        traffic[i]=rates[i]*.98
+                        ctl=sqm.Controller((.001,.001),(2000.,2000.))
+                        decision=None
+                        for t in range(1,6):
+                            decision=ctl.step(t,rates,tuple(traffic),1. if increasing else 90.)
+                            if decision is not None:
+                                break
+                        if decision is None:
+                            continue
+                        j,new,reason=decision
+                        self.assertEqual(j,i)
+                        rate=round(new*1000)
+                        self.assertTrue(observable_rate_kbit(rate))
+                        self.assertTrue(1<=rate<=2000000)
+                        if increasing:
+                            self.assertGreater(rate,old)
+                            self.assertLessEqual(rate-old,min(5000,max(1,old*3//100)))
+                        else:
+                            self.assertLess(rate,old)
+                            self.assertLessEqual(old-rate,max(1,old*15//100))
+        ctl=sqm.Controller((40.,8.),(300.,60.))
+        for t in range(1,6):
+            proposal=ctl.step(t,(155.,41.),(154.,1.),1.)
+        self.assertEqual(proposal,(0,159.65,'increase_down'))
+
     def test_external_write_refused(self):
         expected=((10000,10001),(200.,41.),('a','b'))
         with patch.object(sqm,'snapshot',return_value=((10000,10001),(200.,42.),('a','b'))),patch.object(sqm,'run') as run:
@@ -339,7 +385,7 @@ class LearnedCooldownTests(unittest.TestCase):
     def test_warm_upload_requires_clean_measurement_and_honors_cap_and_scale(self):
         for raw,filtered,hint,cap,scale,expected in (
                 (25.,25.,45.,None,1.,41.4),
-                (10.,25.,45.,None,1.,41.5),
+                (10.,25.,45.,None,1.,41.4),
                 (10.,10.,45.,41.6,1.,41.5),
                 (10.,10.,45.,None,.5,41.6)):
             s=Sim()
