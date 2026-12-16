@@ -134,11 +134,16 @@ class MeasurementProfileTests(unittest.TestCase):
         import native_counter_shadow as counters
         import native_echo_shadow as echo
         import native_echo
+        import native_route_shadow as routes
+        import native_address_shadow as addresses
         import native_api_shadow as shadow
         sqm=measurement.sqm
         state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
-        for counter_native,echo_native,verify_full,verify_all in ((False,False,False,False),(True,False,False,False),
-                (False,True,False,False),(True,True,False,False),(True,False,True,False),(True,True,False,True)):
+        for counter_native,echo_native,verify_full,verify_all,native_scope in (
+                (False,False,False,False,False),(True,False,False,False,False),
+                (False,True,False,False,False),(True,True,False,False,False),
+                (True,False,True,False,False),(True,True,False,True,False),
+                (True,True,False,True,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -153,6 +158,10 @@ class MeasurementProfileTests(unittest.TestCase):
             gate.hold.side_effect=hold
             native_reader=Mock()
             native_reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+            local_text='inet 192.0.2.4 --> 192.0.2.1 netmask 0xffffffff'
+            route_reader,address_reader=Mock(),Mock()
+            route_reader.collect.return_value=('pppoe0','192.0.2.1',7)
+            address_reader.collect.return_value=(7,addresses.cli_addresses(local_text))
             def fixture_collect(**options):
                 self.assertTrue(options['lean_poll'])
                 self.assertTrue(options['compact_poll'])
@@ -177,7 +186,7 @@ class MeasurementProfileTests(unittest.TestCase):
                     (sqm,'IFACE',dict(new='pppoe0')),
                     (sqm,'TARGETS',dict(new=('1.1.1.1','8.8.8.8','9.9.9.9'))),
                     (sqm,'route_identity',dict(return_value='b'*64)),
-                    (sqm,'wan_interface_observation',dict(return_value='inet 192.0.2.4')),
+                    (sqm,'wan_interface_observation',dict(return_value=local_text)),
                     (sqm,'run',dict(return_value='fixture')),
                     (sqm,'parse_counters',dict(return_value=(100,200))),
                     (sqm,'ping',dict(side_effect=lambda host:{'1.1.1.1':10.,'8.8.8.8':12.,'9.9.9.9':14.}[host])),
@@ -186,12 +195,16 @@ class MeasurementProfileTests(unittest.TestCase):
                     (native_echo,'EchoRounds',dict(return_value=rounds)),
                     (shadow,'read_source',dict(return_value=b'fixture')),
                     (native_library,'counter_library',dict(return_value=nullcontext(Mock()))),
+                    (native_library,'scope_library',dict(side_effect=lambda *a:nullcontext(Mock()))),
+                    (routes,'RouteReader',dict(return_value=route_reader)),
+                    (routes,'cli_route',dict(return_value=('pppoe0','192.0.2.1'))),
+                    (addresses,'AddressReader',dict(return_value=address_reader)),
                     (counters,'CounterReader',dict(return_value=native_reader)),
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
                     stack.enter_context(patch.object(obj,name,**kw))
-                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,verify_all=verify_all)
-                self.assertEqual(result['measurement_mode'],'guarded_native_strict' if verify_all else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
+                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,verify_all=verify_all,native_scope=native_scope)
+                self.assertEqual(result['measurement_mode'],'guarded_native_scope' if native_scope else 'guarded_native_strict' if verify_all else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
@@ -203,6 +216,12 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
                 self.assertEqual(native_echo.freebsd_echo_transport.call_count,int(echo_native))
                 self.assertEqual(native_library.counter_library.call_count,int(counter_native))
+                self.assertEqual(native_library.scope_library.call_count,2 if native_scope else 0)
+                if native_scope:
+                    self.assertEqual(result['native_scope_cli_parity_checks'],2)
+                    self.assertEqual(result['native_echo_address_checks'],42)
+                    self.assertGreaterEqual(result['native_scope_reads'],42)
+                    self.assertEqual(routes.cli_route.call_count,12)
                 measurement.subprocess.run.assert_not_called()
             self.assertFalse(held)
 
