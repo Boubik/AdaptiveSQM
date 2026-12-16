@@ -147,3 +147,9 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(overview.number(10**400))
         row=overview.diagnostics(dict(worker_cpu_seconds=1e308,samples_total=1))
         self.assertIsNone(row['cpu_ms_per_sample'])
+
+
+    def test_peak_rss_diagnostic_is_optional_and_integer_only(self):
+        for value in (None,True,0,-1,1.5,10**100,32768):
+            self.assertEqual(overview.diagnostics(dict(broker_peak_rss_kib=value))['broker_peak_rss_kib'],
+                             32768 if value==32768 else None)
