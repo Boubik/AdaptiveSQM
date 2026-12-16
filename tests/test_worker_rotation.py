@@ -270,6 +270,71 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[])
         self.assertFalse(self.v.path.exists())
 
+    def provenance_fixture(self):
+        import trusted_measurements as tm
+        flag=False
+        def fast():
+            nonlocal flag
+            flag=False
+            return self.v.counts
+        def verified():
+            nonlocal flag
+            flag=True
+            return self.v.counts
+        self.v.collector=tm.Collector(self.v.reader,fast,lambda:self.v.rtts,
+            self.v.policy.identity,self.v.policy.route,self.v.policy.floors,
+            compact_poll=True,lean_idle=True,lean_demand=True,
+            verified_counters=verified,counter_bracketed=lambda:flag,
+            require_verified_intervals=True)
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((195.,1.) if calls[0]==17 else (.1,.1))
+        self.wait=wait
+
+    def test_provenance_gap_replaces_worker_without_dispatch_or_write(self):
+        self.provenance_fixture()
+        notices=[]
+        result=self.run_cycle(count=20,recover_counter_provenance=True,
+                              resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[('started','counter_provenance_gap'),
+                                  ('completed','counter_provenance_gap')])
+        self.assertEqual(result['rotations'],1)
+        self.assertEqual(self.exits,[16,4])
+        self.assertEqual(len(self.rows),20)
+        self.assertTrue(self.rows[15]['baseline_ready'])
+        self.assertFalse(self.rows[16]['baseline_ready'])
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_provenance_gap_remains_terminal_without_explicit_recovery(self):
+        self.provenance_fixture()
+        with self.assertRaisesRegex(ValueError,'Unverified counter interval'):
+            self.run_cycle(count=20,resync_notice=lambda *r:self.fail('unexpected recovery'))
+        self.assertEqual(self.exits,[16])
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
+
+    def test_provenance_gap_recovery_refuses_missing_quorum_or_counter_regression(self):
+        for fault in ('quorum','counter'):
+            with self.subTest(fault=fault):
+                if fault=='counter':
+                    self.setUp()
+                self.provenance_fixture()
+                original=self.v.collector.quorum_check
+                def unavailable(rates,minimum):
+                    if fault=='counter':
+                        self.v.counts=(0,0)
+                        return original(rates,minimum)
+                    return False,minimum
+                self.v.collector.quorum_check=unavailable
+                with self.assertRaises(ValueError):
+                    self.run_cycle(count=20,recover_counter_provenance=True,
+                                   resync_notice=lambda *r:self.fail('unexpected recovery'))
+                self.assertEqual(self.exits,[16])
+                self.assertEqual(self.v.writes,[])
+                self.assertTrue(self.v.path.exists())
+
     def test_gap_with_counter_regression_is_not_resynchronized(self):
         notices=[]
         calls=[0]
