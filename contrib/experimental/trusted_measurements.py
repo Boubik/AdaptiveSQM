@@ -282,6 +282,8 @@ class Collector:
         self.previous=None
         self.retired=False
         self.baseline=[BaselineWindow() for _ in range(3)]
+        self.reference_updates=0
+        self.on_reference_discard=None
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
 
@@ -292,7 +294,7 @@ class Collector:
     def retire(self):
         """Permanently discard calibration before changing measurement sources."""
         if not self.retired:
-            self.discard_calibration()
+            self.discard_calibration(notify=False)
             self.retired=True
         self.counters=self.probes=self.verified_counters=None
 
@@ -312,12 +314,29 @@ class Collector:
         self.recent.clear()
         self.quality.clear()
 
-    def discard_calibration(self):
+    def discard_calibration(self,*,notify=True):
         """Do not use any pre-discontinuity sample or RTT calibration."""
-        # Retirement also needs to clear the data, before marking closed.
+        # Normal retirement clears RAM but does not invalidate a checkpoint.
         self.reset_interval()
         for baseline in self.baseline:
             baseline.clear()
+        self.reference_updates=0
+        if notify and self.on_reference_discard is not None:
+            self.on_reference_discard()
+
+    def restore_reference(self,windows):
+        """Install validated idle samples only into an unused local collector."""
+        self.require_open()
+        if (self.previous is not None or any(self.baseline) or self.reference_updates or
+                type(windows) is not list or len(windows)!=3 or
+                any(type(v) is not list or len(v)>600 for v in windows) or
+                sum(len(v)>=15 for v in windows)<2):
+            raise ValueError('Invalid cached idle reference')
+        restored=[BaselineWindow() for _ in range(3)]
+        for target,values in zip(restored,windows):
+            target.extend(values)
+        self.reset_interval()
+        self.baseline=restored
 
     def calibrated_reference(self):
         self.require_open()
@@ -530,9 +549,13 @@ class Collector:
         # ten percent of floor); no cache restoration in this initial runtime.
         idle=self.idle_traffic(traffic,rates)
         if idle and not light:
+            updated=False
             for baseline,v in zip(self.baseline,replies):
                 if v is not None and (len(baseline)<5 or v<=self.base(baseline)+15):
                     baseline.append(v)
+                    updated=True
+            if updated:
+                self.reference_updates+=1
         # Light samples can request a stricter subsequent observation,
         # never mutate a baseline themselves. Require two consecutive
         # hints for the same target and at least ten seconds since the
