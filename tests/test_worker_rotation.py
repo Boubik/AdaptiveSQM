@@ -728,7 +728,10 @@ class RotationTests(unittest.TestCase):
                 if len(self.clients)>1:
                     reply=dict(schema=1,kind='proposal',sequence=1,
                                decision=[0,210000,'increase_down'],state='a'*64)
-                    with patch.object(client,'exchange',return_value=reply):
+                    # Isolate the trusted cycle's rotation protection from
+                    # the earlier proposal eligibility guard.
+                    with patch.object(client,'exchange',return_value=reply), \
+                            patch.object(client,'check_proposal'):
                         yield pair
                 else:
                     yield pair
