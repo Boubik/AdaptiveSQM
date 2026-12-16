@@ -347,7 +347,9 @@ class MeasurementProfileTests(unittest.TestCase):
                         dict(use_native=False,native_echo='yes'),
                         dict(use_native=False,verify_all=True),
                         dict(use_native=True,verify_all=1),
-                        dict(use_native=True,verify_full=True,verify_all=True)):
+                        dict(use_native=True,verify_full=True,verify_all=True),
+                        dict(use_native=True,native_scope=True),
+                        dict(use_native=True,verify_all=True,native_scope=1)):
             with patch.object(measurement.subprocess,'run') as run:
                 with self.assertRaises(ValueError):
                     measurement.native_profile(**options)
