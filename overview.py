@@ -39,7 +39,10 @@ def diagnostics(row):
     cpu=ratio(row.get('worker_cpu_seconds'),samples)
     cadence=ratio(samples,elapsed)
     peak=row.get('broker_peak_rss_kib')
-    return dict(broker_peak_rss_kib=peak if type(peak) is int and 0<peak<=2**53-1 else None,
+    failures=row.get('subprocess_failures_total')
+    failures=({kind:sum(failures[k][kind] for k in names) for kind in sqm.COMMAND_FAILURE_KINDS}
+              if sqm.valid_command_failures(failures,calls) else None)
+    return dict(command_failures=failures,broker_peak_rss_kib=peak if type(peak) is int and 0<peak<=2**53-1 else None,
                 native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
                 native_calls_per_sample=ratio(sum(calls[k] for k in names),samples) if measured else None,
                 cpu_ms_per_sample=nonnegative(cpu*1000) if cpu is not None else None,
