@@ -157,7 +157,8 @@ def echo_pair_projection(row,count):
 def profile_projection(row,name,count):
     """Bounded benchmark fields, never grant native runtime authority."""
     keys=('native_counter_reads_including_final','counter_cli_parity_checks','probe_rounds')
-    if (name not in PROFILE_FLAGS or row.get('measurement_mode')!=name or
+    if (type(count) is not int or not 1<=count<=98 or
+            name not in PROFILE_FLAGS or row.get('measurement_mode')!=name or
             any(type(row.get(k)) is not int or not 0<=row[k]<=100 for k in keys) or
             row['probe_rounds']!=count):
         return None
