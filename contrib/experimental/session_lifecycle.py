@@ -212,6 +212,39 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             raise ValueError('Measurement renewal requires a fresh strict collector')
         return fresh
 
+    def renewal_receipt():
+        # Independent proof without a live worker or collector. The old
+        # measurement context may already have been irreversibly closed.
+        if (policy.closed or policy.pending is not None or backend.prepared is not None or
+                backend.gain.probe is not None):
+            raise ValueError('Measurement renewal requires settled state')
+        backend.guard()
+        evidence=backend.evidence()
+        policy.verify(evidence,policy.rates,policy.clock())
+        live=backend.snapshot(policy.rates)
+        row=backend.journal(live)
+        if (row['allowed']!=[list(live[1])] or 'unconfirmed_increase' in row or
+                row['initial']!=[v/1000 for v in initial] or row.get('suspended',False) is not False):
+            raise ValueError('Measurement renewal recovery unresolved')
+        backend.guard()
+        policy.verify(evidence,policy.rates,policy.clock())
+        if backend.ops.read_recovery(backend.path)!=row:
+            raise ValueError('Measurement renewal recovery changed')
+        return row
+
+    def prepare_measurements(stack,receipt,minimum):
+        if renewal_receipt()!=receipt:
+            raise ValueError('Measurement renewal recovery mismatch')
+        fresh=open_measurements(stack)
+        if renewal_receipt()!=receipt:
+            raise ValueError('Measurement renewal recovery mismatch')
+        if stopping():
+            return fresh,None
+        available,counters=fresh.quorum_check(policy.rates,minimum)
+        if not available or renewal_receipt()!=receipt:
+            raise ValueError('Measurement renewal requires fresh quorum and receipt')
+        return fresh,counters
+
     def pause_guard():
         return pause_boundary() if pause_boundary is not None else boundary()
 
@@ -451,14 +484,20 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 with boundary():
                     if stopping():
                         raise ValueError('Measurement preparation interrupted')
-                    collector=open_measurements(source_stack)
+                    initial_receipt=renewal_receipt()
+                    collector,minimum=prepare_measurements(source_stack,initial_receipt,None)
                     if stopping():
                         raise ValueError('Measurement preparation interrupted')
             client,alive=enter(stack,(0.,0.))
             cycle=Cycle(client,policy,backend,collector,alive,observation=observation,
                         learned_ceiling=learned_ceiling)
             with boundary():
-                cycle.start()
+                if measurement_epochs is None:
+                    cycle.start()
+                else:
+                    cycle.start(minimum_counters=minimum)
+                    if cycle.rotation_receipt()!=initial_receipt:
+                        raise ValueError('Measurement preparation changed during prime')
                 notice('isolated_worker_ready',limit_mbps=[v/1000 for v in policy.rates])
             while count is None or steps<count:
                 if stopping():
@@ -482,19 +521,20 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             stack.close()
                             if stopping():
                                 break
+                            minimum=previous[1]
                             if measurement_epochs is not None:
-                                if cycle.pause_receipt(initial)!=receipt:
+                                if renewal_receipt()!=receipt:
                                     raise ValueError('Measurement renewal recovery mismatch')
                                 source_stack.close()
-                                collector=open_measurements(source_stack)
+                                if stopping():
+                                    break
+                                collector,minimum=prepare_measurements(source_stack,receipt,minimum)
                                 cycle.collector=collector
-                                if cycle.pause_receipt(initial)!=receipt:
-                                    raise ValueError('Measurement renewal recovery mismatch')
                                 if stopping():
                                     break
                             client,alive=enter(stack,holds)
                             cycle.replace_worker(client,alive,receipt,holds,
-                                minimum_counters=previous[1],
+                                minimum_counters=minimum,
                                 planned_rotation=shorten_confirmed_rotation_hold)
                             if measurement_epochs is not None and cycle.rotation_receipt()!=receipt:
                                 raise ValueError('Measurement renewal changed during prime')

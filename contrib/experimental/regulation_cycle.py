@@ -72,12 +72,15 @@ class Cycle:
         self.alive()
         self.backend.guard()
 
-    def start(self):
+    def start(self,*,minimum_counters=None):
         try:
             if self.started:
                 raise ValueError('Regulation cycle already started')
             self.check()
-            self.collector.prime(self.policy.rates)
+            if minimum_counters is None:
+                self.collector.prime(self.policy.rates)
+            else:
+                self.collector.prime(self.policy.rates,minimum_counters=minimum_counters)
             self.started=True
         except BaseException:
             self.close()

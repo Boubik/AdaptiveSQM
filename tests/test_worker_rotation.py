@@ -1515,7 +1515,7 @@ class RotationTests(unittest.TestCase):
 
     def test_planned_measurement_renewal_uses_fresh_collectors_and_exact_receipt(self):
         import trusted_measurements as tm
-        for fault in ('none','reset','setup','dirty','receipt','stop'):
+        for fault in ('none','reset','setup','dirty','receipt','stop','quorum','teardown_receipt','teardown_stop','late_reset'):
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
                 v=Virtual(tmp)
                 clients=[]
@@ -1533,7 +1533,7 @@ class RotationTests(unittest.TestCase):
                         self.assertTrue(collectors[-1].retired)
                         self.assertTrue(sources[-1].closed)
                     events.append('source_enter')
-                    with tm.owned_sources(lambda:v.counts,lambda:v.rtts) as pair:
+                    with tm.owned_sources(lambda:v.counts,lambda:((None,None,14.) if fault=='quorum' and len(collectors)==2 else v.rtts)) as pair:
                         sources.append(pair)
                         c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
                         collectors.append(c)
@@ -1553,12 +1553,20 @@ class RotationTests(unittest.TestCase):
                             yield c
                         finally:
                             events.append('source_exit')
+                            if len(collectors)==1 and clients:
+                                if fault=='teardown_receipt':
+                                    import adaptive_sqm as sqm
+                                    sqm.atomic_json(v.path,dict(original,suspended=True))
+                                if fault=='teardown_stop':
+                                    stopped[0]=True
                 @contextmanager
                 def worker(rates,holds,budget):
                     self.assertFalse(collectors[-1].retired)
                     client=LocalClient(rates,holds)
                     clients.append(client)
                     events.append('worker_enter')
+                    if len(clients)==2 and fault=='late_reset':
+                        v.counts=(0,0)
                     try:
                         yield client,lambda:None
                     finally:
@@ -1583,7 +1591,7 @@ class RotationTests(unittest.TestCase):
                     self.assertTrue(rows[39]['baseline_ready'])
                     self.assertFalse(rows[40]['baseline_ready'])
                     self.assertFalse(v.path.exists())
-                elif fault=='stop':
+                elif fault in ('stop','teardown_stop'):
                     out=run()
                     self.assertTrue(out['restored'])
                     self.assertEqual(out['samples'],20)
@@ -1593,9 +1601,11 @@ class RotationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         run()
                     self.assertEqual(len(rows),20)
-                    self.assertEqual(len(clients),2 if fault=='reset' else 1)
-                    self.assertEqual(v.journal(),dict(original,suspended=True) if fault=='receipt' else original)
-                    if fault=='reset':
+                    self.assertEqual(len(clients),2 if fault=='late_reset' else 1)
+                    self.assertEqual(v.journal(),dict(original,suspended=True) if fault in ('receipt','teardown_receipt') else original)
+                    if fault in ('teardown_receipt','teardown_stop'):
+                        self.assertEqual(len(collectors),1)
+                    if fault=='late_reset':
                         self.assertEqual(clients[-1].sequence,0)
                 self.assertEqual(v.writes,[])
                 self.assertTrue(v.policy.closed)

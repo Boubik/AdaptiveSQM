@@ -1033,3 +1033,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [x] Previous continuity and combined adapter commits 51b1e78,
   025ea55, 6a2251d passed full offline CI (49789463363, 49789623964,
   49789802449). FreeBSD target acceptance still outstanding.
+- [x] Prove settled receipt independently of retired sources before and
+  after every replacement preparation. Require fresh source quorum
+  and nonregressing counter endpoint before launching a worker;
+  require a nonregressing prime and exact receipt again after launch.
+  Stop during old-source teardown prevents replacement setup. Extend
+  virtual renewal matrix with quorum failure, teardown mutation/stop
+  and reset between successful preflight and replacement prime.
