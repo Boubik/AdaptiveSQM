@@ -1011,3 +1011,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   early leading regression or changed native identity; empty epochs
   cannot erase a prior bound. Keep independent stopped outer guard.
   Two regression methods; no automatic native recovery or selection.
+- [x] Combined virtual rotation integration uses actual PinnedCounter,
+  EchoRounds/codec, EchoSource, owned sources, controller and recovery
+  journal. Four scenarios: normal, stale echo packets carried across
+  worker replacement, counter reset at replacement prime, transport
+  fault in first replacement sample. Verify no writes, exact bounded
+  request counts/CLI parity on success, and original settled receipt
+  with no replacement dispatch on faults. Kernel reader and raw
+  transport are synthetic; target FreeBSD validation still open.

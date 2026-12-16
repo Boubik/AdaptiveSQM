@@ -1401,3 +1401,114 @@ class RotationTests(unittest.TestCase):
         self.assertTrue(self.v.policy.closed)
         self.assertEqual(self.v.writes,[])
         self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
+
+    def test_native_counter_and_echo_adapters_share_virtual_rotating_journal(self):
+        import struct
+        from collections import deque
+        from unittest.mock import Mock
+        import native_counter_source as native
+        import native_library
+        import native_echo as echo
+        import trusted_measurements as tm
+        from broker_policy import CounterEpochFault,ProbeEpochFault
+        # Exercise the actual counter bracket, echo codec/round, owned
+        # source, journal, controller protocol and planned rotation.
+        # Only the kernel counter reader and raw-socket I/O are simulated.
+        local=bytes((192,0,2,10))
+        targets=tuple(bytes((198,51,100,i)) for i in (1,2,3))
+        for fault in ('none','stale','counter_reset','echo_transport'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                clients=[]
+                rows=[]
+                queue=deque()
+                old=[]
+                offset=[0.]
+                round_no=[0]
+                sent=[0]
+                reader=Mock()
+                reader.collect.side_effect=lambda iface:dict(schema=1,ifindex=7,counters=list(v.counts))
+                cli=Mock(side_effect=lambda:v.counts)
+                owner=native_library.CounterEpochOwner(Mock())
+                random=iter(range(1,1000))
+                def reply(request,i):
+                    body=b'\0\0\0\0'+request[4:]
+                    body=body[:2]+struct.pack('!H',echo.checksum(body))+body[4:]
+                    return struct.pack('!BBHHHBBH4s4s',0x45,0,20+len(body),
+                        0,0,64,1,0,targets[i],local)+body
+                class Transport:
+                    def send(self,i,data):
+                        if i==0:
+                            round_no[0]+=1
+                            if fault=='echo_transport' and round_no[0]==21:
+                                raise OSError('fixture transport fault')
+                        sent[0]+=1
+                        packet=(i,reply(data,i))
+                        if round_no[0]==20:
+                            old.append(packet)
+                        queue.append(packet)
+                    def receive(self,timeout):
+                        if not queue:
+                            offset[0]+=timeout
+                            return None
+                        offset[0]+=.01
+                        return queue.popleft()
+                rounds=echo.EchoRounds(local,targets,clock=lambda:v.now+offset[0],
+                    random_bytes=lambda n:next(random).to_bytes(n,'big'))
+                probe=echo.EchoSource(rounds,Transport())
+                def wait():
+                    v.advance((.1,.1))
+                    offset[0]=0.
+                @contextmanager
+                def worker(rates,holds,budget):
+                    if clients:
+                        self.assertTrue(clients[-1].closed)
+                    client=LocalClient(rates,holds)
+                    clients.append(client)
+                    if len(clients)==2:
+                        if fault=='stale':
+                            queue.extend(old)
+                        if fault=='counter_reset':
+                            v.counts=(0,0)
+                    try:
+                        yield client,lambda:None
+                    finally:
+                        client.close()
+                def run():
+                    try:
+                        with owner.open('pppoe0',cli,lambda:None) as counter:
+                            with tm.owned_sources(counter,probe) as sources:
+                                collector=sources.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                                result=session_lifecycle.run_rotating(v.policy,v.backend,collector,worker,
+                                    count=45,stopping=lambda:False,wait=wait,publish=rows.append,
+                                    progress=lambda:None,worker_budget=32,rotate_at=20)
+                                self.assertEqual((counter.native_reads,counter.parity_checks),(48,48))
+                                return result
+                    finally:
+                        probe.retire()
+                with patch.object(native,'CounterReader',return_value=reader):
+                    if fault in ('counter_reset','echo_transport'):
+                        with self.assertRaises(CounterEpochFault if fault=='counter_reset' else ProbeEpochFault):
+                            run()
+                        self.assertEqual(len(rows),20)
+                        self.assertEqual(clients[1].sequence,0)
+                        self.assertTrue(owner.closed)
+                        self.assertEqual(v.journal()['initial'],[200.,40.])
+                        self.assertEqual(v.journal()['allowed'],[[200.,40.]])
+                    else:
+                        result=run()
+                        self.assertEqual((result['rotations'],result['samples']),(2,45))
+                        self.assertTrue(result['restored'])
+                        self.assertEqual(reader.collect.call_count,48)
+                        self.assertEqual(cli.call_count,96)
+                        self.assertEqual(sent[0],135)
+                        self.assertEqual(probe.completed,45)
+                        self.assertFalse(v.path.exists())
+                        self.assertEqual([r['sequence'] for r in rows],list(range(1,46)))
+                        expected=(40.,50.,60.) if fault=='stale' else (10.,20.,30.)
+                        self.assertEqual(tuple(round(x,3) for x in rows[20]['probe_replies_ms']),expected)
+                self.assertEqual(v.writes,[])
+                self.assertTrue(v.policy.closed)
+                self.assertTrue(probe.closed)
+                self.assertTrue(all(c.closed for c in clients))
+                owner.retire()
