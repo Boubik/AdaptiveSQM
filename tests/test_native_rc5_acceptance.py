@@ -145,6 +145,8 @@ class AcceptanceTests(unittest.TestCase):
                 result=gate.collect('nobody',True,True,True,development=True)
                 self.assertTrue(shadow.call_args.kwargs['guard']())
                 self.assertIn('scripts/native_owned_rotation.py',run.call_args.args[0])
+                self.assertTrue(any('scripts/native_counter_epochs.py' in call.args[0] and
+                    '--with-echo' in call.args[0] for call in run.call_args_list))
             # A nominal success without actual stage results must fail.
             self.assertFalse(result['ok'])
             self.assertTrue(result['core_ok'])
@@ -220,6 +222,27 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(compact['native_ownership'],dict(ok=True,native_ownership=fields))
         self.assertNotIn('discard',str(compact))
 
+    def test_native_epoch_report_requires_complete_paired_evidence(self):
+        import json
+        import subprocess
+        argv=('python','-B','scripts/native_counter_epochs.py','--epochs','3','--with-echo')
+        fields=dict(epochs=3,retired_epochs=3,native_reads=6,cli_parity_checks=6,
+                    owner_build_contexts=1,probe_rounds=3,echo_enabled=True)
+        row=dict(schema=1,ok=True,production_authorization=False,native_backend_active=False,**fields)
+        for changes in ({},dict(epochs=2),dict(retired_epochs=2),dict(native_reads=5),
+                        dict(cli_parity_checks=5),dict(owner_build_contexts=True),
+                        dict(probe_rounds=2),dict(echo_enabled=False),dict(echo_enabled=1),
+                        dict(production_authorization=True),dict(ok=False)):
+            with patch.object(gate.subprocess,'run',return_value=subprocess.CompletedProcess(
+                    [],0,json.dumps(dict(row,**changes)).encode(),b'')):
+                result=gate.run_one(argv,True,90)
+            self.assertEqual(result['ok'],not changes)
+            self.assertEqual(result.get('native_epochs'),fields if not changes else None)
+        compact=gate.compact_report(dict(checks={'native_counter_epochs':{
+            'ok':True,'native_epochs':fields,'private':'discard'}}))
+        self.assertEqual(compact['native_epochs'],dict(ok=True,native_epochs=fields))
+        self.assertNotIn('discard',str(compact))
+
     def test_acceptance_children_use_fixed_environment_and_no_stdin(self):
         import subprocess
         plan=list(gate.commands('nobody',True,True,True))
@@ -259,7 +282,8 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(result['summary']['experimental']['not_run'],len(gate.shadows.STAGES+gate.shadows.LATENCY_STAGES+gate.shadows.PROFILE_STAGES))
         self.assertEqual(run.call_count,result['summary']['core']['passed'])
         self.assertEqual(run.call_count,len(list(gate.commands('nobody',True,True,True))))
-        self.assertTrue(all('scripts/native_owned_rotation.py' not in call.args[0] for call in run.call_args_list))
+        self.assertTrue(all('scripts/native_owned_rotation.py' not in call.args[0] and
+            'scripts/native_counter_epochs.py' not in call.args[0] for call in run.call_args_list))
         shadow.assert_not_called()
 
     def test_full_suite_requires_every_experimental_stage(self):
