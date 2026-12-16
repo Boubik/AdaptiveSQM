@@ -284,6 +284,9 @@ class Cycle:
                 def still_fresh():
                     self.alive()
                     p.verify(sample.evidence,p.rates,p.clock())
+                previous=self.collector.previous
+                if previous is None or previous[2]!=p.rates:
+                    raise ValueError('Write counter epoch unavailable')
                 self.backend.dispatch_check=still_fresh
                 try:
                     controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh)
@@ -295,8 +298,9 @@ class Cycle:
                 if rate<sample.evidence.rates[i]:
                     self.adverse_rotation_until=max(self.adverse_rotation_until,
                         p.last_write-self.origin+NO_GAIN_RETRY_MAX)
-                # Discard the counter interval spanning the native write.
-                self.collector.prime(p.rates)
+                # Discard the mixed-rate interval without accepting a
+                # counter reset hidden by the write/reprime boundary.
+                self.collector.prime(p.rates,minimum_counters=previous[1])
             elif pending is not None:
                 if row['gain_state'] in ('rollback','no_gain'):
                     raise ValueError('Required gain rollback not proposed')

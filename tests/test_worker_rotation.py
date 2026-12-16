@@ -1374,3 +1374,30 @@ class RotationTests(unittest.TestCase):
             self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
         self.assertTrue(sources.closed and collector.retired)
         self.assertTrue(all(c.closed for c in self.clients))
+
+    def test_timing_resync_refuses_reset_between_fault_and_replacement_prime(self):
+        original=self.worker
+        notices=[]
+        calls=[0]
+        def wait():
+            calls[0]+=1
+            self.v.advance((.5,.5))
+            if calls[0]==17:
+                self.v.now+=2.
+        self.wait=wait
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as pair:
+                if len(self.clients)==2:
+                    self.v.counts=(0,0)
+                yield pair
+        self.worker=worker
+        with self.assertRaisesRegex(ValueError,'Counter regressed'):
+            self.run_cycle(count=20,resync_notice=lambda *row:notices.append(row))
+        self.assertEqual(notices,[('started','counter_interval_long')])
+        self.assertEqual(len(self.rows),16)
+        self.assertEqual(self.clients[1].sequence,0)
+        self.assertTrue(all(c.closed for c in self.clients))
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])

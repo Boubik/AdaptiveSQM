@@ -177,7 +177,16 @@ class Measurement:
 
 
 class CounterTimingFault(ValueError):
-    """Trusted local timing discontinuity; never emitted by worker IPC."""
+    """Trusted timing discontinuity with a nonregressing local endpoint.
+
+    Counters are only a minimum for the next prime, not a traffic sample.
+    """
+    def __init__(self,message,counters):
+        if (type(counters) is not tuple or len(counters)!=2 or
+                not all(integer(v,0,2**64-1) for v in counters)):
+            raise ValueError('Invalid timing fault counters')
+        super().__init__(message)
+        self.counters=counters
 
 
 class RouteEpochChanged(ValueError):
@@ -361,8 +370,12 @@ class Collector:
         start=self.clock()
         self.state(rates)
         counters=self.read_counters(verify=True)
-        if minimum_counters is not None and any(a<b for a,b in zip(counters,minimum_counters)):
-            raise ValueError('Counter regressed during quorum pause')
+        if minimum_counters is not None:
+            if (type(minimum_counters) is not tuple or len(minimum_counters)!=2 or
+                    not all(integer(v,0,2**64-1) for v in minimum_counters)):
+                raise ValueError('Invalid counter prime minimum')
+            if any(a<b for a,b in zip(counters,minimum_counters)):
+                raise ValueError('Counter regressed during reprime')
         at=self.clock()
         self.state(rates)
         if not 0<=at-start<=self.clock()-start<=2:
@@ -447,7 +460,7 @@ class Collector:
             # Only finite nonnegative timing faults with nonregressing
             # counters are candidates for a trusted session resynchronization.
             if reason in ('short_interval','long_interval') and gap<=8:
-                raise CounterTimingFault(message)
+                raise CounterTimingFault(message,counters)
             raise ValueError(message)
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):

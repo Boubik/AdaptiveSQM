@@ -595,7 +595,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         if stopping():
                             break
                         client,alive=enter(stack,holds)
-                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True)
+                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True,
+                                             minimum_counters=exc.counters)
                         resync_times.append(now)
                         awaiting_sample=True
                         rotations+=1

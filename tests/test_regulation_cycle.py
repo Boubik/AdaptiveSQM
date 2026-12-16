@@ -554,3 +554,23 @@ class CycleTests(unittest.TestCase):
                 expected=[(1,41.2)] if success else [(1,41.2),(1,40.)]
                 self.assertEqual(self.v.writes,expected)
                 self.assertEqual(self.v.policy.rates,(200000,41200 if success else 40000))
+
+    def test_counter_reset_after_verified_write_keeps_recovery_marker(self):
+        self.cycle.start()
+        for i in range(1,20):
+            self.v.advance((.5,.5) if i<=16 else (195.,1.))
+            self.cycle.step()
+        original=self.v.backend.ops.write_rate
+        def write(live,i,rate):
+            result=original(live,i,rate)
+            self.v.counts=(0,0)
+            return result
+        self.v.backend.ops.write_rate=write
+        self.v.advance((195.,1.))
+        with self.assertRaisesRegex(ValueError,'Counter regressed'):
+            self.cycle.step()
+        self.assertTrue(self.v.policy.closed and self.client.closed)
+        self.assertEqual(self.v.writes,[(0,205.)])
+        self.assertEqual(self.v.journal()['allowed'],[[205.,40.]])
+        self.assertIn('unconfirmed_increase',self.v.journal())
+        self.assertIsNone(self.v.collector.previous)

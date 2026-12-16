@@ -997,3 +997,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   regression and successful 45-sample/two-rotation owned-source case.
   This conservative check also affects the future installed CLI path;
   target soak validation required before deployment.
+- [x] Preserve validated counter minimum across a verified shaper write
+  and a trusted timing discontinuity/replacement prime. Do not reuse
+  mixed-rate or timing-invalid throughput intervals. A reset during
+  either transition is terminal, keeps the recovery receipt and
+  prevents subsequent IPC dispatch. Two real virtual-journal tests.
+- [x] Corrected native rotation and high-water commits b0ba97c and
+  a173a72 passed full offline CI (49788742647, 49788881313).
