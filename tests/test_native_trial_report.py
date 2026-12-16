@@ -157,6 +157,14 @@ class TrialReportTests(unittest.TestCase):
         self.assertIsNone(trial.performance_projection(row)['native_total_calls_per_sample'])
         self.assertIsNone(trial.performance_projection(row)['average_samples_per_minute'])
 
+    def test_cpu_per_sample_requires_bounded_cpu_and_positive_integral_samples(self):
+        row=dict(samples_total=100,worker_cpu_seconds=2.5)
+        self.assertEqual(trial.performance_projection(row)['cpu_ms_per_sample'],25.)
+        for change in (dict(samples_total=0),dict(samples_total=True),
+                       dict(samples_total=1.5),dict(worker_cpu_seconds=-1),
+                       dict(worker_cpu_seconds=True),dict(worker_cpu_seconds=10**400)):
+            self.assertIsNone(trial.performance_projection(dict(row,**change))['cpu_ms_per_sample'])
+
     def test_observation_share_uses_only_consistent_valid_counts(self):
         row=dict(samples_total=120,observation=dict(full_samples=4,idle_samples=116,last_full=False))
         result=trial.sample_projection(row,1000.)
@@ -271,6 +279,7 @@ class TrialReportTests(unittest.TestCase):
                              last_full=False,last_low_demand=True))
         result=trial.interval_delta((key,a),(key,b))
         self.assertEqual(result['cpu_percent_of_one_core'],5.)
+        self.assertEqual(result['cpu_ms_per_sample'],54.545)
         self.assertEqual(result['native_commands_per_second'],5.)
         self.assertEqual(result['samples'],55)
         self.assertEqual(result['writes'],2)
@@ -309,12 +318,15 @@ class TrialReportTests(unittest.TestCase):
         result=trial.interval_delta((key,a),(key,b))
         self.assertEqual(result['traffic_sample_mean_mbps'],[100.,10.])
         self.assertEqual(result['native_command_wall_seconds'],dict.fromkeys(trial.COMMANDS,1.0002))
+        self.assertEqual(result['native_command_wall_ms_per_sample'],dict.fromkeys(trial.COMMANDS,20.004))
+        self.assertEqual(result['cpu_ms_per_sample'],60.)
         self.assertEqual(result['native_calls_per_sample_by_command'],dict.fromkeys(trial.COMMANDS,1.))
         for totals in ([0,700000],[True,700000],[15000000001,700000]):
             with self.assertRaises(ValueError):
                 trial.interval_delta((key,a),(key,dict(b,traffic_sample_sum_milli_mbps=totals)))
         b.pop('traffic_sample_sum_milli_mbps')
         self.assertIsNone(trial.interval_delta((key,a),(key,b))['traffic_sample_mean_mbps'])
+        self.assertEqual(trial.interval_delta((key,a),(key,b))['cpu_ms_per_sample'],60.)
 
     def test_compact_retains_latest_fault_even_after_many_lifecycle_events(self):
         rows=[dict(event='fatal',ts='first'),dict(event='isolated_runtime_fault',ts='last')]
