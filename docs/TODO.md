@@ -916,3 +916,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Two regression methods; offline and native validation pending.
 - [x] Resource parser correction 638f716 passed full offline CI
   49782743292; supersedes failed intermediate parser builds.
+- [x] Add optional --include-controller resource projection, requiring
+  a single direct child selected by existing private owned service UID,
+  before/after process identity, repeated selection and receipt parity.
+  No service lock, account change, PID/path export, signal or network
+  action. Refuse mismatched installed commit before process commands
+  and regressed in-snapshot telemetry time. Three regression methods.
+  FreeBSD command compatibility and actual resource trends unverified.
+- [x] Real ELF integration commit ce96497 passed CI 49782893694.

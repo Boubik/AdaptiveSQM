@@ -430,10 +430,13 @@ def interval_delta(first,second):
         note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
 
 
-def process_rows(raw,pids):
+def process_rows(raw,pids,*,uids=None):
     """Fixed ps projection; keep start identity private, not in report."""
     if type(raw) is not bytes or not 0<len(raw)<=4096:
         raise ValueError('Invalid process observation')
+    uids=dict.fromkeys(pids,0) if uids is None else uids
+    if set(uids)!=set(pids):
+        raise ValueError('Invalid process UID scope')
     rows={}
     for line in raw.decode('ascii').splitlines():
         fields=line.split(maxsplit=5)
@@ -441,7 +444,7 @@ def process_rows(raw,pids):
             raise ValueError('Invalid process row')
         pid,ppid,uid,rss,vsz=map(int,fields[:5])
         start=' '.join(fields[5].split())
-        if (pid not in pids or pid in rows or uid!=0 or not 0<rss<=vsz<=2**40 or
+        if (pid not in pids or pid in rows or uid!=uids[pid] or not 0<rss<=vsz<=2**40 or
                 not re.fullmatch(r'[A-Za-z]{3} [A-Za-z]{3} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}',start)):
             raise ValueError('Unverified process row')
         rows[pid]=dict(ppid=ppid,start=start,rss_kib=rss,vsz_kib=vsz)
@@ -480,22 +483,61 @@ def descriptor_count(raw,pid):
     return len(seen)
 
 
-def process_resources(key,*,run=subprocess.run):
-    """Read only the two privileged processes named by the selected session."""
+def worker_identity_receipt(state=STATE):
+    """Read the existing private receipt; do not take the service lock."""
+    from contrib.experimental import service_identity
+    fd=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+            raise ValueError('Unsafe identity directory')
+        row=service_identity.read_record(fd)
+        if row is None or row['phase']!='owned' or not 1500<=row['uid']<=1999:
+            raise ValueError('No selected worker identity')
+        if not os.path.samestat(info,Path(state).lstat()):
+            raise ValueError('Identity directory replaced')
+        return row
+    finally:
+        os.close(fd)
+
+
+def process_resources(key,*,run=subprocess.run,worker_receipt=None):
+    """Read selected privileged processes and optionally a single controller candidate."""
     broker,supervisor=key[1:3]
     if (any(type(v) is not int or not 1<v<=2**31-1 for v in (broker,supervisor)) or
             broker==supervisor):
         raise ValueError('Invalid resource process identity')
+    roles=[('broker',broker),('supervisor',supervisor)]
     pids=(broker,supervisor)
+    uids=dict.fromkeys(pids,0)
     def command(argv):
         result=run(argv,stdin=subprocess.DEVNULL,capture_output=True,timeout=3,
             close_fds=True,check=True,env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin',
                                          'LC_ALL':'C','TZ':'UTC'})
         return result.stdout
+    def select_worker(uid):
+        raw=command(('/usr/bin/pgrep','-P',str(broker),'-u',str(uid)))
+        if type(raw) is not bytes or not re.fullmatch(rb'[1-9][0-9]{0,9}\n?',raw):
+            raise ValueError('No unique controller candidate')
+        pid=int(raw)
+        if not 1<pid<=2**31-1 or pid in (broker,supervisor):
+            raise ValueError('Invalid controller candidate')
+        return pid
+    receipt=None
+    if worker_receipt is not None:
+        receipt=worker_receipt()
+        from contrib.experimental import service_identity
+        service_identity.valid_record(receipt)
+        if receipt['phase']!='owned' or not 1500<=receipt['uid']<=1999:
+            raise ValueError('No selected worker identity')
+        worker=select_worker(receipt['uid'])
+        pids=(*pids,worker)
+        roles.append(('controller',worker))
+        uids[worker]=receipt['uid']
     def observe():
         rows=process_rows(command(('/bin/ps','-p',','.join(map(str,pids)),
-            '-o','pid=','-o','ppid=','-o','uid=','-o','rss=','-o','vsz=','-o','lstart=')),pids)
-        if rows[broker]['ppid']!=supervisor:
+            '-o','pid=','-o','ppid=','-o','uid=','-o','rss=','-o','vsz=','-o','lstart=')),pids,uids=uids)
+        if rows[broker]['ppid']!=supervisor or (receipt is not None and rows[worker]['ppid']!=broker):
             raise ValueError('Broker parent changed')
         return rows
     before=observe()
@@ -506,15 +548,22 @@ def process_resources(key,*,run=subprocess.run):
         return tuple((rows[pid]['ppid'],rows[pid]['start']) for pid in pids)
     if identity(before)!=identity(after):
         raise ValueError('Process identity changed')
-    return identity(after),{role:dict(rss_kib=after[pid]['rss_kib'],vsz_kib=after[pid]['vsz_kib'],
-        open_descriptors=counts[pid]) for role,pid in (('broker',broker),('supervisor',supervisor))}
+    private_identity=identity(after)
+    if receipt is not None:
+        if select_worker(receipt['uid'])!=worker or worker_receipt()!=receipt:
+            raise ValueError('Controller candidate or identity receipt changed')
+        private_identity=(*private_identity,(worker,receipt['uid'],receipt['gid'],receipt['nonce']))
+    return private_identity,{role:dict(rss_kib=after[pid]['rss_kib'],vsz_kib=after[pid]['vsz_kib'],
+        open_descriptors=counts[pid]) for role,pid in roles}
 
 
-def resource_snapshot(*,capture=interval_snapshot,observe=process_resources):
+def resource_snapshot(*,capture=interval_snapshot,observe=process_resources,expected=None):
     first=capture()
+    if expected is not None and first[0][3]!=expected:
+        raise ValueError('Installed commit mismatch')
     identity,resources=observe(first[0])
     last=capture()
-    if last[0]!=first[0]:
+    if last[0]!=first[0] or last[1]['updated_at']<first[1]['updated_at']:
         raise ValueError('Installed session changed during resource observation')
     return last,identity,resources
 
@@ -537,8 +586,8 @@ def resource_report(seconds,expected=None,*,capture=resource_snapshot,sleep=time
         result=interval_delta(first[0],second[0])
         result['resources']=second[2]
         result['resource_delta']={role:{k:second[2][role][k]-first[2][role][k]
-            for k in ('rss_kib','vsz_kib','open_descriptors')} for role in ('broker','supervisor')}
-    result['resource_note']='Broker and supervisor only; excludes isolated worker, children and kernel allocations. RSS includes shared pages; endpoints are sequential, not atomic. A delta is not proof of a leak. No paths, process IDs, start times or network probes exported.'
+            for k in ('rss_kib','vsz_kib','open_descriptors')} for role in first[2]}
+    result['resource_note']=('Broker, supervisor and single controller candidate; diagnostic UID/parent match, not proof of Capsicum or executable identity. ' if 'controller' in result['resources'] else 'Broker and supervisor only; excludes isolated worker. ')+'Excludes other children and kernel allocations. RSS includes shared pages; endpoints are sequential, not atomic. A delta is not proof of a leak. No paths, process IDs, start times or network probes exported.'
     return result
 
 
@@ -560,7 +609,11 @@ def main():
     parser.add_argument('--interval-seconds',type=int,help='read-only 10–300 second same-session counter comparison')
     parser.add_argument('--resources',action='store_true',
                         help='opt-in selected broker/supervisor RSS, VSZ and numeric descriptor observation')
+    parser.add_argument('--include-controller',action='store_true',
+                        help='also select a unique dedicated-UID direct controller child')
     args=parser.parse_args()
+    if args.include_controller and not args.resources:
+        parser.error('Controller resource observation requires --resources')
     if args.resources and args.brief:
         parser.error('Resource observation is separate from brief status')
     if args.expect_commit is not None and not re.fullmatch(r'[a-f0-9]{40}',args.expect_commit):
@@ -572,8 +625,13 @@ def main():
         return 2
     try:
         if args.resources or args.interval_seconds is not None:
-            row=(resource_report(args.interval_seconds,args.expect_commit) if args.resources else
-                 interval_report(args.interval_seconds,args.expect_commit))
+            if args.resources:
+                def observe(key):
+                    return process_resources(key,worker_receipt=worker_identity_receipt if args.include_controller else None)
+                row=resource_report(args.interval_seconds,args.expect_commit,
+                    capture=lambda:resource_snapshot(observe=observe,expected=args.expect_commit))
+            else:
+                row=interval_report(args.interval_seconds,args.expect_commit)
             print(json.dumps(row,sort_keys=True,allow_nan=False,
                              separators=(',',':') if args.compact else None,
                              indent=None if args.compact else 2))

@@ -531,3 +531,51 @@ class TrialReportTests(unittest.TestCase):
         sleep.assert_not_called()
         with self.assertRaises(ValueError):
             trial.resource_report(60,capture=Mock(side_effect=[rows[0],(rows[1][0],((11,'other'),),second)]),sleep=Mock())
+
+    def test_controller_resources_require_unique_direct_child_and_owned_receipt(self):
+        from unittest.mock import Mock
+        import subprocess
+        key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
+        receipt=dict(schema=1,uid=1998,gid=1998,phase='owned',nonce='e'*32)
+        ps=(b'10 11 0 20480 65536 Wed Dec 16 07:00:00 2026\n'
+            b'11 1 0 10240 32768 Wed Dec 16 07:00:00 2026\n'
+            b'12 10 1998 4096 8192 Wed Dec 16 07:00:01 2026\n')
+        def fds(pid):
+            return b'PID COMM FD T V FLAGS REF OFFSET PRO NAME\n'+str(pid).encode()+b' python3 0 v c r 1 0 - /private/path\n'
+        for fault in ('none','multiple','uid','parent','rotation','receipt'):
+            initial=b'12\n13\n' if fault=='multiple' else b'12\n'
+            observed=ps.replace(b'12 10 1998',b'12 10 0') if fault=='uid' else (
+                ps.replace(b'12 10 1998',b'12 11 1998') if fault=='parent' else ps)
+            later=b'13\n' if fault=='rotation' else b'12\n'
+            rows=(initial,observed,fds(10),fds(11),fds(12),ps,later)
+            run=Mock(side_effect=[subprocess.CompletedProcess([],0,v,b'') for v in rows])
+            read=Mock(side_effect=[receipt,dict(receipt,nonce='f'*32) if fault=='receipt' else receipt])
+            if fault=='none':
+                identity,out=trial.process_resources(key,run=run,worker_receipt=read)
+                self.assertEqual(out['controller'],dict(rss_kib=4096,vsz_kib=8192,open_descriptors=1))
+                self.assertNotIn(receipt['nonce'],str(out))
+                self.assertNotIn('/private/path',str(out))
+                self.assertEqual(run.call_count,7)
+            else:
+                with self.assertRaises(ValueError):
+                    trial.process_resources(key,run=run,worker_receipt=read)
+            self.assertEqual(run.call_args_list[0].args[0],('/usr/bin/pgrep','-P','10','-u','1998'))
+        run=Mock()
+        with self.assertRaises(ValueError):
+            trial.process_resources(key,run=run,worker_receipt=lambda:dict(receipt,phase='planned'))
+        run.assert_not_called()
+
+    def test_resource_snapshot_rejects_wrong_commit_before_process_commands(self):
+        from unittest.mock import Mock
+        key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
+        observe=Mock()
+        with self.assertRaises(ValueError):
+            trial.resource_snapshot(capture=Mock(return_value=(key,{})),observe=observe,expected='d'*40)
+        observe.assert_not_called()
+
+    def test_resource_snapshot_rejects_regressed_fresh_timestamp(self):
+        from unittest.mock import Mock
+        key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
+        with self.assertRaises(ValueError):
+            trial.resource_snapshot(capture=Mock(side_effect=[(key,dict(updated_at=1000.)),
+                (key,dict(updated_at=999.))]),observe=Mock(return_value=((),{})))
