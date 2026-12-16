@@ -1223,7 +1223,12 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         pass
                 row=dict(row,learned_advice=learned.advice())
             if calibration is not None:
-                calibration.observe(collector,same_generation=epoch==calibration_stamp)
+                saved=calibration.observe(collector,same_generation=epoch==calibration_stamp)
+                if saved:
+                    try:
+                        sqm.emit(event='isolated_calibration_checkpoint',outcome='saved')
+                    except (OSError,ValueError):
+                        pass
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
@@ -1397,7 +1402,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     allow=expected_restart is None)
                                 backend.guard()
                             if restored_reference:
-                                sqm.emit(event='isolated_calibration_checkpoint',outcome='restored')
+                                try:
+                                    sqm.emit(event='isolated_calibration_checkpoint',outcome='restored')
+                                except (OSError,ValueError):
+                                    pass
                         def worker(rates,holds,budget):
                             identity_check()
                             hints=learned.hints() if learned is not None else (None,None)
