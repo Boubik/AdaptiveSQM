@@ -52,6 +52,8 @@ class PinnedScope:
                         type(route[1]) is not str or
                         (route[1] and str(IPv4Address(route[1]))!=route[1])):
                     raise ValueError('Native route scope changed')
+            if self.addresses()!=(index,rows):
+                raise ValueError('Native address changed during route observation')
             observed=(index,rows,routes)
             if verify:
                 last=(self.cli_routes(),self.cli_addresses())
