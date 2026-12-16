@@ -549,3 +549,86 @@ time-spaced sustained-capacity tests. Offline CI passed for 55400e8
 broker comparison) and 399fb31 (learned refresh hardening). Latest
 expiry/clock and inherited-hold tests still require exact-head CI.
 Production timing, privileges, active backend and RC3 remain unchanged.
+
+
+## Overview simplification and diagnostic evidence
+
+The main overview charts now default to average traffic (last measured
+traffic for old records), verified limit, and filtered excess RTT.
+An explicit local Show peak values preference enables the optional
+traffic peaks and raw RTT peak. It updates legends and point inspection
+together, redraws the existing data without a request and persists only
+a browser preference. No sampling/history retention or regulation
+setting is changed.
+
+Automatic overview polling pauses while the document is hidden and
+refreshes on return only when automatic mode is enabled. Requests
+already in flight are not aborted; replies for obsolete history ranges
+or a disposed page cannot replace the displayed data. Selecting a
+different archive range clears its previous cache immediately, including
+the advanced disclosure. The existing no-overlap request policy remains.
+This reduces avoidable configd/UI work, not the broker measurement rate.
+
+Runtime diagnostics expose measured CPU ms/sample, external command
+invocations/sample and samples/minute, computed from cumulative session
+counters, with null for missing or invalid values. CPU is the measured
+process plus reaped children, not whole-firewall CPU. Malformed or
+non-finite history timestamps fail closed rather than corrupting the
+graph; live and historical availability remain independent. Missing
+WAN interface is a fixed public readiness reason.
+
+Important log filters keep explicit supervisor stop requests and
+terminal outcomes visible; a terminal fault and a failure to persist
+the stop receipt also appear under faults. No sender inference or
+private session identifier is exposed.
+
+The previous retry head 43296da failed CI because a newly added
+missing-quorum test still supplied usable RTT and ready/quality flags.
+The test now supplies the correct missing-quorum frame. The strict IPC
+validation was unchanged. Corrected head fc76acb passed offline CI.
+The initial new overview and browser harness passed CI at 0d2fd6d
+and 1c74c33. Later cache, terminal-filter and readiness changes need
+exact-head CI. Native browser rendering on OPNsense is still pending.
+
+## RC4 freeze and target validation order
+
+Do not accumulate feature changes indefinitely before collecting target
+evidence. The next controlled test should be against one pinned,
+reviewed clean source commit after exact-head offline CI is green.
+Keep the installed RC3 soak separate until the operator explicitly
+selects a maintenance window. No stop, restart, installation or
+configuration mutation is performed by this development block.
+
+1. Save a sanitized RC3 support report (exact installed commit, health,
+   sample age, recovery state, stop receipt relation, interval CPU and
+   command metrics); inspect any stop trace before restarting a failed
+   session. Unknown signal origin remains unknown.
+2. On a disposable OPNsense VM, or in a separately approved maintenance
+   window with independent console and configuration backup, verify a
+   clean stopped service and matching configured/live shaper pair. Do not
+   delete a recovery journal to get a passing test.
+3. From the reviewed clean RC4 source checkout run the existing
+   full stopped suite with `--stopped-service --development-suite
+   --fixture-user nobody --expect-source-commit SHA` (substitute the
+   actual reviewed commit). The fixture account must meet the existing
+   non-login identity requirements. Keep the full sanitized report
+   outside the checkout, and check its exit status. Require core and
+   experimental success and unchanged integrity. Use the candidate-only
+   suite separately to distinguish optional research refusals; it
+   never substitutes for the full native evidence.
+4. Review the saved successful report with native_profile_compare.py;
+   similar traffic summaries are not proof of controlled load. Evaluate
+   source coverage, parity, cleanup and native observation timings.
+5. The first writable combined-native experiment still requires a
+   separate reviewed disposable-VM entry and write/recovery plan.
+   Do not treat the read-only ownership fixture as validation of real
+   native writes, or activate optional retry/hybrid backends implicitly.
+6. Verify overview peak preferences, history range changes, hidden-tab
+   polling, diagnostic counters and terminal log filters in actual
+   OPNsense light/dark themes. Only after critical findings are closed
+   freeze release version/changelog, run exact-candidate CI/packaging,
+   and plan the installed RC4 soak. Rust 2.0 remains a separate roadmap
+   decision.
+
+This is a test order and release gate, not evidence that any of these
+target stages has passed.
