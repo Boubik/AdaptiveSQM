@@ -20,6 +20,14 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(d.project_event(dict(ts=STAMP,mode='apply_service')))
         self.assertIsNone(d.project_event(dict(ts='<script>',event='applied')))
         self.assertNotIn('reason',d.project_event(dict(ts=STAMP,event='fatal',reason='<script>')))
+    def test_calibration_recovery_projection_is_bounded(self):
+        row=dict(ts=STAMP,event='isolated_calibration_recovery',
+                 reason='probe_quorum_lost',outcome='preserved',raw='private')
+        self.assertEqual(d.project_event(row),{k:v for k,v in row.items() if k!='raw'})
+        self.assertEqual(d.project_event(dict(row,outcome='relearn'))['outcome'],'relearn')
+        self.assertIsNone(d.project_event(dict(row,reason='unknown')))
+        self.assertIsNone(d.project_event(dict(row,outcome='unknown')))
+
     def test_quorum_rollback_projection_is_bounded(self):
         row=dict(ts=STAMP,event='isolated_probe_rollback',reason='probe_quorum_lost',
                  outcome='completed',direction='down',before_mbps=193.1,after_mbps=191.8,

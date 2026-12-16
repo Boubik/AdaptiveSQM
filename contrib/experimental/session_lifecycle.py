@@ -157,7 +157,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
                  pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
                  measurement_epochs=None,recover_probe_transport=False,
-                 recover_pending_quorum=False,pending_rollback_notice=None):
+                 recover_pending_quorum=False,pending_rollback_notice=None,
+                 preserve_calibration=False,calibration_generation=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -226,6 +227,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             (pending_rollback_notice is not None and
              (not recover_pending_quorum or not callable(pending_rollback_notice)))):
         raise ValueError('Pending gain recovery requires explicit quorum pause')
+    if (type(preserve_calibration) is not bool or
+            (preserve_calibration and (measurement_epochs is not None or resync_notice is None)) or
+            (calibration_generation is not None and
+             (not preserve_calibration or pause_boundary is None or not callable(calibration_generation)))):
+        raise ValueError('Invalid calibration preservation policy')
     probe_recovered=False
     reload_times=[]
 
@@ -291,13 +297,19 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             alive()
         return client,checked
 
-    def recover_quorum(stack,receipt,counters,holds,started,pending_gain=False):
+    def recover_quorum(stack,receipt,counters,holds,started,pending_gain=False,
+                       retain_calibration=False,original_generation=None):
         """No worker or writes while waiting; release vendor lock between polls."""
         nonlocal commits
         consecutive=0
         generation=None
         deadline=started+60.
         attempts=0
+        def invalidate_reference():
+            nonlocal retain_calibration
+            if retain_calibration:
+                collector.discard_calibration()
+                retain_calibration=False
         while extended_quorum_wait is not None or attempts<30:
             attempts+=1
             if stopping():
@@ -315,9 +327,12 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             # Pending experiments cannot adopt a new vendor generation or
             # counter/route epoch. The ordinary settled pause may do so.
             with (boundary() if pending_gain else pause_guard()) as stamp:
+                if calibration_generation is not None and stamp!=original_generation:
+                    invalidate_reference()
                 if observe_generation(generation,stamp):
                     if pending_gain:
                         raise ValueError('Quorum pause recovery generation changed')
+                    invalidate_reference()
                     consecutive=0
                 generation=stamp
                 try:
@@ -328,6 +343,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     if cycle.pause_receipt(initial,pending_gain=pending_gain)!=receipt:
                         raise ValueError('Quorum pause recovery journal changed')
                     if any(a<b for a,b in zip(fresh,counters)):
+                        invalidate_reference()
                         consecutive=0
                     counters=fresh
                 except RouteEpochChanged as exc:
@@ -337,6 +353,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 except RouteUnavailable as exc:
                     if pending_gain or not continuous_wan_wait or not wan_route_missing(exc):
                         raise
+                    invalidate_reference()
                     consecutive=0
                     progress()
                     continue
@@ -359,9 +376,16 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         holds=cycle.rotation_holds()
                         if stopping():
                             raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
+                    # A completed pause is not permission to learn RTT under
+                    # load. Keep only the existing idle reference when all
+                    # original-epoch checks survived the interruption.
+                    # Elapsed time alone is not evidence of a changed path.
                     client,alive=enter(stack,holds)
                     cycle.replace_worker(client,alive,receipt,holds,
-                                         reset_measurements=True,minimum_counters=counters)
+                                         reset_measurements=not retain_calibration,minimum_counters=counters)
+                    if preserve_calibration:
+                        notice('isolated_calibration_recovery',reason='probe_quorum_lost',
+                               outcome='preserved' if retain_calibration else 'relearn')
                     if extended_quorum_wait is None and policy.clock()>=deadline:
                         raise ValueError('Quorum pause deadline exceeded')
                     if not pending_gain:
@@ -720,7 +744,20 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         cycle.check()
                         cycle.client.close()
                         stack.close()
-                        collector.discard_calibration()
+                        # Pin the previously accepted generation before waiting.
+                        # A continuous pause with no original generation proof
+                        # cannot retain calibration, even if the pair matches.
+                        retain_calibration=(preserve_calibration and
+                            collector.calibrated_reference() and
+                            (pause_boundary is None or calibration_generation is not None))
+                        original_generation=(calibration_generation() if retain_calibration and
+                                             calibration_generation is not None else None)
+                        if retain_calibration and calibration_generation is not None and original_generation is None:
+                            retain_calibration=False
+                        if retain_calibration:
+                            collector.reset_interval()
+                        else:
+                            collector.discard_calibration()
                         if pending_gain:
                             # Retain exact intent only; this interrupted gain
                             # must never be confirmed, even if quorum returns.
@@ -729,7 +766,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             backend.gain.after.clear()
                         else:
                             backend.gain.reset()
-                        pause=(receipt,exc.counters,holds,now,pending_gain)
+                        pause=(receipt,exc.counters,holds,now,pending_gain,
+                               retain_calibration,original_generation)
                         resync_times.append(now)
                     except CounterTimingFault as exc:
                         if resync_notice is None:
@@ -753,9 +791,16 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         stack.close()
                         if stopping():
                             break
+                        retain_calibration=preserve_calibration and collector.calibrated_reference()
+                        if retain_calibration:
+                            collector.reset_interval()
                         client,alive=enter(stack,holds)
-                        cycle.replace_worker(client,alive,receipt,holds,reset_measurements=True,
+                        cycle.replace_worker(client,alive,receipt,holds,
+                                             reset_measurements=not retain_calibration,
                                              minimum_counters=exc.counters)
+                        if preserve_calibration:
+                            notice('isolated_calibration_recovery',reason=reason,
+                                   outcome='preserved' if retain_calibration else 'relearn')
                         resync_times.append(now)
                         awaiting_sample=True
                         rotations+=1
