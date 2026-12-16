@@ -78,16 +78,14 @@ class CounterShadowTests(unittest.TestCase):
 
     def test_unverified_state_never_loads_or_compiles(self):
         with patch.object(shadow.acceptance,'stopped_lease',side_effect=BlockingIOError), \
-                patch.object(shadow.subprocess,'run') as run, \
-                patch.object(shadow.ctypes,'CDLL') as load:
+                patch.object(shadow.native_library,'counter_library') as load:
             result=shadow.collect(5)
         self.assertFalse(result['ok'])
         self.assertEqual(result['failed_stage'],'lease')
-        run.assert_not_called()
         load.assert_not_called()
 
     def test_native_counter_brackets_and_epoch_refusals(self):
-        for kind in ('ok','index','counter','regressed','route','source'):
+        for kind in ('ok','index','counter','regressed','route','source','generation'):
             with self.subTest(kind=kind):
                 held=[]
                 @contextmanager
@@ -108,19 +106,31 @@ class CounterShadowTests(unittest.TestCase):
                 counters=[(100,200),(120,220),(120,220),(140,240)]
                 if kind=='regressed':
                     counters[2:]=[(100,200),(115,215)]
-                routes=['c'*64]*5
+                routes=['c'*64]*8
                 if kind=='route':
-                    routes[2]='d'*64
+                    routes[4]='d'*64
                 reader=Mock()
                 reader.collect.side_effect=rows
-                def compile(argv,**kwargs):
+                @contextmanager
+                def library(data,digest,guard):
                     self.assertTrue(held)
-                    self.assertEqual(Path(argv[-3]).read_bytes(),b'fixture')
+                    self.assertEqual(data,b'fixture')
+                    self.assertEqual(digest,shadow.native_library.digest(data))
+                    guard()
+                    guard()
+                    yield Mock()
+                from contextlib import nullcontext
+                gate=Mock()
+                def hold(*args):
+                    if args and kind=='generation' and reader.collect.call_count:
+                        raise ValueError('fixture generation changed')
+                    return nullcontext('generation')
+                gate.hold.side_effect=hold
                 with patch.object(shadow.acceptance,'stopped_lease',side_effect=lease), \
                         patch.object(shadow.acceptance,'stopped_observation',side_effect=[state,after]), \
                         patch.object(shadow.shadow,'read_source',return_value=b'fixture'), \
-                        patch.object(shadow.subprocess,'run',side_effect=compile), \
-                        patch.object(shadow.ctypes,'CDLL'), \
+                        patch.object(shadow.native_library,'counter_library',side_effect=library) as load, \
+                        patch.object(shadow.acceptance.native_backend,'FirewallEpoch',return_value=gate), \
                         patch.object(shadow,'CounterReader',return_value=reader), \
                         patch.object(shadow.sqm,'snapshot',return_value=((10,20),(155.,30.),('d','u'))), \
                         patch.object(shadow.sqm,'route_identity',side_effect=routes), \
@@ -131,6 +141,11 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertFalse(result['production_authorization'])
                 self.assertFalse(result['native_backend_active'])
                 self.assertFalse(held)
+                load.assert_called_once()
+                self.assertEqual(gate.hold.call_args_list[0].args,())
+                self.assertTrue(all(call.args==('generation',) for call in gate.hold.call_args_list[1:]))
+                if kind=='regressed':
+                    reader.collect.assert_called_once()
                 if kind=='ok':
                     self.assertEqual(result['subprocesses_per_native_read'],0)
                     self.assertEqual(result['samples'],2)

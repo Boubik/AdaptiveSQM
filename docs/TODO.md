@@ -947,3 +947,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and version checks. Two regressions including a real temporary Git
   repository with hidden modified tracked files. Administrative guard,
   not a substitute for trusted clone or hostile-checkout sandbox.
+- [x] Reuse hardened native_library loader in original stopped counter
+  benchmark instead of its duplicate staging and ctypes path. Pin
+  interface/targets/route/shaper and vendor generation during build,
+  each CLI/native/CLI bracket and final guard. Refuse regressed
+  leading endpoint before native read; bound measured durations.
+  Preserve separate native and leading CLI timings (not total
+  guarded cycle costs). Extend existing regression matrix, including
+  generation drift and early refusal. Native benchmark pending.

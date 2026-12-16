@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 """Stopped-service in-process counter shadow. No install, no broker activation."""
 import argparse
-import ctypes
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
-import re
 import statistics
 import subprocess
-import tempfile
 import time
 
 import native_api_shadow as shadow
 import native_rc5_acceptance as acceptance
 import adaptive_sqm as sqm
+import native_library
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_counter_api.c'
 
@@ -41,43 +38,57 @@ def collect(count):
                 raise ValueError('Unverified stopped state')
             stage='source'
             data=shadow.read_source(SOURCE)
-            live=sqm.snapshot()
-            route=sqm.route_identity()
-            with tempfile.TemporaryDirectory(prefix='asqm-counter-shadow-') as tmp:
-                source=Path(tmp)/'counter.c'
-                library=Path(tmp)/'counter.so'
-                source.write_bytes(data)
-                stage='compile'
-                subprocess.run(['/usr/bin/cc','-std=gnu11','-O2','-Wall','-Wextra','-Werror',
-                    '-fPIC','-shared','-fvisibility=hidden',str(source),'-o',str(library)],
-                    env=shadow.ENV,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,
-                    check=True,close_fds=True)
+            gate=acceptance.native_backend.FirewallEpoch()
+            with gate.hold() as generation:
+                lease()
+                interface=sqm.IFACE
+                names=tuple(sqm.TARGETS)
+                live=sqm.snapshot()
+                route=sqm.route_identity()
+            def check_scope():
+                lease()
+                if (sqm.IFACE!=interface or tuple(sqm.TARGETS)!=names or
+                        sqm.route_identity()!=route or sqm.snapshot()!=live):
+                    raise ValueError('Native epoch changed')
+            def guard():
+                with gate.hold(generation):
+                    check_scope()
+            stage='compile'
+            with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard) as library:
                 stage='load'
-                reader=CounterReader(ctypes.CDLL(str(library),mode=os.RTLD_LOCAL|os.RTLD_NOW))
+                reader=CounterReader(library)
                 index=None
                 native_times=[]
                 cli_times=[]
                 previous=None
                 for _ in range(count):
                     stage='observation'
-                    lease()
-                    if sqm.route_identity()!=route or sqm.snapshot()!=live:
-                        raise ValueError('Native epoch changed')
-                    started=time.monotonic()
-                    first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
-                    cli_times.append((time.monotonic()-started)*1000)
-                    started=time.monotonic()
-                    row=reader.collect(sqm.IFACE)
-                    native_times.append((time.monotonic()-started)*1000)
-                    last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',sqm.IFACE))
-                    observed=shadow.counters(row,first,last)
-                    if (index is not None and observed!=index or
-                            previous is not None and any(a<b for a,b in zip(first,previous))):
-                        raise ValueError('Counter epoch changed')
-                    index=observed
-                    previous=last
-                    if sqm.route_identity()!=route or sqm.snapshot()!=live:
-                        raise ValueError('Native epoch changed')
+                    with gate.hold(generation):
+                        check_scope()
+                        started=time.monotonic()
+                        first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                        cli_elapsed=time.monotonic()-started
+                        if (not 0<=cli_elapsed<10 or type(first) is not tuple or
+                                not shadow.pair(list(first),0,2**64-1) or
+                                (previous is not None and any(a<b for a,b in zip(first,previous)))):
+                            raise ValueError('Counter epoch changed')
+                        started=time.monotonic()
+                        row=reader.collect(interface)
+                        native_elapsed=time.monotonic()-started
+                        if not 0<=native_elapsed<10:
+                            raise ValueError('Invalid native counter duration')
+                        last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                        if not 0<=time.monotonic()-started<10:
+                            raise ValueError('Counter bracket deadline exceeded')
+                        observed=shadow.counters(row,first,last)
+                        if index is not None and observed!=index:
+                            raise ValueError('Counter epoch changed')
+                        index=observed
+                        previous=last
+                        check_scope()
+                    cli_times.append(cli_elapsed*1000)
+                    native_times.append(native_elapsed*1000)
+                guard()
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
@@ -101,7 +112,6 @@ def collect_owner(count,epochs):
     if (type(count) is not int or type(epochs) is not int or
             not 2<=epochs<=10 or not 2*epochs<=count<=100 or count%epochs):
         raise ValueError('Invalid counter owner budget')
-    import native_library
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='lease'
     try:
