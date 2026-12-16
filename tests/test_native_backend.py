@@ -237,6 +237,22 @@ class NativeBackendTests(unittest.TestCase):
                     self.assertEqual(f.writes,[])
                     self.assertNotIn('unconfirmed_increase',sqm.read_recovery(f.path))
 
+    def test_faster_post_increase_confirmation_still_requires_time_and_quality(self):
+        for fault in (False,True):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(Path(tmp)/'recovery.json')
+                f.baseline()
+                f.execute(203000)
+                for tick in range(1,13):
+                    f.now=10+tick*.25
+                    f.sample((199.,1.),quality=not(fault and tick==6))
+                    if tick<12:
+                        self.assertFalse(f.confirm())
+                        self.assertIn('unconfirmed_increase',sqm.read_recovery(f.path))
+                self.assertEqual(f.confirm(),not fault)
+                self.assertEqual('unconfirmed_increase' in sqm.read_recovery(f.path),fault)
+                self.assertEqual(f.writes,[(0,203.)])
+
     def test_increase_without_independent_demand_never_prepares(self):
         f=self.f
         with self.assertRaises(ValueError):
