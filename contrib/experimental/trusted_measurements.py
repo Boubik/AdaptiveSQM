@@ -25,12 +25,14 @@ class MeasurementSources:
     Native adapters enforce their own terminal fault rules. A retired pair
     cannot be used by a stale Collector or a surviving callback.
     """
-    def __init__(self,counters,probes,*,verified_counters=None):
+    def __init__(self,counters,probes,*,verified_counters=None,counter_bracketed=None):
         if (not callable(counters) or not callable(probes) or
-                (verified_counters is not None and not callable(verified_counters))):
+                (verified_counters is not None and not callable(verified_counters)) or
+                (counter_bracketed is not None and not callable(counter_bracketed))):
             raise ValueError('Invalid trusted measurement sources')
         self._counters,self._probes=counters,probes
         self._verified_counters=verified_counters
+        self._counter_bracketed=counter_bracketed
         self.closed=False
         self._collector=None
 
@@ -46,6 +48,12 @@ class MeasurementSources:
         self.require_open()
         return (self._counters if self._verified_counters is None else self._verified_counters)()
 
+    def counter_bracketed(self):
+        self.require_open()
+        if self._counter_bracketed is None:
+            raise ValueError('No counter provenance source')
+        return self._counter_bracketed()
+
     def probes(self):
         self.require_open()
         return self._probes()
@@ -55,19 +63,21 @@ class MeasurementSources:
         if self._collector is not None:
             raise ValueError('Measurement sources already bound')
         self._collector=Collector(reader,self.counters,self.probes,identity,route,floors,
-            verified_counters=self.verified_counters if self._verified_counters is not None else None,**options)
+            verified_counters=self.verified_counters if self._verified_counters is not None else None,
+            counter_bracketed=self.counter_bracketed if self._counter_bracketed is not None else None,**options)
         return self._collector
 
     def retire(self):
         self.closed=True
         if self._collector is not None:
             self._collector.retire()
-        self._counters=self._probes=self._verified_counters=None
+        self._counters=self._probes=self._verified_counters=self._counter_bracketed=None
 
 
 @contextmanager
-def owned_sources(counters,probes,*,verified_counters=None):
-    sources=MeasurementSources(counters,probes,verified_counters=verified_counters)
+def owned_sources(counters,probes,*,verified_counters=None,counter_bracketed=None):
+    sources=MeasurementSources(counters,probes,verified_counters=verified_counters,
+                               counter_bracketed=counter_bracketed)
     try:
         yield sources
     finally:
@@ -228,7 +238,8 @@ class Collector:
     Quorum loss never produces a measurement or authorizes a write.
     """
     def __init__(self,reader,counters,probes,identity,route,floors,*,compact_poll=False,
-                 lean_idle=False,lean_demand=False,verified_counters=None):
+                 lean_idle=False,lean_demand=False,verified_counters=None,counter_bracketed=None,
+                 require_verified_intervals=False):
         if (not token(identity) or not token(route) or type(floors) is not tuple or
                 len(floors)!=2 or not all(integer(v,1,MAX_KBIT) for v in floors)):
             raise ValueError('Invalid trusted measurement epoch')
@@ -244,6 +255,13 @@ class Collector:
         self.baseline_hints=[0,0,0]
         if verified_counters is not None and not callable(verified_counters):
             raise ValueError('Invalid verified counter source')
+        if (type(require_verified_intervals) is not bool or
+                (counter_bracketed is not None and not callable(counter_bracketed)) or
+                (require_verified_intervals and counter_bracketed is None)):
+            raise ValueError('Invalid counter provenance policy')
+        self.counter_bracketed=counter_bracketed
+        self.require_verified_intervals=require_verified_intervals
+        self.previous_verified=self.current_verified=None
         self.verified_counters=verified_counters
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
@@ -266,6 +284,7 @@ class Collector:
     def discard_calibration(self):
         """Do not use any pre-discontinuity sample or RTT calibration."""
         self.previous=None
+        self.previous_verified=self.current_verified=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -305,10 +324,17 @@ class Collector:
         self.require_open()
         if type(verify) is not bool:
             raise ValueError('Invalid counter verification policy')
+        self.current_verified=None
         values=(self.verified_counters if verify and self.verified_counters is not None else self.counters)()
         if (type(values) is not tuple or len(values)!=2 or
                 not all(integer(v,0,2**64-1) for v in values)):
             raise ValueError('Invalid interface counters')
+        if self.counter_bracketed is not None:
+            flag=self.counter_bracketed()
+            if type(flag) is not bool or (self.require_verified_intervals and verify and not flag):
+                self.discard_calibration()
+                raise ValueError('Unverified counter endpoint')
+            self.current_verified=flag
         return values
 
     def probe_replies(self):
@@ -340,6 +366,7 @@ class Collector:
         """Start a new rate interval after commit; retain RTT calibration."""
         self.require_open()
         self.previous=None
+        self.previous_verified=self.current_verified=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -354,6 +381,7 @@ class Collector:
         if not 0<=at-start<=self.clock()-start<=2:
             raise ValueError('Counter prime deadline exceeded')
         self.previous=(at,counters,rates)
+        self.previous_verified=self.current_verified
 
     def poll(self,rates,*,force_full=False):
         self.require_open()
@@ -431,6 +459,13 @@ class Collector:
             if reason in ('short_interval','long_interval') and gap<=8:
                 raise CounterTimingFault(message)
             raise ValueError(message)
+        # An independently verified current endpoint cannot retroactively
+        # verify the preceding native-only endpoint. Refuse full evidence
+        # before probing, calibration or dispatch; no implicit resync.
+        if (self.require_verified_intervals and not light and
+                (self.previous_verified is not True or self.current_verified is not True)):
+            self.discard_calibration()
+            raise ValueError('Unverified counter interval')
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
@@ -455,6 +490,7 @@ class Collector:
             self.quality.clear()
             raise ProbeQuorumFault(counters)
         self.previous=(at,counters,rates)
+        self.previous_verified=self.current_verified
         self.quality.append(replies)
         quality=len(self.quality)==5 and len({
             i for row in self.quality for i,v in enumerate(row) if v is None})<=1
