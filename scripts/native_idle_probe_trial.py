@@ -32,13 +32,13 @@ def number(v,lo,hi):
 
 
 def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
-             clock=time.monotonic,sleep=time.sleep,boundary):
+             clock=time.monotonic,sleep=time.sleep,boundary,always_probe=False):
     """Synchronous bounded read-only experiment on independently guarded sources."""
     if (type(count) is not int or not 30<=count<=120 or
             type(idle_seconds) is not int or not 2<=idle_seconds<=5 or
             any(type(v) is not tuple or len(v)!=2 or
                 not all(number(x,.001,100000) for x in v) for v in (rates,floors)) or
-            any(f>r for f,r in zip(floors,rates)) or not callable(boundary)):
+            any(f>r for f,r in zip(floors,rates)) or not callable(boundary) or type(always_probe) is not bool):
         raise ValueError('Invalid idle experiment settings')
     baselines=[BaselineWindow(maxlen=60) for _ in range(3)]
     tracker=CadenceTracker(idle_seconds=idle_seconds,low_seconds=1,
@@ -60,6 +60,9 @@ def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
     last_active=None
     last_full=start
     max_gap=0.
+    max_completion_gap=0.
+    last_completion=None
+    deadline_misses=0
     max_collection=0.
     total=[0.,0.]
     peak=[0.,0.]
@@ -78,7 +81,7 @@ def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
             idle+=int(quiet)
             loaded+=int(not quiet)
             ready=all(len(b)>=15 for b in baselines)
-            strict=not quiet or not ready or at-last_full>=30 or i==count-1
+            strict=always_probe or not quiet or not ready or at-last_full>=30 or i==count-1
             mode='idle' if quiet else 'loaded'
             reason=tracker.begin(at,mode=mode,ready=ready,pending=False,
                 transition=False,strict=strict,passive_comparable=False,
@@ -90,7 +93,12 @@ def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
                     raise ValueError('Invalid idle skip')
                 skipped+=1
             else:
+                probe_start=clock()
                 replies=pair.probes()
+                probe_end=clock()
+                if (not number(probe_start,at,at+2) or
+                        not number(probe_end,probe_start,at+2)):
+                    raise ValueError('Invalid active probe timing')
                 echo.valid_replies(replies)
                 n=sum(v is not None for v in replies)
                 raw=None
@@ -100,8 +108,12 @@ def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
                 active+=1
                 quorum+=int(n>=2)
                 if last_active is not None:
-                    max_gap=max(max_gap,at-last_active)
-                last_active=at
+                    actual_gap=probe_start-last_active
+                    max_gap=max(max_gap,actual_gap)
+                    deadline_misses+=int(actual_gap>idle_seconds)
+                    max_completion_gap=max(max_completion_gap,probe_end-last_completion)
+                last_active=probe_start
+                last_completion=probe_end
                 if n<2:
                     raise ValueError('Idle experiment active quorum unavailable')
                 if quiet and n==3 and (not ready or raw<=20.):
@@ -119,23 +131,26 @@ def exercise(pair,rates,floors,*,count=60,idle_seconds=3,
         max_collection=max(max_collection,elapsed)
     if active+skipped!=count or active!=quorum or idle+loaded!=count:
         raise ValueError('Incomplete idle experiment')
-    return dict(cycles=count,active_rounds=active,skipped_idle_cycles=skipped,
+    return dict(mode='always_probe' if always_probe else 'idle_adaptive',
+        idle_seconds=idle_seconds,cycles=count,active_rounds=active,skipped_idle_cycles=skipped,
         idle_cycles=idle,nonidle_cycles=loaded,current_quorum_rounds=quorum,
         counter_reads=count+1,baseline_ready=all(len(b)>=15 for b in baselines),
         icmp_requests_planned=3*active,always_probe_requests_reference=3*count,
         saved_planned_requests=3*skipped,max_active_start_gap_seconds=round(max_gap,3),
+        max_active_completion_gap_seconds=round(max_completion_gap,3),
+        active_start_deadline_misses=deadline_misses,
         max_collection_ms=round(max_collection*1000,3),
         traffic_mean_mbps=[round(v/count,3) for v in total],
         traffic_peak_mbps=[round(v,3) for v in peak])
 
 
-def collect(count=60,idle_seconds=3):
+def collect(count=60,idle_seconds=3,*,always_probe=False):
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='platform'
     try:
         if platform.system()!='FreeBSD' or os.geteuid()!=0:
             raise ValueError('Requires stopped FreeBSD lab')
-        if type(count) is not int or not 30<=count<=120 or type(idle_seconds) is not int or not 2<=idle_seconds<=5:
+        if type(count) is not int or not 30<=count<=120 or type(idle_seconds) is not int or not 2<=idle_seconds<=5 or type(always_probe) is not bool:
             raise ValueError('Invalid idle experiment budget')
         stage='lease'
         with acceptance.stopped_lease() as lease,ExitStack() as stack:
@@ -186,7 +201,7 @@ def collect(count=60,idle_seconds=3):
             cpu=os.times()
             commands=dict(sqm.COMMAND_COUNTS)
             summary=exercise(pair,rates,floors,count=count,idle_seconds=idle_seconds,
-                             boundary=boundary)
+                             boundary=boundary,always_probe=always_probe)
             end=time.monotonic()
             usage=os.times()
             if source.native_reads!=count+1 or source.parity_checks!=count+1:
@@ -215,8 +230,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cycles',type=int,default=60,choices=range(30,121))
     parser.add_argument('--idle-seconds',type=int,default=3,choices=range(2,6))
+    parser.add_argument('--always-probe',action='store_true',help='Measure an actual always-active reference under identical guards')
     args=parser.parse_args()
-    row=collect(args.cycles,args.idle_seconds)
+    row=collect(args.cycles,args.idle_seconds,always_probe=args.always_probe)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 
