@@ -1045,7 +1045,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
-        gate=native_backend.FirewallEpoch() if rotate_workers or counter_fault_fallback or probe_source_factory is not None else None
+        # Every explicit native source trial must hold the same vendor
+        # generation during preparation, journal creation, sample dispatch
+        # and clean restoration, even if fallback is disabled.
+        gate=native_backend.FirewallEpoch() if (rotate_workers or
+            counter_source_factory is not None or probe_source_factory is not None) else None
         epoch=None
         expected_restart=None
         sequence=0
