@@ -20,7 +20,7 @@ class GainGuard:
             raise ValueError('Invalid trusted gain threshold')
         self.policy=policy
         self.high=high
-        self.before=deque(maxlen=5)
+        self.before=deque(maxlen=32)
         self.after=deque(maxlen=12)
         self.last=-math.inf
         self.probe=None
@@ -93,14 +93,28 @@ class GainGuard:
         old=previous[i]/1000
         other=previous[1-i]/1000
         threshold=(.90,.85)[i]*old
+        # Select anchors independently of the unprivileged controller.
+        # All intermediate measurements remain subject to the clean and
+        # exact-epoch checks; fast samples cannot crowd out elapsed time.
         rows=list(self.before)
-        if (len(rows)!=5 or not 0<=now-rows[-1][0]<=2 or now-rows[0][0]>5.5 or
-                rows[-1][0]-rows[0][0]<3 or
+        anchors=[]
+        for row in reversed(rows):
+            if not anchors or anchors[-1][0]-row[0]>=.75:
+                anchors.append(row)
+                if len(anchors)==5:
+                    break
+        if len(anchors)!=5:
+            raise InsufficientGainEvidence('Insufficient trusted pre-increase evidence')
+        anchors.reverse()
+        rows=[r for r in rows if r[0]>=anchors[0][0]]
+        if (not 0<=now-rows[-1][0]<=2 or now-rows[0][0]>5.5 or
                 rows[-1][2][i]<threshold or rows[-1][2][1-i]>=.60*other or
                 any(r[1]!=previous for r in rows)):
             raise InsufficientGainEvidence('Insufficient trusted pre-increase evidence')
-        loaded=[r[2][i] for r in rows if r[2][i]>=threshold and r[2][1-i]<.60*other]
-        if len(loaded)<4:
+        def demanded(r):
+            return r[2][i]>=threshold and r[2][1-i]<.60*other
+        loaded=[r[2][i] for r in anchors if demanded(r)]
+        if len(loaded)<4 or 5*sum(demanded(r) for r in rows)<4*len(rows):
             raise InsufficientGainEvidence('Insufficient trusted increase demand')
         return statistics.median(loaded)
 
