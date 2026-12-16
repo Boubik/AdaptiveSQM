@@ -453,3 +453,70 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(result['last_confirmed_steps'][0]['age_seconds'],100.)
             for key in ('a','b','c'):
                 self.assertNotIn(key*64,str(result))
+
+
+    def test_interval_snapshot_classifies_refusals_without_raw_identity(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            metadata=state/'installed.json'
+            status=dict(runtime='isolated',phase='running',version=sqm.VERSION,
+                        runtime_session='a'*64,worker_pid=12,supervisor_pid=13)
+            installed=dict(source_commit='b'*40,version=sqm.VERSION)
+            metrics=dict(worker_pid=12,supervisor_pid=13,version=sqm.VERSION,
+                         probe_quorum=True,updated_at=100.)
+            for fault,reason in (
+                ('status','session_unavailable'),('metadata','metadata_unavailable'),
+                ('version','version_mismatch'),('report_version','report_version_mismatch'),
+                ('session','session_changed'),('missing','metrics_unavailable'),
+                ('identity','metrics_identity'),('quorum','quorum_missing'),
+                ('age','sample_stale'),('none',None)):
+                with self.subTest(fault=fault):
+                    st=dict(status)
+                    meta=dict(installed)
+                    row=dict(metrics)
+                    if fault=='status': st['phase']='waiting_wan'
+                    if fault=='metadata': meta.pop('source_commit')
+                    if fault=='version': meta['version']='different'
+                    if fault=='report_version':
+                        st['version']=meta['version']='different'
+                    if fault=='missing': row=None
+                    if fault=='identity': row['worker_pid']=99
+                    if fault=='quorum': row['probe_quorum']=False
+                    if fault=='age': row['updated_at']=96.
+                    entries=[st,meta,dict(st,runtime_session='c'*64) if fault=='session' else st,meta]
+                    with patch.object(trial,'read',side_effect=entries), \
+                         patch.object(sqm,'load_metrics',return_value=row):
+                        if reason is None:
+                            key,value=trial.interval_snapshot(state,metadata,100.)
+                            self.assertEqual(value,metrics)
+                        else:
+                            with self.assertRaises(trial.IntervalRefused) as exc:
+                                trial.interval_snapshot(state,metadata,100.)
+                            self.assertEqual(exc.exception.reason,reason)
+                            self.assertNotIn('a'*64,str(exc.exception))
+
+    def test_interval_refusal_endpoint_and_public_output(self):
+        from unittest.mock import Mock
+        import io,json
+        key=('a'*64,10,11,'c'*40,sqm.VERSION)
+        for stage,reason,sequence,expected in (
+            ('start','metrics_unavailable',[trial.IntervalRefused('metrics_unavailable')],None),
+            ('start','commit_mismatch',[(key,{})],'d'*40),
+            ('end','quorum_missing',[(key,{}),trial.IntervalRefused('quorum_missing')],None),
+            ('delta','session_changed',[(key,{}),(('b'*64,*key[1:]),{})],None)):
+            sleeper=Mock()
+            with self.assertRaises(trial.IntervalRefused) as caught:
+                trial.interval_report(60,expected,capture=Mock(side_effect=sequence),sleep=sleeper)
+            self.assertEqual((caught.exception.stage,caught.exception.reason),(stage,reason))
+            self.assertEqual(sleeper.call_count,0 if stage=='start' else 1)
+            with patch.object(trial.sys,'argv',['report','--interval-seconds','60']), \
+                 patch.object(trial.platform,'system',return_value='FreeBSD'), \
+                 patch.object(trial.os,'geteuid',return_value=0), \
+                 patch.object(trial,'interval_report',side_effect=caught.exception), \
+                 patch('sys.stdout',new_callable=io.StringIO) as stdout:
+                self.assertEqual(trial.main(),2)
+                self.assertEqual(json.loads(stdout.getvalue()),dict(schema=1,error='report_refused',
+                    stage=stage,reason=reason))
+        with self.assertRaises(ValueError):
+            trial.IntervalRefused('/private/path')
