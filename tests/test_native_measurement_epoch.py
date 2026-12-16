@@ -147,3 +147,44 @@ class PairedEpochTests(unittest.TestCase):
                     guard.side_effect=None
             self.assertIsNone(owner.active)
             owner.retire()
+
+
+    def test_failed_transport_teardown_retires_owner_but_body_fault_does_not(self):
+        for fault in ('teardown','body','none'):
+            with self.subTest(fault=fault):
+                owner=lib.CounterEpochOwner(Mock(),Mock(),2)
+                reader=Mock()
+                reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+                events=[]
+                @contextmanager
+                def transport(*args):
+                    events.append('open')
+                    try:
+                        yield Mock()
+                    finally:
+                        events.append('close')
+                        if fault=='teardown':
+                            raise OSError('fixture teardown')
+                def use():
+                    with epoch.measurement_epoch(owner,'pppoe0',NAMES,LOCAL,
+                            Mock(return_value=LOCAL),Mock(return_value=(100,200)),Mock()) as pair:
+                        self.assertEqual(pair.counters(),(100,200))
+                        if fault=='body':
+                            raise ValueError('fixture body')
+                with patch.object(counters,'CounterReader',return_value=reader), \
+                     patch.object(echo,'freebsd_echo_transport',side_effect=transport), \
+                     patch.object(echo,'EchoRounds'):
+                    if fault=='none':
+                        use()
+                    else:
+                        with self.assertRaises((ValueError,OSError)):
+                            use()
+                    self.assertEqual(owner.closed,fault=='teardown')
+                    self.assertIsNone(owner.active)
+                    self.assertFalse(owner.busy)
+                    self.assertEqual(events,['open','close'])
+                    if fault=='teardown':
+                        with self.assertRaises(ValueError):
+                            use()
+                        self.assertEqual(events,['open','close'])
+                owner.retire()
