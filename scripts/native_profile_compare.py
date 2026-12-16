@@ -77,7 +77,10 @@ def compare_profiles(stages):
 
 def from_report(row):
     if (type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1 or
-            row.get('production_authorization') is not False):
+            row.get('production_authorization') is not False or
+            row.get('core_ok') is not True or row.get('experimental_ok') is not True or
+            row.get('ok') is not True or row.get('service_mode')!='stopped' or
+            type(row.get('integrity')) is not dict or row['integrity'].get('unchanged') is not True):
         raise ValueError('Invalid acceptance report')
     if 'experimental_stages' in row:
         stages=row['experimental_stages']
@@ -91,7 +94,7 @@ def from_report(row):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('report',type=Path,help='Saved JSON acceptance report (local file)')
+    parser.add_argument('report',type=Path,help='Saved successful stopped development acceptance JSON report')
     args=parser.parse_args()
     try:
         with args.report.open('rb') as stream:
