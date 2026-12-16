@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.17.0-rc3 — controlled target candidate (not released)
+- Keep Settings column widths fixed when either bandwidth help expands; reject malformed settings responses and guard disabled service callbacks. Clear stale diagnostic results, distinguish unknown journal state, and keep supervisor fault completions and stop requests visible in relevant log filters. Add deterministic frontend regression coverage; native rendering/ACL acceptance pending.
 - Record isolated supervisor stop requests (SIGTERM/SIGINT), watchdog, unexpected broker exit and unresolved recovery separately. Preserve the last completed monitor outcome in one private durable record and expose a bounded historical projection in trial reports. No automatic restart or signal-sender attribution.
 - Retain independently confirmed lower learned steps under exact scope and clean rollback evidence; preserve existing controller and recovery authorization.
 - Native laboratory: owned measurement epochs, guarded counter/echo and mixed profiles, native Dummynet reader fixes, passive BPF diagnostics and bounded event-driven capture. Native counter source assets are dormant in the installed bundle; active measurement remains CLI. No new active native selector or passive write authority.
