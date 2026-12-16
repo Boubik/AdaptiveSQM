@@ -213,8 +213,9 @@ class ResetTests(unittest.TestCase):
         def sleep(t):
             self.assertFalse(held[0])
             now[0]+=t
-        def archive(*args):
+        def archive(*args,check):
             self.assertTrue(held[0])
+            check()
         with patch.object(runtime,'archive_reset',side_effect=archive) as save:
             stamp,rates=runtime.settle_reset(SimpleNamespace(hold=hold),'old',
                 self.backend,self.cfg,self.initial,stopping=lambda:False,
