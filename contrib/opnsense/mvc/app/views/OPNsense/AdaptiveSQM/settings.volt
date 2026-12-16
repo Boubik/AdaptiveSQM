@@ -55,6 +55,15 @@ $(function () {
         $(".asqm-rate-policy-info").attr("title",text);
     }
     function unknown(){policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    // Never retain a previously valid revision or partially load a malformed reply.
+    function validReply(r){
+        return r && r.status==="ok" && typeof r.revision==="string" &&
+            r.revision.length>0 && typeof r.running==="boolean" &&
+            typeof r.recovery_pending==="boolean" && typeof r.reload_pending==="boolean" &&
+            ["no_pending_receipt","setup_review_required"].indexOf(r.setup_state)>=0 &&
+            r.settings && typeof r.settings==="object" &&
+            fields.every(function(k){return typeof r.settings[k]==="string";});
+    }
     function canApply(){
         return !busy && running===true && !!revision && recovery!==null &&
             reload===false && setup==="no_pending_receipt";
@@ -83,7 +92,7 @@ $(function () {
         busy=true;buttons();
         $.ajax({url:base+"get",method:"GET",cache:false,dataType:"json",timeout:15000})
         .done(function(r){
-            if(r.status!=="ok"){unknown();message(r.message||"Settings unavailable");return;}
+            if(!validReply(r)){unknown();message(r && typeof r.message==="string"?r.message:"Settings unavailable; refresh before retrying");return;}
             policyHelp(r.rate_policy);
             revision=r.revision;running=r.running;
             recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
@@ -99,7 +108,7 @@ $(function () {
         .always(function(){busy=false;buttons();});
     }
     function action(name,payload){
-        if(busy){return;}
+        if(busy || running===null){return;}
         busy=true;buttons();message("Operation in progress…");
         // OPNsense AJAX helper adds the normal CSRF protection.
         ajaxCall(base+name,payload,function(r){
@@ -123,6 +132,7 @@ $(function () {
     });
     ["start","stop","restart"].forEach(function(name){
         $("#asqm-"+name).on("click",function(){
+            if(busy || $("#asqm-"+name).prop("disabled")){return;}
             if(window.confirm("Confirm "+name+" of AdaptiveSQM. This may affect active network traffic. Use independent console access.")){
                 action(name,{});
             }
