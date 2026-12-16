@@ -69,6 +69,9 @@ class NativeScopeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     scope.read(verify=fault=='cli')
                 self.assertTrue(scope.closed)
+                self.assertEqual(scope.failure,{'index':'scope_route','gateway':'scope_epoch',
+                    'interface':'scope_route','address':'scope_address','mid_read':'scope_address',
+                    'cli':'scope_parity','bad_index':'scope_address'}[fault])
                 with self.assertRaises(ValueError):
                     scope.local_address('pppoe0')
 
