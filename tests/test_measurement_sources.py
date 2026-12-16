@@ -164,3 +164,27 @@ class SourceOwnershipTests(unittest.TestCase):
         with tm.owned_sources(Mock(),Mock()) as pair:
             with self.assertRaisesRegex(ValueError,'Invalid counter provenance policy'):
                 pair.collector(Mock(),'a'*64,'b'*64,(31000,6000),require_verified_intervals=True)
+
+
+    def test_generic_source_revocation_inside_callback_rejects_return_value(self):
+        for method,value in (('counters',(1,2)),('verified_counters',(1,2)),
+                             ('probes',(10.,12.,14.)),('counter_bracketed',True)):
+            with self.subTest(method=method):
+                callbacks={k:Mock(return_value=v) for k,v in (
+                    ('counters',(1,2)),('verified_counters',(1,2)),
+                    ('probes',(10.,12.,14.)),('counter_bracketed',True))}
+                with tm.owned_sources(**callbacks) as pair:
+                    collector=pair.collector(Mock(),'a'*64,'b'*64,(31000,6000))
+                    def revoke():
+                        pair.retire()
+                        return value
+                    callbacks[method].side_effect=revoke
+                    with self.assertRaises(ValueError):
+                        getattr(pair,method)()
+                    self.assertTrue(pair.closed)
+                    self.assertTrue(collector.retired)
+                    for name in callbacks:
+                        with self.assertRaises(ValueError):
+                            getattr(pair,name)()
+                callbacks[method].assert_called_once()
+                self.assertEqual(sum(m.call_count for m in callbacks.values()),1)
