@@ -253,13 +253,14 @@ class AcceptanceTests(unittest.TestCase):
             root=Path(d)
             (root/'RELEASE_VERSION').write_text(gate.sqm.VERSION+'\n')
             expected='a'*40
-            good=[str(root.resolve()).encode()+b'\n',expected.encode()+b'\n',b'']
+            good=[str(root.resolve()).encode()+b'\n',expected.encode()+b'\n',b'',b'H RELEASE_VERSION\0H script.py\0']
             for values,ok in ((good,True),([good[0],b'b'*40+b'\n',b''],False),
                               ([good[0],good[1],b'?? unexpected.py\n'],False)):
                 run=Mock(side_effect=[subprocess.CompletedProcess([],0,v,b'') for v in values])
                 if ok:
                     self.assertEqual(gate.source_check(expected,root=root,run=run)['source_commit'],expected)
-                    self.assertEqual(run.call_count,3)
+                    self.assertEqual(run.call_count,4)
+                    self.assertEqual(run.call_args.args[0][-3:],('ls-files','-v','-z'))
                     for call in run.call_args_list:
                         self.assertEqual(call.args[0][0],'/usr/local/bin/git')
                         self.assertTrue(call.kwargs['check'])
@@ -440,3 +441,53 @@ class AcceptanceTests(unittest.TestCase):
             if expected:
                 self.assertEqual(gate.compact_report(result)['experimental_stages'][-1]['counter_owner'],
                                  stages[-1]['counter_owner'])
+
+    def test_source_pin_refuses_hidden_index_flags_and_invalid_listing(self):
+        import subprocess
+        import tempfile
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'RELEASE_VERSION').write_text(gate.sqm.VERSION+'\n')
+            expected='a'*40
+            prefix=[str(root.resolve()).encode()+b'\n',expected.encode()+b'\n',b'']
+            for listing in (b'h script.py\0',b'S script.py\0',b's script.py\0',
+                            b'H script.py',b'H \0',b'',b'H script.py\0H script.py\0',
+                            b'M script.py\0'):
+                run=Mock(side_effect=[subprocess.CompletedProcess([],0,v,b'') for v in prefix+[listing]])
+                with self.assertRaises(ValueError):
+                    gate.source_check(expected,root=root,run=run)
+                self.assertEqual(run.call_count,4)
+                self.assertEqual(run.call_args.kwargs['env']['GIT_NO_REPLACE_OBJECTS'],'1')
+
+    def test_real_git_clean_status_cannot_hide_modified_tracked_file(self):
+        import shutil
+        import subprocess
+        import tempfile
+        git=shutil.which('git')
+        if git is None:
+            self.skipTest('Git unavailable')
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            def command(*args):
+                return subprocess.run([git,*args],cwd=root,check=True,
+                    capture_output=True,timeout=10).stdout
+            command('init','-q')
+            (root/'RELEASE_VERSION').write_text(gate.sqm.VERSION+'\n')
+            (root/'fixture.py').write_text('original\n')
+            command('add','RELEASE_VERSION','fixture.py')
+            command('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                    'commit','-qm','fixture')
+            expected=command('rev-parse','HEAD').decode().strip()
+            def run(argv,**kwargs):
+                return subprocess.run([git,*argv[1:]],**kwargs)
+            self.assertTrue(gate.source_check(expected,root=root,run=run)['ok'])
+            for flag in ('assume-unchanged','skip-worktree'):
+                command('update-index','--'+flag,'fixture.py')
+                (root/'fixture.py').write_text('changed\n')
+                self.assertEqual(command('status','--porcelain=v1'),b'')
+                with self.assertRaises(ValueError):
+                    gate.source_check(expected,root=root,run=run)
+                (root/'fixture.py').write_text('original\n')
+                command('update-index','--no-'+flag,'fixture.py')
+                self.assertTrue(gate.source_check(expected,root=root,run=run)['ok'])

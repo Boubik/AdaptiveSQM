@@ -215,7 +215,7 @@ def source_check(expected,*,root=ROOT,run=subprocess.run):
           '-c','core.untrackedCache=false','-c','core.hooksPath=/dev/null')
     env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C',
          'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null',
-         'GIT_TERMINAL_PROMPT':'0','GIT_OPTIONAL_LOCKS':'0'}
+         'GIT_TERMINAL_PROMPT':'0','GIT_OPTIONAL_LOCKS':'0','GIT_NO_REPLACE_OBJECTS':'1'}
     def query(*args):
         p=run(argv+args,cwd=root,env=env,stdin=subprocess.DEVNULL,
               capture_output=True,timeout=10,check=True,close_fds=True)
@@ -227,6 +227,14 @@ def source_check(expected,*,root=ROOT,run=subprocess.run):
             query('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none') or
             (root/'RELEASE_VERSION').read_bytes()!= (sqm.VERSION+'\n').encode('ascii')):
         raise ValueError('Candidate checkout differs from reviewed source')
+    # A clean status is not sufficient with index flags that suppress
+    # tracked worktree comparisons (assume-unchanged, skip-worktree).
+    tracked=query('ls-files','-v','-z')
+    entries=tracked.split(b'\0')
+    if (len(entries)<2 or entries[-1]!=b'' or
+            any(not entry.startswith(b'H ') or len(entry)<=2 for entry in entries[:-1]) or
+            len(set(entries[:-1]))!=len(entries)-1):
+        raise ValueError('Candidate index contains unverified tracked paths')
     # This is an administrative guard. Git's ignore rules and index are
     # not a hostile-checkout sandbox; use an independently trusted clone.
     return dict(ok=True,source_commit=expected,source_version=sqm.VERSION)

@@ -939,3 +939,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and candidate plans unchanged. Actual FreeBSD acceptance pending.
 - [x] Controller resource diagnostics 52cfade passed full offline CI
   49783684266. FreeBSD command compatibility remains open.
+- [x] Stopped serial counter shadow dd4490a passed offline CI
+  49783949140; target validation remains open.
+- [x] Candidate source check rejects index flags hiding tracked changes
+  (assume-unchanged/skip-worktree), unexpected/duplicate index rows,
+  and disables Git replacement objects. Keep exact HEAD, clean status
+  and version checks. Two regressions including a real temporary Git
+  repository with hidden modified tracked files. Administrative guard,
+  not a substitute for trusted clone or hostile-checkout sandbox.
