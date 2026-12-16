@@ -761,3 +761,56 @@ Actual FreeBSD descriptor and loader residency, sustained memory
 usage, hybrid coverage and native write/recovery remain target gates.
 No changes to installed RC3, permissions, native runtime selection
 or release version.
+
+
+## Sequential native counter epochs over one library
+
+The previous collector-retirement head 7767ce2 failed four laboratory
+replacement tests: the helper accessed old.reader after retirement
+now cleared that reference. The helper captures the independently
+pinned reader before retirement, then constructs a new collector.
+No measurement callbacks, interval or calibration are transferred.
+Corrected head 01cc742 passed offline CI.
+
+A separate bounded CounterEpochOwner now supports sequential explicit
+lab epochs over one pinned counter_library build context. It rejects
+overlapping epochs and allows at most 16 attempted epochs (eight by
+default). Each opens a fresh CounterReader/PinnedCounter with strict
+CLI parity on every read. An independent caller guard brackets each
+epoch and both CLI endpoints; the outer owner guard checks the
+lifecycle/scope lease and retires the owner on failure. Failed setup
+consumes budget. No old high-water, index, counters or RTT calibration
+is reused by a new epoch. The independent caller still owns the
+decision whether a new epoch is legitimate. Owner close retires any
+active source; neither retired owner nor retired source is reusable.
+There is no automatic fallback or production selector.
+
+The new manual stopped-only FreeBSD check scripts/native_counter_epochs.py
+uses one build context, three sequential epochs by default (2–8
+allowed), and two strictly bracketed native counter reads per epoch.
+It holds the stopped lifecycle lease and checks the same vendor
+generation during each epoch, with fixed route and live shaper state.
+Because this particular experiment is on an unchanged WAN, it also
+requires counter continuity and unchanged interface index across the
+otherwise independent epochs. Success is reported only after
+retirement and final state validation. No raw counters, interface
+identity, address or generation identifiers are exported.
+
+After the RC3 soak, on the separately approved stopped lab checkout:
+
+    python3 -E -s -B scripts/native_counter_epochs.py --epochs 3
+
+Expected success: epochs=3, retired_epochs=3, native_reads=6,
+cli_parity_checks=6, owner_build_contexts=1, production_authorization=false,
+native_backend_active=false. This adds no ICMP probes, writes or
+recovery journal mutations. The count denotes one owner build context,
+not independently measured dynamic-loader mappings. No actual WAN
+rebind or leak-freedom claim follows from it. The standalone driver
+is included in syntax/security CI and its mock fault-injection tests
+in stopped development acceptance. The live check is manual for now.
+
+Offline CI passed for d360fda (bounded native owner and its tests).
+Exact-head CI for the new standalone check and acceptance wiring is
+still required. Continuous native integration must independently prove
+fresh WAN/shaper identity and journal settlement across real rebinds.
+No active backend, permissions, installed RC3 or version changes.
