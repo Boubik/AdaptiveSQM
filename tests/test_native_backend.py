@@ -215,6 +215,28 @@ class NativeBackendTests(unittest.TestCase):
         self.assertEqual(f.writes,[])
 
 
+    def test_fast_gain_window_requires_elapsed_time_and_clean_intervening_samples(self):
+        for fault in ('none','quality','demand','filtered'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(Path(tmp)/'recovery.json')
+                for tick in range(1,14):
+                    f.now=10+tick*.25
+                    bad=tick in (2,5,8,11)
+                    f.sample(traffic=(1.,1.) if bad and fault=='demand' else (195.,1.),
+                             quality=not(bad and fault=='quality'),
+                             delay=35. if bad and fault=='filtered' else .5)
+                    self.assertEqual(f.backend.gain.eligible()[0],tick==13 and fault=='none')
+                self.assertEqual(f.writes,[])
+                if fault=='none':
+                    f.execute(203000)
+                    self.assertIn('unconfirmed_increase',sqm.read_recovery(f.path))
+                    self.assertFalse(f.confirm())
+                else:
+                    with self.assertRaises(ValueError):
+                        f.execute(203000)
+                    self.assertEqual(f.writes,[])
+                    self.assertNotIn('unconfirmed_increase',sqm.read_recovery(f.path))
+
     def test_increase_without_independent_demand_never_prepares(self):
         f=self.f
         with self.assertRaises(ValueError):
