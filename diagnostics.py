@@ -22,7 +22,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
-    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery'))
+    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -64,6 +64,10 @@ def project_event(row):
             return None
         return dict(out,reason=reason,outcome=outcome,stop_signal=received,
                     requested_stop=requested,fault=fault,worker_status=code)
+    if row['event']=='isolated_calibration_checkpoint':
+        if row.get('outcome') not in ('saved','restored'):
+            return None
+        return dict(out,outcome=row['outcome'])
     if row['event']=='isolated_calibration_recovery':
         reason,outcome=(row.get(k) for k in ('reason','outcome'))
         if (reason not in ('probe_quorum_lost','counter_interval_short','counter_interval_long') or

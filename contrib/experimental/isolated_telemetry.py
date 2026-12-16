@@ -161,7 +161,7 @@ class Publisher:
     Current samples use a distinct session envelope. Existing bounded history
     and archive formats are reused; unavailable counters remain null.
     """
-    def __init__(self,state,session,broker_pid,supervisor_pid,profile,*,clock=time.monotonic):
+    def __init__(self,state,session,broker_pid,supervisor_pid,profile,*,clock=time.monotonic,archive_batch=1):
         if (type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session) or
                 any(type(v) is not int or v<=1 for v in (broker_pid,supervisor_pid)) or
                 broker_pid==supervisor_pid or profile not in sqm.PROFILES):
@@ -182,6 +182,10 @@ class Publisher:
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
+        if type(archive_batch) is not int or not 1<=archive_batch<=5:
+            raise ValueError('Invalid archive checkpoint batch')
+        self.archive_batch=archive_batch
+        self.archive_pending=[]
 
     @staticmethod
     def command_snapshot():
@@ -280,7 +284,13 @@ class Publisher:
             self.last_history=at
             try:
                 self.write_history('recent',sqm.append_history,history,at)
-                self.write_history('archive',sqm.append_archive,history,at)
+                self.archive_pending.append(history)
+                if len(self.archive_pending)>=self.archive_batch:
+                    pending,self.archive_pending=self.archive_pending,[]
+                    if self.archive_batch==1:
+                        self.write_history('archive',sqm.append_archive,pending[0],at)
+                    else:
+                        self.write_history('archive',sqm.append_archive_batch,pending,at)
             finally:
                 self.aggregate=sqm.HistoryAggregate()
 

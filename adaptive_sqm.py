@@ -2169,18 +2169,54 @@ def combine_aggregates(a,b):
 
 
 def append_archive(state,row):
-    """Commit both resolutions together; prune only recognized private archive days."""
-    if 'aggregate' not in row:
-        return
-    ts=row['updated_at']
-    if type(ts) not in (int,float) or not math.isfinite(ts) or ts<0:
-        raise ValueError('Invalid archive time')
-    day=int(ts//86400)
+    """Retain the single-observation contract for legacy callers."""
+    append_archive_batch(state,[row])
+
+
+def append_archive_batch(state,observations):
+    """Commit at most five minute records with one replacement per UTC day run."""
+    if type(observations) not in (list,tuple) or not 1<=len(observations)<=5:
+        raise ValueError('Invalid archive batch')
+    groups=[]
+    for row in observations:
+        if type(row) is not dict:
+            raise ValueError('Invalid archive observation')
+        if 'aggregate' not in row:
+            continue
+        ts=row['updated_at']
+        if type(ts) not in (int,float) or not math.isfinite(ts) or ts<0:
+            raise ValueError('Invalid archive time')
+        day=int(ts//86400)
+        if not groups or groups[-1][0]!=day:
+            groups.append((day,[]))
+        groups[-1][1].append(row)
+    for day,rows in groups:
+        _append_archive_day(state,day,rows)
+
+
+def _append_archive_day(state,day,observations):
+    """Preserve both resolutions and all measured minutes, without repeated fsync."""
     path=archive_path(state,day)
     doc=archive_document(path,day)
-    # Ignore repeated or backward timestamps within a day, not missing data.
     latest=doc['tiers']['900']
-    if latest and ts<=latest[-1]['updated_at']:
+    # Preserve arrival order and ignore repeated/backward wall-clock records.
+    changed=False
+    for row in observations:
+        ts=row['updated_at']
+        if latest and ts<=latest[-1]['updated_at']:
+            continue
+        projected=history_record(row)
+        for step in ARCHIVE_STEPS:
+            rows=doc['tiers'][str(step)]
+            bucket=int(ts//step)*step
+            item=dict(projected,bucket_start=bucket)
+            if rows and rows[-1]['bucket_start']==bucket:
+                item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
+                rows[-1]=item
+            else:
+                rows.append(item)
+        changed=True
+    if not changed:
         return
     # Preflight existing filenames; never remove unrelated files or symlinks.
     days=[]
@@ -2197,17 +2233,6 @@ def append_archive(state,row):
         fd=history_file(old,os.O_RDONLY)
         os.close(fd)
     # Validate and serialize the replacement before removing any history.
-    # Keep one projection of the sample for both resolutions.
-    projected=history_record(row)
-    for step in ARCHIVE_STEPS:
-        rows=doc['tiers'][str(step)]
-        bucket=int(ts//step)*step
-        item=dict(projected,bucket_start=bucket)
-        if rows and rows[-1]['bucket_start']==bucket:
-            item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
-            rows[-1]=item
-        else:
-            rows.append(item)
     data=json.dumps(doc,separators=(',',':'),allow_nan=False).encode('utf-8')
     if len(data)>ARCHIVE_BYTES:
         raise ValueError('Archive day exceeds size bound')

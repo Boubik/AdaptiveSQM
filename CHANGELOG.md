@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — RC6 development
+- Add bounded private idle RTT checkpoints for verified same-boot, same-source/route/topology/generation service restarts. Save the first usable reference, then no more often than every 30 minutes with fresh idle evidence and meaningful reference changes. No age-only expiry or cached traffic/quality/gain authority. Recheck scope, counters and fresh quorum before restoration; explicit reference invalidation removes its checkpoint. Unknown generation and storage failures conservatively disable persistence.
+- Batch positive learned-rate checkpoints for five minutes, retaining immediate durable lowering/revocation. Keep one-minute recent history and coalesce five long-term archive records into a single durable replacement per UTC day run. The buffered archive tail may be lost on exit. Keep status freshness and durable transitions; checkpoint unchanged supervisor status every five minutes rather than every refresh.
+- Existing transaction journals, binding receipts, write checks and measurement cadence unchanged. Real disk I/O and native restart validation remain pending.
+
 ## 1.17.0-rc5 — controlled target candidate (not released)
 - Preserve the already learned idle RTT reference across verified same-epoch ICMP quorum recovery and bounded counter timing resynchronization in the continuous isolated runtime. No wall-clock expiry for that reference, including extended pauses and continuous demand. Reset all transient RTT/counter/quality/gain state; fresh measurements and normal authorization remain mandatory. Unknown or changed generation, counter regression, route absence/change and new measurement epochs retain conservative invalidation. Do not learn a congested link as idle baseline or restore a reference across service restarts.
 - Report whether recovery preserved calibration or requires relearning in bounded diagnostics and GUI logs. Live target validation and final candidate packaging remain pending.

@@ -17,6 +17,39 @@ ISOLATED_STOP_GRACE=30
 ISOLATED_FAULT_GRACE=20
 
 
+class StatusPublisher:
+    """Atomic liveness refreshes; durable identity/phase transitions and checkpoints.
+
+    Status is not the transaction journal. Keep the existing fresh publication
+    cadence and never change recovery, heartbeat or binding durability here.
+    """
+    PERIOD=300.
+    VOLATILE=frozenset(('updated_at','reconnect_wait','heartbeat_age_seconds'))
+
+    def __init__(self,state,*,clock=time.monotonic):
+        self.state=private_dir(state)
+        self.clock=clock
+        self.signature=None
+        self.last_durable=-float('inf')
+
+    def publish(self,row):
+        signature=sqm.json.dumps({k:v for k,v in row.items() if k not in self.VOLATILE},
+                                 sort_keys=True,separators=(',',':'),allow_nan=False)
+        now=self.clock()
+        durable=(row.get('phase') not in ('running','waiting_wan') or
+                 signature!=self.signature or now-self.last_durable>=self.PERIOD)
+        private_dir(self.state)
+        path=self.state/'status.json'
+        if durable:
+            sqm.atomic_json(path,row)
+            self.last_durable=now
+        else:
+            # Narrow supervisor-only refresh of an unchanged status identity.
+            # The generic ephemeral publisher still excludes status.json.
+            sqm._atomic_json(path,row,durable=False)
+        self.signature=signature
+
+
 def child_environment(supervisor_pid=None, heartbeat=None):
     """Never pass arbitrary inherited environment to privileged children."""
     env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/bin','LC_ALL':'C'}
@@ -371,11 +404,12 @@ def main():
         last_wait_status=-float('inf')
         availability_minute=None
         scope=sqm.hashlib.sha256(sqm.json.dumps([args.interface,list(sqm.TARGETS),token]).encode()).hexdigest()
+        status_writer=StatusPublisher(state)
         def status(phase, **fields):
             nonlocal availability_minute
             if isolated: fields.setdefault('runtime','isolated')
             if phase=='waiting_wan': fields['wait_reason']=getattr(args,'wait_reason','wan_unverified')
-            sqm.atomic_json(state/'status.json',dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
+            status_writer.publish(dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,
                 binding_policy='uuid' if sqm.BINDING else 'legacy_names',
                 requested_interface=args.interface,interface=getattr(args,'resolved_interface',None),

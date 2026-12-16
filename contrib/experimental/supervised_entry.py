@@ -362,7 +362,8 @@ def main():
         import time
         session=os.environ.get('ADAPTIVE_SQM_ISOLATED_SESSION','')
         profile=os.environ.get('ADAPTIVE_SQM_ISOLATED_PROFILE','')
-        publisher=isolated_telemetry.Publisher(STATE,session,os.getpid(),parent_pid,profile)
+        publisher=isolated_telemetry.Publisher(STATE,session,os.getpid(),parent_pid,profile,
+            archive_batch=5 if config.count is None else 1)
         def stop(_signal,_frame):
             nonlocal stopping
             stopping=True

@@ -634,6 +634,134 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
     raise ValueError('Reload did not settle or service stopping')
 
 
+class CalibrationCheckpoint:
+    """Bounded advisory idle RTT history, scoped to a verified local epoch.
+
+    Never a rate, recovery receipt, counter interval or command authority.
+    A cache is eligible only within the same boot, source, route, topology
+    and vendor generation. Time alone does not expire its idle reference.
+    """
+    PERIOD=1800.
+    MIN_NEW_SAMPLES=15
+    CHANGE_MS=1.
+    LIMIT=65536
+
+    @staticmethod
+    def scope(boot,source,identity,route,stamp):
+        if (not all(broker_policy.token(v) for v in (boot,source,identity,route)) or
+                type(stamp) is not tuple or len(stamp)!=5 or
+                any(type(v) is not int for v in stamp)):
+            return None
+        return broker_evidence.fingerprint(['idle-rtt-cli-v1',boot,source,identity,route,stamp])
+
+    @staticmethod
+    def validated(row):
+        if (type(row) is not dict or set(row)!={'schema','scope','counters','windows'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                not broker_policy.token(row['scope']) or
+                type(row['counters']) is not list or len(row['counters'])!=2 or
+                not all(broker_policy.integer(v,0,2**64-1) for v in row['counters']) or
+                type(row['windows']) is not list or len(row['windows'])!=3 or
+                any(type(w) is not list or len(w)>600 for w in row['windows']) or
+                sum(len(w)>=15 for w in row['windows'])<2 or
+                any(type(v) not in (int,float) or not 0<=v<=60000
+                    for w in row['windows'] for v in w)):
+            raise ValueError('Invalid idle calibration checkpoint')
+        return row
+
+    @staticmethod
+    def reference(windows):
+        return tuple(trusted_measurements.Collector.base(w) if len(w)>=15 else None
+                     for w in windows)
+
+    def __init__(self,path,scope,*,clock=time.monotonic):
+        self.path,self.token,self.clock=Path(path),scope,clock
+        self.writable=broker_policy.token(scope)
+        self.persisted=False
+        self.last_attempt=-math.inf
+        self.last_updates=0
+        self.last_reference=None
+
+    def invalidate(self):
+        # Rare true epoch discontinuity. Never discard normal retired
+        # collectors' checkpoints, or silently reuse an invalidated reference.
+        self.last_updates=0
+        self.last_reference=None
+        if self.persisted:
+            try:
+                self.path.unlink(missing_ok=True)
+                fd=os.open(self.path.parent,os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self.persisted=False
+            except OSError:
+                self.writable=False
+
+    def restore(self,collector,rates,*,allow=True):
+        if not self.writable:
+            return False
+        try:
+            row=self.validated(sqm.bounded_private_json(self.path,self.LIMIT))
+        except FileNotFoundError:
+            return False
+        except (OSError,ValueError,TypeError,OverflowError,RecursionError):
+            self.writable=False
+            return False
+        self.persisted=True
+        if not allow or row['scope']!=self.token:
+            self.invalidate()
+            return False
+        # Caller holds original writer/vendor leases and has verified
+        # the configured initial pair. Recheck fresh local quorum/counters;
+        # never use persisted counters to construct a traffic interval.
+        available,counters=collector.quorum_check(rates,None)
+        if any(a<b for a,b in zip(counters,row['counters'])):
+            self.invalidate()
+            return False
+        if not available:
+            return False
+        collector.restore_reference(row['windows'])
+        self.last_reference=self.reference(row['windows'])
+        self.last_attempt=self.clock()
+        return True
+
+    def observe(self,collector,*,same_generation=True):
+        if not same_generation:
+            self.invalidate()
+            self.writable=False
+            return False
+        if not self.writable or collector.previous is None or not collector.calibrated_reference():
+            return False
+        now=self.clock()
+        if (now-self.last_attempt<self.PERIOD or
+                collector.reference_updates-self.last_updates<self.MIN_NEW_SAMPLES):
+            return False
+        self.last_attempt=now
+        self.last_updates=collector.reference_updates
+        reference=self.reference(collector.baseline)
+        if self.last_reference is not None and not any(
+                (a is None)!=(b is None) or
+                (a is not None and b is not None and abs(a-b)>=self.CHANGE_MS)
+                for a,b in zip(reference,self.last_reference)):
+            return False
+        row=dict(schema=1,scope=self.token,counters=list(collector.previous[1]),
+                 windows=[list(w) for w in collector.baseline])
+        try:
+            self.validated(row)
+            if len(json.dumps(row,separators=(',',':'),allow_nan=False).encode())>self.LIMIT:
+                raise ValueError('Calibration checkpoint exceeds size bound')
+            sqm.atomic_json(self.path,row)
+        except (OSError,ValueError,TypeError,OverflowError):
+            # Advisory storage is not allowed to interrupt regulation.
+            self.writable=False
+            return False
+        self.persisted=True
+        self.last_reference=reference
+        return True
+
+
 class LearnedRates:
     """Private advisory history, never recovery authority or a write intent.
 
@@ -644,8 +772,16 @@ class LearnedRates:
     CHANGED_EPOCH_MAX_AGE=2*3600
     REFRESH_INTERVAL=300.
 
-    def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None):
+    def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None,
+                 checkpoint_period=0.,checkpoint_clock=time.monotonic):
+        if (type(checkpoint_period) not in (int,float) or
+                not 0<=checkpoint_period<=3600 or not callable(checkpoint_clock)):
+            raise ValueError('Invalid learned checkpoint cadence')
         self.path,self.policy,self.clock=Path(path),policy,clock
+        self.checkpoint_period=checkpoint_period
+        self.checkpoint_clock=checkpoint_clock
+        self.last_checkpoint=-math.inf
+        self.checkpoint_dirty=False
         self.entries=[None,None]
         # Latest independently confirmed step within this policy epoch.
         # Keep it separately from a higher persisted retracing target.
@@ -763,9 +899,18 @@ class LearnedRates:
         hints=self.hints()
         return dict(target_kbit=list(hints),reason=self.hint_reason(hints),writable=self.writable)
 
-    def save(self):
-        if not self.writable:
+    def save(self,*,urgent=False):
+        self.checkpoint_dirty=True
+        self.flush_due(urgent=urgent)
+
+    def flush_due(self,*,urgent=False):
+        """Batch positive advisory changes; revocations remain immediate."""
+        if not self.writable or not self.checkpoint_dirty:
             return
+        now=self.checkpoint_clock()
+        if not urgent and now-self.last_checkpoint<self.checkpoint_period:
+            return
+        self.last_checkpoint=now
         try:
             if self.scope is None:
                 row=dict(schema=1,identity=self.policy.identity,route=self.policy.route,entries=self.entries)
@@ -782,6 +927,7 @@ class LearnedRates:
                 if any(v is not None for v in secondary):
                     row.update(schema=3,last_confirmed=secondary)
             sqm.atomic_json(self.path,row)
+            self.checkpoint_dirty=False
         except (OSError,ValueError,TypeError,OverflowError):
             # Advisory persistence must never interrupt regulation.
             self.writable=False
@@ -845,7 +991,7 @@ class LearnedRates:
                             self.policy.identity,self.policy.route):
                         self.last_confirmed[i]=recent
                     elif recent is not None:
-                        self.save()
+                        self.save(urgent=True)
                     return self.decision(i,'retained','rollback_clean_load_ended',entry,after[i])
                 if entry is not None and entry['rate_kbit']>after[i]:
                     # Invalidate the higher target, but preserve a separate
@@ -860,19 +1006,19 @@ class LearnedRates:
                         self.entries[i]=recent[0]
                         self.provenance[i]=recent[1]
                         self.last_confirmed[i]=recent
-                        self.save()
+                        self.save(urgent=True)
                         return self.decision(i,'lowered','rollback_confirmed_step',entry,after[i])
                     self.entries[i]=None
                     self.provenance[i]=None
                     self.load_reason='expired_or_invalidated'
-                    self.save()
+                    self.save(urgent=True)
                     reason=('verified_reduction' if row.get('verified_rollback') is not True else
                             'advice_expired_or_out_of_bounds' if preserve else
                             'rollback_demand_or_traffic_uncertain' if clean else
                             'rollback_uncertain_or_congested')
                     return self.decision(i,'revoked',reason,entry,after[i])
                 if recent is not None and self.scope is not None:
-                    self.save()
+                    self.save(urgent=True)
         elif row['gain_confirmed'] and self.pending is not None:
             i,rate=self.pending
             self.pending=None
@@ -1072,6 +1218,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         sequence=0
         reset_times=[]
         learned=None
+        calibration=None
+        calibration_stamp=None
         fallback_used=False
         finite_samples=finite_commits=finite_gains=0
         def finite_publish(row):
@@ -1091,7 +1239,15 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     except (OSError,ValueError):
                         # Advisory logging must not interrupt regulation.
                         pass
+                learned.flush_due()
                 row=dict(row,learned_advice=learned.advice())
+            if calibration is not None:
+                saved=calibration.observe(collector,same_generation=epoch==calibration_stamp)
+                if saved:
+                    try:
+                        sqm.emit(event='isolated_calibration_checkpoint',outcome='saved')
+                    except (OSError,ValueError):
+                        pass
             publish(dict(row,sequence=sequence))
         with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
             while True:
@@ -1168,7 +1324,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {}),
                             **({'before_journal':before_journal} if prepared_native else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
-                        low=config.thresholds[0],scope=reader.source) if config.count is None else None
+                        low=config.thresholds[0],scope=reader.source,checkpoint_period=300.) if config.count is None else None
                     if not rotate_workers:
                         remaining=config.count-finite_samples if counter_fault_fallback else config.count
                         try:
@@ -1252,6 +1408,23 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
                         identity_check()
+                        calibration=None
+                        if config.count is None:
+                            calibration_stamp=epoch
+                            token=CalibrationCheckpoint.scope(boot,reader.source,
+                                policy.identity,policy.route,calibration_stamp)
+                            calibration=CalibrationCheckpoint(STATE/'isolated-calibration.json',token)
+                            collector.on_reference_discard=calibration.invalidate
+                            with gate.hold(epoch):
+                                backend.guard()
+                                restored_reference=calibration.restore(collector,policy.rates,
+                                    allow=expected_restart is None)
+                                backend.guard()
+                            if restored_reference:
+                                try:
+                                    sqm.emit(event='isolated_calibration_checkpoint',outcome='restored')
+                                except (OSError,ValueError):
+                                    pass
                         def worker(rates,holds,budget):
                             identity_check()
                             hints=learned.hints() if learned is not None else (None,None)
@@ -1347,6 +1520,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
+                            if calibration is not None:
+                                calibration.invalidate()
                             rebase()
                             pause_notice('started','wan_route_unavailable')
                             try:
@@ -1373,6 +1548,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
+                            if calibration is not None:
+                                calibration.invalidate()
                             now=time.monotonic()
                             reset_times=[t for t in reset_times if now-t<300.]
                             if len(reset_times)>=6:
