@@ -252,12 +252,17 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                 before,native_integrity.collect()).values())
         except (OSError,ValueError,RuntimeError,ET.ParseError,subprocess.SubprocessError):
             return False
+    last_completed=None
     try:
         for name,argv,report_json,timeout in plan:
             if stopped and check()!=initial:
-                result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed')
+                # A detection window, not proof the preceding check caused
+                # an external change. Export fixed plan labels only.
+                result['checks']['stopped_drift']=dict(ok=False,error='stopped_state_changed',
+                    last_completed_check=last_completed,next_check=name)
                 break
             result['checks'][name]=run_one(argv,report_json,timeout)
+            last_completed=name
             if not result['checks'][name]['ok']:
                 break
         else:
