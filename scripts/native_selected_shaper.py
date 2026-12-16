@@ -41,6 +41,7 @@ class PinnedShaper:
 
     def retire(self):
         self.closed=True
+        self.shaper=self.fq_reader=None
 
     def read(self,*,cli=None):
         if self.closed:
