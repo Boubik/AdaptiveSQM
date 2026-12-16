@@ -16,6 +16,21 @@
 #asqm-settings .bootstrap-select.asqm-setting-control .filter-option {
     text-align: left;
 }
+/* Prevent expanded help from renegotiating the form's column widths. */
+#asqm-settings .asqm-settings-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 560px;
+}
+#asqm-settings .asqm-settings-label-column { width: 230px; }
+#asqm-settings .asqm-settings-table td {
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+#asqm-settings .asqm-rate-policy-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 #asqm-settings .help-block[hidden] { display: none !important; }
 </style>
 <script>
@@ -129,7 +144,8 @@ $(function () {
 </script>
 <div id="asqm-settings" class="tab-content content-box __mb">
     <div class="table-responsive">
-        <table class="table table-striped opnsense_standard_table_form">
+        <table class="table table-striped opnsense_standard_table_form asqm-settings-table">
+            <colgroup><col class="asqm-settings-label-column"><col></colgroup>
             <thead><tr><th colspan="2">Service management</th></tr></thead>
             <tbody>
                 <tr><td>Service status</td><td><span id="asqm-service-state">Unknown</span>
