@@ -1271,6 +1271,19 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             elif reason in ('config_lock_busy','wan_route_unavailable'):
                                 pause_notice(outcome,reason)
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
+                        def pending_rollback_notice(intent):
+                            # Recovery is a transaction, not a throughput or
+                            # RTT sample. Revoke uncertain higher advice and
+                            # never learn from a lost measurement interval.
+                            if learned is not None:
+                                decision=learned.observe(dict(committed=True,gain_confirmed=False,
+                                    verified_rollback=True,observed_rates_kbit=list(intent.previous),
+                                    verified_rates_kbit=list(intent.desired)))
+                                if decision is not None:
+                                    try:
+                                        sqm.emit(**decision)
+                                    except (OSError,ValueError):
+                                        pass
                         def quorum_wait(seconds=2.):
                             deadline=time.monotonic()+seconds
                             while not stopping():
@@ -1324,6 +1337,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 pause_boundary=pause_boundary if config.count is None else None,
                                 accept_pause_generation=accept_pause_generation if config.count is None else None,
                                 shorten_confirmed_rotation_hold=config.count is None,
+                                recover_pending_quorum=config.count is None,
+                                pending_rollback_notice=pending_rollback_notice if config.count is None else None,
                                 **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
                                 **({'measurement_epochs':measurement_epochs} if renew_measurements else {}),
                                 **({'recover_probe_transport':True} if recover_probe_transport else {}))
