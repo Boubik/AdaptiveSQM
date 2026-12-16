@@ -53,7 +53,7 @@ def read_private(path,limit,*,mode=None):
 
 @contextmanager
 def _build_counter(source,expected_digest,guard,*,kind='counter'):
-    if (type(kind) is not str or kind not in ('counter','route','address') or
+    if (type(kind) is not str or kind not in ('counter','route','address','topology','fq') or
             type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
             type(expected_digest) is not str or
             not re.fullmatch(r'[0-9a-f]{64}',expected_digest) or
@@ -113,6 +113,16 @@ def scope_library(kind,source,expected_digest,guard):
     if (type(kind) is not str or kind not in ('route','address') or
             platform.system()!='FreeBSD' or os.geteuid()!=0):
         raise ValueError('Native root scope library build required')
+    with _build_counter(source,expected_digest,guard,kind=kind) as library:
+        yield library
+
+
+@contextmanager
+def shaper_library(kind,source,expected_digest,guard):
+    """Fixed read-only Dummynet libraries for stopped laboratory use."""
+    if (type(kind) is not str or kind not in ('topology','fq') or
+            platform.system()!='FreeBSD' or os.geteuid()!=0):
+        raise ValueError('Native root shaper library build required')
     with _build_counter(source,expected_digest,guard,kind=kind) as library:
         yield library
 
