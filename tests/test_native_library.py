@@ -293,6 +293,47 @@ int asqm_read_counters(const char *name, uint32_t *index,
         reader.collect.assert_not_called()
         cli.assert_not_called()
 
+
+    @unittest.skipUnless(sys.platform.startswith(('linux','freebsd')) and
+                         os.access(lib.CC,os.X_OK),'ELF C compiler unavailable')
+    def test_real_compiled_serial_factory_builds_once_on_first_epoch(self):
+        source=b"""
+#include <stdint.h>
+#include <string.h>
+__attribute__((visibility("default")))
+uint32_t asqm_counter_abi(void) { return 1; }
+__attribute__((visibility("default")))
+int asqm_read_counters(const char *name, uint32_t *index,
+                       uint64_t *rx, uint64_t *tx) {
+    if (strcmp(name, "pppoe0") != 0) return 1;
+    *index = 7; *rx = 100; *tx = 200;
+    return 0;
+}
+"""
+        sha=lib.digest(source)
+        cli=Mock(return_value=(100,200))
+        with patch.object(lib,'counter_library',side_effect=lib._build_counter), \
+                patch.object(lib.subprocess,'run',wraps=lib.subprocess.run) as build, \
+                patch.object(lib.ctypes,'CDLL',wraps=lib.ctypes.CDLL) as load:
+            with lib.serial_counter_factory(source,sha) as factory:
+                build.assert_not_called()
+                load.assert_not_called()
+                for _ in range(32):
+                    with factory('pppoe0',cli,Mock()) as epoch:
+                        self.assertEqual(epoch(),(100,200))
+                        self.assertEqual((epoch.index,epoch.native_reads,epoch.parity_checks),(7,1,1))
+                    self.assertTrue(epoch.closed)
+                    self.assertIsNone(epoch.reader)
+                build.assert_called_once()
+                load.assert_called_once()
+                self.assertTrue(Path(load.call_args.args[0]).exists())
+            self.assertFalse(Path(load.call_args.args[0]).exists())
+            with self.assertRaises(ValueError):
+                with factory('pppoe0',cli,Mock()):
+                    self.fail('escaped compiled factory')
+        self.assertEqual(cli.call_count,64)
+
+
     def test_serial_factory_loads_lazily_and_reuses_only_clean_epochs(self):
         from contextlib import contextmanager
         import native_counter_source as counters

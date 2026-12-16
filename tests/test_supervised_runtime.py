@@ -1025,6 +1025,7 @@ class PreparedCounterTests(unittest.TestCase):
                       'rotating','rotating_fault','renew','renew_fault','renew_receipt'):
             with self.subTest(fault=fault),ExitStack() as patches:
                 events=[]
+                guards=[]
                 stopped=[False]
                 receipt=[False]
                 reader=Mock()
@@ -1043,6 +1044,7 @@ class PreparedCounterTests(unittest.TestCase):
                     probe.side_effect=[(10.,12.,14.),runtime.broker_policy.ProbeEpochFault('echo_transport')]
                 @contextmanager
                 def counters(interface,cli,guard):
+                    guards.append(guard)
                     guard()
                     events.append('counter_enter')
                     try:
@@ -1051,6 +1053,7 @@ class PreparedCounterTests(unittest.TestCase):
                         events.append('counter_exit')
                 @contextmanager
                 def probes(interface,targets,guard):
+                    guards.append(guard)
                     guard()
                     events.append('probe_enter')
                     try:
@@ -1105,6 +1108,11 @@ class PreparedCounterTests(unittest.TestCase):
                         for i in range(2):
                             with kw['boundary'](),kw['measurement_epochs'](policy.rates) as fresh:
                                 self.assertIsNone(fresh.previous)
+                                calls=runtime.session_lifecycle.measurement_renewal_receipt.call_count
+                                for escaped in guards:
+                                    with self.assertRaisesRegex(ValueError,'preparation guard retired'):
+                                        escaped()
+                                self.assertEqual(runtime.session_lifecycle.measurement_renewal_receipt.call_count,calls)
                                 self.assertEqual(fresh.read_counters(),(100,200))
                                 self.assertEqual(fresh.probe_replies(),(10.,12.,14.))
                                 with worker(list(policy.rates),(0.,0.),24):
@@ -1164,6 +1172,11 @@ class PreparedCounterTests(unittest.TestCase):
                 elif fault in ('probe_setup','stop_after_setup','receipt_after_setup','stop_before_journal','receipt_before_journal'):
                     self.assertEqual(events,['counter_enter','probe_enter','probe_exit','counter_exit'])
                 elif fault.startswith('renew'):
+                    calls=runtime.session_lifecycle.measurement_renewal_receipt.call_count
+                    for escaped in guards:
+                        with self.assertRaisesRegex(ValueError,'preparation guard retired'):
+                            escaped()
+                    self.assertEqual(runtime.session_lifecycle.measurement_renewal_receipt.call_count,calls)
                     prefix=['journal','counter_enter']
                     if fault=='renew_receipt':
                         expected=prefix+['counter_exit','backend_exit']

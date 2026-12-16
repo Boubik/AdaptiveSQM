@@ -1072,3 +1072,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   boundary. Extend all five profile fixtures to require held build
   guard and final check; preserve measured interval accounting.
   Target FreeBSD lock/latency acceptance remains open.
+- [x] Revoke escaped supervisor source-preparation guards before the
+  fresh collector is exposed, including failed setup; no stale guard
+  may collect receipt evidence during polling or teardown. Extend
+  supervisor renewal tests to assert no receipt read on stale calls.
+- [x] Actual compiler/ELF/ctypes fixture for lazy serial factory:
+  32 fresh fully bracketed epochs, one build/load, staging removal
+  and escaped-factory refusal. This complements the existing direct
+  owner fixture, not a FreeBSD kernel counter or RSS bound test.

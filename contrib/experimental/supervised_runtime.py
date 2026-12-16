@@ -1218,16 +1218,26 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         if not renew_measurements or rates!=policy.rates:
                             raise ValueError('Invalid native measurement renewal rates')
                         receipt=session_lifecycle.measurement_renewal_receipt(backend,initial)
-                        def guard():
+                        def check():
                             if (stopping() or policy.rates!=rates or
                                     session_lifecycle.measurement_renewal_receipt(backend,initial)!=receipt):
                                 raise ValueError('Native measurement renewal preparation changed')
+                        checks=[check]
+                        def guard():
+                            if not checks:
+                                raise ValueError('Measurement preparation guard retired')
+                            checks[0]()
                         with ExitStack() as owned:
-                            guard()
-                            fresh_counter=owned.enter_context(counter_source_factory(config.interface,cli_counters,guard))
-                            guard()
-                            fresh_probe=owned.enter_context(probe_source_factory(config.interface,config.targets,guard))
-                            guard()
+                            try:
+                                guard()
+                                fresh_counter=owned.enter_context(counter_source_factory(config.interface,cli_counters,guard))
+                                guard()
+                                fresh_probe=owned.enter_context(probe_source_factory(config.interface,config.targets,guard))
+                                guard()
+                            finally:
+                                # Setup capability expires before polling or
+                                # teardown, even if a factory retained it.
+                                checks.clear()
                             with trusted_measurements.owned_sources(fresh_counter,fresh_probe) as pair:
                                 yield pair.collector(reader,policy.identity,policy.route,floors)
                     rotating_sources=(nullcontext(None) if renew_measurements else
