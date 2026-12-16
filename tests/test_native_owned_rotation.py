@@ -87,6 +87,9 @@ class OwnedRotationTests(unittest.TestCase):
                     return (100,200)
                 counter.side_effect=count
                 probe=Mock(return_value=(10.,12.,14.) if fault!='quorum' else (None,None,1.))
+                owner=Mock(epochs=1,active=counter,closed=False)
+                pair=Mock(closed=False,counters=counter,probes=probe,counter_bracketed=Mock(return_value=True))
+                counter.closed=False
                 @contextmanager
                 def factory(label,obj):
                     active.append(label)
@@ -94,8 +97,12 @@ class OwnedRotationTests(unittest.TestCase):
                         yield obj
                     finally:
                         self.assertEqual(active.pop(),label)
-                        if fault=='cleanup' and label=='probe':
-                            raise OSError('private cleanup')
+                        obj.closed=True
+                        if label=='probe':
+                            counter.closed=True
+                            owner.active=None
+                            if fault=='cleanup':
+                                raise OSError('private cleanup')
                 gate=Mock()
                 @contextmanager
                 def hold(stamp=None):
@@ -119,13 +126,17 @@ class OwnedRotationTests(unittest.TestCase):
                      patch.object(trial.sqm,'route_identity',return_value='private'), \
                      patch.object(trial.sqm,'wan_interface_observation',return_value='inet 192.0.2.4'), \
                      patch.object(trial.shadow,'read_source',return_value=b'fixture'), \
-                     patch.object(trial.native_library,'finite_counter_factory',return_value=lambda *a:factory('counter',counter)), \
-                     patch.object(trial.native_echo,'finite_echo_factory',return_value=lambda *a:factory('probe',probe)), \
+                     patch.object(trial.native_library,'counter_epoch_owner',side_effect=lambda *a,**kw:factory('counter',owner)), \
+                     patch.object(trial.native_measurement_epoch,'measurement_epoch',side_effect=lambda *a:factory('probe',pair)), \
                      patch.object(trial,'FirewallEpoch',return_value=gate), \
                      patch.object(trial,'exercise',side_effect=exercise):
                     row=trial.collect('nobody')
                 self.assertEqual(row['ok'],fault=='none',row)
                 self.assertFalse(active)
+                self.assertTrue(owner.closed)
+                self.assertTrue(pair.closed)
+                self.assertTrue(counter.closed)
+                self.assertIsNone(owner.active)
                 self.assertFalse(row['native_backend_active'])
                 self.assertFalse(row['production_authorization'])
                 self.assertNotIn('private',str(row))
