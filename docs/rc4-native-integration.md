@@ -675,3 +675,49 @@ downstream fixture checks were preserved rather than removed.
 Final interval/dispatch fault-injection changes still need exact-head
 CI. Runtime backend selection, installed privileges, RC3, cadence,
 retry defaults and the version marker are unchanged.
+
+
+## Broker memory high-water and bounded lifecycle evidence
+
+The broker publisher now optionally obtains its own process lifetime
+RSS high-water (KiB on FreeBSD/Linux) from resource.getrusage(RUSAGE_SELF).
+It is a local kernel statistic, never supplied by a controller worker;
+other platforms or unavailable/invalid results omit it. No subprocess,
+extra probe, history series or new privilege is introduced. The field
+broker_peak_rss_kib is bounded and optional in the selected isolated
+metrics envelope; the overview shows it in MiB under runtime diagnostics,
+and full/brief support reports retain it. Older samples remain readable.
+An interval report with two valid same-session high-water readings
+reports their absolute endpoints and nonnegative change, refusing a
+regression. Missing readings yield null. A high-water increase is not
+a current RSS increase or proof of a leak. This excludes the supervisor,
+worker processes, subprocesses and shared-memory accounting across
+processes. It is not a new memory enforcement policy.
+
+The publication path rejects impossible cumulative gain confirmations
+before advancing counters and bounds numeric input before finite-float
+conversion. A 10000-observation regression verifies that the probe
+publication window retains at most 120 rounds and 357 adjacent
+differences, with consistent missing-reply accounting. The worker
+launcher tests simulate 100 sequential sessions with cleanup before
+the next launch, plus malformed, timed-out and disconnected readiness
+handshakes. They assert IPC/socket cleanup, termination and reaping;
+they are mocked lifecycle regressions, not measurements of actual
+FreeBSD RSS, descriptor residency or Capsicum process behavior.
+The existing worker budgets, kill/reap semantics, and resource limits
+remain unchanged.
+
+At the next target soak, sample the same broker lifetime high-water
+alongside actual per-process RSS (broker, supervisor, and current
+controller separately) across planned worker rotations. Record
+baseline after calibration and after comparable activity; a stable
+high-water alone cannot rule out a leak. Avoid drawing conclusions
+from one process's peak or from sum of RSS values alone (shared pages
+can be counted repeatedly). Continue to require actual target-side
+native ownership and write/recovery validation before backend selection.
+
+Offline CI passed for 4b42b85 (previous safety block), 4bc697a
+(optional metric reader) and d27ebcc (initial memory UI). The newest
+publisher integration, bounded-window and lifecycle tests require
+exact-head CI. RC3, cadence, experimental feature defaults, installed
+privileges and release marker are unchanged.
