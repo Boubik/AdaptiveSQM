@@ -219,3 +219,105 @@ class NativeLibraryTests(unittest.TestCase):
                         with factory('pppoe0',Mock(),Mock()):
                             self.fail('duplicate build')
                 self.assertEqual(entries,[True])
+
+
+    def test_owner_reuses_one_build_but_recreates_counter_epoch(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        builds=[]
+        readers=[]
+        guard=Mock()
+        library=Mock()
+        @contextmanager
+        def build(*args):
+            builds.append(args)
+            yield library
+        def reader_factory(loaded):
+            self.assertIs(loaded,library)
+            reader=Mock()
+            # A different interface index and lower counters are allowed
+            # only in a freshly and independently guarded epoch.
+            reader.collect.return_value=dict(schema=1,ifindex=7+len(readers),
+                counters=[100-len(readers),200-len(readers)])
+            readers.append(reader)
+            return reader
+        with patch.object(lib,'counter_library',side_effect=build), \
+             patch.object(counters,'CounterReader',side_effect=reader_factory):
+            with lib.counter_epoch_owner(self.source,self.sha,guard,max_epochs=3) as owner:
+                stale=[]
+                for i in range(3):
+                    cli=Mock(return_value=(100-i,200-i))
+                    fresh_guard=Mock()
+                    with owner.epoch('pppoe0',cli,fresh_guard) as epoch:
+                        self.assertIsNone(epoch.index)
+                        self.assertIsNone(epoch.minimum)
+                        self.assertEqual(epoch(),(100-i,200-i))
+                        self.assertTrue(epoch.last_bracketed)
+                        self.assertEqual(epoch.parity_checks,1)
+                        self.assertEqual(epoch.index,7+i)
+                        with self.assertRaises(ValueError):
+                            with owner.epoch('pppoe0',cli,fresh_guard):
+                                self.fail('overlapping epoch')
+                        self.assertEqual(cli.call_count,2)
+                    stale.append(epoch)
+                    self.assertTrue(epoch.closed)
+                    self.assertIsNone(epoch.reader)
+                    self.assertIsNone(epoch.cli)
+                    self.assertIsNone(owner.active)
+                    for retired in stale:
+                        with self.assertRaises(ValueError):
+                            retired()
+                with self.assertRaises(ValueError):
+                    with owner.epoch('pppoe0',Mock(),Mock()):
+                        self.fail('budget exceeded')
+                self.assertEqual(owner.epochs,3)
+            self.assertTrue(owner.closed)
+            self.assertIsNone(owner.library)
+            self.assertIsNone(owner.guard)
+            self.assertEqual(len(builds),1)
+            self.assertEqual(len(readers),3)
+            self.assertTrue(all(reader.collect.call_count==1 for reader in readers))
+
+    def test_owner_lifetime_guard_failure_retires_active_epoch(self):
+        import native_counter_source as counters
+        owner=lib.CounterEpochOwner(Mock(),Mock(),2)
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(counters,'CounterReader',return_value=reader):
+            with self.assertRaises(ValueError):
+                with owner.epoch('pppoe0',Mock(return_value=(100,200)),Mock()) as epoch:
+                    owner.guard.side_effect=ValueError('outer lease changed')
+                    epoch()
+            self.assertTrue(epoch.closed)
+            self.assertTrue(owner.closed)
+            self.assertIsNone(owner.library)
+            self.assertIsNone(owner.active)
+            reader.collect.assert_not_called()
+            with self.assertRaises(ValueError):
+                with owner.epoch('pppoe0',Mock(),Mock()):
+                    self.fail('retired owner')
+
+    def test_owner_failed_epoch_consumes_budget_and_never_reuses_source(self):
+        import native_counter_source as counters
+        owner=lib.CounterEpochOwner(Mock(),Mock(),2)
+        with patch.object(counters,'CounterReader',return_value=Mock()) as reader:
+            with self.assertRaises(ValueError):
+                with owner.epoch('pppoe0',Mock(),Mock(side_effect=ValueError('epoch changed'))):
+                    self.fail('invalid epoch')
+            reader.assert_not_called()
+            self.assertFalse(owner.busy)
+            with owner.epoch('pppoe0',Mock(),Mock()) as epoch:
+                owner.retire()
+                self.assertTrue(epoch.closed)
+                with self.assertRaises(ValueError):
+                    epoch()
+            self.assertEqual(owner.epochs,2)
+            self.assertTrue(owner.closed)
+
+    def test_owner_budget_validation_precedes_build(self):
+        with patch.object(lib,'counter_library') as build:
+            for invalid in (0,17,True,1.5,None):
+                with self.assertRaises(ValueError):
+                    with lib.counter_epoch_owner(self.source,self.sha,Mock(),max_epochs=invalid):
+                        self.fail('invalid budget')
+            build.assert_not_called()
