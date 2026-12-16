@@ -170,6 +170,24 @@ class Controller:
     def window(self, now, seconds):
         return [x for x in self.hist if now-x[0] <= seconds]
 
+    def increase_window(self,now):
+        """Five time-spaced anchors in the uninterrupted qualified suffix."""
+        if self.increase_ready_samples<5:
+            return [],[]
+        rows=self.window(now,5.5)[-self.increase_ready_samples:]
+        if not rows:
+            return [],[]
+        selected=[rows[-1]]
+        for row in reversed(rows[:-1]):
+            if selected[-1][0]-row[0]>=.75:
+                selected.append(row)
+                if len(selected)==5:
+                    break
+        if len(selected)!=5:
+            return [],[]
+        anchors=list(reversed(selected))
+        return anchors,[row for row in rows if row[0]>=anchors[0][0]]
+
     def finish_probe(self, now, outcome, retry, rollback=True, *, retain_hint=False):
         p=self.probe; i=p['i']; self.probe=None
         if outcome == 'no_confirmed_gain':
@@ -348,7 +366,7 @@ class Controller:
         qualified=baseline_ready is True and probe_quality_ok is True and delay is not None
         # Match the independent broker's clean pre-increase window.
         if qualified and max(raw,delay)<self.high:
-            self.increase_ready_samples=min(5,self.increase_ready_samples+1)
+            self.increase_ready_samples=min(32,self.increase_ready_samples+1)
         else:
             self.increase_ready_samples=0
         if not qualified and self.feedback is not None:
@@ -411,24 +429,24 @@ class Controller:
             self.reason='learning_baseline'; return None
         if not probe_quality_ok:
             self.reason='increase_blocked_probe_quality'; return None
-        recent=self.window(now,5.5)[-5:]
-        # Congestion history intentionally includes raw pre-baseline spikes.
-        # An increase, however, requires five consecutive qualified samples.
-        # A recovered probe or baseline must not promote old unqualified RTT.
-        if (len(recent)<5 or self.increase_ready_samples<5 or
-                recent[-1][0]-recent[0][0]<3 or delay is None or
-                any(x[2]>=self.high for x in recent)): return None
+        recent,span=self.increase_window(now)
+        # Every intervening observation must qualify, even when it is
+        # not selected as a time-spaced anchor.
+        if len(recent)!=5 or delay is None: return None
         if self.feedback is not None: return None
         # Avoid increasing while the other direction may be generating RTT.
         candidates=[]
         for i in range(2):
             if now<self.blocked_until[i] or now<self.down_until[i]: continue
             threshold=(.90,.85)[i]*rates[i]
-            if (traffic[i]>=threshold and sum(x[1][i]>=threshold and x[1][1-i]<.60*rates[1-i] for x in recent)>=4
-                    and traffic[1-i]<.60*rates[1-i]): candidates.append(i)
+            def loaded(row):
+                return row[1][i]>=threshold and row[1][1-i]<.60*rates[1-i]
+            if (loaded(recent[-1]) and sum(loaded(x) for x in recent)>=4 and
+                    5*sum(loaded(x) for x in span)>=4*len(span)):
+                candidates.append(i)
         if len(candidates)!=1: return None
         i=candidates[0]
-        factor=.03 if all(max(x[2],x[3])<=self.low for x in recent) else .01
+        factor=.03 if all(max(x[2],x[3])<=self.low for x in span) else .01
         cap=self.caps[i] if self.caps[i] is not None else TECH_MAX
         ceiling=(5.,5. if rates[i]>=1000. else .5)[i]
         hint=self.learned_hint[i]
@@ -452,7 +470,10 @@ class Controller:
     def applied(self, now, old, decision):
         i,new,reason=decision
         if reason.startswith('increase_'):
-            samples=[x[1][i] for x in self.window(now,5.5)[-5:] if x[1][i]>=(.90,.85)[i]*old[i] and x[1][1-i]<.60*old[1-i]]
+            anchors,_=self.increase_window(now)
+            samples=[x[1][i] for x in anchors if x[1][i]>=(.90,.85)[i]*old[i] and x[1][1-i]<.60*old[1-i]]
+            if len(samples)<4:
+                raise ValueError('Missing qualified increase baseline')
             self.probe={'i':i,'old':old[i],'new':new,'before':statistics.median(samples),
                         'start':now,'samples':[], 'delays':[], 'low_load':0}
         elif reason.startswith('decrease_'):
