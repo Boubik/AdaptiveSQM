@@ -207,6 +207,10 @@ class Backend:
         p.verify(evidence,intent.previous,p.clock())
         if self.dispatch_check is not None:
             self.dispatch_check()
+        if p.closed or p.pending!=intent:
+            raise ValueError('Native authorization lost before dispatch')
+        p.verify(self.authorized,intent.previous,p.clock())
+        p.verify(evidence,intent.previous,p.clock())
         i=DIRECTIONS.index(intent.direction)
         result=self.ops.write_rate(live,i,intent.desired[i]/1000)
         signature,observed=snapshot_fields(result)
