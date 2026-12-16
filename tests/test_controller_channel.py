@@ -40,6 +40,15 @@ class ChannelTests(unittest.TestCase):
         self.assertIsNotNone(e.pending)
         self.assertIsNone(e.ctl.probe)
 
+    def test_worker_requalifies_after_bad_quality_before_increase(self):
+        e=self.engine()
+        for seq in range(1,6):
+            row=dict(self.sample(seq),quality=seq!=5)
+            self.assertIsNone(e.step(row)['decision'])
+        for seq in range(6,10):
+            self.assertIsNone(e.step(self.sample(seq))['decision'])
+        self.assertEqual(e.step(self.sample(10))['decision'][0],0)
+
     def test_increase_gate_shape_is_strict(self):
         for value in (True,[1,False],[True],[True,False,True],None):
             with self.subTest(value=value),self.assertRaises(ValueError):
