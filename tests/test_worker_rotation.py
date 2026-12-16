@@ -1768,3 +1768,82 @@ class RotationTests(unittest.TestCase):
                 self.assertTrue(all(p.closed for p in probes))
                 self.assertEqual(len(readers),len(adapters))
                 owner.retire()
+
+    def test_bounded_probe_transport_recovery_is_one_shot_and_predispatch_only(self):
+        import errno
+        import trusted_measurements as tm
+        from broker_policy import ProbeEpochFault
+        for fault in ('once','twice','disabled','unknown','scope','reset','pending'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                clients=[]
+                collectors=[]
+                rows=[]
+                events=[]
+                attempts=[0]
+                @contextmanager
+                def measurements(rates):
+                    epoch=len(collectors)+1
+                    if clients:
+                        self.assertTrue(clients[-1].closed)
+                        self.assertTrue(collectors[-1].retired)
+                    def probe():
+                        should_fail=(epoch==1 and attempts[0]==(21 if fault=='pending' else 6)
+                                     or fault=='twice' and epoch==2 and attempts[0]==9)
+                        if should_fail:
+                            try:
+                                raise OSError(errno.EIO if fault=='unknown' else errno.ENOBUFS,'fixture')
+                            except OSError as exc:
+                                raise ProbeEpochFault('echo_scope' if fault=='scope' else 'echo_transport') from exc
+                        return v.rtts
+                    if epoch==2 and fault=='reset':
+                        v.counts=(0,0)
+                    with tm.owned_sources(lambda:v.counts,probe) as sources:
+                        c=sources.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                        collectors.append(c)
+                        yield c
+                @contextmanager
+                def worker(rates,holds,budget):
+                    client=LocalClient(rates,holds)
+                    clients.append(client)
+                    try:
+                        yield client,lambda:None
+                    finally:
+                        client.close()
+                def wait(c):
+                    self.assertIs(c,collectors[-1])
+                    attempts[0]+=1
+                    v.advance((195.,1.) if fault=='pending' and attempts[0]>16 else (.1,.1))
+                def run():
+                    return session_lifecycle.run_rotating(v.policy,v.backend,None,worker,
+                        count=25 if fault=='pending' else 12,stopping=lambda:False,wait=wait,
+                        publish=rows.append,progress=lambda:None,worker_budget=32,
+                        rotate_at=23 if fault=='pending' else 10,measurement_epochs=measurements,
+                        recover_probe_transport=fault!='disabled',
+                        lifecycle_notice=lambda **row:events.append(row))
+                if fault=='once':
+                    out=run()
+                    self.assertTrue(out['probe_transport_recovered'])
+                    self.assertEqual((out['samples'],out['rotations']),(12,1))
+                    self.assertEqual(attempts[0],13)
+                    self.assertEqual([r['sequence'] for r in rows],list(range(1,13)))
+                    self.assertEqual(len(clients),2)
+                    self.assertFalse(rows[5]['baseline_ready'])
+                    self.assertFalse(v.path.exists())
+                    self.assertEqual([r['outcome'] for r in events if r.get('reason')=='probe_transport'],
+                                     ['started','completed'])
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                    self.assertTrue(v.path.exists())
+                    self.assertEqual(len(clients),2 if fault=='twice' else 1)
+                    self.assertEqual(len(collectors),2 if fault in ('twice','reset') else 1)
+                    if fault=='pending':
+                        self.assertIn('unconfirmed_increase',v.journal())
+                    else:
+                        self.assertEqual(v.journal()['allowed'],[[200.,40.]])
+                if fault!='pending':
+                    self.assertEqual(v.writes,[])
+                self.assertTrue(v.policy.closed)
+                self.assertTrue(all(c.closed for c in clients))
+                self.assertTrue(all(c.retired for c in collectors))

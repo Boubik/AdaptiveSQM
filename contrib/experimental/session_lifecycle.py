@@ -156,7 +156,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
                  pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
-                 measurement_epochs=None):
+                 measurement_epochs=None,recover_probe_transport=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -170,7 +170,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
-    from trusted_measurements import Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
+    from trusted_measurements import (Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
+                                      ProbeTransportBoundary)
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
@@ -217,6 +218,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  sample_boundary,rotation_boundary,stop_boundary,pause_boundary,
                  accept_pause_generation,learned_ceiling))):
         raise ValueError('Invalid bounded measurement renewal trial')
+    if type(recover_probe_transport) is not bool or (recover_probe_transport and measurement_epochs is None):
+        raise ValueError('Probe transport recovery requires bounded measurement renewal')
+    probe_recovered=False
     reload_times=[]
 
     def open_measurements(stack):
@@ -603,7 +607,37 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                        allow_quorum_pause=quorum_enabled,
                                        allow_config_pause=config_wait is not None,
                                        allow_wan_pause=wan_wait is not None,
-                                       allow_orderly_stop=local_shutdown)
+                                       allow_orderly_stop=local_shutdown,
+                                       **({'allow_probe_renewal':True} if recover_probe_transport else {}))
+                    except ProbeTransportBoundary as exc:
+                        if not recover_probe_transport or probe_recovered or stopping() or policy.closed:
+                            raise
+                        # Local strict poll failed before IPC. No pending
+                        # proposal, gain or durable write may cross this
+                        # boundary. Reuse only the verified counter floor.
+                        receipt=cycle.rotation_receipt()
+                        if receipt is None or measurement_renewal_receipt(backend,initial)!=receipt:
+                            raise ValueError('Probe renewal requires settled receipt') from exc
+                        holds=cycle.rotation_holds()
+                        probe_recovered=True
+                        notice('isolated_worker_rotation',outcome='started',reason='probe_transport')
+                        cycle.client.close()
+                        stack.close()
+                        source_stack.close()
+                        if stopping():
+                            raise ValueError('Probe renewal interrupted')
+                        collector,minimum=prepare_measurements(source_stack,receipt,exc.counters)
+                        cycle.collector=collector
+                        if stopping():
+                            raise ValueError('Probe renewal interrupted')
+                        client,alive=enter(stack,holds)
+                        cycle.replace_worker(client,alive,receipt,holds,minimum_counters=minimum)
+                        if cycle.rotation_receipt()!=receipt:
+                            raise ValueError('Probe renewal receipt changed during prime')
+                        rotations+=1
+                        notice('isolated_worker_rotation',outcome='completed',reason='probe_transport')
+                        progress()
+                        continue
                     except StopBeforeDispatch:
                         if not local_shutdown or not stopping() or policy.closed:
                             raise
@@ -730,7 +764,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 notice('restored',reason='isolated_clean_stop',limit_mbps=[v/1000 for v in initial])
             return dict(schema=1,ok=True,reason='stopped' if stopping() else 'budget',
                         samples=steps,commits=commits,gain_confirmations=gains,
-                        rotations=rotations,restored=True)
+                        rotations=rotations,restored=True,
+                        **({'probe_transport_recovered':probe_recovered} if recover_probe_transport else {}))
     finally:
         if cycle is not None:
             cycle.close()

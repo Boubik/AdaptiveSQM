@@ -1080,3 +1080,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   32 fresh fully bracketed epochs, one build/load, staging removal
   and escaped-factory refusal. This complements the existing direct
   owner fixture, not a FreeBSD kernel counter or RSS bound test.
+- [x] Explicit finite measurement driver may opt into one recovery
+  after strict pre-dispatch owned probe transport ENOBUFS. Preserve
+  validated counter floor from failed poll, exact settled receipt,
+  close old worker and sources before preparation, verify fresh
+  quorum and prime. All unknown/route/counter/ambiguous/pending
+  faults remain terminal; no retry on setup or second fault.
+  Seven virtual scenarios; no installed or supervisor selector yet.

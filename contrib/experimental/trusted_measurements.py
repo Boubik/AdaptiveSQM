@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from bisect import bisect_left, insort
 from copy import deepcopy
 import hashlib
+import errno
 from dataclasses import dataclass
 import math
 import statistics
@@ -186,6 +187,16 @@ class CounterTimingFault(ValueError):
                 not all(integer(v,0,2**64-1) for v in counters)):
             raise ValueError('Invalid timing fault counters')
         super().__init__(message)
+        self.counters=counters
+
+
+class ProbeTransportBoundary(ProbeEpochFault):
+    """Strict local poll, verified counter endpoint, transient buffer fault."""
+    def __init__(self,counters):
+        if (type(counters) is not tuple or len(counters)!=2 or
+                not all(integer(v,0,2**64-1) for v in counters)):
+            raise ValueError('Invalid probe fault counters')
+        super().__init__('echo_transport')
         self.counters=counters
 
 
@@ -465,7 +476,17 @@ class Collector:
         traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
-        replies=self.probe_replies()
+        try:
+            replies=self.probe_replies()
+        except ProbeEpochFault as exc:
+            # Only actual OS buffer exhaustion from a retired owned
+            # strict source pair is eligible, never generic echo failures,
+            # malformed data, route faults or telemetry-only endpoints.
+            if (self.retired and not (self.lean_idle or self.lean_demand or self.compact_poll) and
+                    exc.reason=='echo_transport' and isinstance(exc.__cause__,OSError) and
+                    exc.__cause__.errno==errno.ENOBUFS):
+                raise ProbeTransportBoundary(counters) from exc
+            raise
         if light:
             # No full shaper or route scan. Source changes still fail closed.
             # Missing quorum requires the original native route/ownership check.

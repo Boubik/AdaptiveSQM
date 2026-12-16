@@ -10,7 +10,7 @@ import controller_bridge
 from broker_policy import DIRECTIONS,CounterEpochFault
 from sqm_controller import NO_GAIN_RETRY_MAX
 from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
-                                  IdleObservation,LowDemandObservation)
+                                  IdleObservation,LowDemandObservation,ProbeTransportBoundary)
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
 
@@ -196,9 +196,10 @@ class Cycle:
             raise
 
     def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,
-             allow_wan_pause=False,allow_orderly_stop=False):
+             allow_wan_pause=False,allow_orderly_stop=False,allow_probe_renewal=False):
         pre_dispatch=True
         local_measurement_fault=False
+        local_probe_fault=False
         local_config_fault=False
         local_wan_fault=False
         try:
@@ -217,6 +218,9 @@ class Cycle:
                             sample=self.collector.poll(p.rates)
                     except CounterEpochFault as exc:
                         raise CounterSourceBoundary(exc.reason) from exc
+                    except ProbeTransportBoundary:
+                        local_probe_fault=True
+                        raise
                 except RouteEpochChanged as exc:
                     # Only this pre-dispatch observation may request a new
                     # epoch. A route error during ACK, commit or prime cannot.
@@ -339,6 +343,10 @@ class Cycle:
             raise
         except IdentitySourceError:
             if not (allow_config_pause and local_config_fault):
+                self.close()
+            raise
+        except ProbeTransportBoundary:
+            if not (allow_probe_renewal is True and local_probe_fault and pre_dispatch):
                 self.close()
             raise
         except (CounterTimingFault,ProbeQuorumFault) as exc:
