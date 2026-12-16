@@ -444,18 +444,21 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             def cli_counters():
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
             native_reads=parity=echo_rounds=0
-            if counter_native:
-                stage='compile'
-                data=shadow.read_source(counters.SOURCE)
-                library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
-                stage='load'
-                pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10,max_parity_seconds=10)
-                stack.callback(pinned.retire)
-            if not echo_native:
-                pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
             stage='setup'
+            # Pin the same vendor generation before compilation, loading
+            # or descriptor creation. Never silently adopt a later stamp.
             with gate.hold() as generation:
                 guard()
+                if counter_native:
+                    stage='compile'
+                    data=shadow.read_source(counters.SOURCE)
+                    library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
+                    stage='load'
+                    pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10,max_parity_seconds=10)
+                    stack.callback(pinned.retire)
+                if not echo_native:
+                    pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
+                stage='setup'
                 if echo_native:
                     def observe_local(interface):
                         if sqm.IFACE!=interface:
@@ -501,8 +504,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     pinned.read(verify=True)
                     native_reads=pinned.native_reads
                     parity=pinned.parity_checks
-            if acceptance.stopped_observation(lease)!=before:
-                raise ValueError('Stopped state changed')
+                if acceptance.stopped_observation(lease)!=before:
+                    raise ValueError('Stopped state changed')
             result.update(measured,measurement_mode=mode,
                 native_counter_reads_including_final=native_reads,counter_cli_parity_checks=parity,
                 probe_rounds=echo_rounds,production_authorization=False,native_backend_active=False)

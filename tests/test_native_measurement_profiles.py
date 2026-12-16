@@ -173,12 +173,26 @@ class MeasurementProfileTests(unittest.TestCase):
                 return dict(schema=1,ok=True,samples=20)
             rounds=Mock()
             rounds.collect.return_value=(10.,12.,14.)
+            @contextmanager
+            def library_fixture(data,digest,guard):
+                self.assertTrue(held)
+                guard()
+                self.assertEqual(data,b'fixture')
+                self.assertEqual(digest,native_library.digest(data))
+                guard()
+                yield Mock()
+            def final_state(lease):
+                # Initial state is outside the profile vendor boundary;
+                # the final state must be observed under the original one.
+                if acceptance.stopped_observation.call_count==2:
+                    self.assertTrue(held)
+                return state
             with ExitStack() as stack:
                 for obj,name,kw in (
                     (measurement.platform,'system',dict(return_value='FreeBSD')),
                     (measurement.os,'geteuid',dict(return_value=0)),
                     (acceptance,'stopped_lease',dict(return_value=nullcontext(Mock()))),
-                    (acceptance,'stopped_observation',dict(return_value=state)),
+                    (acceptance,'stopped_observation',dict(side_effect=final_state)),
                     (sqm,'IFACE',dict(new='pppoe0')),
                     (sqm,'TARGETS',dict(new=('1.1.1.1','8.8.8.8','9.9.9.9'))),
                     (sqm,'route_identity',dict(return_value=route)),
@@ -191,7 +205,7 @@ class MeasurementProfileTests(unittest.TestCase):
                     (native_echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
                     (native_echo,'EchoRounds',dict(return_value=rounds)),
                     (shadow,'read_source',dict(return_value=b'fixture')),
-                    (native_library,'counter_library',dict(return_value=nullcontext(Mock()))),
+                    (native_library,'counter_library',dict(side_effect=library_fixture)),
                     (counters,'CounterReader',dict(return_value=native_reader)),
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
@@ -213,7 +227,9 @@ class MeasurementProfileTests(unittest.TestCase):
                 # 21 measured boundaries, final boundary and setup guards.
                 # Echo owns two additional guard calls and its separate
                 # 2 setup + 40 per-round local address checks.
-                guards=46+2*int(echo_native)
+                guards=46+2*int(echo_native)+2*int(counter_native)
+                self.assertEqual(gate.hold.call_args_list[0].args,())
+                self.assertTrue(all(call.args==('generation',) for call in gate.hold.call_args_list[1:]))
                 self.assertEqual(routes.cli_route.call_count,guards*3)
                 self.assertEqual(sqm.wan_interface_observation.call_count,1+guards+42*int(echo_native))
             self.assertFalse(held)

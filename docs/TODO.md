@@ -1066,3 +1066,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   factory and first build guard; overlapping calls refused, terminal
   build/guard/body/caught adapter failure cannot reload. Three tests
   including 12 serial clean epochs; no installed selection.
+- [x] Stopped guarded measurement profiles now pin the vendor generation
+  before native counter compilation/loading and ICMP descriptor setup.
+  Final stopped-state equality is checked inside the same generation
+  boundary. Extend all five profile fixtures to require held build
+  guard and final check; preserve measured interval accounting.
+  Target FreeBSD lock/latency acceptance remains open.
