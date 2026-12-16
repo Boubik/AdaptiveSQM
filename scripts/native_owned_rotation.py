@@ -22,7 +22,7 @@ import native_api_shadow as shadow
 import native_counter_shadow as counters
 import native_echo_shadow as echo
 import native_library
-import native_echo
+import native_measurement_epoch
 import session_lifecycle
 import trusted_measurements
 import worker_runtime
@@ -114,13 +114,14 @@ def collect(user):
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
             stage='compile'
             data=shadow.read_source(counters.SOURCE)
-            counter_factory=native_library.finite_counter_factory(data,hashlib.sha256(data).hexdigest())
-            probe_factory=native_echo.finite_echo_factory(local,local_address)
+            digest=hashlib.sha256(data).hexdigest()
             stage='setup'
             with gate.hold() as generation:
                 guard()
-                counter=stack.enter_context(counter_factory(iface,cli,guard))
-                probe=stack.enter_context(probe_factory(iface,names,guard))
+                owner=stack.enter_context(native_library.counter_epoch_owner(data,digest,guard,max_epochs=1))
+                pair=stack.enter_context(native_measurement_epoch.measurement_epoch(
+                    owner,iface,names,local,local_address,cli,guard))
+                counter=owner.active
                 guard()
             @contextmanager
             def boundary():
@@ -135,10 +136,10 @@ def collect(user):
                 if time.monotonic()-started>60:
                     raise ValueError('Native ownership fixture budget exceeded')
                 with boundary():
-                    counter()
-                    if counter.last_bracketed is not True:
+                    pair.counters()
+                    if pair.counter_bracketed() is not True:
                         raise ValueError('Native endpoint not bracketed')
-                    replies=probe()
+                    replies=pair.probes()
                     echo.valid_replies(replies)
                     if sum(v is not None for v in replies)<2:
                         raise ValueError('Native probe quorum unavailable')
@@ -150,13 +151,20 @@ def collect(user):
             stage='rotation'
             with tempfile.TemporaryDirectory(prefix='asqm-owned-rotation-') as tmp:
                 summary=exercise(tmp,worker,observe,boundary=boundary)
-            stage='final_state'
+            stage='final_observation'
             observe()
-            if (observations!=5 or counter.native_reads!=5 or counter.parity_checks!=5 or
-                    acceptance.stopped_observation(lease)!=before):
+            if (observations!=5 or counter.native_reads!=5 or counter.parity_checks!=5 or owner.epochs!=1):
                 raise ValueError('Native ownership observations incomplete')
             summary.update(native_observations=observations,counter_parity_checks=counter.parity_checks)
             stage='cleanup'
+            with boundary():
+                stack.close()
+                if not pair.closed or not counter.closed or not owner.closed or owner.active is not None:
+                    raise ValueError('Native ownership resources not retired')
+            stage='final_state'
+            with boundary():
+                if acceptance.stopped_observation(lease)!=before:
+                    raise ValueError('Stopped state changed after cleanup')
         return dict(result,**summary,ok=True)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             OverflowError,RecursionError,EOFError,subprocess.SubprocessError):
