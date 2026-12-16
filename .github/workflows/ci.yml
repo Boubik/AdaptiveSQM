@@ -87,7 +87,7 @@ jobs:
 
   candidate-package:
     # Build and verify only; this job cannot publish releases or tags.
-    if: github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime'
+    if: github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime' || github.ref == 'refs/heads/feature/1.17-rc4-quorum-recovery'
     needs: [test, security]
     runs-on: ubuntu-latest
     permissions:

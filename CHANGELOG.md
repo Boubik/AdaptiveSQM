@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.0-rc4 — controlled target candidate (not released)
+- Recover a fully committed but unconfirmed upward probe after ordinary ICMP quorum loss in the continuous isolated runtime. Reap the controller, retain the exact journal and original generation, wait without writes, require two fresh quorum rounds, and use the existing independent broker transaction to undo only the exact pending increase. Resume a new controller epoch with conservative holds and recalibration. Ambiguous source, route, counters, generation, live rates, journal or uncertain write remain fail-closed.
+- Log validated interrupted-probe rollback separately from throughput samples; clear uncertain learned gain evidence and preserve the original configured recovery anchor. Report checkout/installed version mismatches explicitly. Show rollback events in the GUI recovery log filter.
+- Include RC3 follow-up UI, measurement laboratory and diagnostics changes at base 038a41b. No new active native measurement selector, privileges or direct stored-rate restoration. Controlled target acceptance, package/security checks and long soak on the exact RC4 candidate remain required.
+
 ## 1.17.0-rc3 — controlled target candidate (not released)
 - Add source-only offline paired interval comparison for CPU, native calls and sample/write/gain rates, with bounded JSON input, source-identity checks and heuristic workload screening. No runtime or installer activation; matched native benchmarks remain required.
 - Keep Settings column widths fixed when either bandwidth help expands; reject malformed settings responses and guard disabled service callbacks. Clear stale diagnostic results, distinguish unknown journal state, and keep supervisor fault completions and stop requests visible in relevant log filters. Add deterministic frontend regression coverage; native rendering/ACL acceptance pending.

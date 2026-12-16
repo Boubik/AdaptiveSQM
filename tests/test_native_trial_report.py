@@ -64,6 +64,18 @@ class TrialReportTests(unittest.TestCase):
                 sqm.atomic_json(state/'status.json',dict(status,runtime_session='d'*64))
                 self.assertIsNone(trial.report(state,meta,1000.)['last_sample'])
 
+    def test_report_discloses_checkout_version_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            for installed,match in ((sqm.VERSION,True),('99.0.0',False),(None,None)):
+                with self.subTest(installed=installed):
+                    sqm.atomic_json(state/'installed.json',dict(version=installed,source_commit='a'*40))
+                    with patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                        row=trial.report(state,state/'installed.json',1000.)
+                    self.assertEqual(row['report_version'],sqm.VERSION)
+                    self.assertIs(row['report_version_matches'],match)
+                    self.assertIs(trial.brief_report(row)['report_version_matches'],match)
+
     def test_report_exposes_only_boot_provenance_presence(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

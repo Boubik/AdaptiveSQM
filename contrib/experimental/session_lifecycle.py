@@ -156,7 +156,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
                  pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
-                 measurement_epochs=None,recover_probe_transport=False):
+                 measurement_epochs=None,recover_probe_transport=False,
+                 recover_pending_quorum=False,pending_rollback_notice=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -220,6 +221,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         raise ValueError('Invalid bounded measurement renewal trial')
     if type(recover_probe_transport) is not bool or (recover_probe_transport and measurement_epochs is None):
         raise ValueError('Probe transport recovery requires bounded measurement renewal')
+    if (type(recover_pending_quorum) is not bool or
+            (recover_pending_quorum and not quorum_enabled) or
+            (pending_rollback_notice is not None and
+             (not recover_pending_quorum or not callable(pending_rollback_notice)))):
+        raise ValueError('Pending gain recovery requires explicit quorum pause')
     probe_recovered=False
     reload_times=[]
 
@@ -285,8 +291,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             alive()
         return client,checked
 
-    def recover_quorum(stack,receipt,counters,holds,started):
+    def recover_quorum(stack,receipt,counters,holds,started,pending_gain=False):
         """No worker or writes while waiting; release vendor lock between polls."""
+        nonlocal commits
         consecutive=0
         generation=None
         deadline=started+60.
@@ -305,26 +312,30 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
             if extended_quorum_wait is None and policy.clock()>=deadline:
                 break
-            with pause_guard() as stamp:
+            # Pending experiments cannot adopt a new vendor generation or
+            # counter/route epoch. The ordinary settled pause may do so.
+            with (boundary() if pending_gain else pause_guard()) as stamp:
                 if observe_generation(generation,stamp):
+                    if pending_gain:
+                        raise ValueError('Quorum pause recovery generation changed')
                     consecutive=0
                 generation=stamp
                 try:
-                    if cycle.pause_receipt(initial)!=receipt:
+                    if cycle.pause_receipt(initial,pending_gain=pending_gain)!=receipt:
                         raise ValueError('Quorum pause recovery journal changed')
                     available,fresh=collector.quorum_check(policy.rates,
-                        None if continuous_wan_wait else counters)
-                    if cycle.pause_receipt(initial)!=receipt:
+                        None if continuous_wan_wait and not pending_gain else counters)
+                    if cycle.pause_receipt(initial,pending_gain=pending_gain)!=receipt:
                         raise ValueError('Quorum pause recovery journal changed')
                     if any(a<b for a,b in zip(fresh,counters)):
                         consecutive=0
                     counters=fresh
                 except RouteEpochChanged as exc:
-                    if not continuous_wan_wait:
+                    if pending_gain or not continuous_wan_wait:
                         raise
                     raise RouteRebindBoundary('Verified WAN epoch changed') from exc
                 except RouteUnavailable as exc:
-                    if not continuous_wan_wait or not wan_route_missing(exc):
+                    if pending_gain or not continuous_wan_wait or not wan_route_missing(exc):
                         raise
                     consecutive=0
                     progress()
@@ -335,12 +346,26 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 if consecutive>=2:
                     if stopping():
                         raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
+                    if pending_gain:
+                        receipt,rollback=cycle.rollback_paused_gain(initial,receipt,stopping)
+                        commits+=1
+                        i=('down','up').index(rollback.direction)
+                        notice('isolated_probe_rollback',reason='probe_quorum_lost',outcome='completed',
+                               direction=rollback.direction,before_mbps=rollback.previous[i]/1000,
+                               after_mbps=rollback.desired[i]/1000,
+                               limit_mbps=[v/1000 for v in rollback.desired])
+                        if pending_rollback_notice is not None:
+                            pending_rollback_notice(rollback)
+                        holds=cycle.rotation_holds()
+                        if stopping():
+                            raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
                     client,alive=enter(stack,holds)
                     cycle.replace_worker(client,alive,receipt,holds,
                                          reset_measurements=True,minimum_counters=counters)
                     if extended_quorum_wait is None and policy.clock()>=deadline:
                         raise ValueError('Quorum pause deadline exceeded')
-                    finish_pause_generation(stamp)
+                    if not pending_gain:
+                        finish_pause_generation(stamp)
                     resync_notice('completed','probe_quorum_lost')
                     progress()
                     return
@@ -688,15 +713,23 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         if not continuous_wan_wait and (awaiting_sample or len(resync_times)>=3):
                             raise ValueError('Quorum pause budget exhausted') from exc
                         cycle.check()
-                        receipt=cycle.pause_receipt(initial)
+                        pending_gain=recover_pending_quorum and backend.gain.probe is not None
+                        receipt=cycle.pause_receipt(initial,pending_gain=pending_gain)
                         holds=cycle.rotation_holds()
                         resync_notice('started','probe_quorum_lost')
                         cycle.check()
                         cycle.client.close()
                         stack.close()
                         collector.discard_calibration()
-                        backend.gain.reset()
-                        pause=(receipt,exc.counters,holds,now)
+                        if pending_gain:
+                            # Retain exact intent only; this interrupted gain
+                            # must never be confirmed, even if quorum returns.
+                            backend.gain.failed=True
+                            backend.gain.before.clear()
+                            backend.gain.after.clear()
+                        else:
+                            backend.gain.reset()
+                        pause=(receipt,exc.counters,holds,now,pending_gain)
                         resync_times.append(now)
                     except CounterTimingFault as exc:
                         if resync_notice is None:

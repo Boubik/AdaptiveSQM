@@ -299,6 +299,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError):
         events=None
     return dict(schema=1,installed_version=version,installed_commit=commit,
+                report_version=sqm.VERSION,report_version_matches=None if version is None else version==sqm.VERSION,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status),
@@ -313,6 +314,7 @@ def brief_report(row):
     learned decisions without exporting private session identifiers.
     """
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
+          'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
           'pause_history','last_stop','error')
     out={k:row[k] for k in keys if k in row}

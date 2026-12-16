@@ -1109,3 +1109,30 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   and other errno values remain terminal. Add codec/source regression
   matrix and worker-dispatch boundary test proving late fault closes
   policy even when renewal is explicitly enabled.
+
+## RC4 blocker — interrupted upward probe on actual target (issue #6)
+
+- [x] Record exact RC3 incident: 2026-12-16 19:07:10 CET, 37,339 samples,
+  confirmed 191.8/33.8, attempted 193.1/33.8, lost quorum during the pending
+  increase. Runtime refused settled pause; guarded manual recovery restored
+  155/30 and removed the journal. Underlying ICMP loss cause unknown.
+- [x] Explicit continuous isolated recovery branch retains a verified committed
+  pending marker and original generation, closes/reaps controller, rejects
+  counter/route/source/native/journal drift, waits for two fresh quorum rounds,
+  then routes exact rollback through normal broker authorization and durable
+  write/readback. No gain confirmation, sample replay or relaxed write gate.
+- [x] Virtual both-direction, repeated missing replies, stop/timeout, changed
+  receipt/source/route/rates/counters and uncertain post-write tests. Core
+  runtime/test commit 87ccd05 and event projection commit 3a2ff68 passed full
+  offline CI (49882924406, 49882994305).
+- [x] Diagnostic event, GUI recovery label and explicit report version mismatch
+  disclosure. Rollback is a separate lifecycle event, not a synthetic sample;
+  historical sample-write metrics exclude this separate recovery transaction.
+- [ ] Validate exact RC4 combined commit (offline security/test/package, stopped
+  OPNsense acceptance), then controlled recovery/normal-load/24–48 h soak.
+  Verify no direct rate adoption, new worker calibrated and receipt settled.
+- [ ] Dedicated cumulative accounting for out-of-band recovery transactions
+  without confusing sample-based interval counters or fabrication of RTT data.
+- [ ] Further bounded warm-start evaluation on real load. Manual recovery must
+  still return to configured anchor; only fresh evidence may authorize rate
+  retracing. No forced jump to the advisory learned pair.

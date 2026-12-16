@@ -3,7 +3,7 @@ $(function(){
     "use strict";
     var rows=[],busy=false,page=0;
     var labels={isolated_worker_ready:"Worker ready",isolated_worker_rotation:"Worker rotation",
-        isolated_learned_decision:"Learned capacity decision",isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",
+        isolated_learned_decision:"Learned capacity decision",isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",isolated_probe_rollback:"Interrupted increase rolled back",
         isolated_configured_reset:"Verified configured reset",isolated_wan_rebind:"Verified WAN epoch renewal",isolated_boot_recovery:"Verified reboot recovery",isolated_runtime_fault:"Runtime fault",
         isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
         probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready",
@@ -11,7 +11,7 @@ $(function(){
         supervisor_stop_requested:"Supervisor stop requested",supervisor_finished:"Supervisor finished"};
     var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_stop_requested","supervisor_finished","active_finished",
         "observe_finished","isolated_worker_ready","isolated_worker_rotation","isolated_baseline","isolated_learned_rates","isolated_rate_bounds"];
-    var recovery=["isolated_measurement_resync","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","recovery","restored",
+    var recovery=["isolated_measurement_resync","isolated_probe_rollback","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","recovery","restored",
         "restore_failed","wan_suspended","wan_wait_retry","wan_reconnect_wait","wan_readiness_restored",
         "probe_quorum_missing","probe_quorum_restored","watchdog_timeout","watchdog_recovery_timeout"];
     function render(){
