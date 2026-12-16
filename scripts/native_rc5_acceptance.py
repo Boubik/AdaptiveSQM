@@ -44,7 +44,7 @@ TESTS=('test_upgrade.py','test_isolated_bundle.py','test_isolated_telemetry.py',
 
 DEVELOPMENT_TESTS=('test_controller_reference_vectors.py','test_lean_measurements.py','test_virtual_restart_learning.py',
     'test_virtual_worker_budget.py','test_publication_probe_window.py','test_congestion_parity.py',
-    'test_native_observation_suite.py','test_native_echo.py','test_native_echo_shadow.py',
+    'test_native_observation_suite.py','test_native_profile_compare.py','test_native_echo.py','test_native_echo_shadow.py',
     'test_native_passive_bpf.py','test_native_passive_reader.py','test_native_passive_shadow.py',
     'test_passive_stream_merge.py','test_passive_capture_batch.py','test_passive_bpf_filter.py',
     'test_passive_ipv4.py','test_passive_rtt.py','test_hybrid_probe_shadow.py','test_overview.py',
@@ -306,9 +306,11 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                       (not development or candidate_only or result['native_shadows']['ok'] is True))
     if development:
         native_planned=[name for name,_,_ in shadows.STAGES+shadows.LATENCY_STAGES+shadows.PROFILE_STAGES]
-        native_rows=result['native_shadows']['stages']
+        native_rows=result['native_shadows'].get('stages')
         native_results={}
-        invalid_stages=False
+        invalid_stages=type(native_rows) is not list
+        if invalid_stages:
+            native_rows=[]
         for row in native_rows:
             if (type(row) is not dict or type(row.get('stage')) is not str or
                     type(row.get('ok')) is not bool):
@@ -330,6 +332,8 @@ def collect(user,live=False,stopped=False,require_boot_recovery=False,*,developm
                         not_run=sum(n not in rows for n in names))
         result['summary']=dict(core=counts(planned,result['checks']),
                                experimental=counts(native_planned,native_results))
+        if invalid_stages:
+            result['experimental_error']='invalid_stage_sequence'
         result['core_ok']=core_ok
         result['experimental_ok']=None if candidate_only or result['native_shadows'].get('not_run') else (
             not invalid_stages and result['native_shadows']['ok'] is True and
@@ -356,7 +360,7 @@ def isolation_projection(check):
 def compact_report(row):
     """Presentation only: preserve verdicts, failed checks and useful measurements."""
     keys=('schema','ok','core_ok','experimental_ok','production_authorization',
-          'service_mode','development_suite','candidate_suite','summary','integrity','error')
+          'service_mode','development_suite','candidate_suite','summary','integrity','error','experimental_error')
     result={k:row[k] for k in keys if k in row}
     checks=row.get('checks',{})
     result['failed_checks']={name:value for name,value in checks.items()
@@ -379,6 +383,9 @@ def compact_report(row):
                     'traffic_mean_mbps','traffic_peak_mbps','collection_timing')
             result['measurements'][name]={k:checks[name][k] for k in fields if k in checks[name]}
     if 'native_shadows' in row:
+        stages=row['native_shadows'].get('stages')
+        if type(stages) is not list:
+            stages=[]
         result['experimental_stages']=[
             {k:v for k,v in stage.items() if k in
              ('stage','ok','error','failed_stage','failure_code','native','cli','native_batch',
@@ -393,7 +400,7 @@ def compact_report(row):
               'reference_quorum_rounds','paired_fresh_windows','reference_quorum_without_fresh_pair',
               'median_absolute_reference_difference_ms','cpu_seconds','median_collect_wall_ms',
               'max_collect_wall_ms','cadence','collection_commands','collection_guard_calls','reference_exclusions','counter_failure','probe_failure','scope_failure','measurement_failure')}
-            for stage in row['native_shadows'].get('stages',[])]
+            for stage in stages if type(stage) is dict]
     return result
 
 
