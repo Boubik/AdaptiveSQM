@@ -133,10 +133,15 @@ class MeasurementProfileTests(unittest.TestCase):
         import native_rc5_acceptance as acceptance
         import native_counter_shadow as counters
         import native_echo_shadow as echo
+        import native_route_shadow as routes
+        from passive_scope_shadow import cli_scope_fingerprint
         import native_echo
         import native_api_shadow as shadow
         sqm=measurement.sqm
         state=dict(ok=True,fingerprint='a'*64,limit_mbps=[155.,30.])
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        output='inet 192.0.2.4'
+        route=cli_scope_fingerprint('pppoe0',names,output,(('pppoe0',''),)*3)
         for counter_native,echo_native,verify_full in ((False,False,False),(True,False,False),
                 (False,True,False),(True,True,False),(True,False,True)):
             held=[]
@@ -176,7 +181,8 @@ class MeasurementProfileTests(unittest.TestCase):
                     (acceptance,'stopped_observation',dict(return_value=state)),
                     (sqm,'IFACE',dict(new='pppoe0')),
                     (sqm,'TARGETS',dict(new=('1.1.1.1','8.8.8.8','9.9.9.9'))),
-                    (sqm,'route_identity',dict(return_value='b'*64)),
+                    (sqm,'route_identity',dict(return_value=route)),
+                    (routes,'cli_route',dict(return_value=('pppoe0',''))),
                     (sqm,'wan_interface_observation',dict(return_value='inet 192.0.2.4')),
                     (sqm,'run',dict(return_value='fixture')),
                     (sqm,'parse_counters',dict(return_value=(100,200))),
@@ -204,6 +210,12 @@ class MeasurementProfileTests(unittest.TestCase):
                 self.assertEqual(native_echo.freebsd_echo_transport.call_count,int(echo_native))
                 self.assertEqual(native_library.counter_library.call_count,int(counter_native))
                 measurement.subprocess.run.assert_not_called()
+                # 21 measured boundaries, final boundary and setup guards.
+                # Echo owns two additional guard calls and its separate
+                # 2 setup + 40 per-round local address checks.
+                guards=46+2*int(echo_native)
+                self.assertEqual(routes.cli_route.call_count,guards*3)
+                self.assertEqual(sqm.wan_interface_observation.call_count,1+guards+42*int(echo_native))
             self.assertFalse(held)
 
 
@@ -351,3 +363,45 @@ class MeasurementProfileTests(unittest.TestCase):
         for invalid in (1,None,'true'):
             with self.assertRaises(ValueError):
                 measurement.CounterCoverage(lambda:invalid).prime()
+
+    def test_cli_profile_scope_matches_original_fingerprint_with_one_interface_read(self):
+        from ipaddress import IPv4Address
+        from unittest.mock import call
+        sqm=measurement.sqm
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        output='pppoe0: flags=1\n inet 192.0.2.4 netmask 0xffffffff\n'
+        local=IPv4Address('192.0.2.4').packed
+        routes=['interface: pppoe0\ngateway: 192.0.2.1\n',
+                'interface: pppoe0\n',
+                'interface: pppoe0\ngateway: 192.0.2.2\n']
+        with patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'TARGETS',names), \
+                patch.object(sqm,'wan_interface_observation',return_value=output) as observe, \
+                patch.object(sqm,'run',side_effect=routes+routes) as run:
+            reference=sqm.route_identity()
+            observe.reset_mock()
+            run.reset_mock()
+            measurement.check_cli_profile_scope('pppoe0',names,reference,local)
+            observe.assert_called_once_with()
+            self.assertEqual(run.call_args_list,[call('/sbin/route','-n','get','-inet',host)
+                                                  for host in names])
+
+    def test_cli_profile_scope_rejects_address_route_and_fingerprint_drift(self):
+        from ipaddress import IPv4Address
+        from passive_scope_shadow import cli_scope_fingerprint
+        sqm=measurement.sqm
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        output='inet 192.0.2.4'
+        local=IPv4Address('192.0.2.4').packed
+        reference=cli_scope_fingerprint('pppoe0',names,output,(('pppoe0',''),)*3)
+        for observed,route_row,expected_calls in (
+                ('inet 192.0.2.5','interface: pppoe0',0),
+                (output,'interface: igb0',1),
+                (output,'interface: pppoe0\ngateway: 192.0.2.1',3),
+                (output,'interface: pppoe0\ninterface: pppoe0',1)):
+            with self.subTest(observed=observed,route_row=route_row), \
+                    patch.object(sqm,'IFACE','pppoe0'),patch.object(sqm,'TARGETS',names), \
+                    patch.object(sqm,'wan_interface_observation',return_value=observed), \
+                    patch.object(sqm,'run',return_value=route_row) as run:
+                with self.assertRaises(ValueError):
+                    measurement.check_cli_profile_scope('pppoe0',names,reference,local)
+                self.assertEqual(run.call_count,expected_calls)

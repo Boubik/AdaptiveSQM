@@ -753,3 +753,12 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   overflow before modifying counters or the timestamp high-water mark.
   Two regression tests. No production probe reduction or WAN fault
   probability claim.
+- [x] Remove duplicate immediate ifconfig from each stopped measurement
+  profile guard: derive the existing CLI route fingerprint and exact local
+  address from one fresh interface observation and three route commands.
+  Retain initial independent route reference, lifecycle and vendor guards
+  before/after each cycle, final check, and independent echo scope
+  observations around each raw round. Reject address/route drift and
+  malformed route output. No change to active broker scope or write
+  authority. Mock five-profile command counts and original fingerprint
+  parity; target CPU and timing remain to be measured.
