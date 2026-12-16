@@ -16,7 +16,7 @@ import statistics
 import subprocess
 
 from broker_evidence import fingerprint,snapshot_fields
-from broker_policy import Evidence,integer,token,MAX_KBIT,CounterEpochFault,ProbeEpochFault
+from broker_policy import Evidence,integer,token,MAX_KBIT,CounterEpochFault,ProbeEpochFault,ProbeBufferFault
 
 
 class MeasurementSources:
@@ -483,7 +483,7 @@ class Collector:
             # strict source pair is eligible, never generic echo failures,
             # malformed data, route faults or telemetry-only endpoints.
             if (self.retired and not (self.lean_idle or self.lean_demand or self.compact_poll) and
-                    exc.reason=='echo_transport' and isinstance(exc.__cause__,OSError) and
+                    type(exc) is ProbeBufferFault and isinstance(exc.__cause__,OSError) and
                     exc.__cause__.errno==errno.ENOBUFS):
                 raise ProbeTransportBoundary(counters) from exc
             raise

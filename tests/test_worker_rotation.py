@@ -1784,8 +1784,8 @@ class RotationTests(unittest.TestCase):
     def test_bounded_probe_transport_recovery_is_one_shot_and_predispatch_only(self):
         import errno
         import trusted_measurements as tm
-        from broker_policy import ProbeEpochFault
-        for fault in ('once','twice','disabled','unknown','scope','reset','pending'):
+        from broker_policy import ProbeEpochFault,ProbeBufferFault
+        for fault in ('once','twice','disabled','unknown','scope','reset','pending','unclassified'):
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
                 v=Virtual(tmp)
                 clients=[]
@@ -1806,6 +1806,8 @@ class RotationTests(unittest.TestCase):
                             try:
                                 raise OSError(errno.EIO if fault=='unknown' else errno.ENOBUFS,'fixture')
                             except OSError as exc:
+                                if fault not in ('unknown','scope','unclassified'):
+                                    raise ProbeBufferFault() from exc
                                 raise ProbeEpochFault('echo_scope' if fault=='scope' else 'echo_transport') from exc
                         return v.rtts
                     if epoch==2 and fault=='reset':

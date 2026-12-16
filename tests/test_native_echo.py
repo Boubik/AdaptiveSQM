@@ -421,3 +421,30 @@ class EchoTests(unittest.TestCase):
                                 self.fail('unexpected transport')
                         self.assertEqual(len(opened),failure+1)
                 self.assertTrue(all(s.fileno()==-1 for s in opened))
+
+    def test_buffer_fault_provenance_is_limited_to_transport_io(self):
+        import errno
+        from broker_policy import ProbeBufferFault,ProbeEpochFault
+        for phase in ('send','receive','random','clock','other_errno'):
+            with self.subTest(phase=phase):
+                io,rounds=self.fixture()
+                def fail(*args):
+                    raise OSError(errno.EIO if phase=='other_errno' else errno.ENOBUFS,'fixture')
+                if phase in ('send','other_errno'):
+                    io.send=fail
+                elif phase=='receive':
+                    io.receive=fail
+                elif phase=='random':
+                    rounds.random_bytes=fail
+                else:
+                    rounds.clock=fail
+                source=echo.EchoSource(rounds,io)
+                with self.assertRaises(ProbeEpochFault) as caught:
+                    source()
+                self.assertIs(type(caught.exception),ProbeBufferFault if phase in ('send','receive') else ProbeEpochFault)
+                self.assertEqual(caught.exception.reason,'echo_transport')
+                self.assertTrue(source.closed and rounds.closed)
+                self.assertEqual(source.completed,0)
+                self.assertIsNone(source.transport)
+                with self.assertRaises(ValueError):
+                    source()

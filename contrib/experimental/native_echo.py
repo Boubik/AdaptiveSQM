@@ -6,8 +6,9 @@ FreeBSD raw sockets remain privileged: never hand these to a worker.
 """
 from contextlib import contextmanager, ExitStack
 from ipaddress import IPv4Address
-from broker_policy import ProbeEpochFault
+from broker_policy import ProbeEpochFault,ProbeBufferFault
 import hmac
+import errno
 import math
 import os
 import platform
@@ -119,7 +120,12 @@ class EchoRounds:
                 at=tick(self.clock)
                 if not previous<=at or at-start>=DEADLINE:
                     raise ValueError('Echo send deadline or clock violation')
-                transport.send(i,request)
+                try:
+                    transport.send(i,request)
+                except OSError as exc:
+                    if exc.errno==errno.ENOBUFS:
+                        raise ProbeBufferFault() from exc
+                    raise
                 after=tick(self.clock)
                 if after<at or after-start>=DEADLINE:
                     raise ValueError('Echo send completion deadline or clock violation')
@@ -134,7 +140,12 @@ class EchoRounds:
                 remaining=DEADLINE-(now-start)
                 if remaining<=0 or all(v is not None for v in replies):
                     break
-                received=transport.receive(remaining)
+                try:
+                    received=transport.receive(remaining)
+                except OSError as exc:
+                    if exc.errno==errno.ENOBUFS:
+                        raise ProbeBufferFault() from exc
+                    raise
                 at=tick(self.clock)
                 if at<now:
                     raise ValueError('Echo clock regressed')
@@ -195,6 +206,10 @@ class EchoSource:
                 raise ValueError('Invalid native echo result')
             self.completed+=1
             return result
+        except ProbeBufferFault:
+            self.failure=stage
+            self.retire()
+            raise
         except (OSError,ValueError,RuntimeError,TypeError,OverflowError,AttributeError) as exc:
             self.failure=stage
             self.retire()

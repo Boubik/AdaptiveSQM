@@ -1103,3 +1103,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Assert actual failed poll at 21, 20 published samples and one
   unconfirmed write; CI 49792536140 initially refused invalid
   fixture parameters before starting a worker. Corrected CI pending.
+- [x] Narrow recoverable buffer fault provenance to native echo
+  send/receive operations themselves via typed ProbeBufferFault.
+  Other ENOBUFS origins (clock/randomness), generic error category
+  and other errno values remain terminal. Add codec/source regression
+  matrix and worker-dispatch boundary test proving late fault closes
+  policy even when renewal is explicitly enabled.

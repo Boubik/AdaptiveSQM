@@ -36,6 +36,12 @@ class ProbeEpochFault(ValueError):
         super().__init__(reason)
 
 
+class ProbeBufferFault(ProbeEpochFault):
+    """Only native echo send/receive buffer exhaustion; never a wire field."""
+    def __init__(self):
+        super().__init__('echo_transport')
+
+
 def integer(value, lo, hi):
     return type(value) is int and lo <= value <= hi
 

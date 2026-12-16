@@ -574,3 +574,18 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.v.journal()['allowed'],[[205.,40.]])
         self.assertIn('unconfirmed_increase',self.v.journal())
         self.assertIsNone(self.v.collector.previous)
+
+    def test_probe_renewal_boundary_from_worker_dispatch_is_terminal(self):
+        from trusted_measurements import ProbeTransportBoundary
+        self.cycle.start()
+        self.v.advance((.1,.1))
+        def fail(row):
+            raise ProbeTransportBoundary(self.v.counts)
+        self.client.step=fail
+        receipt=self.v.journal()
+        with self.assertRaises(ProbeTransportBoundary):
+            self.cycle.step(allow_probe_renewal=True)
+        self.assertTrue(self.v.policy.closed and self.client.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(self.v.journal(),receipt)
+        self.assertEqual(self.cycle.sequence,0)
