@@ -391,8 +391,10 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
 
     def read():
         check_time()
-        return route_rebind_observation(backend,config,initial,allow_original_route=continuous,
+        result=route_rebind_observation(backend,config,initial,allow_original_route=continuous,
             allow_configured_reset=follow_generation and observed_generation!=epoch)
+        check_time()
+        return result
 
     def retryable(exc):
         if isinstance(exc,broker_evidence.RouteObservationChanged):
@@ -438,6 +440,7 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
                 if continuous and same_rebind_scope(first,second):
                     continue
                 raise ValueError('WAN rebind evidence changed during quiet interval')
+            check_time()
             committing=True
             if continuous:
                 deadline=clock()+120.
@@ -446,7 +449,7 @@ def settle_route_rebind(gate,epoch,backend,config,initial,*,stopping,progress,
                 # against persistent config and unchanged settled receipt.
                 # No restoration writes are needed (even if the old
                 # broker's final adapted pair was different).
-                archive_reset(backend,first,read,wan=True)
+                archive_reset(backend,first,read,wan=True,check=check_time)
             else:
                 restore_rebound_pair(backend,first,read,allow_original_route=continuous,
                     stopping=lambda:stopping() or clock()>=deadline)
@@ -462,7 +465,7 @@ def sync_dir(path):
         os.close(fd)
 
 
-def archive_reset(backend,observation,read,*,wan=False,adapted=False):
+def archive_reset(backend,observation,read,*,wan=False,adapted=False,check=lambda:None):
     """Archive the old settled receipt durably, with no kernel writes."""
     journal,configured,_=observation
     if read()!=observation:
@@ -485,12 +488,14 @@ def archive_reset(backend,observation,read,*,wan=False,adapted=False):
             raise ValueError('Unrecognized automatic reload archive')
     record=dict(schema=1,reason=reason,
                 automatic=True,evidence=configured,retired_at=time.time(),journal=journal)
+    check()
     sqm.atomic_json(archive,record)
     if sqm.bounded_private_json(archive,131072)!=record:
         raise ValueError('Reload archive verification failed')
     if read()!=observation:
         raise ValueError('Reload evidence changed after archive')
     backend.guard()
+    check()
     if not adapted:
         backend.path.unlink()
         sync_dir(state)
@@ -512,12 +517,16 @@ def restore_rebound_pair(backend,observation,read,*,stopping,allow_original_rout
             configured['rates_mbps']!=journal['initial'] or
             journal['initial']==list(live[1])):
         raise ValueError('WAN adapted recovery requires settled receipt')
-    archive_reset(backend,observation,read,wan=True,adapted=True)
+    def check():
+        if stopping():
+            raise ValueError('WAN adapted recovery interrupted')
+    archive_reset(backend,observation,read,wan=True,adapted=True,check=check)
     # archive_reset has rechecked the complete observation. Retain original
     # identity, initial rates and allowed live pair; change only route token.
     replacement=dict(journal,route=configured['route'])
     if stopping() or read()!=observation:
         raise ValueError('WAN adapted recovery evidence changed before replacement')
+    check()
     sqm.atomic_json(backend.path,replacement)
     if backend.ops.read_recovery(backend.path)!=replacement:
         raise ValueError('WAN adapted recovery journal verification failed')
@@ -581,9 +590,15 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
     if type(follow_route) is not bool:
         raise ValueError('Invalid reset route policy')
     end=clock()+120.
+    def check():
+        if stopping() or clock()>=end:
+            raise ValueError('Reload did not settle or service stopping')
     def read():
+        check()
         if not follow_route:
-            return reset_observation(backend,config,initial)
+            result=reset_observation(backend,config,initial)
+            check()
+            return result
         # This path is entered only after a changed vendor generation was
         # verified, the old worker reaped and its policy closed. Reuse the
         # complete WAN proof, but require the original configured live pair:
@@ -592,6 +607,7 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
             allow_original_route=True,allow_configured_reset=True)
         if broker_evidence.snapshot_fields(observation[2])[1]!=initial:
             raise ValueError('Reload configured pair not restored')
+        check()
         return observation
     def retryable(exc):
         return follow_route and (isinstance(exc,broker_evidence.RouteObservationChanged)
@@ -628,7 +644,8 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
                 if follow_route and same_rebind_scope(first,second):
                     continue
                 raise ValueError('Reload evidence changed during quiet interval')
-            archive_reset(backend,first,read)
+            check()
+            archive_reset(backend,first,read,check=check)
             rates=tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
             return (confirmed,first[1]['route'],rates) if follow_route else (confirmed,rates)
     raise ValueError('Reload did not settle or service stopping')
