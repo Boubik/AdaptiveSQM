@@ -185,6 +185,8 @@ class EchoSource:
         stage='echo_transport'
         try:
             result=self.rounds.collect(self.transport)
+            if self.closed:
+                raise ValueError('Native echo source retired during round')
             stage='echo_result'
             if (type(result) is not tuple or len(result)!=3 or
                     any(v is not None and (type(v) not in (int,float) or
@@ -294,8 +296,13 @@ def finite_echo_factory(local_address,observe_local):
     if not callable(observe_local):
         raise ValueError('Invalid echo source observer')
 
+    used=False
     @contextmanager
     def open_epoch(interface,names,guard):
+        nonlocal used
+        if used:
+            raise ValueError('Native echo factory already consumed')
+        used=True
         if (type(interface) is not str or type(names) is not tuple or len(names)!=3
                 or any(type(v) is not str for v in names) or not callable(guard)):
             raise ValueError('Invalid echo epoch scope')
@@ -323,6 +330,8 @@ def finite_echo_factory(local_address,observe_local):
                     check()
                     result=source()
                     check()
+                    if source.closed:
+                        raise ValueError('Native echo source retired during scope check')
                     return result
                 except BaseException:
                     source.retire()
