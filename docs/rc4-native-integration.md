@@ -632,3 +632,46 @@ configuration mutation is performed by this development block.
 
 This is a test order and release gate, not evidence that any of these
 target stages has passed.
+
+
+## Defense in depth before dispatch and interval validity
+
+The trusted controller client now refuses out-of-envelope upward or
+downward proposals and non-observable rate increments before forwarding
+them to the transaction path. An increase also needs the supplied
+directional eligibility flag and idle trusted gain state; a rollback
+cannot be proposed against an explicitly idle gain state. Legacy
+source-only frames without optional hints remain compatible. The
+existing 512-byte frame cap is explicitly supplied by the client; it
+was already the default in broker_ipc. These are additional checks,
+not a new source of authorization. The cycle, independent broker,
+gain guard, journal, native writer and ACK verification remain intact.
+Tests exercise the early refusal and separately bypass only that early
+check inside a virtual fixture to preserve independent coverage of
+the original broker envelope and cycle rotation cooldown.
+
+The transaction coordinator and native backend recheck pending intent,
+policy closure and evidence age after their respective final liveness
+callbacks. Expiry or revocation at that boundary refuses dispatch,
+retaining the prepared recovery record. Tests inject elapsed time,
+policy closure and pending-intent loss; no virtual writer call is
+allowed. This does not make the last kernel write atomic with all
+external root operations or eliminate native TOCTOU risk. Actual
+FreeBSD write/readback and recovery acceptance remain mandatory.
+
+The read-only interval report now compares elapsed monotonic counter
+time against the wall-clock distance between published samples.
+Disagreement above three seconds refuses the comparison (engineering
+tolerance, not a clock calibration guarantee). Both endpoint count
+sets must be exact integer counters with gains <= writes <= samples.
+Successful reports include both durations and signed discrepancy.
+No added WAN measurements or native write are performed. The note
+continues to distinguish session cost deltas from matched-load proof.
+
+Offline CI passed for f9b5fdd (previous GUI block) and b0f14f8
+(client and downstream layered protection). Intermediate CI failures
+were due to earlier refusal of deliberately forged proposals; the
+downstream fixture checks were preserved rather than removed.
+Final interval/dispatch fault-injection changes still need exact-head
+CI. Runtime backend selection, installed privileges, RC3, cadence,
+retry defaults and the version marker are unchanged.
