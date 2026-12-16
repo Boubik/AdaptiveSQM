@@ -189,3 +189,33 @@ class NativeLibraryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source()
         reader.collect.assert_called_once()
+
+
+    def test_finite_counter_factory_never_builds_twice_even_after_failure(self):
+        from contextlib import contextmanager
+        import native_counter_source as counters
+        for fail in (False,True):
+            with self.subTest(fail=fail):
+                entries=[]
+                @contextmanager
+                def library(*args):
+                    entries.append(True)
+                    if fail:
+                        raise ValueError('fixture setup failure')
+                    yield Mock()
+                with patch.object(lib,'counter_library',side_effect=library), \
+                     patch.object(counters,'CounterReader',return_value=Mock()):
+                    factory=lib.finite_counter_factory(self.source,self.sha)
+                    if fail:
+                        with self.assertRaisesRegex(ValueError,'fixture setup failure'):
+                            with factory('pppoe0',Mock(),Mock()):
+                                self.fail('unexpected source')
+                    else:
+                        with factory('pppoe0',Mock(),Mock()):
+                            with self.assertRaisesRegex(ValueError,'already consumed'):
+                                with factory('pppoe0',Mock(),Mock()):
+                                    self.fail('duplicate source')
+                    with self.assertRaisesRegex(ValueError,'already consumed'):
+                        with factory('pppoe0',Mock(),Mock()):
+                            self.fail('duplicate build')
+                self.assertEqual(entries,[True])
