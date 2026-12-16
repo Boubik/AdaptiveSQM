@@ -17,13 +17,14 @@ function harness(initial={},script=source) {
     }
     function $(selector) {
         if (typeof selector==="function") {selector();return;}
+        if (selector && typeof selector==="object" && selector.events) {return selector;}
         if (!controls.has(selector)) {
             let c={events:{},props:{},classes:new Set(),attrs:{},value:"",label:"",
                 addClass(v){v.split(" ").forEach(k=>this.classes.add(k));return this;},
                 removeClass(v){v.split(" ").forEach(k=>this.classes.delete(k));return this;},
-                attr(k,v){this.attrs[k]=v;return this;},detach(){return this;},
+                attr(k,v){if(arguments.length===1){return this.attrs[k];}this.attrs[k]=v;return this;},detach(){return this;},
                 on(k,fn){this.events[k]=fn;return this;},
-                prop(k,v){this.props[k]=v;return this;},
+                prop(k,v){if(arguments.length===1){return this.props[k];}this.props[k]=v;return this;},
                 val(v){if(arguments.length===0){return this.value;}this.value=v;return this;},
                 text(v){this.label=v;return this;},
                 empty(){return this;},append(){return this;},appendTo(){return this;},selectpicker(){return this;}};
@@ -445,3 +446,102 @@ assert.match(view,/id="asqm-range"[^>]*data-width="190px"/);
 assert.match(logView,/data-width="210px"[^>]*id="asqm-log-type"/);
 assert.match(logView,/data-width="135px"[^>]*id="asqm-log-page-size"/);
 console.log("Select widths, caret spacing, scoped refresh and hidden help layout contracts passed");
+
+
+// A malformed refresh must invalidate the previous revision and prevent
+// mutation even when a click callback is invoked programmatically.
+const strictSettings=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const validSettingsReply={status:"ok",revision:"revision",running:false,
+    recovery_pending:false,reload_pending:false,setup_state:"no_pending_receipt",settings:settingsValues};
+function strictReply(i,reply){
+    strictSettings.requests[i].success(reply);
+    strictSettings.requests[i].complete();
+}
+strictReply(0,validSettingsReply);
+assert.equal(strictSettings.control("start").props.disabled,false);
+for(const invalid of [null,{...validSettingsReply,running:"false"},
+    {...validSettingsReply,recovery_pending:null},{...validSettingsReply,reload_pending:null},
+    {...validSettingsReply,setup_state:"unexpected"},{...validSettingsReply,revision:""},
+    {...validSettingsReply,settings:null},{...validSettingsReply,settings:{...settingsValues,profile:7}}]){
+    strictSettings.event("load","click");
+    strictReply(strictSettings.requests.length-1,invalid);
+    for(const id of ["apply","start","stop","restart","setting-profile"]){
+        assert.equal(strictSettings.control(id).props.disabled,true,id);
+    }
+    for(const id of ["apply","start","stop","restart"]){strictSettings.event(id,"click");}
+    assert.equal(strictSettings.posts.length,0);
+    strictSettings.event("load","click");
+    strictReply(strictSettings.requests.length-1,validSettingsReply);
+    assert.equal(strictSettings.control("start").props.disabled,false);
+}
+strictSettings.event("start","click");
+assert.equal(strictSettings.posts.length,1);
+assert.match(strictSettings.posts[0].url,/\/start$/);
+console.log("Settings rejects malformed replies and disabled mutation callbacks");
+
+// Both help controls toggle their own content without requesting anything.
+const helpUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const helpClick=helpUI.controls.get(".asqm-rate-policy-info").events.click;
+const helpButtons=["down","up"].map(dir=>{
+    const button={events:{},attrs:{"aria-controls":"asqm-max-"+dir+"-info","aria-expanded":"false"},
+        attr(k,v){if(arguments.length===1){return this.attrs[k];}this.attrs[k]=v;return this;}};
+    return button;
+});
+for(const button of helpButtons){
+    helpClick.call(button);
+    assert.equal(button.attrs["aria-expanded"],"true");
+    assert.equal(helpUI.controls.get("#"+button.attrs["aria-controls"]).props.hidden,false);
+}
+helpClick.call(helpButtons[0]);
+assert.equal(helpUI.control("max-down-info").props.hidden,true);
+assert.equal(helpUI.control("max-up-info").props.hidden,false);
+assert.equal(helpUI.requests.length,1);
+assert.equal(helpUI.posts.length,0);
+assert.match(settings,/\.asqm-settings-table\s*\{[^}]*table-layout: fixed;/);
+assert.match(settings,/<colgroup><col class="asqm-settings-label-column"><col><\/colgroup>/);
+console.log("Independent help disclosure and fixed layout contract passed");
+
+const diagnosticView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/diagnostics.volt"),"utf8");
+const diagnosticUI=harness({},diagnosticView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+diagnosticUI.event("doctor","click");
+diagnosticUI.requests[0].success({available:true,ok:true,checks:{interface:true,route:true},
+    recovery_journal_present:false});
+diagnosticUI.requests[0].complete();
+assert.equal(diagnosticUI.control("check-interface").label,"Passed");
+assert.equal(diagnosticUI.control("journal").label,"Not present");
+diagnosticUI.event("doctor","click");
+assert.equal(diagnosticUI.control("check-interface").label,"Unknown");
+assert.equal(diagnosticUI.control("journal").label,"Unknown");
+diagnosticUI.event("setup","click");
+assert.equal(diagnosticUI.requests.length,2);
+diagnosticUI.requests[1].success({available:true,ok:false,checks:{interface:false}});
+diagnosticUI.requests[1].complete();
+assert.equal(diagnosticUI.control("check-interface").label,"Failed");
+assert.equal(diagnosticUI.control("check-interface").classes.has("text-muted"),false);
+assert.equal(diagnosticUI.control("journal").label,"Unknown");
+diagnosticUI.event("setup","click");
+diagnosticUI.requests[2].success({available:true,state:"ready",proposed_action:"reuse_existing_pair"});
+diagnosticUI.requests[2].complete();
+diagnosticUI.event("setup","click");
+assert.equal(diagnosticUI.control("setup-action").label,"—");
+diagnosticUI.requests[3].failure();
+diagnosticUI.requests[3].complete();
+assert.equal(diagnosticUI.control("setup-state").label,"Unavailable");
+console.log("Diagnostic refresh clears previous evidence and rejects unknown journal state");
+
+const stopLog=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+stopLog.requests[0].success({available:true,events:[
+    {ts:"2026-12-16T00:00:00Z",event:"supervisor_stop_requested",reason:"sigterm"},
+    {ts:"2026-12-16T00:00:01Z",event:"supervisor_finished",fault:false},
+    {ts:"2026-12-16T00:01:00Z",event:"supervisor_finished",fault:true,reason:"unexpected_broker_exit"}
+]});
+stopLog.requests[0].complete();
+assert.match(stopLog.control("log-count").label,/2 matching \(3 total\)/);
+stopLog.control("log-type").val("faults");stopLog.event("log-type","change");
+assert.match(stopLog.control("log-count").label,/1 matching \(3 total\)/);
+stopLog.control("log-filter").val("supervisor fault");stopLog.event("log-filter","input");
+assert.match(stopLog.control("log-count").label,/1 matching/);
+stopLog.control("log-type").val("lifecycle");stopLog.control("log-filter").val("");
+stopLog.event("log-type","change");
+assert.match(stopLog.control("log-count").label,/3 matching/);
+console.log("Supervisor stop and fault classification regression passed");
