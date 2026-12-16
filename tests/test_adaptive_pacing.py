@@ -95,6 +95,16 @@ class EpisodeTests(unittest.TestCase):
             with patch.object(overview.os,'kill',side_effect=ProcessLookupError):
                 self.assertIsNone(overview.supervisor_status(d,now=110))
 
+    def test_missing_shaped_interface_wait_reason_is_public_but_arbitrary_reason_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'status.json'
+            for reason,expected in (('wan_interface_missing','wan_interface_missing'),
+                                    ('private interface detail',None)):
+                sqm.atomic_json(p,dict(version=sqm.VERSION,phase='waiting_wan',
+                    updated_at=100,supervisor_pid=123,wait_reason=reason))
+                with patch.object(overview.os,'kill'):
+                    self.assertEqual(overview.supervisor_status(d,now=110)['wait_reason'],expected)
+
     def test_unsafe_status_file_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'status.json'
