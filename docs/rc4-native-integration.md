@@ -117,3 +117,37 @@ faulted terminal verdict. No automatic service restart is introduced.
 
 Offline CI passed for 154a58a (endpoint policy and strict stopped
 profile); later changes require their own exact-commit CI.
+
+
+## Explicit settled provenance recovery experiment
+
+The source-only rotating lifecycle now supports an opt-in
+recover_counter_provenance policy. It is not enabled by the installed
+runtime or the bounded combined trial. A missing provenance value,
+unverified current endpoint, counter regression or invalid clock is not
+eligible. Only a known unbracketed preceding endpoint followed by a
+valid, independently bracketed current endpoint can generate the
+specific pre-dispatch boundary. The invalid interval is not published,
+counted, dispatched or used for gain evidence.
+
+The recovery shares the existing limit of three resynchronizations in
+five minutes and prohibits consecutive retries without a successful
+sample. It proves the exact settled receipt, live pair and worker
+liveness, requires fresh quorum and nonregressing counters, verifies the
+receipt again, closes the old worker and starts a fresh one under the
+same vendor generation. Re-prime uses the fresh counters as a minimum;
+calibration is discarded and existing conservative write holds remain.
+A pending gain, unresolved journal, missing quorum or changed epoch
+remains terminal. No service restart or counter-source fallback is
+authorized by this feature.
+
+The strict stopped benchmark also projects CPU milliseconds per sample,
+commands per sample/second and bounded collection latency (median/max).
+These are descriptive costs, not proof of speedup at matched load.
+Fault reporting now distinguishes provenance refusal from an
+unclassified runtime fault.
+
+Offline CI passed for 08bbf0d and the initial recovery tests at
+2cac5a8. The subsequent hardening and reporting changes require their
+own exact-commit CI. Actual rotating native source lifetime, active
+selector and disposable-VM acceptance are still open.
