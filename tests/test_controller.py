@@ -209,6 +209,11 @@ class Tests(unittest.TestCase):
         ctl.applied(3.25,(200.,41.),decision)
         self.assertEqual(ctl.probe['before'],195.)
         ctl.reset()
+        # At 2 Hz the greedy 0.75-second spacing picks 1-second anchors.
+        for tick in range(1,9):
+            self.assertIsNone(ctl.step(tick*.5,(200.,41.),(195.,1.),1.))
+        self.assertEqual(ctl.step(4.5,(200.,41.),(195.,1.),1.),(0,205.,'increase_down'))
+        ctl.reset()
         for t in (1.,1.75,2.5,3.25):
             self.assertIsNone(ctl.step(t,(200.,41.),(195.,1.),1.))
         self.assertEqual(ctl.step(4.,(200.,41.),(195.,1.),1.),(0,205.,'increase_down'))
