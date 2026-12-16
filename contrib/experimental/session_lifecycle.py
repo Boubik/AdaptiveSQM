@@ -436,6 +436,9 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             continue
                         receipt=cycle.rotation_receipt()
                         if receipt is not None:
+                            previous=collector.previous
+                            if previous is None or previous[2]!=policy.rates:
+                                raise ValueError('Planned rotation counter epoch unavailable')
                             holds=cycle.rotation_holds(planned=shorten_confirmed_rotation_hold)
                             notice('isolated_worker_rotation',outcome='started',
                                    reason='sample_budget',valid_samples=cycle.client.sequence)
@@ -446,6 +449,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                 break
                             client,alive=enter(stack,holds)
                             cycle.replace_worker(client,alive,receipt,holds,
+                                minimum_counters=previous[1],
                                 planned_rotation=shorten_confirmed_rotation_hold)
                             rotations+=1
                             notice('isolated_worker_rotation',outcome='completed',

@@ -1321,3 +1321,56 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(self.v.journal()['initial'],[200.,40.])
             self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
             self.assertEqual(len(self.rows),20)
+
+    def test_planned_rotation_rejects_counter_reset_before_replacement_dispatch(self):
+        original=self.worker
+        self.wait=lambda:self.v.advance((.1,.1))
+        @contextmanager
+        def worker(rates,holds,budget):
+            with original(rates,holds,budget) as pair:
+                if len(self.clients)==2:
+                    self.v.counts=(0,0)
+                yield pair
+        self.worker=worker
+        with self.assertRaisesRegex(ValueError,'Counter regressed'):
+            self.run_cycle(count=45)
+        self.assertEqual(len(self.rows),20)
+        self.assertEqual(self.clients[1].sequence,0)
+        self.assertTrue(all(c.closed for c in self.clients))
+        self.assertTrue(self.v.policy.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(self.v.journal()['initial'],[200.,40.])
+        self.assertEqual(self.v.journal()['allowed'],[[200.,40.]])
+
+    def test_owned_sources_span_two_successful_planned_rotations(self):
+        import trusted_measurements as tm
+        from unittest.mock import Mock
+        counters=Mock(side_effect=lambda:self.v.counts)
+        probes=Mock(side_effect=lambda:self.v.rtts)
+        self.wait=lambda:self.v.advance((.1,.1))
+        with tm.owned_sources(counters,probes) as sources:
+            collector=sources.collector(self.v.reader,self.v.policy.identity,
+                self.v.policy.route,self.v.policy.floors)
+            self.v.collector=collector
+            original=self.worker
+            @contextmanager
+            def worker(rates,holds,budget):
+                with original(rates,holds,budget) as pair:
+                    self.assertFalse(sources.closed)
+                    self.assertFalse(collector.retired)
+                    yield pair
+            self.worker=worker
+            result=self.run_cycle(count=45)
+            self.assertEqual((result['rotations'],result['samples']),(2,45))
+            self.assertTrue(result['restored'])
+            self.assertEqual(self.exits,[20,20,5])
+            self.assertFalse(sources.closed)
+            self.assertEqual(self.v.policy.session,self.original)
+            self.assertEqual(self.v.writes,[])
+            self.assertFalse(self.v.path.exists())
+            self.assertEqual([r['sequence'] for r in self.rows],list(range(1,46)))
+            self.assertEqual(counters.call_count,48)  # initial/2 replacement primes + 45 samples
+            self.assertEqual(probes.call_count,45)
+            self.assertTrue(all(r['baseline_ready'] for r in self.rows[16:]))
+        self.assertTrue(sources.closed and collector.retired)
+        self.assertTrue(all(c.closed for c in self.clients))
