@@ -186,3 +186,48 @@ IPFW write checks, or continuous native-source ownership. Keep RC3
 pinned and run the new stopped-only acceptance in a later maintenance
 window. Offline CI passed for 0bbead9 and the initial scope integration
 at e8f271d; the subsequent tests and diagnostics require exact-head CI.
+
+
+## Selected Dummynet observation and bounded scratch space
+
+The new stopped-only selected_shaper stage
+(scripts/native_selected_shaper.py --samples 5) reads selected native
+rates, queue topology and FQ-CoDel parameters without a native rule
+inventory. It retains the full verified CLI snapshot and persistent
+binding check at the initial and final anchors, the stopped-service
+lease, vendor generation and route guards. Each native observation
+brackets FQ parameters with two fresh selected shaper reads and pins
+the exact rate and parameter tuple, including differences hidden by
+CLI display rounding. The read sequence is not an atomic kernel
+snapshot and cannot prove that a transient change did not occur.
+
+The five inner observations execute no CLI IPFW commands. Start/end
+snapshots and other stopped-state checks still use CLI; the native
+observations omit rule semantics, so their times are not equivalent to
+full snapshot times. Each native batch has four sequential inventory
+dumps and two FQ parameter queries. The additional bracketing is
+deliberate; this is a correctness experiment rather than a proven
+runtime optimization. Report validation requires exactly two CLI
+anchors, samples+2 native reads, zero inner IPFW calls and bounded
+timings. No raw rule/address data is exported.
+
+The native topology decoder now reuses a single 1 MiB scratch buffer
+instead of simultaneously allocating two 1 MiB buffers. The first
+inventory is decoded into local fields before the second overwrites
+the buffer. No outputs are published unless both reads validate.
+The synthetic C fixtures use the same staged path, including
+truncation, invalid second dump and absent/oversized acquisition.
+Actual resident memory and performance on FreeBSD remain unmeasured.
+
+Topology and FQ libraries use the protected, digest-checked build
+boundary. Native parity also rejects invalid schema values, truncated
+CLI rate pairs, duplicate IDs and nonfinite/invalid rate inputs.
+The selected benchmark and compiled topology fixture are in
+development acceptance. Syntax/security CI explicitly includes the
+new native shaper/scope/build modules.
+
+Offline CI passed for 00377ce (previous native scope block) and
+3bd2294 (initial selected-shaper benchmark and projection). Latest
+shared decoder and strict-input changes require exact-head CI.
+No production snapshot replacement, extra installed permissions,
+native rule inventory expansion or changes to RC3 are authorized.
