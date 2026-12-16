@@ -142,7 +142,7 @@ def sample_projection(row,now):
 ROUTINE_EVENTS=frozenset(('applied','probe_result','decrease_result'))
 START_EVENTS=frozenset(('preflight_ready','isolated_worker_ready','isolated_baseline'))
 FAULT_EVENTS=frozenset(('fatal','supervisor_fatal','isolated_runtime_fault','isolated_worker_exit',
-    'restore_failed','watchdog_timeout','watchdog_recovery_timeout'))
+    'restore_failed','watchdog_timeout','watchdog_recovery_timeout','supervisor_stop_record_error'))
 
 
 def compact_events(events):
