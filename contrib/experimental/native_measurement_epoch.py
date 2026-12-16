@@ -10,6 +10,20 @@ from native_echo import finite_echo_factory
 from trusted_measurements import MeasurementSources
 
 
+class EpochStack(ExitStack):
+    """Do not reuse a library owner after uncertain source teardown."""
+    def __init__(self,owner):
+        super().__init__()
+        self.owner=owner
+
+    def __exit__(self,*exc):
+        try:
+            return super().__exit__(*exc)
+        except BaseException:
+            self.owner.retire()
+            raise
+
+
 @contextmanager
 def measurement_epoch(owner,interface,names,local,observe_local,cli,guard):
     """Open fresh paired sources, sharing only the owner's counter library.
@@ -26,7 +40,7 @@ def measurement_epoch(owner,interface,names,local,observe_local,cli,guard):
         guard()
         owner.check()
     check()
-    with ExitStack() as stack:
+    with EpochStack(owner) as stack:
         counter=stack.enter_context(owner.epoch(interface,cli,check))
         factory=finite_echo_factory(local,observe_local)
         echo=stack.enter_context(factory(interface,names,check))
