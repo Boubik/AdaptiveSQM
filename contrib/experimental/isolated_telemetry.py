@@ -180,18 +180,23 @@ class Publisher:
         self.probes=PublicationProbeWindow()
         self.started=self.clock()
         self.cpu_start=self.cpu_time()
-        self.command_start,self.command_wall_start=self.command_snapshot()
+        self.command_start,self.command_wall_start,self.command_failure_start=self.command_accounting()
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
 
     @staticmethod
-    def command_snapshot():
-        # Capture both accounting maps under the same existing lock. A
-        # still-running command may have no elapsed time yet.
+    def command_accounting():
+        # A still-running command may have no elapsed time or outcome yet.
         with sqm.COMMAND_LOCK:
             return ({name:sqm.COMMAND_COUNTS.get(name,0) for name in sqm.NATIVE_COMMANDS},
-                    {name:sqm.COMMAND_WALL_SECONDS.get(name,0.) for name in sqm.NATIVE_COMMANDS})
+                    {name:sqm.COMMAND_WALL_SECONDS.get(name,0.) for name in sqm.NATIVE_COMMANDS},
+                    {name:{kind:sqm.COMMAND_FAILURE_COUNTS.get((name,kind),0)
+                           for kind in sqm.COMMAND_FAILURE_KINDS} for name in sqm.NATIVE_COMMANDS})
+
+    @staticmethod
+    def command_snapshot():
+        return Publisher.command_accounting()[:2]
 
     @staticmethod
     def command_counts():
@@ -238,7 +243,7 @@ class Publisher:
             self.probes.add(replies)
             elapsed=self.clock()-self.started
             cpu=self.cpu_time()-self.cpu_start
-            commands,wall=self.command_snapshot()
+            commands,wall,failures=self.command_accounting()
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
@@ -250,6 +255,10 @@ class Publisher:
             if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
                 metrics['subprocess_wall_seconds_total']=durations
+            failure_delta={name:{kind:value-self.command_failure_start[name][kind]
+                           for kind,value in row.items()} for name,row in failures.items()}
+            if sqm.valid_command_failures(failure_delta,metrics['subprocess_calls_total']):
+                metrics['subprocess_failures_total']=failure_delta
         peak=self.peak_rss_kib()
         if peak is not None:
             metrics['broker_peak_rss_kib']=peak
@@ -293,6 +302,7 @@ class Publisher:
             history.pop('learned_advice',None)
             history.pop('traffic_sample_sum_milli_mbps',None)
             history.pop('broker_peak_rss_kib',None)
+            history.pop('subprocess_failures_total',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at
