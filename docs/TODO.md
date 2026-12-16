@@ -773,3 +773,18 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   pinned scope, or on first native/CLI mismatch before trailing CLI.
   Tests verify exact counts, timing and terminal refusal; offline CI
   and target retest pending. No installed backend change.
+
+## RC3 follow-up — acceptance completeness
+
+- [x] Include isolated stop regressions in both native acceptance plans
+  instead of a separate manual test command. Fail unittest discovery
+  on zero/missing/ambiguous execution summary or all skipped tests even
+  when subprocess exit status is zero; report bounded actual test and
+  skip counts in compact acceptance, not raw test output. Three
+  regression tests. No change to native actions, stop or recovery.
+- [x] Emit the balanced 4800-case synthetic fault comparison summary in
+  Python 3.13 offline CI, with optional per-group detail retained locally.
+  Projection regression tests; results are not a native deployment gate
+  or a real WAN outage probability estimate.
+- [ ] Verify new exact candidate CI and native acceptance; no deployment
+  or change of the active CLI source.

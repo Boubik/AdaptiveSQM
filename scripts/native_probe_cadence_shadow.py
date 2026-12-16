@@ -78,7 +78,7 @@ def fault_matrix(*,idle_seconds,low_seconds,cautious,phase_offsets=5):
                 cautious_requalification=cautious,cases=sum(r['cases'] for r in result),groups=result)
 
 
-def balanced_matrix():
+def balanced_matrix(*,summary_only=False):
     """Equal phase representation for 1, 2, 3 and 5 second cadences.
 
     The 30 offset sweep is a common multiple of the candidate periods.
@@ -86,6 +86,8 @@ def balanced_matrix():
     Report both policies on exactly the same synthetic traces. Never
     extrapolate missed-episode frequency to a real WAN.
     """
+    if type(summary_only) is not bool:
+        raise ValueError('Invalid matrix projection')
     variants=[]
     offsets=30
     for cautious in (False,True):
@@ -108,6 +110,8 @@ def balanced_matrix():
                 saved_ping_percent=round(100*saved/reference,2))
             if detected+missed!=cases or not 0<=saved<=reference:
                 raise ValueError('Invalid balanced fault accounting')
+            if summary_only:
+                del matrix['groups']
             variants.append(matrix)
     return dict(schema=1,production_authorization=False,phase_offsets=offsets,
                 cases_per_variant=600,variants=variants,
@@ -122,12 +126,15 @@ def main():
     parser.add_argument('--fault-matrix',action='store_true',help='Sweep synthetic short faults at five phase offsets')
     parser.add_argument('--balanced-fault-matrix',action='store_true',
                         help='Compare both policies on 30 phase offsets per fault group')
+    parser.add_argument('--summary',action='store_true',help='omit per-group detail from balanced matrix')
     parser.add_argument('--cautious',action='store_true',help='Require two clean full active rounds before skipping')
     args=parser.parse_args()
+    if args.summary and not args.balanced_fault_matrix:
+        parser.error('Summary requires the balanced fault matrix')
     if args.balanced_fault_matrix:
         if args.fault_matrix or args.compare_cadence or args.cautious:
             parser.error('Balanced fault matrix already includes all variants and both policies')
-        result=balanced_matrix()
+        result=balanced_matrix(summary_only=args.summary)
     elif args.fault_matrix:
         result=dict(schema=1,production_authorization=False,variants=[
             fault_matrix(idle_seconds=idle,low_seconds=low,cautious=args.cautious)

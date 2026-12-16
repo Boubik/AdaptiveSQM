@@ -347,3 +347,42 @@ class AcceptanceTests(unittest.TestCase):
             self.assertIsNone(gate.isolation_projection(dict(ok=True,observations=invalid))['pre_capsicum_permissions'])
         self.assertFalse(gate.isolation_projection(dict(ok=False))['ok'])
         self.assertIn('test_history.py',gate.TESTS)
+
+    def test_isolated_stop_regressions_required_in_both_acceptance_plans(self):
+        for development in (False,True):
+            rows=[r for r in gate.commands('nobody',True,True,development)
+                  if r[0]=='test_isolated_stop.py']
+            self.assertEqual(len(rows),1)
+            _,argv,report_json,timeout=rows[0]
+            self.assertEqual(argv[-3:],('tests','-p','test_isolated_stop.py'))
+            self.assertFalse(report_json)
+            self.assertEqual(timeout,90)
+
+    def test_unittest_discovery_requires_nonempty_execution_and_success_summary(self):
+        import subprocess
+        argv=(sys.executable,'-B','-m','unittest','discover','-s','tests','-p','test_fixture.py')
+        for code,stderr,ok,count,skipped in (
+                (0,b'Ran 0 tests in 0.000s\n\nOK\n',False,0,None),
+                (0,b'',False,0,None),
+                (0,b'Ran 2 tests in 0.001s\n\nOK (skipped=2)\n',False,2,2),
+                (0,b'Ran 2 tests in 0.001s\n\nOK (skipped=1)\n',True,2,1),
+                (0,b'Ran 1 test in 0.001s\n\nOK\n',True,1,0),
+                (0,b'Ran 1 test in 0.001s\n',False,1,None),
+                (0,b'Ran 1 test in 0.001s\nRan 1 test in 0.002s\nOK\n',False,0,None),
+                (1,b'Ran 1 test in 0.001s\nFAILED (errors=1)\n',False,1,None)):
+            with self.subTest(stderr=stderr),patch.object(gate.subprocess,'run',
+                    return_value=subprocess.CompletedProcess(argv,code,b'/private/path',stderr)):
+                row=gate.run_one(argv,False,90)
+                self.assertIs(row['ok'],ok)
+                self.assertEqual(row['tests_run'],count)
+                self.assertEqual(row.get('tests_skipped'),skipped)
+                self.assertNotIn('/private/path',str(row))
+
+    def test_compact_acceptance_retains_actual_unittest_counts(self):
+        checks={'test_isolated_stop.py':dict(ok=True,tests_run=8,tests_skipped=0),
+                'test_history.py':dict(ok=True,tests_run=10,tests_skipped=1),
+                'test_controller.py':dict(ok=False,tests_run=0),
+                'installation_plan':dict(ok=True)}
+        report=gate.compact_report(dict(checks=checks))
+        self.assertEqual(report['unittest_counts'],dict(modules_reported=3,tests_run=18,tests_skipped=1))
+        self.assertIn('test_controller.py',report['failed_checks'])

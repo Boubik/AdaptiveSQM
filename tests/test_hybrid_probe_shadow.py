@@ -290,6 +290,17 @@ class HybridProbeTests(unittest.TestCase):
             else:
                 self.assertGreater(summary['missed_one_second'],0)
                 self.assertLess(summary['max_detection_delay_seconds'],variant['cadence_seconds']['idle'])
+        from unittest.mock import patch
+        # Exercise the actual summary builder without repeating 4800
+        # simulations in every unit-test invocation.
+        matrices=iter([{k:v for k,v in variant.items() if k!='summary'}
+                       for variant in result['variants']])
+        with patch('native_probe_cadence_shadow.fault_matrix',side_effect=lambda **_:next(matrices)):
+            summary=balanced_matrix(summary_only=True)
+        self.assertEqual(summary,dict(result,variants=[
+            {k:v for k,v in variant.items() if k!='groups'} for variant in result['variants']]))
+        with self.assertRaises(ValueError):
+            balanced_matrix(summary_only=1)
         for bad in (True,0,31,5.0):
             with self.assertRaises(ValueError):
                 fault_matrix(idle_seconds=5,low_seconds=3,cautious=True,phase_offsets=bad)

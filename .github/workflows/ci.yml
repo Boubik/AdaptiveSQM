@@ -26,6 +26,9 @@ jobs:
       - name: Report virtual probe publication budget
         if: matrix.python == '3.13'
         run: python -B scripts/virtual_probe_publication.py
+      - name: Report balanced probe cadence fault tradeoffs
+        if: matrix.python == '3.13'
+        run: python -B scripts/native_probe_cadence_shadow.py --balanced-fault-matrix --summary
       - run: node tests/test_dashboard.js
       - run: php tests/test_management_api.php
       - run: sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm && php -l stage_shaper.php && php -l activate_shaper.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/ManagementController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/DiagnosticsController.php
