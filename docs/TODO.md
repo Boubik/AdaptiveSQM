@@ -1019,3 +1019,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   request counts/CLI parity on success, and original settled receipt
   with no replacement dispatch on faults. Kernel reader and raw
   transport are synthetic; target FreeBSD validation still open.
+
+## RC3 follow-up — planned measurement epoch renewal
+
+- [x] Internal bounded rotating lifecycle owns optional serial measurement
+  contexts (<=100 samples, strict collector, no automatic recovery).
+  Reap old worker, verify settled receipt, retire old source context,
+  prepare fresh uncalibrated collector under exact boundary, recheck
+  receipt and counter minimum, and only then replace IPC. Recheck
+  receipt after prime. Wait scheduler uses current collector explicitly.
+  Six virtual scenarios including stop, receipt drift, reset, dirty
+  replacement and setup failure. No installed entry or public selector.
+- [x] Previous continuity and combined adapter commits 51b1e78,
+  025ea55, 6a2251d passed full offline CI (49789463363, 49789623964,
+  49789802449). FreeBSD target acceptance still outstanding.

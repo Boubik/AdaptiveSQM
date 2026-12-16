@@ -133,7 +133,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  observation=nullcontext,config_wait=None,wan_wait=None,
                  local_shutdown=False,continuous_wan_wait=False,sample_boundary=None,
                  learned_ceiling=None,rotation_boundary=None,stop_boundary=None,
-                 pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False):
+                 pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
+                 measurement_epochs=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -147,7 +148,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
     from worker_runtime import WorkerExited
-    from trusted_measurements import CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
+    from trusted_measurements import Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
             type(rotate_at) is not int or not 1<=rotate_at<=worker_budget-12):
@@ -182,7 +183,34 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             (pause_boundary is not None and (not continuous_wan_wait or
                 not callable(pause_boundary) or not callable(accept_pause_generation)))):
         raise ValueError('Invalid paused generation policy')
+    # Explicit bounded source renewal experiment. The context factory owns
+    # every measurement epoch (including the first); wait accepts the
+    # current Collector in this mode. No automatic fault/route recovery.
+    if measurement_epochs is not None and (
+            not callable(measurement_epochs) or collector is not None or
+            count is None or count>100 or rotate_at>=count or worker_budget>100 or
+            recover_worker_exit or local_shutdown or continuous_wan_wait or
+            shorten_confirmed_rotation_hold or any(v is not None for v in
+                (resync_notice,quorum_wait,extended_quorum_wait,config_wait,wan_wait,
+                 sample_boundary,rotation_boundary,stop_boundary,pause_boundary,
+                 accept_pause_generation,learned_ceiling))):
+        raise ValueError('Invalid bounded measurement renewal trial')
     reload_times=[]
+
+    def open_measurements(stack):
+        fresh=stack.enter_context(measurement_epochs(policy.rates))
+        if type(fresh) is not Collector:
+            raise ValueError('Invalid fresh measurement collector')
+        stack.callback(fresh.retire)
+        if (fresh.retired or fresh.reader is not backend.reader or
+                fresh.identity!=policy.identity or fresh.route!=policy.route or
+                fresh.floors!=policy.floors or fresh.previous is not None or
+                fresh.last_full is not None or fresh.was_idle or fresh.was_low_demand or
+                any(fresh.baseline_hints) or any(len(b) for b in fresh.baseline) or
+                fresh.recent or fresh.quality or fresh.compact_poll or
+                fresh.lean_idle or fresh.lean_demand):
+            raise ValueError('Measurement renewal requires a fresh strict collector')
+        return fresh
 
     def pause_guard():
         return pause_boundary() if pause_boundary is not None else boundary()
@@ -418,7 +446,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         return True
 
     try:
-        with ExitStack() as stack:
+        with ExitStack() as source_stack, ExitStack() as stack:
+            if measurement_epochs is not None:
+                with boundary():
+                    if stopping():
+                        raise ValueError('Measurement preparation interrupted')
+                    collector=open_measurements(source_stack)
+                    if stopping():
+                        raise ValueError('Measurement preparation interrupted')
             client,alive=enter(stack,(0.,0.))
             cycle=Cycle(client,policy,backend,collector,alive,observation=observation,
                         learned_ceiling=learned_ceiling)
@@ -447,16 +482,31 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             stack.close()
                             if stopping():
                                 break
+                            if measurement_epochs is not None:
+                                if cycle.pause_receipt(initial)!=receipt:
+                                    raise ValueError('Measurement renewal recovery mismatch')
+                                source_stack.close()
+                                collector=open_measurements(source_stack)
+                                cycle.collector=collector
+                                if cycle.pause_receipt(initial)!=receipt:
+                                    raise ValueError('Measurement renewal recovery mismatch')
+                                if stopping():
+                                    break
                             client,alive=enter(stack,holds)
                             cycle.replace_worker(client,alive,receipt,holds,
                                 minimum_counters=previous[1],
                                 planned_rotation=shorten_confirmed_rotation_hold)
+                            if measurement_epochs is not None and cycle.rotation_receipt()!=receipt:
+                                raise ValueError('Measurement renewal changed during prime')
                             rotations+=1
                             notice('isolated_worker_rotation',outcome='completed',
                                    reason='sample_budget',limit_mbps=[v/1000 for v in policy.rates])
                         elif cycle.client.sequence>=worker_budget-1:
                             raise ValueError('No safe worker rotation boundary')
-                wait()
+                if measurement_epochs is None:
+                    wait()
+                else:
+                    wait(collector)
                 if stopping():
                     break
                 pause=None

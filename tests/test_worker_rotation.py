@@ -1512,3 +1512,108 @@ class RotationTests(unittest.TestCase):
                 self.assertTrue(probe.closed)
                 self.assertTrue(all(c.closed for c in clients))
                 owner.retire()
+
+    def test_planned_measurement_renewal_uses_fresh_collectors_and_exact_receipt(self):
+        import trusted_measurements as tm
+        for fault in ('none','reset','setup','dirty','receipt','stop'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                v=Virtual(tmp)
+                clients=[]
+                collectors=[]
+                sources=[]
+                rows=[]
+                events=[]
+                stopped=[False]
+                original=v.journal()
+                @contextmanager
+                def measurements(rates):
+                    self.assertEqual(rates,(200000,40000))
+                    if clients:
+                        self.assertTrue(clients[-1].closed)
+                        self.assertTrue(collectors[-1].retired)
+                        self.assertTrue(sources[-1].closed)
+                    events.append('source_enter')
+                    with tm.owned_sources(lambda:v.counts,lambda:v.rtts) as pair:
+                        sources.append(pair)
+                        c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors)
+                        collectors.append(c)
+                        try:
+                            if len(collectors)==2:
+                                if fault=='reset':
+                                    v.counts=(0,0)
+                                elif fault=='setup':
+                                    raise ValueError('fixture setup')
+                                elif fault=='dirty':
+                                    c.baseline[0].append(10.)
+                                elif fault=='receipt':
+                                    import adaptive_sqm as sqm
+                                    sqm.atomic_json(v.path,dict(original,suspended=True))
+                                elif fault=='stop':
+                                    stopped[0]=True
+                            yield c
+                        finally:
+                            events.append('source_exit')
+                @contextmanager
+                def worker(rates,holds,budget):
+                    self.assertFalse(collectors[-1].retired)
+                    client=LocalClient(rates,holds)
+                    clients.append(client)
+                    events.append('worker_enter')
+                    try:
+                        yield client,lambda:None
+                    finally:
+                        client.close()
+                        events.append('worker_exit')
+                def wait(c):
+                    self.assertIs(c,collectors[-1])
+                    self.assertFalse(c.retired)
+                    v.advance((.1,.1))
+                def run():
+                    return session_lifecycle.run_rotating(v.policy,v.backend,None,worker,
+                        count=45,stopping=lambda:stopped[0],wait=wait,publish=rows.append,
+                        progress=lambda:None,worker_budget=32,rotate_at=20,
+                        measurement_epochs=measurements)
+                if fault=='none':
+                    out=run()
+                    self.assertEqual((out['samples'],out['rotations']),(45,2))
+                    self.assertEqual(len(clients),3)
+                    self.assertEqual(events,['source_enter','worker_enter','worker_exit','source_exit']*3)
+                    self.assertTrue(rows[19]['baseline_ready'])
+                    self.assertFalse(rows[20]['baseline_ready'])
+                    self.assertTrue(rows[39]['baseline_ready'])
+                    self.assertFalse(rows[40]['baseline_ready'])
+                    self.assertFalse(v.path.exists())
+                elif fault=='stop':
+                    out=run()
+                    self.assertTrue(out['restored'])
+                    self.assertEqual(out['samples'],20)
+                    self.assertEqual(len(clients),1)
+                    self.assertFalse(v.path.exists())
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                    self.assertEqual(len(rows),20)
+                    self.assertEqual(len(clients),2 if fault=='reset' else 1)
+                    self.assertEqual(v.journal(),dict(original,suspended=True) if fault=='receipt' else original)
+                    if fault=='reset':
+                        self.assertEqual(clients[-1].sequence,0)
+                self.assertEqual(v.writes,[])
+                self.assertTrue(v.policy.closed)
+                self.assertTrue(all(c.closed for c in clients))
+                self.assertTrue(all(c.retired for c in collectors))
+                self.assertTrue(all(s.closed for s in sources))
+
+    def test_measurement_renewal_rejects_unbounded_or_ambiguous_modes(self):
+        from unittest.mock import Mock
+        factory=Mock()
+        for count,collector,options in ((None,None,{}),(101,None,{}),(20,None,{}),
+                (45,self.v.collector,{}),(45,None,dict(local_shutdown=True)),
+                (45,None,dict(resync_notice=lambda *a:None)),
+                (45,None,dict(learned_ceiling=lambda:(None,None))),
+                (45,None,dict(rotation_boundary=lambda:None))):
+            with self.assertRaisesRegex(ValueError,'bounded measurement renewal'):
+                session_lifecycle.run_rotating(self.v.policy,self.v.backend,collector,self.worker,
+                    count=count,stopping=lambda:False,wait=Mock(),publish=Mock(),progress=Mock(),
+                    worker_budget=32,rotate_at=20,measurement_epochs=factory,**options)
+        factory.assert_not_called()
+        self.assertEqual(self.clients,[])
