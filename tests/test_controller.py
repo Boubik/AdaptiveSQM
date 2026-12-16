@@ -166,7 +166,7 @@ class Tests(unittest.TestCase):
         for _ in range(12): s.sample((188,6),10,ready=False)
         self.assertEqual(s.actions,[])
     def test_increase_requires_five_fresh_qualified_samples(self):
-        for fault in ('baseline','quality','filtered_missing','raw_missing','gap','clock'):
+        for fault in ('baseline','quality','filtered_missing','filtered_high','raw_missing','gap','clock'):
             with self.subTest(fault=fault):
                 ctl=sqm.Controller((40.,8.),(300.,60.))
                 rates=(200.,41.)
@@ -186,7 +186,8 @@ class Tests(unittest.TestCase):
                 else:
                     t=5
                     options={'baseline':dict(ready=False),'quality':dict(quality=False),
-                        'filtered_missing':dict(delay=None),'raw_missing':dict(delay=None,raw=None)}
+                        'filtered_missing':dict(delay=None),'filtered_high':dict(delay=35.),
+                        'raw_missing':dict(delay=None,raw=None)}
                     self.assertIsNone(step(t,**options[fault]))
                     qualified=0
                 self.assertEqual(ctl.increase_ready_samples,qualified)
@@ -198,6 +199,25 @@ class Tests(unittest.TestCase):
                 self.assertEqual(ctl.increase_ready_samples,0)
                 ctl.reset()
                 self.assertEqual(ctl.increase_ready_samples,0)
+
+    def test_fast_sampling_does_not_replace_minimum_evidence_duration(self):
+        ctl=sqm.Controller((40.,8.),(300.,60.))
+        for t in range(1,21):
+            self.assertIsNone(ctl.step(t*.25,(200.,41.),(195.,1.),1.))
+        ctl.reset()
+        for t in (1.,1.75,2.5,3.25):
+            self.assertIsNone(ctl.step(t,(200.,41.),(195.,1.),1.))
+        self.assertEqual(ctl.step(4.,(200.,41.),(195.,1.),1.),(0,205.,'increase_down'))
+
+    def test_increase_baseline_excludes_opposite_direction_load(self):
+        ctl=sqm.Controller((40.,8.),(300.,60.))
+        rates=(200.,41.)
+        rows=((190.,1.),(191.,1.),(200.,40.),(195.,1.),(196.,1.))
+        for t,traffic in enumerate(rows,1):
+            decision=ctl.step(t,rates,traffic,1.)
+        self.assertEqual(decision,(0,205.,'increase_down'))
+        ctl.applied(5,rates,decision)
+        self.assertEqual(ctl.probe['before'],193.)
 
     def test_bad_quality_feedback_cannot_claim_improved_delay(self):
         for fault in ('quality','baseline','gap','missing'):
