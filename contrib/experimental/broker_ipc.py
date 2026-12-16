@@ -74,6 +74,9 @@ def execute(policy, backend, frame, live_check=None):
         policy.verify(evidence, intent.previous, policy.clock())
         if live_check is not None:
             live_check()
+        if policy.closed or policy.pending != intent:
+            raise ValueError('Broker authorization lost before dispatch')
+        policy.verify(evidence, intent.previous, policy.clock())
         backend.write(intent)
         verified = backend.evidence()
         policy.commit(verified)
