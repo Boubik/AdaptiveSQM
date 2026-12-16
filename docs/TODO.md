@@ -838,3 +838,10 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   Reject replies at the exact expiry boundary; retain normal missing
   replies and fixed request/read budgets. Three regression methods
   across both adapters. Source-only/finite trial scope unchanged.
+- [x] Immediately retire both owned measurement access paths and discard
+  collector calibration on typed native counter/probe epoch faults,
+  without waiting for outer context teardown. Preserve the original
+  typed fault on the light poll path and retain ordinary CLI recovery
+  semantics. Test direct/verified/probe failure, light-path provenance,
+  and initial prime failure (not a pre-dispatch fallback boundary).
+  No new fallback path or installed source selection.

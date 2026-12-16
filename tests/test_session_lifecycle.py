@@ -226,6 +226,24 @@ class LifecycleTests(unittest.TestCase):
                     self.assertEqual(v.writes,writes)
                     self.assertEqual(v.journal(),old)
 
+    def test_counter_failure_during_initial_prime_is_not_fallback_boundary(self):
+        from broker_policy import CounterEpochFault
+        from regulation_cycle import CounterSourceBoundary
+        fault=CounterEpochFault('native_read')
+        def prime(*args,**kwargs):
+            raise fault
+        self.v.collector.prime=prime
+        journal=self.v.journal()
+        with self.assertRaises(CounterEpochFault) as caught:
+            self.run_cycle()
+        self.assertIs(caught.exception,fault)
+        self.assertNotIsInstance(caught.exception,CounterSourceBoundary)
+        self.assertTrue(self.v.policy.closed and self.client.closed)
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(self.v.journal(),journal)
+        self.assertEqual(self.rows,[])
+        self.assertEqual(self.progress,0)
+
     def test_counter_failure_after_commit_is_not_pre_dispatch_fallback_boundary(self):
         from broker_policy import CounterEpochFault
         from regulation_cycle import CounterSourceBoundary

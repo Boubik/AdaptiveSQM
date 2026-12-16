@@ -15,15 +15,16 @@ import statistics
 import subprocess
 
 from broker_evidence import fingerprint,snapshot_fields
-from broker_policy import Evidence,integer,token,MAX_KBIT
+from broker_policy import Evidence,integer,token,MAX_KBIT,CounterEpochFault,ProbeEpochFault
 
 
 class MeasurementSources:
     """One owned source pair; no cross-source retry or writable operations.
 
     CLI failures retain their existing caller-level recovery semantics.
-    Native adapters enforce their own terminal fault rules. A retired pair
-    cannot be used by a stale Collector or a surviving callback.
+    A typed native source fault retires both adapters' access paths and
+    discards collector calibration immediately. A retired pair cannot be
+    used by a stale Collector or a surviving callback.
     """
     def __init__(self,counters,probes,*,verified_counters=None):
         if (not callable(counters) or not callable(probes) or
@@ -38,17 +39,24 @@ class MeasurementSources:
         if self.closed:
             raise ValueError('Measurement sources retired')
 
-    def counters(self):
+    def _invoke(self,source):
         self.require_open()
-        return self._counters()
+        try:
+            return source()
+        except (CounterEpochFault,ProbeEpochFault):
+            # Neither half of a failed native epoch may be used again.
+            # The owning context still closes actual transport resources.
+            self.retire()
+            raise
+
+    def counters(self):
+        return self._invoke(self._counters)
 
     def verified_counters(self):
-        self.require_open()
-        return (self._counters if self._verified_counters is None else self._verified_counters)()
+        return self._invoke(self._counters if self._verified_counters is None else self._verified_counters)
 
     def probes(self):
-        self.require_open()
-        return self._probes()
+        return self._invoke(self._probes)
 
     def collector(self,reader,identity,route,floors,**options):
         self.require_open()
@@ -59,6 +67,8 @@ class MeasurementSources:
         return self._collector
 
     def retire(self):
+        if self.closed:
+            return
         self.closed=True
         if self._collector is not None:
             self._collector.retire()
@@ -373,6 +383,10 @@ class Collector:
         if light:
             try:
                 counters=self.read_counters()
+            except (CounterEpochFault,ProbeEpochFault):
+                # The owned native pair is already retired. Do not mask
+                # terminal provenance with a second Collector observation.
+                raise
             except (ValueError,OSError,subprocess.SubprocessError):
                 # Only the original strict observation can classify an actual
                 # missing WAN/route transition. Do not mask counter errors.

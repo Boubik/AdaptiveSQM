@@ -91,3 +91,58 @@ class SourceOwnershipTests(unittest.TestCase):
                 self.assertNotIsInstance(sample.evidence,tm.IdleObservation)
                 self.assertEqual(full.call_count,before+1)
                 self.assertGreaterEqual(fast.call_count,2)
+
+    def test_typed_source_fault_immediately_retires_both_paths_and_calibration(self):
+        from broker_policy import CounterEpochFault,ProbeEpochFault
+        for kind in ('counter','verified','probe'):
+            with self.subTest(kind=kind):
+                counters=Mock(return_value=(1,2))
+                verified=Mock(return_value=(1,2))
+                probes=Mock(return_value=(10.,12.,14.))
+                fault=ProbeEpochFault('echo_transport') if kind=='probe' else CounterEpochFault('native_read')
+                failing={'counter':counters,'verified':verified,'probe':probes}[kind]
+                failing.side_effect=fault
+                with tm.owned_sources(counters,probes,verified_counters=verified) as pair:
+                    collector=pair.collector(Mock(),'a'*64,'b'*64,(31000,6000))
+                    collector.baseline[0].append(10.)
+                    collector.previous=(1.,(1,2),(155000,30000))
+                    call={'counter':collector.read_counters,
+                          'verified':lambda:collector.read_counters(verify=True),
+                          'probe':collector.probe_replies}[kind]
+                    with self.assertRaises(type(fault)) as caught:
+                        call()
+                    self.assertIs(caught.exception,fault)
+                    self.assertTrue(pair.closed and collector.retired)
+                    self.assertIsNone(collector.previous)
+                    self.assertEqual(len(collector.baseline[0]),0)
+                    for callback in (pair.counters,pair.verified_counters,pair.probes,
+                                     collector.read_counters,collector.probe_replies):
+                        with self.assertRaises(ValueError):
+                            callback()
+                    self.assertEqual(sum(m.call_count for m in (counters,verified,probes)),1)
+                self.assertTrue(pair.closed)
+
+    def test_light_poll_preserves_typed_fault_instead_of_masking_it(self):
+        from broker_policy import CounterEpochFault
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            fast=Mock(side_effect=lambda:v.counts)
+            with tm.owned_sources(fast,lambda:v.rtts,verified_counters=lambda:v.counts) as pair:
+                c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors,
+                    compact_poll=True,lean_idle=True,lean_demand=True)
+                c.prime(v.policy.rates)
+                for _ in range(15):
+                    v.advance((.1,.1))
+                    self.assertIsNotNone(c.poll(v.policy.rates))
+                self.assertTrue(c.was_idle)
+                v.advance((.1,.1))
+                fault=CounterEpochFault('native_epoch')
+                fast.side_effect=fault
+                with self.assertRaises(CounterEpochFault) as caught:
+                    c.poll(v.policy.rates)
+                self.assertIs(caught.exception,fault)
+                self.assertTrue(pair.closed and c.retired)
+                self.assertIsNone(c.previous)
