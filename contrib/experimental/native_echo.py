@@ -177,6 +177,7 @@ class EchoSource:
 
     def retire(self):
         self.closed=True
+        self.rounds=self.transport=None
 
     def __call__(self):
         if self.closed:
@@ -207,12 +208,21 @@ class ConnectedEchoTransport:
             raise ValueError('Invalid echo sockets')
         self.sockets=sockets
         self.next_read=0
+        self.closed=False
+
+    def retire(self):
+        self.closed=True
+        self.sockets=()
 
     def send(self,index,data):
+        if self.closed:
+            raise ValueError('Echo transport retired')
         if self.sockets[index].send(data)!=len(data):
             raise ValueError('Incomplete echo request')
 
     def receive(self,timeout):
+        if self.closed:
+            raise ValueError('Echo transport retired')
         if type(timeout) not in (float,int) or not 0<timeout<=DEADLINE:
             raise ValueError('Invalid echo receive deadline')
         started=tick(time.monotonic)
@@ -266,7 +276,11 @@ def freebsd_echo_transport(local,targets):
             sock.connect((socket.inet_ntoa(target),0))
             sock.setblocking(False)
             sockets.append(sock)
-        yield ConnectedEchoTransport(tuple(sockets))
+        transport=ConnectedEchoTransport(tuple(sockets))
+        try:
+            yield transport
+        finally:
+            transport.retire()
 
 
 def finite_echo_factory(local_address,observe_local):
