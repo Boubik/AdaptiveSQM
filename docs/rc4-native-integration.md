@@ -284,3 +284,57 @@ Offline CI passed for the preceding corrected Dummynet head f7cca5b,
 the bounded rotation wiring tests 7acda00 and the virtual rotation
 test 871342b. Latest cadence and learned diagnostics need exact-head CI.
 RC3 remains pinned; no deployment or changes to its running process.
+
+
+## Target-side native ownership fixture and portable controller reference
+
+The new full-development-only native_owned_rotation check opens the
+existing strict native counter and echo factories under the stopped
+service lease and a single pinned vendor generation. It retains them
+across a 45-sample, three-worker Capsicum fixture with two planned
+rotations. Five native observations are required: initial anchor,
+one while each worker is alive, and final anchor. Each verifies counter
+parity and current ICMP quorum, and worker liveness is checked around
+the three worker observations. Only the IPC descriptor is passed by
+the existing worker launcher; a regression test asserts its exact
+launch allowlist, account and environment. Source cleanup must succeed
+before reporting success.
+
+The live counter/RTT observations are deliberately separate from the
+synthetic controller inputs. The fixture uses disposable virtual
+rates/journal, no real IPFW writes and no real journal mutation. It is
+not the bounded writable broker trial and cannot validate the latter's
+actual FreeBSD write/restore behavior. No entrypoint enables that
+trial on a production appliance. The full stopped development suite
+runs the ownership fixture as a bounded check (90-second child timeout),
+while the candidate suite runs its offline regression tests but omits
+the live native ownership experiment. Compact reports validate the
+exact sample/worker/rotation/read/parity counts and explicit false
+activation flags. A target failure is a refusal, not a bypass.
+
+The portable controller_reference_vectors.py exporter describes 11
+deterministic synthetic traces in schema 1 with controller source SHA256,
+integer kbit/s rates/traffic, millisecond time and microsecond excess
+RTT, configuration, per-step proposal, reason and next virtual pair.
+It covers idle, congestion, mixed ambiguity, gain trial, quality loss,
+missing RTT, slow/gigabit rates, jitter/gaps and threshold boundaries.
+No live or private telemetry is included. This is a pure-controller
+contract; trusted broker confirmations, IPC, journal and lifecycle
+require their own differential fixtures before a future Rust port.
+Use a pinned 1.x source and freeze its exported vectors before comparing
+another implementation; a regenerated corpus alone is not independent
+evidence of parity.
+
+The root ROADMAP.md now records the planned 2.0 Rust migration,
+entry/exit gates, security architecture and packaging. No Rust runtime
+or migration has been started. The release marker still belongs to
+RC3 and this branch is development-only.
+
+Offline CI passed for 4bd9f3e (previous block), 5a43ec0 (ownership
+acceptance wiring) and f120e11 (portable reference vectors).
+The later cleanup/descriptor tests and exact-head CI must also pass.
+Next target gates: run the full stopped suite after the RC3 soak;
+evaluate all native source coverage and timing; validate finite
+writable combined integration on a disposable VM before enabling
+continuous native writes; review source retirement, generation
+reconciliation and memory residency before changing runtime defaults.
