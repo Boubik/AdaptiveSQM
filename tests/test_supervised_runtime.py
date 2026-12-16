@@ -707,6 +707,8 @@ class PreparedCounterTests(unittest.TestCase):
                 reader.collect.return_value=evidence
                 events=[]
                 counter=Mock(return_value=(100,200))
+                gate=Mock()
+                gate.hold.side_effect=lambda *a,**kw:nullcontext('stamp')
                 if fault:
                     counter.side_effect=ValueError('fixture native read')
                 @contextmanager
@@ -724,7 +726,9 @@ class PreparedCounterTests(unittest.TestCase):
                     events.append('journal')
                     yield Mock()
                 def drive(cycle,**_kwargs):
-                    events.append('drive')
+                    self.assertIn('boundary',_kwargs)
+                    with _kwargs['boundary']():
+                        events.append('drive')
                     self.assertEqual(cycle.collector.read_counters(),(100,200))
                     return dict(ok=True)
                 def cycle(_client,_policy,_backend,collector,_alive):
@@ -737,7 +741,8 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.native_backend,'begin_backend',dict(side_effect=backend)),
                     (runtime.launch_identity,'authorized_identity',dict(return_value=nullcontext((1,1,Mock())))),
                     (runtime.broker_evidence,'Reader',dict(return_value=reader)),
-                    (runtime,'startup_observation',dict(return_value=nullcontext((None,evidence)))),
+                    (runtime.native_backend,'FirewallEpoch',dict(return_value=gate)),
+                    (runtime,'startup_observation',dict(return_value=nullcontext(('stamp',evidence)))),
                     (runtime.sqm,'configure_targets',{}),
                     (runtime.sqm,'configure_binding',{}),
                     (runtime.sqm,'IFACE',dict(new='fixture')),
@@ -762,12 +767,15 @@ class PreparedCounterTests(unittest.TestCase):
                     self.assertTrue(run()['ok'])
                     self.assertEqual(events,['source_enter','journal','drive','source_exit'])
                     self.assertEqual(counter.call_count,2)
+                    gate.hold.assert_called_once_with('stamp')
+                runtime.native_backend.FirewallEpoch.assert_called_once_with()
 
 
     def test_opt_in_fallback_restarts_only_once_with_remaining_budget(self):
         from contextlib import ExitStack,contextmanager,nullcontext
         from types import SimpleNamespace
-        for fault in ('none','restore','second_fault','new_epoch','disabled'):
+        for fault in ('none','restore','second_fault','new_epoch','disabled',
+                      'stop_after_restore','receipt_after_restore','receipt_after_rebase','budget'):
             with self.subTest(fault=fault),ExitStack() as patches:
                 evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
                 reader=Mock()
@@ -778,6 +786,8 @@ class PreparedCounterTests(unittest.TestCase):
                 policies=[]
                 budgets=[]
                 counters=Mock(return_value=(100,200))
+                stopped=[False]
+                receipt=[False]
                 @contextmanager
                 def factory(interface,cli,guard):
                     events.append('native_enter')
@@ -805,7 +815,8 @@ class PreparedCounterTests(unittest.TestCase):
                     return SimpleNamespace(policy=policy,collector=collector,holds=(0.,0.))
                 def drive(cycle,**kw):
                     if len(policies)==1:
-                        kw['publish'](dict(committed=True,gain_confirmed=True))
+                        for _ in range(kw['count'] if fault=='budget' else 1):
+                            kw['publish'](dict(committed=True,gain_confirmed=True))
                         cycle.policy.close()
                         raise runtime.regulation_cycle.CounterSourceBoundary('native_read')
                     self.assertEqual(cycle.holds,(1800.,30.))
@@ -822,6 +833,10 @@ class PreparedCounterTests(unittest.TestCase):
                     events.append('restore')
                     if fault=='restore':
                         raise ValueError('fixture restore')
+                    if fault=='stop_after_restore':
+                        stopped[0]=True
+                    if fault=='receipt_after_restore':
+                        receipt[0]=True
                     if fault=='new_epoch':
                         reader.collect.return_value=SimpleNamespace(identity=evidence.identity,
                             route='c'*64,rates=evidence.rates)
@@ -840,17 +855,17 @@ class PreparedCounterTests(unittest.TestCase):
                     (runtime.sqm,'configure_binding',{}),
                     (runtime.sqm,'IFACE',dict(new='fixture')),
                     (runtime.sqm,'emit',{}),
-                    (runtime.os.path,'lexists',dict(return_value=False)),
+                    (runtime.os.path,'lexists',dict(side_effect=lambda path:receipt[0])),
                     (runtime.worker_runtime,'session',dict(side_effect=worker)),
                     (runtime.regulation_cycle,'Cycle',dict(side_effect=cycle)),
                     (runtime.session_lifecycle,'run',dict(side_effect=drive)),
                     (runtime.session_lifecycle,'restore_clean',dict(side_effect=restore))):
                     patches.enter_context(patch.object(obj,name,**kw))
                 publish=Mock()
-                rebase=Mock()
+                rebase=Mock(side_effect=lambda:receipt.__setitem__(0,True) if fault=='receipt_after_rebase' else None)
                 def run():
                     return runtime.run(runtime.from_supervisor(args(),'a'*64,32),9,2,
-                        stopping=lambda:False,publish=publish,progress=Mock(),rebase=rebase,
+                        stopping=lambda:stopped[0],publish=publish,progress=Mock(),rebase=rebase,
                         counter_source_factory=factory,counter_fault_fallback=fault!='disabled')
                 if fault=='none':
                     result=run()
@@ -863,7 +878,7 @@ class PreparedCounterTests(unittest.TestCase):
                         run()
                 self.assertEqual(events.count('native_enter'),1)
                 self.assertEqual(events.count('native_exit'),1)
-                self.assertEqual(events.count('restore'),int(fault!='disabled'))
+                self.assertEqual(events.count('restore'),int(fault not in ('disabled','budget')))
                 if fault in ('none','second_fault'):
                     self.assertEqual(budgets,[(32,{}),(31,dict(holds=(1800.,30.)))])
                     self.assertNotEqual(policies[0].session,policies[1].session)

@@ -1045,7 +1045,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
-        gate=native_backend.FirewallEpoch() if rotate_workers or counter_fault_fallback or probe_source_factory is not None else None
+        gate=native_backend.FirewallEpoch() if (rotate_workers or counter_source_factory is not None
+            or probe_source_factory is not None) else None
         epoch=None
         expected_restart=None
         sequence=0
@@ -1090,6 +1091,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             raise ValueError('Stop requested before native epoch')
                         if expected_restart is not None and (evidence.identity,evidence.route,evidence.rates)!=expected_restart:
                             raise ValueError('Reload restart evidence changed')
+                        if fallback_used and (stopping() or os.path.lexists(STATE/'recovery.json')
+                                or not 1<=config.count-finite_samples<=config.count):
+                            raise ValueError('Counter fallback restart no longer eligible')
                         if epoch is None:
                             epoch=stamp
                         boot=None
@@ -1154,13 +1158,20 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                         progress=progress,
                                         **({'boundary':lambda:gate.hold(epoch)} if gate is not None else {}))
                         except regulation_cycle.CounterSourceBoundary:
-                            if not counter_fault_fallback or fallback_used or stopping():
+                            if (not counter_fault_fallback or fallback_used or stopping() or
+                                    not 0<=finite_samples<config.count):
                                 raise
                             # Both worker and Collector contexts have exited.
                             # Retire native adapter before independent recovery.
                             source_stack.close()
                             with gate.hold(epoch,stopping=stopping):
+                                if stopping():
+                                    raise ValueError('Counter fallback interrupted before recovery')
                                 session_lifecycle.restore_clean(backend,initial,closed_epoch=True)
+                                if os.path.lexists(STATE/'recovery.json'):
+                                    raise ValueError('Counter fallback recovery receipt reappeared')
+                            if stopping():
+                                raise ValueError('Counter fallback interrupted after recovery')
                             expected_restart=(policy.identity,policy.route,initial)
                             fallback_used=True
                             rebase()

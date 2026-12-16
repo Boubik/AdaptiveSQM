@@ -816,3 +816,17 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   route reference, lifecycle and before/after checks, and recheck
   interface index after each passive guard. Regression test plus prior
   fingerprint parity tests. Offline and FreeBSD verification pending.
+
+## RC3 follow-up — finite source boundary hardening
+
+- [x] Passive comparison and shared CLI scope changes passed CI
+  49780323671 and 49780521151; target verification remains open.
+- [x] Require vendor generation lease in all explicit finite native
+  counter trials, even with fallback disabled (probe trial already
+  required it). Preserve CLI-only and installed runtime behavior.
+- [x] Refuse finite counter fallback on exhausted sample budget,
+  stopping before/after independent restore, reappearing recovery
+  receipt immediately after restore or before new journal. Retain
+  one-shot policy, source retirement, exact restart identity/rates
+  and conservative holds. Extend mocked finite trial tests. No
+  production source selector, continuous fallback or restart policy.
