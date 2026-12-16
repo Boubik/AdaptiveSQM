@@ -183,6 +183,16 @@ def profile_projection(row,name,count):
     if name not in ECHO_PROFILES and commands.get('ping',0)!=3*count:
         return None
     out['measurement_commands']=commands
+    out['cpu_ms_per_sample']=round(out['measurement_combined_cpu_ms']/count,3)
+    out['commands_per_sample']=round(sum(commands.values())/count,3)
+    out['commands_per_second']=round(sum(commands.values())/out['measurement_elapsed_seconds'],3)
+    timing=row.get('collection_timing')
+    if timing is not None:
+        if (type(timing) is not dict or set(timing)!={'median_ms','max_ms'} or
+                any(type(v) not in (int,float) or not 0<=v<=90000 for v in timing.values()) or
+                timing['median_ms']>timing['max_ms']):
+            return None
+        out['collection_timing']=dict(timing)
     for key in ('traffic_mean_mbps','traffic_peak_mbps'):
         values=row.get(key)
         if (type(values) is not list or len(values)!=2 or
