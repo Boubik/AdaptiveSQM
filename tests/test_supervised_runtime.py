@@ -937,7 +937,7 @@ class PreparedCounterTests(unittest.TestCase):
         from contextlib import ExitStack,contextmanager,nullcontext
         from types import SimpleNamespace
         evidence=SimpleNamespace(identity='a'*64,route='b'*64,rates=(155000,30000))
-        for fault,combined in [(f,b) for f in ('none','setup','runtime','generation') for b in (False,True)]+[('counter_runtime',True)]:
+        for fault,combined in [(f,b) for f in ('none','setup','runtime','generation') for b in (False,True)]+[(f,True) for f in ('counter_runtime','unverified_setup','unverified_runtime')]:
             with self.subTest(fault=fault,combined=combined),ExitStack() as patches:
                 events=[]
                 reader=Mock()
@@ -947,6 +947,7 @@ class PreparedCounterTests(unittest.TestCase):
                 if fault=='generation':
                     gate.hold.side_effect=runtime.native_backend.ReloadBoundary('Vendor generation changed')
                 counter=Mock(return_value=(100,200))
+                counter.last_bracketed=fault!='unverified_setup'
                 if fault=='counter_runtime':
                     counter.side_effect=[(100,200),runtime.broker_policy.CounterEpochFault('native_read')]
                 probe=Mock(return_value=(10.,12.,14.))
@@ -984,7 +985,9 @@ class PreparedCounterTests(unittest.TestCase):
                     events.append('drive')
                     with kw['boundary']():
                         if combined:
-                            self.assertEqual(cycle.collector.read_counters(),(100,200))
+                            if fault=='unverified_runtime':
+                                counter.last_bracketed=False
+                            self.assertEqual(cycle.collector.read_counters(verify=True),(100,200))
                         self.assertEqual(cycle.collector.probe_replies(),(10.,12.,14.))
                     return dict(ok=True)
                 def cycle(_client,_policy,_backend,collector,_alive):
@@ -1019,12 +1022,14 @@ class PreparedCounterTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         run()
                 expected=['source_enter','source_exit'] if fault=='setup' else ['source_enter','journal','drive','source_exit']
-                self.assertEqual(events,(['counter_enter']+expected+['counter_exit']) if combined else expected)
-                if fault=='setup':
+                self.assertEqual(events,['counter_enter','counter_exit'] if fault=='unverified_setup' else
+                    (['counter_enter']+expected+['counter_exit']) if combined else expected)
+                if fault in ('setup','unverified_setup'):
                     runtime.native_backend.begin_backend.assert_not_called()
                     runtime.worker_runtime.session.assert_not_called()
-                self.assertEqual(probe.call_count,1 if fault in ('setup','generation','counter_runtime') else 2)
-                if fault!='setup':
+                self.assertEqual(probe.call_count,0 if fault=='unverified_setup' else
+                    1 if fault in ('setup','generation','counter_runtime','unverified_runtime') else 2)
+                if fault not in ('setup','unverified_setup'):
                     gate.hold.assert_called_once_with('stamp')
                 if fault=='generation':
                     self.assertEqual(counter.call_count,int(combined))
