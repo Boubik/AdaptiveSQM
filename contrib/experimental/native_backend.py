@@ -74,7 +74,14 @@ class FirewallEpoch:
             if expected is not None and stamp!=expected:
                 raise ReloadBoundary('Vendor generation changed')
             yield stamp
-            if self.generation(fd)!=stamp:
+            current=self.generation(fd)
+            # OPNsense FileObject opens rules.debug and applies chmod(0600)
+            # before acquiring LOCK_EX. That metadata-only operation can
+            # advance ctime while our shared lease still excludes rule writes.
+            # All path, inode, owner, mode and link checks above remain strict;
+            # size/mtime drift is still fatal. Keep ctime in the returned stamp
+            # so the next acquisition independently reconciles any drift.
+            if current[:4]!=stamp[:4]:
                 raise ValueError('Vendor generation changed under shared lock')
         finally:
             os.close(fd)

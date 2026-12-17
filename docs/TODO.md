@@ -1206,3 +1206,13 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   publications at existing cadence; availability remains minute-level;
   safety-critical recovery/binding/install receipts stay synchronous. Consider
   availability batching and live publication storage separately with tests.
+
+## RC6 development — midnight vendor reload incident (2026-12-17)
+
+- [x] Investigate repeated midnight stops: RC5 `native_backend/unclassified_fault` at 00:00:03 CET, then unresolved recovery; live rate pair later returned to the original configured pair while the receipt still authorized the adapted pair. The later rules.debug timestamp and ACME activity corroborate maintenance but do not identify the initiating call.
+- [x] Inspect OPNsense stable/26.7 `src/etc/inc/filter.inc` and `src/opnsense/mvc/app/library/OPNsense/Core/FileObject.php`: firewall reload opens the vendor lock with mode 0600 and FileObject calls chmod before acquiring LOCK_EX. This creates a plausible ctime-only race while a shared lease is held. The RC5 fault map classified replaced/unsafe locks but not `Vendor generation changed under shared lock`.
+- [x] Treat only ctime-only drift at shared-lease exit as nonfatal; independently validate the same protected inode, regular file, ownership, permissions and link count; retain the complete five-field stamp so the next cycle still detects/reconciles ctime drift. Size/mtime drift, unsafe metadata, inode replacement and unresolved writes remain fail-closed. No new read of firewall rule contents, no new write authority.
+- [x] Add deterministic ctime-boundary and real chmod/flock ordering regressions, content/metadata/inode refusal tests, and fixed diagnostic codes without raw exception text.
+- [ ] Verify on the actual FreeBSD/OPNsense appliance, including a scheduled maintenance window and controlled reload under load with independent console access. Confirm exact initiating action from configd/cron and distinguish ctime race from other backend failures. Do not disable ACME/QFeeds or forcibly restore/delete an unmatched journal.
+- [ ] Further evaluate missing/busy/replaced vendor lock handling at pre-dispatch settled boundaries; inode replacement and changes during a live lease remain fail-closed pending a separately verified ownership protocol.
+- [ ] Profile native command counts (route/ipfw/ifconfig), counter reset handling and GUI WAN RX labels. Do not coalesce independent pre-write/post-write proof or critical recovery journal durability.

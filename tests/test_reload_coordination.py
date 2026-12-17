@@ -42,6 +42,60 @@ class VendorLeaseTests(unittest.TestCase):
             with self.gate.hold(first):
                 self.fail('old generation entered')
 
+    def test_vendor_chmod_before_exclusive_flock_is_not_content_drift(self):
+        # Reproduce FileObject's chmod-before-flock ordering. A real ctime
+        # change must not fault on release, but remains a boundary on reentry.
+        with self.gate.hold() as first:
+            before=self.path.stat()
+            self.path.chmod(0o600)
+            after=self.path.stat()
+            self.assertEqual((before.st_mtime_ns,before.st_size),
+                             (after.st_mtime_ns,after.st_size))
+            with self.path.open('rb') as other:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # Simulate the pending vendor reload completing under its own lease.
+        with self.path.open('r+b') as other:
+            fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            other.write(b'new rules, new generation')
+            other.flush()
+        with self.assertRaises(native.ReloadBoundary):
+            with self.gate.hold(first):
+                self.fail('stale stamp accepted')
+
+    def test_ctime_only_drift_at_exit_requires_next_boundary(self):
+        with self.gate.hold() as original:
+            pass
+        changed=original[:-1]+(original[-1]+1,)
+        with patch.object(self.gate,'generation',side_effect=[original,original,changed]):
+            with self.gate.hold(original):
+                pass
+        with patch.object(self.gate,'generation',return_value=changed):
+            with self.assertRaises(native.ReloadBoundary):
+                with self.gate.hold(original):
+                    self.fail('ctime boundary skipped on reentry')
+
+    def test_content_drift_under_shared_lease_remains_fatal(self):
+        with self.assertRaisesRegex(ValueError,'changed under shared lock'):
+            with self.gate.hold():
+                self.path.write_bytes(b'changed content')
+        # Same length with changed mtime also fails.
+        with self.assertRaisesRegex(ValueError,'changed under shared lock'):
+            with self.gate.hold():
+                st=self.path.stat()
+                os.utime(self.path,ns=(st.st_atime_ns,st.st_mtime_ns+1000000000))
+
+    def test_unsafe_metadata_and_replacement_under_shared_lease_still_fail(self):
+        with self.assertRaisesRegex(ValueError,'Unsafe vendor reload lock'):
+            with self.gate.hold():
+                self.path.chmod(0o644)
+        self.path.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,'Unsafe vendor reload lock'):
+            with self.gate.hold():
+                self.path.rename(self.path.with_name('old'))
+                self.path.write_bytes(b'new')
+                self.path.chmod(0o600)
+
     def test_exclusive_reload_contention_is_bounded(self):
         with self.path.open('rb') as other:
             fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)

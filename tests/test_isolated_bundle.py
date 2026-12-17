@@ -127,6 +127,10 @@ class BundleTests(unittest.TestCase):
     def test_recovery_faults_have_fixed_codes_without_exception_text(self):
         for message,code in (
                 ('Reload configured pair not restored','reload_pair_not_restored'),
+                ('Vendor generation changed under shared lock','vendor_generation_during_lease'),
+                ('Vendor generation changed','vendor_generation_changed'),
+                ('Unsafe vendor lock directory','vendor_lock_directory_unsafe'),
+                ('Stop requested before vendor lease','vendor_lease_stopped'),
                 ('Excessive unchanged vendor generations','vendor_generation_budget'),
                 ('Vendor reconciliation evidence unavailable','vendor_reconciliation_evidence'),
                 ('Clean stop journal changed','local_stop_journal_changed')):
