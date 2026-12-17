@@ -1216,3 +1216,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Verify on the actual FreeBSD/OPNsense appliance, including a scheduled maintenance window and controlled reload under load with independent console access. Confirm exact initiating action from configd/cron and distinguish ctime race from other backend failures. Do not disable ACME/QFeeds or forcibly restore/delete an unmatched journal.
 - [ ] Further evaluate missing/busy/replaced vendor lock handling at pre-dispatch settled boundaries; inode replacement and changes during a live lease remain fail-closed pending a separately verified ownership protocol.
 - [ ] Profile native command counts (route/ipfw/ifconfig), counter reset handling and GUI WAN RX labels. Do not coalesce independent pre-write/post-write proof or critical recovery journal durability.
+
+- [x] Later operator logs explicitly show `Reloading filter` at 00:00:02 CET,
+  one second before the RC5 fault. Stopped recovery review verified exact
+  route, UUID/native identity and configured initial pair with a different
+  settled authorized pair (`external_reset`). This supports the reload
+  hypothesis, not proof of the specific ctime exception or initiating job.
+- [ ] Freeze and verify the RC6 test candidate: package gate, stopped acceptance,
+  explicit reviewed receipt retirement, controlled install, next scheduled reload.
