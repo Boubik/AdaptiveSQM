@@ -241,6 +241,7 @@ FAULT_CODES={
     'Reload intersects an unresolved write':'reload_pending_write',
     'Reload configured pair or source changed':'reload_pair_changed',
     'Reload did not settle or service stopping':'reload_unsettled',
+    'Reload stopped with unreconciled receipt':'reload_stopped_receipt_retained',
     'Reload configured pair not restored':'reload_pair_not_restored',
     'Missing vendor generation change':'reload_generation_missing',
     'Reload recovery receipt not settled':'reload_receipt_unsettled',

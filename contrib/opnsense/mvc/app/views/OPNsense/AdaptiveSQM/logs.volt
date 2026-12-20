@@ -49,7 +49,7 @@ $(function(){
     function showPauses(summary){
         var reasons=summary&&summary.reasons,parts=[];
         [["wan_route_unavailable","WAN route"],["probe_quorum_lost","Probe quorum"],
-         ["config_lock_busy","Configuration save"]].forEach(function(pair){
+         ["config_lock_busy","Configuration save"],["firewall_reload_pending","Firewall reload"]].forEach(function(pair){
             var r=reasons&&reasons[pair[0]];
             if(!r||!Number.isInteger(r.completed)||r.completed<0||r.completed>200||
                 !Number.isFinite(r.total_seconds)||r.total_seconds<0||r.total_seconds>518400000||

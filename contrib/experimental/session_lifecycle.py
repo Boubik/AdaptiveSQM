@@ -524,8 +524,13 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         if stopping():
             return False
         client,alive=enter(stack,holds)
+        # Fresh worker and transient measurement state, but a verified
+        # unchanged route/source/counters allows the old idle RTT reference.
+        retain=preserve_calibration and collector.calibrated_reference()
+        if retain:
+            collector.reset_interval()
         cycle.replace_worker(client,alive,receipt,holds,
-            reset_measurements=True,minimum_counters=counters)
+            reset_measurements=not retain,minimum_counters=counters)
         rotations+=1
         notice('isolated_worker_rotation',outcome='completed',
                reason='vendor_generation_unchanged',

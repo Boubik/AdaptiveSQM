@@ -159,7 +159,7 @@ def project_event(row):
     if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
 
-PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy')
+PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy','firewall_reload_pending')
 PAUSE_BOUNDARIES=frozenset(('startup','preflight_ready','supervisor_started',
     'supervisor_finished','supervisor_fatal','isolated_runtime_fault','fatal',
     'restored','active_finished','observe_finished','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery'))

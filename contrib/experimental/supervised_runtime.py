@@ -17,6 +17,7 @@ import adaptive_sqm as sqm
 import broker_evidence
 import broker_policy
 import launch_identity
+from identity_system import IdentitySourceError
 import native_backend
 import regulation_cycle
 import session_lifecycle
@@ -572,22 +573,23 @@ def verify_unchanged_generation(backend,*,allow_wan_boundary=False):
 
 
 def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
-                 clock=time.monotonic,sleep=time.sleep,follow_route=False):
+                 clock=time.monotonic,sleep=time.sleep,follow_route=False,continuous=False):
     """Wait for a quiet generation; never hold the vendor lock while sleeping.
 
-    Only the explicit isolated runtime accepts this narrowly scoped reset
-    policy. A generation change is corroboration, not reload attribution.
+    Continuous production waits without writes across arbitrary-duration
+    ordinary vendor/WAN churn. Finite fixtures keep the original deadline.
+    Only entry contention and read-only route/quorum availability may retry;
+    unknown ownership, receipt, rates, unsafe locks and archival errors fail.
     """
-    if type(follow_route) is not bool:
+    if type(follow_route) is not bool or type(continuous) is not bool or (continuous and not follow_route):
         raise ValueError('Invalid reset route policy')
-    end=clock()+120.
+    started=clock()
+    end=started+120.
+    def active():
+        return not stopping() and (continuous or clock()<end)
     def read():
         if not follow_route:
             return reset_observation(backend,config,initial)
-        # This path is entered only after a changed vendor generation was
-        # verified, the old worker reaped and its policy closed. Reuse the
-        # complete WAN proof, but require the original configured live pair:
-        # a still-adapted pair cannot be treated as a configured reset.
         observation=route_rebind_observation(backend,config,initial,
             allow_original_route=True,allow_configured_reset=True)
         if broker_evidence.snapshot_fields(observation[2])[1]!=initial:
@@ -597,40 +599,69 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
         return follow_route and (isinstance(exc,broker_evidence.RouteObservationChanged)
             or getattr(exc,'reason',None) in ('wan_interface_missing','wan_no_ipv4',
                 'probe_route_mismatch','probe_quorum_lost','route_changed'))
-    while not stopping() and clock()<end:
+    def lease(stack):
+        # Catch entry errors only. A body or exit failure can follow a
+        # durable archive/retirement and must never enter a retry path.
         try:
-            with gate.hold(stopping=stopping) as stamp:
-                if stamp==old:
-                    raise ValueError('Missing vendor generation change')
-                first=read()
+            return stack.enter_context(gate.hold(stopping=stopping))
+        except FileNotFoundError as exc:
+            if not continuous or exc.filename!=os.fspath(gate.path):
+                raise
+        except ValueError as exc:
+            if not continuous or not (str(exc)=='Vendor reload lock busy' or
+                    (stopping() and str(exc)=='Stop requested before vendor lease')):
+                raise
+        return None
+    def observe():
+        try:
+            return read()
         except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
             if not retryable(exc):
                 raise
+            return None
+        except IdentitySourceError as exc:
+            if not continuous or not regulation_cycle.config_lock_busy(exc):
+                raise
+            return None
+    def wait(seconds):
+        deadline=clock()+seconds
+        while active() and clock()<deadline:
             progress()
-            sleep(min(2.,max(0.,end-clock())))
+            sleep(min(1.,max(0.,deadline-clock())))
+    while active():
+        progress()
+        with ExitStack() as stack:
+            stamp=lease(stack)
+            if stamp==old:
+                raise ValueError('Missing vendor generation change')
+            first=observe() if stamp is not None else None
+        if first is None:
+            wait(5. if continuous and clock()-started>=60. else 2.)
             continue
-        quiet=clock()+15.
-        while not stopping() and clock()<quiet and clock()<end:
-            progress()
-            sleep(min(1.,max(0.,quiet-clock())))
-        if stopping() or clock()>=end:
+        wait(15.)
+        if not active():
             break
-        with gate.hold(stopping=stopping) as confirmed:
+        progress()
+        with ExitStack() as stack:
+            confirmed=lease(stack)
             if confirmed!=stamp:
                 continue
-            try:
-                second=read()
-            except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
-                if not retryable(exc):
-                    raise
+            second=observe()
+            if second is None:
                 continue
             if second!=first:
                 if follow_route and same_rebind_scope(first,second):
                     continue
                 raise ValueError('Reload evidence changed during quiet interval')
+            if not active():
+                break
+            # From this point on no retry or cancellation is allowed to
+            # misclassify a partially completed durable mutation.
             archive_reset(backend,first,read)
             rates=tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
             return (confirmed,first[1]['route'],rates) if follow_route else (confirmed,rates)
+    if continuous and stopping():
+        raise ValueError('Reload stopped with unreconciled receipt')
     raise ValueError('Reload did not settle or service stopping')
 
 
@@ -638,8 +669,9 @@ class CalibrationCheckpoint:
     """Bounded advisory idle RTT history, scoped to a verified local epoch.
 
     Never a rate, recovery receipt, counter interval or command authority.
-    A cache is eligible only within the same boot, source, route, topology
-    and vendor generation. Time alone does not expire its idle reference.
+    A cache is eligible only within the same boot, source, route and topology,
+    with fresh native quorum and non-regressed counters. A verified vendor
+    reload alone is not a new physical RTT reference. Time does not expire it.
     """
     PERIOD=1800.
     MIN_NEW_SAMPLES=15
@@ -651,6 +683,12 @@ class CalibrationCheckpoint:
         if (not all(broker_policy.token(v) for v in (boot,source,identity,route)) or
                 type(stamp) is not tuple or len(stamp)!=5 or
                 any(type(v) is not int for v in stamp)):
+            return None
+        return broker_evidence.fingerprint(['idle-rtt-cli-v2',boot,source,identity,route])
+
+    @staticmethod
+    def legacy_scope(boot,source,identity,route,stamp):
+        if CalibrationCheckpoint.scope(boot,source,identity,route,stamp) is None:
             return None
         return broker_evidence.fingerprint(['idle-rtt-cli-v1',boot,source,identity,route,stamp])
 
@@ -699,7 +737,7 @@ class CalibrationCheckpoint:
             except OSError:
                 self.writable=False
 
-    def restore(self,collector,rates,*,allow=True):
+    def restore(self,collector,rates,*,allow=True,legacy_scope=None):
         if not self.writable:
             return False
         try:
@@ -710,7 +748,7 @@ class CalibrationCheckpoint:
             self.writable=False
             return False
         self.persisted=True
-        if not allow or row['scope']!=self.token:
+        if not allow or row['scope'] not in (self.token,legacy_scope):
             self.invalidate()
             return False
         # Caller holds original writer/vendor leases and has verified
@@ -723,6 +761,13 @@ class CalibrationCheckpoint:
         if not available:
             return False
         collector.restore_reference(row['windows'])
+        if row['scope']!=self.token:
+            # One-time migration only after the exact legacy scope and fresh
+            # local checks matched. No synthesized counters or RTT samples.
+            try:
+                sqm.atomic_json(self.path,dict(row,scope=self.token))
+            except (OSError,ValueError,TypeError,OverflowError):
+                self.writable=False
         self.last_reference=self.reference(row['windows'])
         self.last_attempt=self.clock()
         return True
@@ -768,8 +813,8 @@ class LearnedRates:
     Only a trusted independently confirmed gain records a direction. Lower
     verified rates invalidate higher hints. Do not import historical GUI logs.
     """
-    MAX_AGE=6*3600
-    CHANGED_EPOCH_MAX_AGE=2*3600
+    MAX_AGE=sqm.LEARNED_RATE_MAX_AGE
+    CHANGED_EPOCH_MAX_AGE=sqm.LEARNED_RATE_CHANGED_EPOCH_MAX_AGE
     REFRESH_INTERVAL=300.
 
     def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None,
@@ -1418,7 +1463,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             with gate.hold(epoch):
                                 backend.guard()
                                 restored_reference=calibration.restore(collector,policy.rates,
-                                    allow=expected_restart is None)
+                                    legacy_scope=CalibrationCheckpoint.legacy_scope(boot,reader.source,
+                                        policy.identity,policy.route,calibration_stamp))
                                 backend.guard()
                             if restored_reference:
                                 try:
@@ -1466,7 +1512,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 time.sleep(min(.1,remaining))
                         @contextmanager
                         def sample_boundary():
-                            nonlocal epoch
+                            nonlocal epoch,calibration_stamp
                             # Ordinary pre-dispatch samples and planned worker
                             # rotations share the same settled reconciliation.
                             # Other non-stop boundaries retain exact generation.
@@ -1477,6 +1523,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 yield changed
                                 if changed:
                                     epoch=stamp
+                                    calibration_stamp=stamp
                         @contextmanager
                         def pause_boundary():
                             # Do not require online evidence just to acquire
@@ -1485,10 +1532,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             with gate.hold() as stamp:
                                 yield stamp
                         def accept_pause_generation(stamp):
-                            nonlocal epoch
+                            nonlocal epoch,calibration_stamp
                             epoch=stamp
+                            calibration_stamp=stamp
                         try:
-                            return session_lifecycle.run_rotating(policy,backend,collector,worker,
+                            result=session_lifecycle.run_rotating(policy,backend,collector,worker,
                                 count=config.count,stopping=stopping,
                                 wait=(lambda current:wait_next(current,stopping)) if renew_measurements else
                                      (lambda:wait_next(collector,stopping)),publish=publish_row,
@@ -1517,11 +1565,16 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
                                 **({'measurement_epochs':measurement_epochs} if renew_measurements else {}),
                                 **({'recover_probe_transport':True} if recover_probe_transport else {}))
+                            if learned is not None:
+                                learned.flush_due(urgent=True)
+                            return result
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
                                 raise
                             if calibration is not None:
                                 calibration.invalidate()
+                            if learned is not None:
+                                learned.flush_due(urgent=True)
                             rebase()
                             pause_notice('started','wan_route_unavailable')
                             try:
@@ -1548,8 +1601,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         except native_backend.ReloadBoundary:
                             if config.count is not None or stopping():
                                 raise
-                            if calibration is not None:
-                                calibration.invalidate()
+                            if learned is not None:
+                                learned.flush_due(urgent=True)
                             now=time.monotonic()
                             reset_times=[t for t in reset_times if now-t<300.]
                             if len(reset_times)>=6:
@@ -1557,8 +1610,15 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             # Clear old published measurements before waiting;
                             # the worker has been reaped by run_rotating.
                             rebase()
+                            pause_notice('started','firewall_reload_pending')
+                            sqm.emit(event='isolated_measurement_resync',outcome='started',
+                                     reason='firewall_reload_pending')
                             epoch,new_route,rates=settle_reset(gate,epoch,backend,config,initial,
-                                               stopping=stopping,progress=progress,follow_route=True)
+                                               stopping=stopping,progress=progress,follow_route=True,
+                                               continuous=True)
+                            pause_notice('completed','firewall_reload_pending')
+                            sqm.emit(event='isolated_measurement_resync',outcome='completed',
+                                     reason='firewall_reload_pending')
                             expected_restart=(policy.identity,new_route,rates)
                             reset_times.append(time.monotonic())
                             sqm.emit(event='isolated_configured_reset',automatic=True)

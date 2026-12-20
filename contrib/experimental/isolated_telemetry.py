@@ -324,7 +324,7 @@ class Publisher:
         self.selected()
         path=self.state/'isolated-pause.json'
         if outcome=='started':
-            if reason not in ('probe_quorum_lost','config_lock_busy','wan_route_unavailable'):
+            if reason not in ('probe_quorum_lost','config_lock_busy','wan_route_unavailable','firewall_reload_pending'):
                 raise ValueError('Invalid pause reason')
             sqm.atomic_json(path,dict(schema=1,session=self.session,
                 broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,

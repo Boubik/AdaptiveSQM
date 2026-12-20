@@ -240,9 +240,9 @@ class TrialReportTests(unittest.TestCase):
             state=Path(tmp)
             sqm.atomic_json(state/'learned-rates.json',dict(schema=2,scope='a'*64,
                 entries=[dict(rate_kbit=189300,confirmed_at=20000.,identity='b'*64,route='c'*64),None]))
-            result=trial.learned_projection(state,30000.)
+            result=trial.learned_projection(state,320000.)
             self.assertTrue(result['readable'])
-            self.assertEqual(result['directions'][0],dict(rate_mbps=189.3,age_seconds=10000.,
+            self.assertEqual(result['directions'][0],dict(rate_mbps=189.3,age_seconds=300000.,
                 within_age_limit=True,within_changed_epoch_age_limit=False))
             for value in ('a'*64,'b'*64,'c'*64):
                 self.assertNotIn(value,str(result))
@@ -253,14 +253,14 @@ class TrialReportTests(unittest.TestCase):
             self.assertFalse(trial.learned_projection(state,30000.)['present'])
             path=state/'learned-rates.json'
             stored=dict(schema=1,identity='a'*64,route='b'*64,
-                        entries=[dict(rate_kbit=174300,confirmed_at=29000.),
+                        entries=[dict(rate_kbit=174300,confirmed_at=699000.),
                                  dict(rate_kbit=30500,confirmed_at=1000.)])
             sqm.atomic_json(path,stored)
-            result=trial.learned_projection(state,30000.)
+            result=trial.learned_projection(state,700000.)
             self.assertTrue(result['readable'])
             self.assertEqual(result['directions'],[
                 dict(rate_mbps=174.3,age_seconds=1000.,within_age_limit=True),
-                dict(rate_mbps=30.5,age_seconds=29000.,within_age_limit=False)])
+                dict(rate_mbps=30.5,age_seconds=699000.,within_age_limit=False)])
             self.assertNotIn('a'*64,str(result))
             self.assertNotIn('b'*64,str(result))
             stored['entries']=[dict(rate_kbit=True,confirmed_at=29000.),

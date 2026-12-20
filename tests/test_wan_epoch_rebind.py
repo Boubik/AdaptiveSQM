@@ -138,6 +138,85 @@ class WanEpochTests(unittest.TestCase):
         self.assertEqual(archive['journal'],old)
         self.assertEqual(archive['evidence']['route'],NEW_ROUTE)
 
+    def test_continuous_reset_waits_past_midnight_deadline_without_writes(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:str(int(min(self.v.now,135)//10)))
+        progress=Mock()
+        def sleep(seconds):
+            self.assertEqual(self.v.journal(),old)
+            self.assertFalse(self.v.writes)
+            self.sleep(seconds)
+        self.assertEqual(runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+            stopping=lambda:False,progress=progress,clock=lambda:self.v.now,sleep=sleep,
+            follow_route=True,continuous=True),('13',NEW_ROUTE,INITIAL))
+        self.assertGreaterEqual(self.v.now,145.)
+        self.assertGreater(progress.call_count,120)
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_continuous_reset_waits_for_config_lock_and_quorum(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        original=self.v.reader.verify_online
+        def temporary(route):
+            if self.v.now<70.:
+                raise runtime.IdentitySourceError('config_read:config_lock_busy')
+            if self.v.now<170.:
+                raise sqm.WANInterrupted('fixture','probe_quorum_lost')
+            original(route)
+        self.v.reader.verify_online=temporary
+        self.assertEqual(runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+            stopping=lambda:False,progress=lambda:None,clock=lambda:self.v.now,sleep=self.sleep,
+            follow_route=True,continuous=True),('new',NEW_ROUTE,INITIAL))
+        self.assertGreaterEqual(self.v.now,185.)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(sqm.bounded_private_json(self.v.path.parent/'last-reload-recovery.json',131072)['journal'],old)
+
+    def test_continuous_reset_stop_retains_unreconciled_receipt(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:str(int(self.v.now//10)))
+        with self.assertRaisesRegex(ValueError,'stopped with unreconciled receipt'):
+            runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+                stopping=lambda:self.v.now>=180.,progress=lambda:None,clock=lambda:self.v.now,
+                sleep=self.sleep,follow_route=True,continuous=True)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
+    def test_continuous_reset_does_not_retry_archive_mutation_failure(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        with patch.object(runtime,'archive_reset',side_effect=ValueError('Vendor reload lock busy')) as archive:
+            with self.assertRaisesRegex(ValueError,'Vendor reload lock busy'):
+                runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+                    stopping=lambda:False,progress=lambda:None,clock=lambda:self.v.now,
+                    sleep=self.sleep,follow_route=True,continuous=True)
+        archive.assert_called_once()
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
+    def test_continuous_reset_retries_entry_contention_but_not_unsafe_lock(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        @contextmanager
+        def hold(**kw):
+            if self.v.now<130.:
+                raise ValueError('Vendor reload lock busy')
+            raise ValueError('Unsafe vendor reload lock')
+            yield
+        self.gate.hold.side_effect=hold
+        with self.assertRaisesRegex(ValueError,'Unsafe vendor reload lock'):
+            runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+                stopping=lambda:False,progress=lambda:None,clock=lambda:self.v.now,
+                sleep=self.sleep,follow_route=True,continuous=True)
+        self.assertGreaterEqual(self.v.now,130.)
+        self.assertEqual(self.v.journal(),old)
+        self.assertEqual(self.v.writes,[])
+
     def test_reset_first_never_calls_adapted_pair_a_reset(self):
         old=self.adapted()
         self.generation_gate(lambda:'new')

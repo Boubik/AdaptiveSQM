@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0-rc7 — controlled target candidate (not released)
+- Wait for a verified quiet configured reset without a two-minute production timeout; publish the firewall reload pause and heartbeat. Hold the original receipt until the stable pair is proven; never retry mutations or accept arbitrary live rates. Stop during unresolved reload retains the receipt.
+- Preserve same-boot, same-source/route/topology idle RTT checkpoints across verified vendor resets and service restarts with fresh quorum and non-regressed counters. Migrate exact legacy scopes once; new boot/route/source or counter reset still requires fresh calibration.
+- Extend independently confirmed rate advice to seven days (three days after native route/identity change with the same source). Keep all fresh demand/gain checks and original configured recovery rates. Flush dirty positive advice at completed stop or verified epoch boundaries, not every sample.
+- Native target acceptance and prolonged reload soak still required.
+
 ## 1.17.0-rc6 — controlled target candidate (not released)
 - Add bounded private idle RTT checkpoints for verified same-boot, same-source/route/topology/generation service restarts. Save the first usable reference, then no more often than every 30 minutes with fresh idle evidence and meaningful reference changes. No age-only expiry or cached traffic/quality/gain authority. Recheck scope, counters and fresh quorum before restoration; explicit reference invalidation removes its checkpoint. Unknown generation and storage failures conservatively disable persistence.
 - Batch positive learned-rate checkpoints for five minutes, retaining immediate durable lowering/revocation. Keep one-minute recent history and coalesce five long-term archive records into a single durable replacement per UTC day run. The buffered archive tail may be lost on exit. Keep status freshness and durable transitions; checkpoint unchanged supervisor status every five minutes rather than every refresh.

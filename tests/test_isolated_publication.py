@@ -417,6 +417,21 @@ class PublicationTests(unittest.TestCase):
         self.publisher.pause_notice('completed')
         self.assertFalse((self.state/'isolated-pause.json').exists())
 
+    def test_firewall_reload_pause_is_reported_without_stale_metrics(self):
+        self.publish()
+        self.publisher.rebase()
+        self.publisher.pause_notice('started','firewall_reload_pending')
+        self.publisher.progress()
+        now=time.time()
+        health=sqm.runtime_health(self.state,now)
+        self.assertEqual(health['state'],'degraded')
+        self.assertEqual(health['wait_reason'],'firewall_reload_pending')
+        self.assertFalse(health['ready'])
+        self.assertIsNone(sqm.load_metrics(self.state,now))
+        self.assertEqual(overview.overview(self.state)['supervisor']['wait_reason'],'firewall_reload_pending')
+        self.publisher.pause_notice('completed')
+        self.assertFalse((self.state/'isolated-pause.json').exists())
+
     def test_interval_traffic_totals_survive_rebase_and_are_not_archived(self):
         self.publish(sample(traffic_mbps=[1.2345,2.]))
         first=sqm.load_metrics(self.state,self.now+1)

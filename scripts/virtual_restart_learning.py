@@ -165,13 +165,13 @@ def run(direction=0):
             p=dirs[name]/'learned-rates.json'
             p.write_bytes(data)
             p.chmod(0o600)
-        args=dict(route='d'*64,wall=WALL+600,direction=direction)
+        args=dict(route='d'*64,wall=WALL+39*3600,direction=direction)
         cold=session(dirs['cold'],learn=False,**args)
         warm=session(dirs['warm'],learn=True,**args)
         idle=session(dirs['idle'],learn=True,idle_only=True,**args)
         reduced=session(dirs['reduced'],learn=True,capacity=130. if direction==0 else 24.,**args)
         expired=session(dirs['expired'],learn=True,idle_only=True,
-            **dict(args,wall=WALL+4*3600))
+            **dict(args,wall=WALL+LearnedRates.CHANGED_EPOCH_MAX_AGE+3600))
         return dict(schema=1,direction=('down','up')[direction],seed=seed,cold=cold,warm=warm,
                     idle=idle,reduced=reduced,expired=expired,
                     note='Virtual one-second samples and synthetic rate-relative demand; no native CPU or physical throughput claim.')

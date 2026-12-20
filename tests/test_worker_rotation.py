@@ -173,6 +173,22 @@ class RotationTests(unittest.TestCase):
             r.get('reason')=='vendor_generation_unchanged'],['started','completed'])
         self.assertFalse(self.v.path.exists())
 
+    def test_verified_generation_preserves_idle_reference_after_rotation(self):
+        changed=[]
+        self.wait=lambda:self.v.advance((.1,.1) if self.v.now<20 else (100.,1.))
+        @contextmanager
+        def rotation_boundary():
+            first=not changed
+            changed.append(first)
+            yield first
+        result=self.run_cycle(count=45,rotation_boundary=rotation_boundary,
+            preserve_calibration=True,resync_notice=lambda *a:None)
+        self.assertEqual(result['samples'],45)
+        self.assertEqual(result['rotations'],2)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[19:]))
+        self.assertFalse(self.v.path.exists())
+
     def test_generation_at_rotation_refuses_pending_gain(self):
         @contextmanager
         def rotation_boundary():

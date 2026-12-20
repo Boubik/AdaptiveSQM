@@ -87,7 +87,7 @@ jobs:
 
   candidate-package:
     # Build and verify only; this job cannot publish releases or tags.
-    if: github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime' || github.ref == 'refs/heads/feature/1.17-rc4-quorum-recovery' || github.ref == 'refs/heads/feature/1.17-rc5-calibration' || github.ref == 'refs/heads/feature/1.17-rc6-persistence-budget' || github.ref == 'refs/heads/fix/rc6-vendor-metadata-race'
+    if: github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime' || github.ref == 'refs/heads/feature/1.17-rc4-quorum-recovery' || github.ref == 'refs/heads/feature/1.17-rc5-calibration' || github.ref == 'refs/heads/feature/1.17-rc6-persistence-budget' || github.ref == 'refs/heads/fix/rc6-vendor-metadata-race' || github.ref == 'refs/heads/fix/rc7-reload-learning-continuity'
     needs: [test, security]
     runs-on: ubuntu-latest
     permissions:

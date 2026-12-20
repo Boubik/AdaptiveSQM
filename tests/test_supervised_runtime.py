@@ -351,6 +351,20 @@ class CalibrationCheckpointTests(unittest.TestCase):
         self.assertFalse(sample.quality)
         self.assertFalse(restored.observe(c))
 
+    def test_legacy_checkpoint_migrates_only_after_verified_restore(self):
+        self.collect()
+        self.assertTrue(self.cache.observe(self.v.collector))
+        row=sqm.bounded_private_json(self.path,self.cache.LIMIT)
+        old='b'*64
+        sqm.atomic_json(self.path,dict(row,scope=old))
+        c=self.v.collector
+        c.discard_calibration()
+        cache=runtime.CalibrationCheckpoint(self.path,self.scope)
+        self.assertTrue(cache.restore(c,self.v.policy.rates,legacy_scope=old))
+        self.assertEqual(sqm.bounded_private_json(self.path,self.cache.LIMIT),row)
+        self.assertIsNone(c.previous)
+        self.assertFalse(c.quality)
+
     def test_write_budget_and_material_change(self):
         self.collect()
         c=self.v.collector
@@ -406,14 +420,17 @@ class CalibrationCheckpointTests(unittest.TestCase):
         c.retire()
         self.assertTrue(self.path.exists())
 
-    def test_scope_is_bound_to_boot_route_source_and_generation(self):
+    def test_scope_is_bound_to_boot_route_source_but_not_vendor_generation(self):
         args=('a'*64,'b'*64,'c'*64,'d'*64,(1,2,3,4,5))
         scope=runtime.CalibrationCheckpoint.scope(*args)
         self.assertIsNotNone(scope)
-        for i in range(5):
+        for i in range(4):
             changed=list(args)
-            changed[i]='e'*64 if i<4 else (1,2,3,4,6)
+            changed[i]='e'*64
             self.assertNotEqual(scope,runtime.CalibrationCheckpoint.scope(*changed))
+        self.assertEqual(scope,runtime.CalibrationCheckpoint.scope(*args[:4],(1,2,3,4,6)))
+        self.assertNotEqual(runtime.CalibrationCheckpoint.legacy_scope(*args),
+                            runtime.CalibrationCheckpoint.legacy_scope(*args[:4],(1,2,3,4,6)))
         self.assertIsNone(runtime.CalibrationCheckpoint.scope(None,*args[1:]))
 
 
@@ -485,6 +502,20 @@ class LearnedRatesTests(unittest.TestCase):
         self.event((159650,30000),(150000,30000),committed=True)
         self.assertEqual(self.learned.hints(),(None,None))
         self.assertEqual(runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now).hints(),(None,None))
+
+    def test_learning_survives_weekend_restart_without_granting_write_authority(self):
+        scope='d'*64
+        self.learned=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.event((155000,30000),(189300,30000),committed=True)
+        self.event((189300,30000),(189300,30000),confirmed=True)
+        self.now+=39*3600
+        self.policy.route='e'*64
+        self.policy.rates=(155000,30000)
+        restored=runtime.LearnedRates(self.path,self.policy,clock=lambda:self.now,scope=scope)
+        self.assertEqual(restored.hints(),(189300,None))
+        self.assertEqual(self.policy.rates,(155000,30000))
+        self.now+=34*3600
+        self.assertEqual(restored.hints(),(None,None))
 
     def test_route_scope_bounds_and_future_timestamp_reject_hints(self):
         self.event((155000,30000),(159650,30000),committed=True)

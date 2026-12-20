@@ -195,9 +195,9 @@ def learned_projection(state,now):
                 continue
             seconds=now-entry['confirmed_at']
             directions[i]=dict(rate_mbps=entry['rate_kbit']/1000,
-                age_seconds=round(seconds,1),within_age_limit=seconds<=6*3600)
+                age_seconds=round(seconds,1),within_age_limit=seconds<=sqm.LEARNED_RATE_MAX_AGE)
             if row['schema'] in (2,3):
-                directions[i]['within_changed_epoch_age_limit']=seconds<=2*3600
+                directions[i]['within_changed_epoch_age_limit']=seconds<=sqm.LEARNED_RATE_CHANGED_EPOCH_MAX_AGE
         return directions
     result['directions']=project(row['entries'])
     if row['schema']==3:
