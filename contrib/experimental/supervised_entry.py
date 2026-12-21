@@ -190,6 +190,14 @@ FAULT_CODES={
     'Boot recovery observation changed':'boot_recovery_drift',
     'Unknown boot recovery archive':'boot_recovery_archive',
     'Invalid boot epoch provenance':'boot_recovery_provenance',
+    'Operating resume outside fresh settled epoch':'operating_resume_epoch',
+    'Operating resume receipt mismatch':'operating_resume_receipt',
+    'Operating resume receipt changed':'operating_resume_receipt',
+    'Operating resume receipt not durable':'operating_resume_receipt',
+    'Operating resume result mismatch':'operating_resume_result',
+    'Operating resume settlement not durable':'operating_resume_receipt',
+    'Operating resume requires settled counter epoch':'operating_resume_epoch',
+    'Operating resume settlement changed':'operating_resume_receipt',
     'Initial live rates differ from configured recovery target':'initial_configured_rate_mismatch',
     'Configured recovery pipe missing or disabled':'initial_configured_pipe_missing',
     'WAN has no IPv4 address':'wan_no_ipv4',
@@ -389,7 +397,8 @@ def main():
                 time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
-            rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice)
+            rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice,
+            operating_resume_notice=publisher.operating_resume)
         print(json.dumps(result,sort_keys=True))
         return 0
     except Exception as exc:

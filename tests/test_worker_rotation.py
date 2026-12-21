@@ -55,6 +55,48 @@ class RotationTests(unittest.TestCase):
             self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
             publish=self.rows.append,progress=lambda:None,worker_budget=32,rotate_at=20,**kwargs)
 
+    def test_idle_startup_resumes_checkpoint_after_fresh_baseline_and_restores_anchor(self):
+        self.enable_local_shutdown_fixture()
+        notices=[]
+        transitions=[]
+        def wait():
+            self.v.advance((.1,.1))
+            if self.v.now>=40:
+                self.stop=True
+        self.wait=wait
+        # The fixture has no cached latency baseline yet. No speedtest or
+        # busy sample is provided. Restoration happens after fresh idle RTT.
+        result=self.run_cycle(count=None,local_shutdown=True,
+            resume_target=lambda:(220000,45000),
+            resume_notice=lambda before,after:transitions.append((before,after)),
+            lifecycle_notice=lambda **row:notices.append(row))
+        self.assertEqual(self.v.writes,[(0,220.),(1,45.),(0,200.),(1,40.)])
+        self.assertEqual(result['commits'],2)
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(transitions,[((200000,40000),(220000,45000))])
+        self.assertEqual(self.starts[1][1],(220000,45000))
+        self.assertEqual(self.starts[1][3]['initial'],[200.,40.])
+        self.assertGreaterEqual(self.starts[1][0],15)
+        self.assertTrue(any(r['baseline_ready'] and r['verified_rates_kbit']==[220000,45000]
+                            for r in self.rows))
+        self.assertEqual([r['sequence'] for r in self.rows],list(range(1,len(self.rows)+1)))
+        self.assertEqual([n['outcome'] for n in notices if n['event']=='isolated_operating_resume'],['completed'])
+        self.assertFalse(self.v.path.exists())
+
+    def test_startup_checkpoint_waits_without_current_baseline(self):
+        self.enable_local_shutdown_fixture()
+        def wait():
+            self.v.advance((195.,1.))
+            if self.v.now>=40:
+                self.stop=True
+        self.wait=wait
+        result=self.run_cycle(count=None,local_shutdown=True,
+            resume_target=lambda:(220000,45000),
+            resume_notice=lambda *_:self.fail('No idle reference'))
+        self.assertEqual(result['commits'],0)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
     def test_learned_ceiling_is_applied_before_dispatch_and_across_rotation(self):
         original=self.worker
         @contextmanager

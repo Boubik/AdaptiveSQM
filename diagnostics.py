@@ -22,7 +22,8 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
     'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
-    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint'))
+    'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint',
+    'isolated_operating_checkpoint','isolated_operating_resume'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -64,6 +65,15 @@ def project_event(row):
             return None
         return dict(out,reason=reason,outcome=outcome,stop_signal=received,
                     requested_stop=requested,fault=fault,worker_status=code)
+    if row['event'] in ('isolated_operating_checkpoint','isolated_operating_resume'):
+        if row['event']=='isolated_operating_checkpoint' and row.get('outcome')=='storage_unavailable':
+            return dict(out,outcome='storage_unavailable')
+        outcomes=('saved',) if row['event']=='isolated_operating_checkpoint' else ('completed','interrupted')
+        limit=row.get('limit_mbps')
+        if (row.get('outcome') not in outcomes or type(limit) is not list or len(limit)!=2 or
+                any(num(v) is None or not .001<=v<=sqm.TECH_MAX for v in limit)):
+            return None
+        return dict(out,outcome=row['outcome'],limit_mbps=limit)
     if row['event']=='isolated_calibration_checkpoint':
         if row.get('outcome') not in ('saved','restored'):
             return None
@@ -86,7 +96,7 @@ def project_event(row):
         return dict(out,reason=reason,outcome=outcome,direction=direction,
                     before_mbps=before,after_mbps=after,limit_mbps=limit)
     if row['event']=='isolated_learned_decision':
-        outcomes={'retained':('rollback_clean_load_ended',),
+        outcomes={'retained':('rollback_clean_load_ended','rollback_inconclusive'),
                   'revoked':('verified_reduction','advice_expired_or_out_of_bounds',
                              'rollback_demand_or_traffic_uncertain','rollback_uncertain_or_congested'),
                   'confirmed':('independent_gain',),

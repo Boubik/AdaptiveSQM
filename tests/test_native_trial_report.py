@@ -235,6 +235,23 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(full,compact)
 
 
+    def test_operating_checkpoint_projection_is_private_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            self.assertFalse(trial.operating_projection(state,700000.)['present'])
+            path=state/'operating-rates.json'
+            sqm.atomic_json(path,dict(schema=1,scope='a'*64,entries=[
+                dict(rate_kbit=190568,confirmed_at=699900.),
+                dict(rate_kbit=33000,confirmed_at=1.)]))
+            result=trial.operating_projection(state,700000.)
+            self.assertTrue(result['readable'])
+            self.assertEqual(result['directions'],[
+                dict(rate_mbps=190.568,age_seconds=100.,within_age_limit=True),
+                dict(rate_mbps=33.,age_seconds=699999.,within_age_limit=False)])
+            self.assertNotIn('a'*64,str(result))
+            path.chmod(0o666)
+            self.assertFalse(trial.operating_projection(state,700000.)['readable'])
+
     def test_modern_learned_projection_redacts_per_direction_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.17.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.17.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.17.0-rc7"
+VERSION = "1.17.0-rc8"
 # Advisory only; no native write or recovery authority.
 LEARNED_RATE_MAX_AGE = 7 * 86400
 LEARNED_RATE_CHANGED_EPOCH_MAX_AGE = 3 * 86400

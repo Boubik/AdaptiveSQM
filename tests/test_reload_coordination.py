@@ -290,7 +290,10 @@ class ResetTests(unittest.TestCase):
 
 
 class RuntimeRestartTests(unittest.TestCase):
-    def exercise(self,wrong=False,initial_mismatch=False):
+    def exercise(self,wrong=False,initial_mismatch=False,learned_pair=False):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state=Path(tmp.name)
         cfg=runtime.Config('igc0','a'*64,tuple(sqm.DEFAULT_TARGETS),
                            (None,None),(None,None),(20.,30.,50.),None)
         first=SimpleNamespace(identity='b'*64,route='c'*64,rates=(205000 if initial_mismatch else 200000,41000))
@@ -314,11 +317,23 @@ class RuntimeRestartTests(unittest.TestCase):
 
         def rotating(*args,**kw):
             self.assertIs(kw['observation'],identity_check.observation)
-            kw['publish']({'sequence':1})
+            kw['publish'](dict(sequence=1,observed_rates_kbit=list(policies[-1].rates),
+                verified_rates_kbit=list(policies[-1].rates),committed=False,gain_confirmed=False))
             if len(policies)==1:
+                if learned_pair:
+                    current=policies[-1].rates
+                    next_pair=(210000,current[1])
+                    policies[-1].rates=next_pair
+                    kw['publish'](dict(observed_rates_kbit=list(current),verified_rates_kbit=list(next_pair),
+                        committed=True,gain_confirmed=False))
+                    kw['publish'](dict(observed_rates_kbit=list(next_pair),verified_rates_kbit=list(next_pair),
+                        committed=False,gain_confirmed=True))
                 raise native.ReloadBoundary('fixture generation')
+            if learned_pair:
+                self.assertEqual(kw['resume_target'](),(210000,41000))
             return {'ok':True}
-        with patch.object(runtime.native_backend,'native_preflight'), \
+        with patch.object(runtime,'STATE',state), \
+                patch.object(runtime.native_backend,'native_preflight'), \
                 patch.object(runtime.native_backend,'inherited_supervisor',return_value=Mock()), \
                 patch.object(runtime.native_backend,'lifecycle_guard'), \
                 patch.object(runtime.native_backend,'supervised_lease',
@@ -355,13 +370,16 @@ class RuntimeRestartTests(unittest.TestCase):
         lease.assert_called_once()
         rebase.assert_called_once()
         self.assertEqual(len(policies),1 if wrong else 2)
-        self.assertEqual([r['sequence'] for r in rows],[1] if wrong else [1,2])
+        self.assertEqual([r['sequence'] for r in rows],[1] if wrong else [1,2,3,4] if learned_pair else [1,2])
         if not wrong:
             self.assertEqual(policies[1].rates,(200000,41000))
             self.assertNotEqual(policies[0].session,policies[1].session)
 
     def test_verified_reset_starts_fresh_policy_under_same_lease(self):
         self.exercise()
+
+    def test_verified_reset_reloads_independently_confirmed_operating_checkpoint(self):
+        self.exercise(learned_pair=True)
 
     def test_changed_rates_before_new_journal_fail_closed(self):
         self.exercise(wrong=True)

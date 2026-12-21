@@ -818,7 +818,7 @@ class LearnedRates:
     REFRESH_INTERVAL=300.
 
     def __init__(self,path,policy,*,clock=time.time,low=20.,scope=None,
-                 checkpoint_period=0.,checkpoint_clock=time.monotonic):
+                 checkpoint_period=0.,checkpoint_clock=time.monotonic,high=30.):
         if (type(checkpoint_period) not in (int,float) or
                 not 0<=checkpoint_period<=3600 or not callable(checkpoint_clock)):
             raise ValueError('Invalid learned checkpoint cadence')
@@ -833,7 +833,8 @@ class LearnedRates:
         self.last_confirmed=[None,None]
         self.pending=None
         self.pending_clean=False
-        self.low=low
+        self.pending_adverse=False
+        self.low,self.high=low,high
         self.loaded=[None,None]
         self.writable=True
         if scope is not None and not broker_policy.token(scope):
@@ -985,6 +986,13 @@ class LearnedRates:
                 all(type(row.get(k)) in (int,float) and 0<=row[k]<=self.low
                     for k in ('raw_excess_ms','excess_ms')))
 
+    def adverse_probe_sample(self,row):
+        # A missing/uncertain observation is not affirmative congestion.
+        return (row.get('full_observation') is True and row.get('baseline_ready') is True and
+                row.get('probe_quality') is True and
+                any(type(row.get(k)) in (int,float) and self.high<=row[k]<=60000
+                    for k in ('raw_excess_ms','excess_ms')))
+
     def benign_load_end(self,row,i,before,after):
         traffic=row.get('traffic_mbps')
         return (row.get('verified_rollback') is True and
@@ -992,7 +1000,7 @@ class LearnedRates:
                 self.clean_probe_sample(row) and
                 type(traffic) is list and len(traffic)==2 and
                 all(type(v) in (int,float) and 0<=v<=100000 for v in traffic) and
-                all(v<.50*rate/1000 for v,rate in zip(traffic,after)))
+                traffic[i]<.50*after[i]/1000)
 
     def decision(self,i,outcome,reason,prior,rate):
         """Fixed diagnostic event, not evidence or a persistent state field."""
@@ -1006,6 +1014,7 @@ class LearnedRates:
     def observe(self,row):
         if self.pending is not None:
             self.pending_clean=self.pending_clean and self.clean_probe_sample(row)
+            self.pending_adverse=self.pending_adverse or self.adverse_probe_sample(row)
         if not (row.get('committed') or row.get('gain_confirmed')):
             self.refresh(row)
             return
@@ -1019,12 +1028,15 @@ class LearnedRates:
             if after[i]>before[i]:
                 self.pending=(i,after[i])
                 self.pending_clean=self.clean_probe_sample(row)
+                self.pending_adverse=self.adverse_probe_sample(row)
             else:
                 preserve=self.benign_load_end(row,i,before,after)
                 clean=(self.pending==(i,before[i]) and self.pending_clean and
                        self.clean_probe_sample(row))
+                inconclusive=(self.pending==(i,before[i]) and not self.pending_adverse)
                 self.pending=None
                 self.pending_clean=False
+                self.pending_adverse=False
                 entry=self.entries[i]
                 recent=self.last_confirmed[i]
                 self.last_confirmed[i]=None
@@ -1053,6 +1065,11 @@ class LearnedRates:
                         self.last_confirmed[i]=recent
                         self.save(urgent=True)
                         return self.decision(i,'lowered','rollback_confirmed_step',entry,after[i])
+                    # An inconclusive trial with no observed congestion supplies no evidence
+                    # against an older confirmed target. Do not refresh it.
+                    if (inconclusive and row.get('verified_rollback') is True and self.valid(i,entry) and
+                            not self.changed_epoch(i) and (recent is None or recent[0]==entry)):
+                        return self.decision(i,'retained','rollback_inconclusive',entry,after[i])
                     self.entries[i]=None
                     self.provenance[i]=None
                     self.load_reason='expired_or_invalidated'
@@ -1068,6 +1085,7 @@ class LearnedRates:
             i,rate=self.pending
             self.pending=None
             self.pending_clean=False
+            self.pending_adverse=False
             if after[i]==rate:
                 prior=self.entries[i]
                 confirmed=dict(rate_kbit=rate,confirmed_at=self.clock())
@@ -1180,10 +1198,122 @@ def prepare_probe_epoch(stack,factory,interface,targets,reader,evidence,verify,s
     return probe
 
 
+class OperatingCheckpoint:
+    """Broker-private settled operating rates, distinct from advisory hints.
+
+    An independently confirmed gain or verified congestion reduction records
+    only its direction. A trial/rollback, idle time, and configured resets
+    cannot establish a capacity or renew its age. Exact scope only.
+    """
+    PERIOD=300.
+    MAX_AGE=sqm.LEARNED_RATE_MAX_AGE
+
+    def __init__(self,path,policy,source,*,clock=time.time,monotonic=time.monotonic):
+        self.path,self.policy,self.clock,self.monotonic=Path(path),policy,clock,monotonic
+        self.initial=policy.rates
+        self.scope=broker_evidence.fingerprint([source,policy.identity,policy.route,
+            self.initial,policy.floors,policy.caps])
+        self.entries=[None,None]
+        self.pending=None
+        self.dirty=False
+        self.writable=True
+        self.failure_reported=False
+        self.last_save=-math.inf
+        try:
+            row=sqm.bounded_private_json(self.path,4096)
+        except FileNotFoundError:
+            return
+        except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
+            self.writable=False
+            return
+        if (type(row) is not dict or set(row)!={'schema','scope','entries'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                not broker_policy.token(row['scope']) or type(row['entries']) is not list or
+                len(row['entries'])!=2):
+            self.writable=False
+            return
+        if row['scope']==self.scope:
+            self.entries=[entry if self.valid(i,entry) else None
+                          for i,entry in enumerate(row['entries'])]
+
+    def valid(self,i,entry):
+        now=self.clock()
+        return (type(entry) is dict and set(entry)=={'rate_kbit','confirmed_at'} and
+                broker_policy.integer(entry['rate_kbit'],self.policy.floors[i],self.policy.caps[i]) and
+                broker_policy.observable_rate_kbit(entry['rate_kbit']) and
+                type(entry['confirmed_at']) in (int,float) and
+                now-self.MAX_AGE<=entry['confirmed_at']<=now)
+
+    def target(self):
+        if not self.writable:
+            return self.initial
+        return tuple(entry['rate_kbit'] if self.valid(i,entry) else self.initial[i]
+                     for i,entry in enumerate(self.entries))
+
+    def flush(self,*,urgent=False):
+        if not self.writable or not self.dirty:
+            return False
+        now=self.monotonic()
+        if not urgent and now-self.last_save<self.PERIOD:
+            return False
+        try:
+            sqm.atomic_json(self.path,dict(schema=1,scope=self.scope,entries=self.entries))
+        except (OSError,ValueError,TypeError,OverflowError):
+            self.writable=False
+            return False
+        self.last_save=now
+        self.dirty=False
+        return True
+
+    def record(self,i,rate,stamp,*,urgent=False):
+        entry=dict(rate_kbit=rate,confirmed_at=stamp)
+        if not self.valid(i,entry):
+            return
+        old=self.entries[i]
+        self.entries[i]=entry
+        self.dirty=True
+        return self.flush(urgent=urgent or (old is not None and rate<old['rate_kbit']))
+
+    def observe(self,row,learned):
+        before=tuple(row['observed_rates_kbit'])
+        after=tuple(row['verified_rates_kbit'])
+        if after!=self.policy.rates:
+            raise ValueError('Operating checkpoint observation outside verified epoch')
+        saved=False
+        if row['committed']:
+            i=next(i for i in range(2) if before[i]!=after[i])
+            if after[i]>before[i]:
+                self.pending=(i,after[i])
+            else:
+                self.pending=None
+                if row.get('verified_rollback') is not True:
+                    # A trusted controller reduction must not leave a higher
+                    # durable resume target until the next periodic flush.
+                    saved=self.record(i,after[i],self.clock(),urgent=True)
+        elif row['gain_confirmed'] and self.pending is not None:
+            i,rate=self.pending
+            self.pending=None
+            if after[i]==rate:
+                saved=self.record(i,rate,self.clock())
+        elif self.pending is None:
+            # Reuse the advisory collector's sustained clean-load refresh only
+            # for the same exact already confirmed operating direction.
+            for i,entry in enumerate(self.entries):
+                hint=learned.entries[i]
+                if (entry is not None and learned.valid(i,hint) and
+                        learned.provenance[i]==(self.policy.identity,self.policy.route) and
+                        hint['rate_kbit']==entry['rate_kbit']==after[i] and
+                        hint['confirmed_at']>entry['confirmed_at']):
+                    self.entries[i]=dict(hint)
+                    self.dirty=True
+        return bool(self.flush() or saved)
+
+
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
-        native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False):
+        native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
+        operating_resume_notice=lambda before,after:None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1263,6 +1393,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         sequence=0
         reset_times=[]
         learned=None
+        operating=None
+        operating_disabled=False
         calibration=None
         calibration_stamp=None
         fallback_used=False
@@ -1273,6 +1405,23 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             finite_samples+=1
             finite_commits+=int(row['committed'])
             finite_gains+=int(row['gain_confirmed'])
+        def report_operating(saved):
+            nonlocal operating_disabled
+            if operating is None:
+                return
+            try:
+                if saved:
+                    sqm.emit(event='isolated_operating_checkpoint',outcome='saved',
+                             limit_mbps=[v/1000 for v in operating.target()])
+                if not operating.writable:
+                    # An I/O failure must not reuse older persisted authority
+                    # after a later reload in this same broker session.
+                    operating_disabled=True
+                    if not operating.failure_reported:
+                        operating.failure_reported=True
+                        sqm.emit(event='isolated_operating_checkpoint',outcome='storage_unavailable')
+            except (OSError,ValueError):
+                pass
         def publish_row(row):
             nonlocal sequence
             sequence+=1
@@ -1286,6 +1435,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         pass
                 learned.flush_due()
                 row=dict(row,learned_advice=learned.advice())
+            if operating is not None:
+                report_operating(operating.observe(row,learned))
             if calibration is not None:
                 saved=calibration.observe(collector,same_generation=epoch==calibration_stamp)
                 if saved:
@@ -1369,7 +1520,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             **({'boot_epoch':dict(boot=boot,source=reader.source)} if boot else {}),
                             **({'before_journal':before_journal} if prepared_native else {})))
                     learned=LearnedRates(STATE/'learned-rates.json',policy,
-                        low=config.thresholds[0],scope=reader.source,checkpoint_period=300.) if config.count is None else None
+                        low=config.thresholds[0],high=config.thresholds[1],scope=reader.source,checkpoint_period=300.) if config.count is None else None
+                    operating=(OperatingCheckpoint(STATE/'operating-rates.json',policy,reader.source)
+                               if config.count is None and not operating_disabled else None)
+                    report_operating(False)
                     if not rotate_workers:
                         remaining=config.count-finite_samples if counter_fault_fallback else config.count
                         try:
@@ -1492,12 +1646,14 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
                         def pending_rollback_notice(intent):
                             # Recovery is a transaction, not a throughput or
-                            # RTT sample. Revoke uncertain higher advice and
-                            # never learn from a lost measurement interval.
+                            # RTT sample. Never learn from a lost interval;
+                            # the old settled checkpoint remains untouched.
                             if learned is not None:
                                 decision=learned.observe(dict(committed=True,gain_confirmed=False,
                                     verified_rollback=True,observed_rates_kbit=list(intent.previous),
                                     verified_rates_kbit=list(intent.desired)))
+                                if operating is not None:
+                                    operating.pending=None
                                 if decision is not None:
                                     try:
                                         sqm.emit(**decision)
@@ -1562,11 +1718,16 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 pending_rollback_notice=pending_rollback_notice if config.count is None else None,
                                 preserve_calibration=config.count is None,
                                 calibration_generation=(lambda:epoch) if config.count is None else None,
+                                resume_target=operating.target if operating is not None else None,
+                                resume_low=config.thresholds[0],
+                                resume_notice=operating_resume_notice if operating is not None else None,
                                 **({'worker_budget':budget,'rotate_at':rotate_at} if native_rotation_budget is not None else {}),
                                 **({'measurement_epochs':measurement_epochs} if renew_measurements else {}),
                                 **({'recover_probe_transport':True} if recover_probe_transport else {}))
                             if learned is not None:
                                 learned.flush_due(urgent=True)
+                            if operating is not None:
+                                report_operating(operating.flush(urgent=True))
                             return result
                         except regulation_cycle.RouteRebindBoundary:
                             if config.count is not None:
@@ -1575,6 +1736,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 calibration.invalidate()
                             if learned is not None:
                                 learned.flush_due(urgent=True)
+                            if operating is not None:
+                                report_operating(operating.flush(urgent=True))
                             rebase()
                             pause_notice('started','wan_route_unavailable')
                             try:
@@ -1603,6 +1766,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 raise
                             if learned is not None:
                                 learned.flush_due(urgent=True)
+                            if operating is not None:
+                                report_operating(operating.flush(urgent=True))
                             now=time.monotonic()
                             reset_times=[t for t in reset_times if now-t<300.]
                             if len(reset_times)>=6:

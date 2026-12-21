@@ -15,7 +15,7 @@ import time
 import adaptive_sqm as sqm
 import install_guard
 from broker_evidence import snapshot_fields, fingerprint
-from broker_policy import DIRECTIONS, Intent, Policy
+from broker_policy import DIRECTIONS, Intent, Policy, integer, observable_rate_kbit
 from gain_guard import GainGuard
 
 STATE=Path('/var/db/adaptive_sqm')
@@ -167,6 +167,80 @@ class Backend:
                 tuple(j.get('probe_targets',self.ops.DEFAULT_TARGETS))!=self.ops.TARGETS):
             raise ValueError('Native recovery ownership changed')
         return j
+
+    def resume_operating(self,initial,target,*,stopping):
+        """One startup-only, broker-local transition using a validated checkpoint.
+
+        The caller has reaped the worker and holds the exact vendor/writer
+        leases. Every direction is its own durable before/after transaction;
+        an uncertain mutation is terminal and is never replayed. The original
+        configured recovery anchor is NOT replaced by the checkpoint.
+        """
+        p=self.policy
+        if (p.closed or not p.active or p.sequence!=0 or p.rates!=initial or
+                p.pending is not None or self.prepared is not None or
+                self.gain.probe is not None or self.dispatch_check is not None or
+                type(target) is not tuple or len(target)!=2 or target==initial or
+                not all(integer(v,lo,hi) and observable_rate_kbit(v)
+                        for v,lo,hi in zip(target,p.floors,p.caps))):
+            raise ValueError('Operating resume outside fresh settled epoch')
+        try:
+            for i,rate in enumerate(target):
+                if stopping():
+                    break
+                before=p.rates
+                if before[i]==rate:
+                    continue
+                desired=list(before)
+                desired[i]=rate
+                desired=tuple(desired)
+                evidence=self.evidence()
+                live=self.snapshot(before)
+                j=self.journal(live)
+                old=list(live[1])
+                new=[v/1000 for v in desired]
+                if (j['initial']!=[v/1000 for v in initial] or
+                        j['allowed']!=[old] or 'unconfirmed_increase' in j):
+                    raise ValueError('Operating resume receipt mismatch')
+                self.ops.checked_route(p.route)
+                self.guard()
+                p.verify(evidence,before,p.clock())
+                if self.ops.read_recovery(self.path)!=j:
+                    raise ValueError('Operating resume receipt changed')
+                j=dict(j,allowed=[old,new])
+                self.ops.atomic_json(self.path,j)
+                if self.ops.read_recovery(self.path)!=j:
+                    raise ValueError('Operating resume receipt not durable')
+                evidence=self.evidence()
+                live=self.snapshot(before)
+                self.ops.checked_route(p.route)
+                self.guard()
+                p.verify(evidence,before,p.clock())
+                if self.ops.read_recovery(self.path)!=j:
+                    raise ValueError('Operating resume receipt changed')
+                result=self.ops.write_rate(live,i,rate/1000)
+                signature,observed=snapshot_fields(result)
+                if (observed!=desired or
+                        fingerprint([self.reader.source,signature])!=p.identity):
+                    raise ValueError('Operating resume result mismatch')
+                evidence=self.evidence()
+                live=self.snapshot(desired)
+                if self.journal(live)!=j:
+                    raise ValueError('Operating resume receipt changed')
+                self.ops.checked_route(p.route)
+                self.guard()
+                p.verify(evidence,desired,p.clock())
+                j=dict(j,allowed=[new])
+                self.ops.atomic_json(self.path,j)
+                if self.ops.read_recovery(self.path)!=j:
+                    raise ValueError('Operating resume settlement not durable')
+                p.rates=desired
+                p.last_write=p.clock()
+            self.gain.reset()
+            return p.rates
+        except BaseException:
+            p.close()
+            raise
 
     def prepare(self,intent):
         p=self.policy

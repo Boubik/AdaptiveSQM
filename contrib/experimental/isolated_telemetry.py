@@ -336,6 +336,15 @@ class Publisher:
         else:
             raise ValueError('Invalid pause outcome')
 
+    def operating_resume(self,before,after):
+        """Account for a settled broker-local startup transition, not a probe."""
+        if (type(before) is not tuple or type(after) is not tuple or
+                not rates(list(before)) or not rates(list(after)) or before==after or
+                self.projector.previous!=list(before)):
+            raise ValueError('Invalid operating resume publication boundary')
+        self.rebase()
+        self.projector.writes+=sum(a!=b for a,b in zip(before,after))
+
     def rebase(self):
         """Trusted broker-only boundary: discard stale samples, retain totals."""
         self.selected()

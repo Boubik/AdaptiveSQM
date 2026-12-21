@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0-rc8 — controlled target candidate (not released)
+- Separately checkpoint exact, settled operating rates per direction after independently confirmed gains or verified congestion reductions. Batch positive changes for five minutes and flush at clean stop/epoch boundaries; reductions persist immediately. Never persist tentative gains, refresh old entries from idle traffic, or treat historical logs/advisory peaks as operating authority.
+- After startup or verified configured reload, restore an unexpired exact-scope operating checkpoint with a fresh clean full RTT observation and native quorum; no saturated traffic or speedtest needed. Reap the prior worker, journal and independently verify each directional mutation, retain the original configured recovery anchor, discard mixed-rate measurements, then start a fresh worker. A new genuine regulation write supersedes startup resume. New boot still requires a valid fresh RTT reference; changed source, route, topology or bounds and old checkpoints cannot authorize resume.
+- Preserve already confirmed advisory hints through directional load disappearance and inconclusive rollbacks with no affirmative congestion; do not renew their age or count a rollback as a gain. Keep independent gain/reduction and worker isolation checks. Report checkpoint and resume events, rates, and actual native write counts without exposing private fingerprints.
+- Exact CI and native target stopped acceptance, loaded restart and nightly reload soak remain required.
+
 ## 1.17.0-rc7 — controlled target candidate (not released)
 - Wait for a verified quiet configured reset without a two-minute production timeout; publish the firewall reload pause and heartbeat. Hold the original receipt until the stable pair is proven; never retry mutations or accept arbitrary live rates. Stop during unresolved reload retains the receipt.
 - Preserve same-boot, same-source/route/topology idle RTT checkpoints across verified vendor resets and service restarts with fresh quorum and non-regressed counters. Migrate exact legacy scopes once; new boot/route/source or counter reset still requires fresh calibration.

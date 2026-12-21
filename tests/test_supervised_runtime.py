@@ -590,7 +590,7 @@ class LearnedRatesTests(unittest.TestCase):
         self.assertEqual(self.learned.hints(),(None,None))
 
     def test_clean_early_load_end_retains_old_target_but_congestion_invalidates(self):
-        for outcome in ('load_ended','prior_congestion','bad_quality','loaded','actual_reduction','unknown'):
+        for outcome in ('load_ended','direction_switched','prior_congestion','bad_quality','loaded','actual_reduction','unknown'):
             with self.subTest(outcome=outcome):
                 self.setUp()
                 self.event((155000,30000),(189300,30000),committed=True)
@@ -614,14 +614,14 @@ class LearnedRatesTests(unittest.TestCase):
                 rollback=dict(clean,observed_rates_kbit=[159650,30000],
                     verified_rates_kbit=[155000,30000],committed=True,gain_confirmed=False,
                     verified_rollback=outcome!='actual_reduction',
-                    traffic_mbps=[150.,1.] if outcome=='loaded' else [.1,.1])
+                    traffic_mbps=[150.,1.] if outcome=='loaded' else [.1,30.] if outcome=='direction_switched' else [.1,.1])
                 decision=self.learned.observe(rollback)
                 self.assertEqual(decision['direction'],'down')
                 self.assertEqual(decision['prior_hint_mbps'],189.3)
                 self.assertEqual(decision['verified_rate_mbps'],155.)
-                if outcome=='load_ended':
+                if outcome in ('load_ended','direction_switched','loaded','bad_quality','unknown'):
                     self.assertEqual((decision['outcome'],decision['reason'],decision['hint_mbps']),
-                                     ('retained','rollback_clean_load_ended',189.3))
+                                     ('retained','rollback_inconclusive' if outcome in ('loaded','bad_quality','unknown') else 'rollback_clean_load_ended',189.3))
                     self.assertEqual(self.learned.hints(),(189300,None))
                     self.assertEqual(self.path.read_bytes(),old)
                 else:
@@ -840,6 +840,101 @@ class LearnedRatesTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.learned.hints(),(None,None))
                 self.assertEqual(runtime.sqm.bounded_private_json(self.path,4096)['schema'],2)
+
+
+class OperatingCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=Path(tmp.name)/'operating-rates.json'
+        self.now=100000.
+        self.initial=(155000,30000)
+        self.policy=self.new_policy()
+        self.checkpoint=self.open()
+        self.learned=runtime.LearnedRates(self.path.with_name('learned.json'),self.policy,
+            clock=lambda:self.now,scope='d'*64)
+
+    def new_policy(self,route='c'*64,rates=None):
+        return runtime.broker_policy.Policy('a'*64,'b'*64,route,
+            rates or self.initial,(31000,6000),(200000,41000),active=True)
+
+    def open(self,policy=None,source='d'*64):
+        return runtime.OperatingCheckpoint(self.path,policy or self.policy,source,
+            clock=lambda:self.now,monotonic=lambda:self.now)
+
+    def event(self,before,after,*,committed=False,confirmed=False,rollback=False):
+        self.policy.rates=after
+        row=dict(observed_rates_kbit=list(before),verified_rates_kbit=list(after),
+                 committed=committed,gain_confirmed=confirmed,verified_rollback=rollback)
+        self.learned.observe(row)
+        return self.checkpoint.observe(row,self.learned)
+
+    def gain(self,before,after):
+        self.event(before,after,committed=True)
+        return self.event(after,after,confirmed=True)
+
+    def test_confirmed_pair_coalesced_and_pending_rollback_never_saved(self):
+        first=(190000,30000)
+        second=(190000,33000)
+        trial=(195000,33000)
+        self.event(self.initial,first,committed=True)
+        self.assertFalse(self.path.exists())
+        self.assertTrue(self.event(first,first,confirmed=True))
+        self.now+=10
+        self.assertFalse(self.gain(first,second))
+        self.assertEqual(self.checkpoint.target(),second)
+        self.assertEqual(self.open(self.new_policy()).target(),first)
+        self.event(second,trial,committed=True)
+        self.assertEqual(self.checkpoint.target(),second)
+        self.event(trial,second,committed=True,rollback=True)
+        self.now+=290
+        self.assertTrue(self.checkpoint.flush())
+        self.assertEqual(self.open(self.new_policy()).target(),second)
+        self.now+=1
+        self.assertFalse(self.checkpoint.flush())
+        # A genuine trusted reduction is different from abandoning a probe.
+        reduced=(180000,33000)
+        self.assertTrue(self.event(second,reduced,committed=True))
+        self.assertEqual(self.open(self.new_policy()).target(),reduced)
+
+    def test_scope_and_expiry_are_exact_and_per_direction(self):
+        first=(190000,30000)
+        self.gain(self.initial,first)
+        self.now+=10
+        self.gain(first,(190000,33000))
+        self.checkpoint.flush(urgent=True)
+        self.assertEqual(self.open(self.new_policy()).target(),(190000,33000))
+        self.assertEqual(self.open(self.new_policy(route='e'*64)).target(),self.initial)
+        self.assertEqual(self.open(self.new_policy(),source='e'*64).target(),self.initial)
+        different=(160000,30000)
+        self.assertEqual(self.open(self.new_policy(rates=different)).target(),different)
+        self.now+=self.checkpoint.MAX_AGE-5
+        self.assertEqual(self.open(self.new_policy()).target(),(155000,33000))
+        self.now+=6
+        self.assertEqual(self.open(self.new_policy()).target(),self.initial)
+
+    def test_corrupt_checkpoint_never_used_or_overwritten(self):
+        self.path.write_text('{bad')
+        self.path.chmod(0o600)
+        self.checkpoint=self.open()
+        self.assertFalse(self.checkpoint.writable)
+        self.assertEqual(self.checkpoint.target(),self.initial)
+        self.gain(self.initial,(190000,30000))
+        self.assertEqual(self.path.read_text(),'{bad')
+
+    def test_storage_failure_disables_resume_for_this_checkpoint(self):
+        self.gain(self.initial,(190000,30000))
+        self.now+=self.checkpoint.PERIOD
+        with patch.object(sqm,'atomic_json',side_effect=OSError('disk error')):
+            self.gain((190000,30000),(195000,30000))
+        self.assertFalse(self.checkpoint.writable)
+        self.assertEqual(self.checkpoint.target(),self.initial)
+
+    def test_advice_alone_never_authorizes_resume(self):
+        self.learned.entries=[dict(rate_kbit=190000,confirmed_at=self.now),None]
+        self.learned.provenance=[(self.policy.identity,self.policy.route),None]
+        self.learned.save()
+        self.assertEqual(self.open(self.new_policy()).target(),self.initial)
 
 
 class PreparedCounterTests(unittest.TestCase):

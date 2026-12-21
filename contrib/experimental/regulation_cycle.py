@@ -265,7 +265,8 @@ class Cycle:
             raise
 
     def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,
-             allow_wan_pause=False,allow_orderly_stop=False,allow_probe_renewal=False):
+             allow_wan_pause=False,allow_orderly_stop=False,allow_probe_renewal=False,
+             awaiting_operating_resume=False):
         pre_dispatch=True
         local_measurement_fault=False
         local_probe_fault=False
@@ -281,7 +282,8 @@ class Cycle:
                     self.check()
                     p=self.policy
                     try:
-                        if getattr(self.collector,'lean_idle',False) is True and self.backend.gain.probe is not None:
+                        if getattr(self.collector,'lean_idle',False) is True and (
+                                self.backend.gain.probe is not None or awaiting_operating_resume):
                             sample=self.collector.poll(p.rates,force_full=True)
                         else:
                             sample=self.collector.poll(p.rates)
@@ -320,7 +322,7 @@ class Cycle:
                     self.backend.observe_gain(sample.evidence,sample.traffic,sample.raw,
                                               sample.delay,sample.ready,sample.quality)
             row=sample.frame(self.client.sequence+1,self.origin)
-            row['increase_allowed']=[False,False] if telemetry_only else self.backend.gain.eligible()
+            row['increase_allowed']=[False,False] if telemetry_only or awaiting_operating_resume else self.backend.gain.eligible()
             row['gain_state']=self.backend.gain.probe_state()
             if self.learned_ceiling is not None:
                 row['learned_ceiling']=list(self.learned_ceiling())

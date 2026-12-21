@@ -97,6 +97,50 @@ class NativeBackendTests(unittest.TestCase):
     def journal(self):
         return sqm.read_recovery(self.f.path)
 
+    def resume(self,target,stopping=lambda:False):
+        f=self.f
+        with patch.object(sqm,'snapshot',f.snapshot),patch.object(sqm,'write_rate',f.write), \
+                patch.object(sqm,'checked_route',f.checked_route):
+            return f.backend.resume_operating((200000,40000),target,stopping=stopping)
+
+    def test_operating_resume_settles_each_direction_keeps_anchor(self):
+        self.assertEqual(self.resume((220000,45000)),(220000,45000))
+        self.assertEqual(self.f.writes,[(0,220.),(1,45.)])
+        self.assertEqual(self.journal()['initial'],[200.,40.])
+        self.assertEqual(self.journal()['allowed'],[[220.,45.]])
+        self.assertNotIn('unconfirmed_increase',self.journal())
+        self.assertIsNone(self.f.backend.gain.probe)
+        self.assertEqual(self.f.policy.sequence,0)
+
+    def test_operating_resume_uncertain_mutation_has_exact_receipt_no_replay(self):
+        self.f.fault='write'
+        with self.assertRaises(OSError):
+            self.resume((220000,45000))
+        self.assertTrue(self.f.policy.closed)
+        self.assertEqual(self.f.writes,[(0,220.)])
+        self.assertEqual(self.journal()['initial'],[200.,40.])
+        self.assertEqual(self.journal()['allowed'],[[200.,40.],[220.,40.]])
+        with self.assertRaises(ValueError):
+            self.resume((220000,45000))
+        self.assertEqual(len(self.f.writes),1)
+
+    def test_operating_resume_requires_exact_source_route_and_bounds(self):
+        for fault in ('bounds','route','quorum','sequence'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                if fault=='route': self.f.route='f'*64
+                if fault=='quorum': self.f.fault='quorum'
+                if fault=='sequence': self.f.policy.sequence=1
+                with self.assertRaises(ValueError):
+                    self.resume((310000,45000) if fault=='bounds' else (220000,45000))
+                self.assertEqual(self.f.writes,[])
+                self.assertEqual(self.journal()['allowed'],[[200.,40.]])
+
+    def test_operating_resume_stop_between_directions_remains_settled(self):
+        self.assertEqual(self.resume((220000,45000),lambda:bool(self.f.writes)),(220000,40000))
+        self.assertEqual(self.journal()['allowed'],[[220.,40.]])
+        self.assertEqual(self.f.writes,[(0,220.)])
+
     def test_decrease_commits_existing_session_journal(self):
         f=self.f
         intent=f.execute()

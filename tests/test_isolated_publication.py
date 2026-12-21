@@ -211,6 +211,21 @@ class PublicationTests(unittest.TestCase):
             sqm.atomic_json(self.state/'isolated-metrics.json',forged)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
+    def test_broker_operating_resume_rebases_telemetry_and_counts_real_writes(self):
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],probe_quality=False))
+        self.publisher.operating_resume((200000,40000),(220000,45000))
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        self.publish(sample(sequence=2,observed_rates_kbit=[220000,45000],
+            verified_rates_kbit=[220000,45000],probe_replies_ms=[10.,12.,14.],probe_quality=False))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['limit_mbps'],[220.,45.])
+        self.assertEqual(row['writes_total'],2)
+        self.assertEqual(row['independently_confirmed_gains'],0)
+        self.assertEqual(row['samples_total'],2)
+        self.assertEqual(row['probe_stats']['probe_attempts'],3)
+        with self.assertRaises(ValueError):
+            self.publisher.operating_resume((200000,40000),(220000,45000))
+
     def test_probe_window_cleared_after_rebase(self):
         self.publish(sample(probe_replies_ms=[10.,12.,None],probe_quality=False))
         self.publisher.rebase()

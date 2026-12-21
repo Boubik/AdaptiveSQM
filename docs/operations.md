@@ -199,3 +199,39 @@ Mutating invocations of `install.sh` acquire one private persistent installer lo
 Before an ordinary update of an already running service, the installer records a private `install-resume.json` containing old/target versions and hashes of the local rc fragment, /etc/rc.conf and /etc/rc.conf.local (including absent files). It never stores configuration contents. A subsequent normal installer run with matching/newer source and unchanged hashes first recovers any verified interrupted file transaction, then completes file installation and starts a confirmed stopped service if necessary. An already running service is not restarted on a no-copy retry. Unexpected version, configuration changes, unsafe files, unresolved shaper recovery when stopped or unknown service state block automatic restart. The intent is cleared only after the target version metadata and running service are confirmed and GUI activation step completes (or is explicitly deferred/skipped). This is not a guarantee of calibrated readiness; the separate health report still applies. Explicit mode changes are not automatically replayed. To intentionally keep a previously running service stopped after an interrupted ordinary upgrade, stop it normally and use `sh install.sh --cancel-resume`; this requires verified file recovery first, and no outstanding shaper recovery/reload. This cancels restart intent, not the installed version or autostart configuration. A future boot can still start the service if autostart is enabled. Manual stop during an interrupted upgrade is otherwise indistinguishable from installer stop. System rc scripts may reference other configuration sources not covered by the three hashes. Native power-loss, concurrent service operations and custom rc setups are not yet certified.
 
 If RC3 reports a 45-second onestart timeout but `service adaptive_sqm health` is ready, do not remove recovery or installer receipts manually. From the exact RC3 checkout, run `sh install.sh --check`; if no files require replacement, repeat `sh install.sh` to finish the retained activation/resume receipt without stopping the healthy daemon. Use independent console access. The development managed-start fix disconnects captured stdio from daemon children; service logs remain in service.jsonl. It does not treat a timed-out start as success.
+
+
+### RC8: operating rate continuity (controlled candidate)
+
+The isolated runtime keeps configured recovery rates, advisory learned peaks and
+settled operating rates separate. The private root-owned `operating-rates.json`
+contains just the last independently confirmed gain or verified congestion
+reduction per direction; it never learns from a tentative increase or a rollback.
+Positive checkpoints are coalesced for five minutes (first save immediately),
+flush on clean shutdown/epoch transition, and genuine reductions persist promptly.
+Sustained fresh clean load may refresh the same confirmed rate; idle time does not.
+
+After a verified reload or ordinary restart, a checkpoint no older than seven
+days may resume its exact rates, once a full fresh calibrated clean RTT
+observation is available. It must match the pinned installed source, configuration,
+native topology, route fingerprint, configured recovery pair and bounds.
+An expired individual direction falls back to the configured rate. Changed
+source/route/topology or an invalid checkpoint never authorizes a warm write.
+Current RTT calibration is separate: after router reboot it needs fresh
+idle reference observations. No speedtest or saturated traffic is required to
+restore valid operating rates. An already committed new regulation decision
+takes precedence over a startup checkpoint.
+
+The trusted broker alone performs the per-direction journaled resume with fresh
+native identity, route, quorum and readback checks. No worker-provided target,
+log reconstruction, persistent XML modification, or recovery anchor change is
+allowed. Shutdown still restores configured rates; a verified reload can briefly
+show configured rates while the runtime waits for fresh clean evidence.
+Ambiguous mutations are terminal with the existing durable recovery receipt.
+After an upgrade from a version that did not have this checkpoint, let the
+controller independently confirm rates at least once; old advisory hints are
+not migrated into write authority.
+
+The read-only trial report exposes `operating_rates` and the bounded
+`isolated_operating_checkpoint` / `isolated_operating_resume` events. Persisted
+rates in the report are historical, not proof of live scope or readiness.

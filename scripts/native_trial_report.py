@@ -205,6 +205,32 @@ def learned_projection(state,now):
     return result
 
 
+def operating_projection(state,now):
+    """Bounded persisted operating rates, not proof of current resume eligibility."""
+    path=state/'operating-rates.json'
+    result=dict(present=os.path.lexists(path),readable=False,directions=[None,None],
+                note='Stored settled operating rates; live scope, bounds and resume readiness not verified.')
+    if not result['present']:
+        return result
+    row=read(path,4096)
+    if (type(row) is not dict or set(row)!={'schema','scope','entries'} or
+            type(row['schema']) is not int or row['schema']!=1 or
+            type(row['scope']) is not str or not re.fullmatch(r'[a-f0-9]{64}',row['scope']) or
+            type(row['entries']) is not list or len(row['entries'])!=2):
+        return result
+    result['readable']=True
+    for i,entry in enumerate(row['entries']):
+        if (type(entry) is not dict or set(entry)!={'rate_kbit','confirmed_at'} or
+                type(entry['rate_kbit']) is not int or not 1<=entry['rate_kbit']<=sqm.TECH_MAX*1000 or
+                (entry['rate_kbit']>=1000000 and entry['rate_kbit']%1000)):
+            continue
+        seconds=age(entry['confirmed_at'],now)
+        if seconds is not None:
+            result['directions'][i]=dict(rate_mbps=entry['rate_kbit']/1000,age_seconds=seconds,
+                within_age_limit=seconds<=sqm.LEARNED_RATE_MAX_AGE)
+    return result
+
+
 def isolated_status_identity(status):
     """Private identity of the last reported isolated session, not liveness."""
     session=status.get('runtime_session')
@@ -303,7 +329,8 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status),
-                learned_rates=learned_projection(state,now),pause_history=pause_history,
+                learned_rates=learned_projection(state,now),operating_rates=operating_projection(state,now),
+                pause_history=pause_history,
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 

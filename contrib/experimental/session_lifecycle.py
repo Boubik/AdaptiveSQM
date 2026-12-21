@@ -158,7 +158,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  pause_boundary=None,accept_pause_generation=None,shorten_confirmed_rotation_hold=False,
                  measurement_epochs=None,recover_probe_transport=False,
                  recover_pending_quorum=False,pending_rollback_notice=None,
-                 preserve_calibration=False,calibration_generation=None):
+                 preserve_calibration=False,calibration_generation=None,
+                 resume_target=None,resume_low=20.,resume_notice=None):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -183,6 +184,12 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             (continuous_wan_wait and (count is not None or wan_wait is None))):
         raise ValueError('Invalid continuous lifecycle settings')
     initial=policy.rates
+    if resume_target is not None and (count is not None or not local_shutdown or
+            not callable(resume_target) or not callable(resume_notice) or type(resume_low) not in (int,float) or
+            not 0<resume_low<=1000):
+        raise ValueError('Operating resume requires a continuous trusted lifecycle')
+    resume_pending=resume_target is not None and resume_target()!=initial
+    resume_next_attempt=policy.clock()
     cycle=None
     steps=commits=gains=rotations=0
     resync_times=[]
@@ -662,6 +669,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                        allow_config_pause=config_wait is not None,
                                        allow_wan_pause=wan_wait is not None,
                                        allow_orderly_stop=local_shutdown,
+                                       **({'awaiting_operating_resume':True} if resume_pending else {}),
                                        **({'allow_probe_renewal':True} if recover_probe_transport else {}))
                     except ProbeTransportBoundary as exc:
                         if not recover_probe_transport or probe_recovered or stopping() or policy.closed:
@@ -819,6 +827,63 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         gains+=int(row['gain_confirmed'])
                         publish(row)
                         progress()
+                        if resume_pending:
+                            target=resume_target()
+                            # A new real regulation write always wins over a
+                            # remembered startup pair. Never override it.
+                            if policy.sequence or target==initial:
+                                resume_pending=False
+                            elif (not stopping() and policy.clock()>=resume_next_attempt and
+                                    row['full_observation'] is True and
+                                    row['baseline_ready'] is True and row['probe_quality'] is True and
+                                    tuple(row['observed_rates_kbit'])==policy.rates==initial and
+                                    all(type(row.get(k)) in (int,float) and 0<=row[k]<=resume_low
+                                        for k in ('raw_excess_ms','excess_ms'))):
+                                receipt=cycle.rotation_receipt()
+                                previous=collector.previous
+                                if (receipt is None or cycle.pause_receipt(initial)!=receipt or
+                                        previous is None or previous[2]!=initial):
+                                    raise ValueError('Operating resume requires settled counter epoch')
+                                # Do not let slow publication, I/O or worker
+                                # teardown turn clean RTT into stale authority.
+                                if not 0<=policy.clock()-previous[0]<=2.:
+                                    resume_next_attempt=policy.clock()+30.
+                                    continue
+                                # No worker IPC or mixed-rate samples may
+                                # cross this distinct startup transition.
+                                cycle.client.close()
+                                stack.close()
+                                if stopping():
+                                    break
+                                target=resume_target()
+                                resume_pending=target!=initial
+                                resumed=initial
+                                if resume_pending and 0<=policy.clock()-previous[0]<=2.:
+                                    resume_pending=False
+                                    resumed=backend.resume_operating(initial,target,stopping=stopping)
+                                else:
+                                    resume_next_attempt=policy.clock()+30.
+                                if resumed!=initial:
+                                    commits+=sum(a!=b for a,b in zip(initial,resumed))
+                                    if not stopping():
+                                        resume_notice(initial,resumed)
+                                    notice('isolated_operating_resume',outcome='completed' if resumed==target else 'interrupted',
+                                           limit_mbps=[v/1000 for v in resumed])
+                                if stopping():
+                                    break
+                                collector.reset_interval()
+                                holds=(30.,0.) if resumed!=initial else (0.,0.)
+                                client,alive=enter(stack,holds)
+                                cycle=Cycle(client,policy,backend,collector,alive,
+                                            observation=observation,learned_ceiling=learned_ceiling)
+                                cycle.holds=holds
+                                cycle.sequence=steps
+                                cycle.start(minimum_counters=previous[1])
+                                resumed_receipt=cycle.rotation_receipt()
+                                if resumed_receipt is None or cycle.pause_receipt(initial)!=resumed_receipt:
+                                    raise ValueError('Operating resume settlement changed')
+                                rotations+=1
+                                progress()
                 try:
                     if wan_pause is not None:
                         recover_wan(stack,*wan_pause)

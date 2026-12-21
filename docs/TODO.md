@@ -1224,3 +1224,26 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   hypothesis, not proof of the specific ctime exception or initiating job.
 - [ ] Freeze and verify the RC6 test candidate: package gate, stopped acceptance,
   explicit reviewed receipt retirement, controlled install, next scheduled reload.
+
+
+## RC8 — operating rate continuity (2026-12-21)
+
+- [x] Diagnose RC7: the nightly reload completed in 130 s without exiting,
+  but the runtime remained on the configured 155/30 pair and later revoked
+  the previously confirmed 190.568 Mbit/s download advice after an
+  inconclusive trial. Directional load switching must not erase good data.
+- [x] Keep a distinct root-private, exact-scope settled operating rate
+  checkpoint; coalesce positive changes, flush on settled boundaries and
+  persist real decreases promptly. No trial rates or historical log replay.
+- [x] Guard startup/verified reload resume on fresh clean full RTT readiness,
+  exact scope, age, native identity and quorum; reap worker and journal
+  each direction independently with original configured recovery anchor.
+- [x] Add virtual regression cases for idle resume, no-reference wait, scope
+  mismatch, expiry, partial write/stop, counter/history rebase and real
+  reload checkpoint continuity.
+- [ ] Native target exact-commit acceptance; confirm idle restart recovery
+  and next overnight filter reload restores the saved operating limits
+  without saturated traffic. Test full reboot with fresh idle RTT reference,
+  changed WAN identity, storage failure, and intentional config changes.
+- [ ] Observe extended real traffic, actual disk writes and CPU; no
+  stable publication before controlled native validation.
