@@ -1643,6 +1643,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 pause_notice(outcome)
                             elif reason in ('config_lock_busy','wan_route_unavailable'):
                                 pause_notice(outcome,reason)
+                            elif reason in sqm.CONTROLLER_RECOVERY_REASONS:
+                                pause_notice(outcome,'controller_recovery')
                             sqm.emit(event='isolated_measurement_resync',outcome=outcome,reason=reason)
                         def pending_rollback_notice(intent):
                             # Recovery is a transaction, not a throughput or
@@ -1702,6 +1704,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 lifecycle_notice=sqm.emit if config.count is None else None,
                                 extended_quorum_wait=quorum_wait if config.count is None else None,
                                 recover_worker_exit=config.count is None,
+                                recover_controller_fault=config.count is None,
                                 observation=verify_identity.observation if config.count is None else nullcontext,
                                 config_wait=quorum_wait if config.count is None else None,
                                 wan_wait=quorum_wait if config.count is None else None,

@@ -159,7 +159,8 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                  measurement_epochs=None,recover_probe_transport=False,
                  recover_pending_quorum=False,pending_rollback_notice=None,
                  preserve_calibration=False,calibration_generation=None,
-                 resume_target=None,resume_low=20.,resume_notice=None):
+                 resume_target=None,resume_low=20.,resume_notice=None,
+                 recover_controller_fault=False):
     """Experimental broker run with finite worker epochs; None means until stopped.
 
     worker(rates,holds,budget) is a trusted context-manager factory yielding
@@ -172,7 +173,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     from regulation_cycle import Cycle,config_lock_busy,wan_route_missing,RouteRebindBoundary,StopBeforeDispatch
     from adaptive_sqm import RouteUnavailable
     from identity_system import IdentitySourceError
-    from worker_runtime import WorkerExited
+    from worker_runtime import WorkerExited,WorkerLaunchUnavailable
+    from controller_client import ControllerSampleInterrupted
+    from controller_bridge import CommittedAckLost
+    controller_reasons=ControllerSampleInterrupted.REASONS+CommittedAckLost.REASONS
     from trusted_measurements import (Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
                                       ProbeTransportBoundary)
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
@@ -239,6 +243,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             (calibration_generation is not None and
              (not preserve_calibration or pause_boundary is None or not callable(calibration_generation)))):
         raise ValueError('Invalid calibration preservation policy')
+    if (type(recover_controller_fault) is not bool or
+            (recover_controller_fault and (not recover_pending_quorum or measurement_epochs is not None))):
+        raise ValueError('Controller recovery requires explicit pending quorum recovery')
+    controller_attempts=0
+    controller_healthy_since=None
     probe_recovered=False
     reload_times=[]
 
@@ -304,8 +313,49 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             alive()
         return client,checked
 
+    def controller_backoff():
+        nonlocal controller_attempts,controller_healthy_since
+        delays=(2.,5.,15.,30.,60.,120.,300.)
+        delay=delays[min(controller_attempts,len(delays)-1)]
+        controller_attempts+=1
+        controller_healthy_since=None
+        return delay
+
+    def controller_pause(stack,reason):
+        if (not recover_controller_fault or reason not in controller_reasons or
+                not cycle.client.closed or policy.closed or backend.authorized is not None or
+                backend.dispatch_check is not None):
+            raise ValueError('Controller recovery state unresolved')
+        now=policy.clock()
+        pending_gain=backend.gain.probe is not None
+        receipt=cycle.pause_receipt(initial,pending_gain=pending_gain)
+        previous=collector.previous
+        if previous is None or previous[2]!=policy.rates:
+            raise ValueError('Controller recovery counter epoch unavailable')
+        holds=cycle.rotation_holds()
+        resync_notice('started',reason)
+        stack.close()
+        retain=(preserve_calibration and collector.calibrated_reference() and
+                (pause_boundary is None or calibration_generation is not None))
+        original_generation=calibration_generation() if retain and calibration_generation is not None else None
+        if retain and calibration_generation is not None and original_generation is None:
+            retain=False
+        if retain:
+            collector.reset_interval()
+        else:
+            collector.discard_calibration()
+        if pending_gain:
+            backend.gain.failed=True
+            backend.gain.before.clear()
+            backend.gain.after.clear()
+        else:
+            backend.gain.reset()
+        return (receipt,previous[1],holds,now,pending_gain,retain,original_generation,
+                reason,now+controller_backoff())
+
     def recover_quorum(stack,receipt,counters,holds,started,pending_gain=False,
-                       retain_calibration=False,original_generation=None):
+                       retain_calibration=False,original_generation=None,
+                       reason='probe_quorum_lost',spawn_after=None):
         """No worker or writes while waiting; release vendor lock between polls."""
         nonlocal commits
         consecutive=0
@@ -374,30 +424,52 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         receipt,rollback=cycle.rollback_paused_gain(initial,receipt,stopping)
                         commits+=1
                         i=('down','up').index(rollback.direction)
-                        notice('isolated_probe_rollback',reason='probe_quorum_lost',outcome='completed',
+                        notice('isolated_probe_rollback',reason=reason,outcome='completed',
                                direction=rollback.direction,before_mbps=rollback.previous[i]/1000,
                                after_mbps=rollback.desired[i]/1000,
                                limit_mbps=[v/1000 for v in rollback.desired])
                         if pending_rollback_notice is not None:
                             pending_rollback_notice(rollback)
                         holds=cycle.rotation_holds()
+                        if reason in controller_reasons:
+                            # The old endpoint is closed. Advance only the
+                            # broker-side receipt mirror, never send an ACK.
+                            cycle.client.rates=list(policy.rates)
+                            pending_gain=False
                         if stopping():
                             raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
                     # A completed pause is not permission to learn RTT under
                     # load. Keep only the existing idle reference when all
                     # original-epoch checks survived the interruption.
                     # Elapsed time alone is not evidence of a changed path.
-                    client,alive=enter(stack,holds)
+                    if spawn_after is not None and policy.clock()<spawn_after:
+                        progress()
+                        continue
+                    try:
+                        client,alive=enter(stack,holds)
+                    except WorkerLaunchUnavailable as exc:
+                        if reason not in controller_reasons or extended_quorum_wait is None:
+                            raise
+                        # session() has already reaped any partially started
+                        # child. Retry ONLY known transient launch problems.
+                        stack.close()
+                        delay=controller_backoff()
+                        spawn_after=policy.clock()+delay
+                        consecutive=0
+                        notice('isolated_controller_retry',outcome='waiting',reason=exc.reason,
+                               retry_seconds=delay)
+                        progress()
+                        continue
                     cycle.replace_worker(client,alive,receipt,holds,
                                          reset_measurements=not retain_calibration,minimum_counters=counters)
                     if preserve_calibration:
-                        notice('isolated_calibration_recovery',reason='probe_quorum_lost',
+                        notice('isolated_calibration_recovery',reason=reason,
                                outcome='preserved' if retain_calibration else 'relearn')
                     if extended_quorum_wait is None and policy.clock()>=deadline:
                         raise ValueError('Quorum pause deadline exceeded')
                     if not pending_gain:
                         finish_pause_generation(stamp)
-                    resync_notice('completed','probe_quorum_lost')
+                    resync_notice('completed',reason)
                     progress()
                     return
                 progress()
@@ -627,7 +699,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     # Only a kernel-observed exit before any sample collection
                     # or IPC dispatch is eligible. Never catch exit from step(),
                     # ACK processing or startup/replacement verification.
-                    if recover_worker_exit:
+                    if recover_worker_exit and not recover_controller_fault:
                         try:
                             cycle.alive()
                         except WorkerExited as exc:
@@ -670,7 +742,10 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                        allow_wan_pause=wan_wait is not None,
                                        allow_orderly_stop=local_shutdown,
                                        **({'awaiting_operating_resume':True} if resume_pending else {}),
-                                       **({'allow_probe_renewal':True} if recover_probe_transport else {}))
+                                       **({'allow_probe_renewal':True} if recover_probe_transport else {}),
+                                       **({'allow_controller_recovery':True} if recover_controller_fault else {}))
+                    except ControllerSampleInterrupted as exc:
+                        pause=controller_pause(stack,exc.reason)
                     except ProbeTransportBoundary as exc:
                         if not recover_probe_transport or probe_recovered or stopping() or policy.closed:
                             raise
@@ -827,7 +902,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         gains+=int(row['gain_confirmed'])
                         publish(row)
                         progress()
-                        if resume_pending:
+                        if cycle.controller_interruption is not None:
+                            pause=controller_pause(stack,cycle.controller_interruption)
+                        if pause is None and recover_controller_fault:
+                            if controller_healthy_since is None:
+                                controller_healthy_since=policy.clock()
+                            elif policy.clock()-controller_healthy_since>=300.:
+                                controller_attempts=0
+                        if pause is None and resume_pending:
                             target=resume_target()
                             # A new real regulation write always wins over a
                             # remembered startup pair. Never override it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.17.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.17.0-rc9: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,10 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.17.0-rc8"
+VERSION = "1.17.0-rc9"
+CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
+    'controller_sample_eof','controller_sample_io','controller_worker_sigkill',
+    'controller_ack_timeout','controller_ack_eof','controller_ack_io')
 # Advisory only; no native write or recovery authority.
 LEARNED_RATE_MAX_AGE = 7 * 86400
 LEARNED_RATE_CHANGED_EPOCH_MAX_AGE = 3 * 86400
@@ -2549,7 +2552,7 @@ def isolated_pause_reason(state,status,now):
                 type(row['schema']) is not int or row['schema']!=1 or
                 row['session']!=session or type(row['broker_pid']) is not int or
                 row['broker_pid']!=broker or type(row['supervisor_pid']) is not int or
-                row['supervisor_pid']!=supervisor or row['reason'] not in ('probe_quorum_lost','config_lock_busy','wan_route_unavailable','firewall_reload_pending') or
+                row['supervisor_pid']!=supervisor or row['reason'] not in ('probe_quorum_lost','config_lock_busy','wan_route_unavailable','firewall_reload_pending','controller_recovery') or
                 type(row['started_at']) not in (int,float) or not 0<=now-row['started_at']<=10**10 or
                 type(heartbeat.get('schema')) is not int or type(heartbeat.get('broker_pid')) is not int or
                 heartbeat!=dict(schema=1,session=session,broker_pid=broker) or

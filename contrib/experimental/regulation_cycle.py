@@ -8,6 +8,8 @@ import json
 from contextlib import nullcontext
 
 import controller_bridge
+from controller_client import ControllerSampleInterrupted
+from worker_runtime import WorkerExited
 import broker_ipc
 from broker_policy import DIRECTIONS,CounterEpochFault
 from sqm_controller import NO_GAIN_RETRY_MAX
@@ -54,6 +56,7 @@ class Cycle:
         self.holds=(0.,0.)
         self.confirmed_rotation_write=None
         self.confirmed_rotation_at=None
+        self.controller_interruption=None
         self.adverse_rotation_until=(policy.last_write-self.origin+NO_GAIN_RETRY_MAX
             if math.isfinite(policy.last_write) else 0.)
 
@@ -260,20 +263,22 @@ class Cycle:
             else:
                 self.collector.prime(self.policy.rates,minimum_counters=minimum_counters)
             self.backend.gain.reset()
+            self.controller_interruption=None
         except BaseException:
             self.close()
             raise
 
     def step(self,*,allow_timing_resync=False,allow_quorum_pause=False,allow_config_pause=False,
              allow_wan_pause=False,allow_orderly_stop=False,allow_probe_renewal=False,
-             awaiting_operating_resume=False):
+             awaiting_operating_resume=False,allow_controller_recovery=False):
         pre_dispatch=True
+        controller_dispatch=False
         local_measurement_fault=False
         local_probe_fault=False
         local_config_fault=False
         local_wan_fault=False
         try:
-            if not self.started:
+            if not self.started or self.controller_interruption is not None:
                 raise ValueError('Regulation cycle not started')
             # Cache eligibility ends before any worker dispatch, proposal,
             # journal mutation, gain confirmation or privileged write.
@@ -329,7 +334,9 @@ class Cycle:
             if allow_orderly_stop:
                 self.alive()
             pre_dispatch=False
+            controller_dispatch=True
             self.client.step(row)
+            controller_dispatch=False
             committed=False
             confirmed=False
             rollback=False
@@ -367,7 +374,22 @@ class Cycle:
                     raise ValueError('Write counter epoch unavailable')
                 self.backend.dispatch_check=still_fresh
                 try:
-                    controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh)
+                    controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh,
+                        **({'allow_ack_recovery':True} if allow_controller_recovery else {}))
+                except controller_bridge.CommittedAckLost as exc:
+                    # Only the trusted execute result settles this transition.
+                    # Retire the dead IPC endpoint; never pretend the worker
+                    # acknowledged it, reuse a proposal, or replay a write.
+                    intent=exc.intent
+                    if (not allow_controller_recovery or not self.client.closed or
+                            p.closed or p.pending is not None or self.backend.prepared is not None or
+                            self.backend.authorized is not None or
+                            tuple(self.client.rates)!=intent.previous or p.rates!=intent.desired or
+                            self.client.pending is None or self.client.pending[:2]!=(i,rate)):
+                        raise ValueError('Controller acknowledgement recovery unsettled') from exc
+                    self.client.rates=list(intent.desired)
+                    self.client.pending=None
+                    self.controller_interruption=exc.reason
                 finally:
                     self.backend.dispatch_check=None
                 committed=True
@@ -404,6 +426,20 @@ class Cycle:
                         **({'low_demand_observation':True} if low_only else {}),
                         probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
                         verified_rollback=committed and rollback)
+        except ControllerSampleInterrupted:
+            if not (allow_controller_recovery and controller_dispatch and self.client.closed and
+                    not self.policy.closed and self.policy.pending is None and
+                    self.client.pending is None and self.backend.prepared is None):
+                self.close()
+            raise
+        except WorkerExited as exc:
+            if (allow_controller_recovery and pre_dispatch and exc.recoverable and
+                    not self.policy.closed and self.policy.pending is None and
+                    self.client.pending is None and self.backend.prepared is None):
+                self.client.close()
+                raise ControllerSampleInterrupted('controller_worker_sigkill') from exc
+            self.close()
+            raise
         except StopBeforeDispatch:
             if not (allow_orderly_stop and pre_dispatch):
                 self.close()

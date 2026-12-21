@@ -32,6 +32,16 @@ class WorkerExited(ValueError):
         return type(self.status) is int and self.status==-signal.SIGKILL
 
 
+class WorkerLaunchUnavailable(ValueError):
+    """Known transient launch failure; never a malformed sandbox handshake."""
+    REASONS=('worker_launch_resource','worker_launch_timeout','worker_launch_sigkill')
+    def __init__(self,reason):
+        if reason not in self.REASONS:
+            raise ValueError('Unknown worker launch interruption')
+        super().__init__(reason)
+        self.reason=reason
+
+
 MAX_SAMPLES=3600
 DEFAULT_THRESHOLDS=(20.,30.,50.)
 PINNED_CONTROLLER=None
@@ -186,16 +196,33 @@ def session(uid,gid,count,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,hold
     """FreeBSD-only bounded worker lifecycle, no service account creation."""
     if platform.system()!='FreeBSD':
         raise ValueError('Native Capsicum required')
-    parent,child=socket.socketpair()
+    try:
+        parent,child=socket.socketpair()
+    except OSError as exc:
+        if exc.errno not in controller_client.RESOURCE_ERRNOS:
+            raise
+        raise WorkerLaunchUnavailable('worker_launch_resource') from exc
     with parent,child:
-        proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned,
-                   diagnostic_history=False)
+        try:
+            proc=start(child,uid,gid,count,True,rates,floors,caps,thresholds,holds=holds,learned=learned,
+                       diagnostic_history=False)
+        except OSError as exc:
+            if exc.errno not in controller_client.RESOURCE_ERRNOS:
+                raise
+            raise WorkerLaunchUnavailable('worker_launch_resource') from exc
         client=None
         active=False
         try:
             child.close()
             client=controller_client.Client(parent,rates,floors,caps)
-            ready(parent,True)
+            try:
+                ready(parent,True)
+            except TimeoutError as exc:
+                raise WorkerLaunchUnavailable('worker_launch_timeout') from exc
+            except EOFError as exc:
+                if proc.poll()==-signal.SIGKILL:
+                    raise WorkerLaunchUnavailable('worker_launch_sigkill') from exc
+                raise
             def alive():
                 if not active:
                     raise ValueError('Worker session retired')

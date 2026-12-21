@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.0-rc9 — controlled target candidate (not released)
+- Recover known controller sample gaps, IPC deadlines/disconnects and pre-dispatch SIGKILL by retiring the isolated child, pinning the exact live recovery receipt, and waiting for two fresh quorum observations before replacement. Preserve valid same-generation RTT reference and settled operating rates; never replay a sample or write.
+- If a verified transaction completed before the acknowledgement was lost, publish the broker-confirmed result, never reuse the old IPC session, and roll back only a durable unconfirmed increase once fresh quorum and the original ownership proof are available. Malformed frames, untrusted proposals, unexpected native rates and ambiguous transactions remain terminal.
+- Extend retry delay to five minutes for repeated controller interruptions and known resource/timeout failures while launching a replacement. Distinguish controller recovery and retry events in diagnostics; terminal error messages remain redacted. Actual FreeBSD worker death, memory pressure and overnight reload tests remain required.
+
 ## 1.17.0-rc8 — controlled target candidate (not released)
 - Separately checkpoint exact, settled operating rates per direction after independently confirmed gains or verified congestion reductions. Batch positive changes for five minutes and flush at clean stop/epoch boundaries; reductions persist immediately. Never persist tentative gains, refresh old entries from idle traffic, or treat historical logs/advisory peaks as operating authority.
 - After startup or verified configured reload, restore an unexpired exact-scope operating checkpoint with a fresh clean full RTT observation and native quorum; no saturated traffic or speedtest needed. Reap the prior worker, journal and independently verify each directional mutation, retain the original configured recovery anchor, discard mixed-rate measurements, then start a fresh worker. A new genuine regulation write supersedes startup resume. New boot still requires a valid fresh RTT reference; changed source, route, topology or bounds and old checkpoints cannot authorize resume.

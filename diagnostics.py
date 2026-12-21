@@ -21,7 +21,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
     'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
-    'isolated_measurement_resync','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
+    'isolated_measurement_resync','isolated_controller_retry','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint',
     'isolated_operating_checkpoint','isolated_operating_resume'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
@@ -74,20 +74,26 @@ def project_event(row):
                 any(num(v) is None or not .001<=v<=sqm.TECH_MAX for v in limit)):
             return None
         return dict(out,outcome=row['outcome'],limit_mbps=limit)
+    if row['event']=='isolated_controller_retry':
+        if (row.get('outcome')!='waiting' or row.get('reason') not in
+                ('worker_launch_resource','worker_launch_timeout','worker_launch_sigkill') or
+                num(row.get('retry_seconds')) not in (2.,5.,15.,30.,60.,120.,300.)):
+            return None
+        return dict(out,outcome='waiting',reason=row['reason'],retry_seconds=row['retry_seconds'])
     if row['event']=='isolated_calibration_checkpoint':
         if row.get('outcome') not in ('saved','restored'):
             return None
         return dict(out,outcome=row['outcome'])
     if row['event']=='isolated_calibration_recovery':
         reason,outcome=(row.get(k) for k in ('reason','outcome'))
-        if (reason not in ('probe_quorum_lost','counter_interval_short','counter_interval_long') or
+        if (reason not in ('probe_quorum_lost','counter_interval_short','counter_interval_long')+sqm.CONTROLLER_RECOVERY_REASONS or
                 outcome not in ('preserved','relearn')):
             return None
         return dict(out,reason=reason,outcome=outcome)
     if row['event']=='isolated_probe_rollback':
         reason,outcome,direction=(row.get(k) for k in ('reason','outcome','direction'))
         before,after,limit=(row.get(k) for k in ('before_mbps','after_mbps','limit_mbps'))
-        if (reason!='probe_quorum_lost' or outcome!='completed' or direction not in ('down','up') or
+        if (reason not in ('probe_quorum_lost',)+sqm.CONTROLLER_RECOVERY_REASONS or outcome!='completed' or direction not in ('down','up') or
                 num(before) is None or num(after) is None or not .001<=after<before<=sqm.TECH_MAX or
                 type(limit) is not list or len(limit)!=2 or
                 any(num(v) is None or not .001<=v<=sqm.TECH_MAX for v in limit) or
@@ -169,7 +175,7 @@ def project_event(row):
     if type(row.get('mixed_load')) is bool: out['mixed_load']=row['mixed_load']
     return out
 
-PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy','firewall_reload_pending')
+PAUSE_REASONS=('probe_quorum_lost','wan_route_unavailable','config_lock_busy','firewall_reload_pending','controller_recovery')
 PAUSE_BOUNDARIES=frozenset(('startup','preflight_ready','supervisor_started',
     'supervisor_finished','supervisor_fatal','isolated_runtime_fault','fatal',
     'restored','active_finished','observe_finished','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery'))
@@ -190,7 +196,7 @@ def pause_history(events):
     def abandon():
         nonlocal pending
         if pending is not None:
-            result[pending[0]]['incomplete']+=1
+            result['controller_recovery' if pending[0] in sqm.CONTROLLER_RECOVERY_REASONS else pending[0]]['incomplete']+=1
             pending=None
     for row in events:
         try:
@@ -211,7 +217,7 @@ def pause_history(events):
             continue
         reason=row.get('reason')
         outcome=row.get('outcome')
-        if reason not in PAUSE_REASONS:
+        if reason not in PAUSE_REASONS+sqm.CONTROLLER_RECOVERY_REASONS:
             # A different recovery cannot be paired with a previous pause.
             abandon()
             continue
@@ -228,7 +234,7 @@ def pause_history(events):
                 abandon()
                 unmatched+=1
                 continue
-            item=result[reason]
+            item=result['controller_recovery' if reason in sqm.CONTROLLER_RECOVERY_REASONS else reason]
             item['completed']+=1
             item['total_seconds']+=seconds
             item['last_seconds']=seconds

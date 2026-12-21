@@ -3,8 +3,37 @@
 No privileged writer is supplied here. A caller must independently
 authorize, journal, execute and verify a write before acknowledging it.
 """
+import errno
+
 import broker_ipc
 import controller_channel as channel
+
+
+# Only known transport failures may retire a worker at a trusted boundary.
+# Invalid frames, inconsistent rates/sequences or invalid proposals remain fatal.
+RESOURCE_ERRNOS=frozenset((errno.ENOMEM,errno.ENOBUFS,errno.EAGAIN))
+TRANSPORT_ERRNOS=RESOURCE_ERRNOS|frozenset((errno.EPIPE,errno.ECONNRESET,
+    errno.ECONNABORTED,errno.ENOTCONN,errno.ETIMEDOUT))
+
+def transport_reason(exc):
+    if isinstance(exc,TimeoutError):
+        return 'timeout'
+    if isinstance(exc,EOFError):
+        return 'eof'
+    if isinstance(exc,OSError) and exc.errno in TRANSPORT_ERRNOS:
+        return 'io'
+    return None
+
+
+class ControllerSampleInterrupted(ValueError):
+    """No proposal was accepted and no native transaction was dispatched."""
+    REASONS=('controller_sample_gap','controller_sample_timeout',
+        'controller_sample_eof','controller_sample_io','controller_worker_sigkill')
+    def __init__(self,reason):
+        if reason not in self.REASONS:
+            raise ValueError('Unknown controller interruption')
+        super().__init__(reason)
+        self.reason=reason
 
 
 class Client:
@@ -45,9 +74,12 @@ class Client:
             channel.sample(row,self.sequence+1)
             if 'learned_ceiling' in row:
                 channel.learned_ceiling(row['learned_ceiling'],self.floors,self.caps)
-            if row['rates']!=self.rates or row['at']<=self.last_at or (
-                    self.sequence and row['at']-self.last_at>5):
+            if row['rates']!=self.rates or row['at']<=self.last_at:
                 raise ValueError('Measurement epoch changed')
+            if self.sequence and row['at']-self.last_at>5:
+                # The local counter interval can be fresh after a slow
+                # write/reprime even though the old worker's clock has a gap.
+                raise ControllerSampleInterrupted('controller_sample_gap')
             if not row['quorum']:
                 self.missing+=1
                 self.recovery=0
@@ -57,7 +89,13 @@ class Client:
                 self.recovery+=1
                 if self.recovery>=2:
                     self.missing=self.recovery=0
-            response=self.exchange(row)
+            try:
+                response=self.exchange(row)
+            except (OSError,EOFError) as exc:
+                reason=transport_reason(exc)
+                if reason is None:
+                    raise
+                raise ControllerSampleInterrupted('controller_sample_'+reason) from exc
             decision=channel.proposal(response,row['sequence'],self.rates,self.floors,self.caps)
             if self.missing and decision is not None:
                 raise ValueError('Proposal without recovered quorum')

@@ -249,6 +249,19 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(h['reasons']['wan_route_unavailable']['incomplete'],2)
         self.assertIsNone(h['reasons']['wan_route_unavailable']['last_seconds'])
 
+    def test_controller_recovery_history_preserves_exact_pairing(self):
+        def e(second,outcome,reason):
+            return dict(ts=f'2026-12-13T10:00:{second:02d}+00:00',
+                        event='isolated_measurement_resync',outcome=outcome,reason=reason)
+        h=d.pause_history([e(0,'started','controller_sample_gap'),
+                           e(4,'completed','controller_sample_gap'),
+                           e(6,'started','controller_ack_eof'),
+                           e(9,'completed','controller_sample_eof')])
+        self.assertEqual(h['reasons']['controller_recovery']['completed'],1)
+        self.assertEqual(h['reasons']['controller_recovery']['total_seconds'],4.)
+        self.assertEqual(h['reasons']['controller_recovery']['incomplete'],1)
+        self.assertEqual(h['unmatched_completions'],1)
+
     def test_pause_history_refuses_backward_clock_and_cross_reason(self):
         start=dict(ts=STAMP,event='isolated_measurement_resync',
                    outcome='started',reason='wan_route_unavailable')

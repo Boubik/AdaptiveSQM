@@ -53,7 +53,7 @@ class RotationTests(unittest.TestCase):
     def run_cycle(self,count=64,**kwargs):
         return session_lifecycle.run_rotating(self.v.policy,self.v.backend,self.v.collector,
             self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
-            publish=self.rows.append,progress=lambda:None,worker_budget=32,rotate_at=20,**kwargs)
+            publish=self.rows.append,progress=lambda:None,worker_budget=kwargs.pop("worker_budget",32),rotate_at=kwargs.pop("rotate_at",20),**kwargs)
 
     def test_idle_startup_resumes_checkpoint_after_fresh_baseline_and_restores_anchor(self):
         self.enable_local_shutdown_fixture()
@@ -752,6 +752,154 @@ class RotationTests(unittest.TestCase):
                            quorum_wait=lambda:self.fail('unsafe wait'))
         self.assertIn('unconfirmed_increase',self.v.journal())
         self.assertEqual(self.v.writes,[(0,205.)])
+
+    def test_controller_gap_after_verified_rollback_recovers_at_same_rates(self):
+        notices=[]
+        events=[]
+        slowed=[]
+        original=LocalClient.exchange
+        def exchange(client,row):
+            result=original(client,row)
+            if row['kind']=='applied' and row['rates']==[200000,40000] and not slowed:
+                slowed.append(True)
+                self.v.now+=5.5
+            return result
+        def wait():
+            traffic=(.5,.5) if self.v.now<16 or self.v.live[1][0]>200 or slowed else (195.,1.)
+            self.v.advance(traffic)
+        self.wait=wait
+        with patch.object(LocalClient,'exchange',exchange):
+            result=self.run_cycle(count=40,worker_budget=40,rotate_at=28,resync_notice=lambda *r:notices.append(r),
+                quorum_wait=lambda:self.v.advance((.1,.1)),recover_pending_quorum=True,
+                recover_controller_fault=True,preserve_calibration=True,
+                lifecycle_notice=lambda **r:events.append(r))
+        self.assertEqual(slowed,[True])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual(result['commits'],2)
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(notices,[('started','controller_sample_gap'),('completed','controller_sample_gap')])
+        self.assertIn(dict(event='isolated_calibration_recovery',
+                           reason='controller_sample_gap',outcome='preserved'),events)
+        self.assertTrue(all(r['baseline_ready'] for r in self.rows[15:]))
+        self.assertFalse(self.v.path.exists())
+
+    def test_controller_ack_loss_after_gain_rolls_back_exactly_once(self):
+        notices=[]
+        rollbacks=[]
+        lost=[]
+        original=LocalClient.exchange
+        def exchange(client,row):
+            if row['kind']=='applied' and row['rates'][0]>200000 and not lost:
+                lost.append(True)
+                raise EOFError('fixture worker died after native commit')
+            return original(client,row)
+        def wait():
+            traffic=(.5,.5) if self.v.now<16 or lost else (195.,1.)
+            self.v.advance(traffic)
+        self.wait=wait
+        with patch.object(LocalClient,'exchange',exchange):
+            result=self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
+                quorum_wait=lambda:self.v.advance((.1,.1)),recover_pending_quorum=True,
+                recover_controller_fault=True,preserve_calibration=True,
+                pending_rollback_notice=rollbacks.append)
+        self.assertEqual(lost,[True])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual(result['commits'],2)
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(len(rollbacks),1)
+        self.assertEqual(notices,[('started','controller_ack_eof'),('completed','controller_ack_eof')])
+        self.assertFalse(self.v.path.exists())
+
+    def test_controller_sample_loss_and_invalid_response_are_distinct(self):
+        original=LocalClient.exchange
+        for error,recover in ((TimeoutError('fixture stall'),True),
+                              (ValueError('fixture malformed response'),False)):
+            with self.subTest(recover=recover):
+                self.setUp()
+                attempts=[]
+                notices=[]
+                self.wait=lambda:self.v.advance((.5,.5))
+                def exchange(client,row):
+                    if row['kind']=='sample' and not attempts and self.v.now>=17:
+                        attempts.append(True)
+                        raise error
+                    return original(client,row)
+                def run():
+                    return self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
+                        quorum_wait=lambda:self.v.advance((.1,.1)),recover_pending_quorum=True,
+                        recover_controller_fault=True,preserve_calibration=True)
+                with patch.object(LocalClient,'exchange',exchange):
+                    if recover:
+                        self.assertTrue(run()['ok'])
+                        self.assertEqual(notices,[('started','controller_sample_timeout'),
+                                                  ('completed','controller_sample_timeout')])
+                        self.assertFalse(self.v.path.exists())
+                    else:
+                        with self.assertRaisesRegex(ValueError,'fixture malformed'):
+                            run()
+                        self.assertEqual(notices,[])
+                        self.assertTrue(self.v.path.exists())
+                self.assertEqual(attempts,[True])
+                self.assertEqual(self.v.writes,[])
+
+    def test_controller_recovery_retries_transient_launch_with_backoff(self):
+        notices=[]
+        events=[]
+        launches=[]
+        failures=[]
+        original=LocalClient.exchange
+        worker=self.worker
+        @contextmanager
+        def flaky_worker(*args):
+            launches.append(self.v.now)
+            if self.clients and len(failures)<2:
+                failures.append(True)
+                raise worker_runtime.WorkerLaunchUnavailable('worker_launch_resource')
+            with worker(*args) as pair:
+                yield pair
+        def exchange(client,row):
+            if row['kind']=='sample' and self.v.now>=17 and not failures:
+                raise EOFError('fixture worker lost')
+            return original(client,row)
+        def paused(seconds):
+            self.v.advance((.1,.1))
+            self.v.now+=seconds-1
+        self.worker=flaky_worker
+        self.wait=lambda:self.v.advance((.5,.5))
+        with patch.object(LocalClient,'exchange',exchange):
+            result=self.run_cycle(count=20,resync_notice=lambda *r:notices.append(r),
+                quorum_wait=lambda:self.v.advance((.1,.1)),extended_quorum_wait=paused,
+                recover_pending_quorum=True,recover_controller_fault=True,
+                lifecycle_notice=lambda **r:events.append(r))
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(failures),2)
+        self.assertGreaterEqual(launches[2]-launches[1],5.)
+        self.assertGreaterEqual(launches[3]-launches[2],15.)
+        self.assertEqual([x['retry_seconds'] for x in events if x['event']=='isolated_controller_retry'],[5.,15.])
+        self.assertEqual(notices,[('started','controller_sample_eof'),('completed','controller_sample_eof')])
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
+    def test_controller_recovery_refuses_changed_journal(self):
+        original=LocalClient.exchange
+        def exchange(client,row):
+            if row['kind']=='sample' and self.v.now>=17:
+                raise EOFError('fixture worker lost')
+            return original(client,row)
+        def paused():
+            from adaptive_sqm import atomic_json
+            row=self.v.journal()
+            row['allowed']=[[190.,40.]]
+            atomic_json(self.v.path,row)
+            self.v.advance((.1,.1))
+        self.wait=lambda:self.v.advance((.5,.5))
+        with patch.object(LocalClient,'exchange',exchange):
+            with self.assertRaises(ValueError):
+                self.run_cycle(count=40,resync_notice=lambda *r:None,quorum_wait=paused,
+                    recover_pending_quorum=True,recover_controller_fault=True)
+        self.assertEqual(len(self.clients),1)
+        self.assertEqual(self.v.writes,[])
+        self.assertTrue(self.v.path.exists())
 
     def test_pending_gain_quorum_loss_rolls_back_after_fresh_quorum(self):
         for direction in (0,1):

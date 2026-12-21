@@ -235,3 +235,36 @@ not migrated into write authority.
 The read-only trial report exposes `operating_rates` and the bounded
 `isolated_operating_checkpoint` / `isolated_operating_resume` events. Persisted
 rates in the report are historical, not proof of live scope or readiness.
+
+
+### RC9: recovery of an interrupted isolated controller (controlled candidate)
+
+A fresh counter interval can follow a slow write/rollback while the older
+controller sample clock exceeds its five-second window. RC9 treats that
+distinct gap, known IPC timeout/disconnect, and a kernel-observed pre-dispatch
+SIGKILL as eligible for controller replacement in continuous service mode.
+The old process is reaped; the broker retains its original exclusive lease
+and exact journal. Two fresh quorum observations, matching native ownership
+and non-regressed counters (or existing settled epoch reconciliation) are
+required before a replacement can regulate. Same-generation calibration is
+preserved only when its proof survives. Persistent operating checkpoints are
+unchanged.
+
+An acknowledgement lost **after** a fully verified broker transaction cannot
+authorize replay. If an upward experiment remains unconfirmed, only its
+exact journaled rollback may occur after original generation, receipt and
+fresh quorum checks. No unresolved write, unexpected live rate, malformed
+message, invalid proposal, or unknown process exit is automatically accepted.
+Repeated controller interruptions back off from two seconds to five minutes;
+known replacement-launch resource errors or readiness timeouts back off too.
+The service reports a controller recovery pause and continues verifying
+ownership rather than writing rates while awaiting replacement; an explicitly
+verified pending rollback is the sole exception. A broker/supervisor or host
+crash is a different failure boundary and can still require stopped recovery.
+A memory-exhausted machine may also fail to execute even read-only checks.
+
+Native trial evidence to collect: matching candidate commit, fresh readiness,
+controller recovery started/completed events and durations, retained checkpoint
+and observed shaper pair, no unconfirmed receipt after recovery, and a clean
+stop/start plus overnight firewall reload. Do not induce system-wide memory
+exhaustion on a production firewall.
