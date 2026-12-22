@@ -40,6 +40,10 @@ class RouteObservationChanged(ValueError):
     """Two valid route fingerprints differed in a read-only observation."""
 
 
+class EvidenceFreshnessExpired(ValueError):
+    """A read-only observation was coherent but too slow to authorize anything."""
+
+
 class Reader:
     """Collect route-bracketed, source-pinned, independently verified evidence.
 
@@ -80,6 +84,8 @@ class Reader:
                 raise RouteObservationChanged('Route or source changed during evidence collection')
             raise ValueError('Invalid route evidence')
         elapsed = self.clock()-started
-        if not math.isfinite(elapsed) or not 0 <= elapsed <= 2:
+        if not math.isfinite(elapsed) or elapsed<0:
             raise ValueError('Evidence collection exceeded freshness window')
+        if elapsed>2:
+            raise EvidenceFreshnessExpired('Evidence collection exceeded freshness window')
         return Evidence(fingerprint([self.source, before[0]]), route, before[1], started, True)

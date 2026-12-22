@@ -217,6 +217,112 @@ os._exit(92)
         self.assertEqual(self.v.journal(),old)
         self.assertEqual(sqm.bounded_private_json(archive,262144),{'unknown':True})
 
+    def startup_review(self):
+        return runtime.BootStartupReview(self.state,self.v.reader,self.config,self.guard,
+            lambda:self.stopping,Mock(),boot_check=lambda:self.boot)
+
+    def test_startup_waits_through_second_read_quorum_failure_before_archive(self):
+        from contextlib import contextmanager
+        old=self.v.journal()
+        prior=self.v.reader.collect
+        calls=[]
+        time=[0.]
+        held=[False]
+        waits=[]
+        @contextmanager
+        def hold(*args,**kwargs):
+            self.assertFalse(held[0])
+            held[0]=True
+            try:
+                yield 'vendor'
+            finally:
+                held[0]=False
+        def collect():
+            self.assertTrue(held[0])
+            calls.append(1)
+            if len(calls)==3:  # first outer read, first proof, second proof
+                raise sqm.WANInterrupted('fixture lost quorum','probe_quorum_lost')
+            return prior()
+        def sleep(seconds):
+            self.assertFalse(held[0])
+            self.assertEqual(self.v.journal(),old)
+            self.assertFalse((self.state/'last-boot-recovery.json').exists())
+            waits.append(seconds)
+            time[0]+=seconds
+        gate=SimpleNamespace(hold=hold)
+        review=self.startup_review()
+        with patch.object(self.v.reader,'collect',side_effect=collect),                 patch.object(sqm,'write_rate') as write,patch.object(sqm,'emit') as emit:
+            with runtime.startup_observation(gate,None,self.v.reader,
+                    stopping=lambda:False,progress=Mock(),retry=True,boot_review=review,
+                    clock=lambda:time[0],sleep=sleep) as (stamp,evidence):
+                self.assertEqual(stamp,'vendor')
+                self.assertEqual(evidence.rates,INITIAL)
+                self.assertFalse(self.v.path.exists())
+                self.assertTrue(held[0])
+            write.assert_not_called()
+            self.assertEqual([r.kwargs['event'] for r in emit.call_args_list],
+                             ['isolated_boot_recovery_wait','isolated_boot_recovery'])
+        self.assertEqual(sum(waits),2.)
+        self.assertEqual(len(calls),8)
+        self.assertEqual(sqm.bounded_private_json(self.state/'last-boot-recovery.json',262144)['journal'],old)
+
+    def test_boot_freshness_deferral_pins_exact_receipt_and_never_adopts_drift(self):
+        old=self.v.journal()
+        read=self.v.reader.collect
+        evidence=read()
+        review=self.startup_review()
+        with patch.object(self.v.reader,'collect',
+                          side_effect=runtime.broker_evidence.EvidenceFreshnessExpired('slow')):
+            with self.assertRaises(runtime.BootRecoveryDeferred) as exc:
+                review(evidence)
+            self.assertEqual(exc.exception.reason,'evidence_freshness_expired')
+        self.assertEqual(self.v.journal(),old)
+        self.assertFalse((self.state/'last-boot-recovery.json').exists())
+        sqm.atomic_json(self.v.path,dict(old,allowed=[[205.,40.]]))
+        with patch.object(self.v.reader,'collect',side_effect=AssertionError('no new proof')):
+            with self.assertRaisesRegex(ValueError,'Boot recovery observation changed'):
+                review(evidence)
+        self.assertEqual(self.v.writes,[])
+
+    def test_boot_archive_era_readiness_failure_is_terminal_and_retains_receipt(self):
+        old=self.v.journal()
+        original=self.v.reader.collect
+        evidence=original()
+        review=self.startup_review()
+        with patch.object(self.v.reader,'collect',side_effect=[
+                original(),original(),sqm.WANInterrupted('fixture','probe_quorum_lost')]):
+            # Third read follows durable archive, not a read-only deferral.
+            with self.assertRaises(sqm.WANInterrupted):
+                review(evidence)
+        self.assertEqual(self.v.journal(),old)
+        self.assertTrue((self.state/'last-boot-recovery.json').exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_same_boot_cannot_be_deferred_even_if_wan_is_unavailable(self):
+        self.boot=OLD_BOOT
+        evidence=self.v.reader.collect()
+        review=self.startup_review()
+        with patch.object(self.v.reader,'collect',
+                          side_effect=AssertionError('must refuse before polling')):
+            with self.assertRaisesRegex(ValueError,'Boot recovery provenance not verified'):
+                review(evidence)
+        self.assertTrue(self.v.path.exists())
+
+    def test_stop_during_boot_readiness_wait_preserves_old_receipt(self):
+        old=self.v.journal()
+        read=self.v.reader.collect
+        def sleep(seconds):
+            self.stopping=True
+        review=self.startup_review()
+        with patch.object(self.v.reader,'collect',side_effect=[
+                read(),sqm.WANInterrupted('fixture','probe_quorum_lost')]):
+            with runtime.startup_observation(None,None,self.v.reader,
+                    stopping=lambda:self.stopping,progress=Mock(),retry=True,
+                    boot_review=review,sleep=sleep) as result:
+                self.assertEqual(result,(None,None))
+        self.assertEqual(self.v.journal(),old)
+        self.assertFalse((self.state/'last-boot-recovery.json').exists())
+
     def test_kernel_boot_token_accepts_only_fixed_binary_payload(self):
         good=bytes(range(1,17))
         with patch.object(runtime.subprocess,'run',return_value=SimpleNamespace(stdout=good,stderr=b'')) as run:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.0-rc10 — controlled target candidate (not released)
+- Distinguish a journal from a previous kernel boot from an interrupted same-boot session in read-only reports, without exporting boot IDs or implying recovery authorization.
+- During a continuous isolated startup, tolerate known transient WAN and coherent-but-stale measurement failures before the first boot recovery archive attempt. Retain the exact old receipt and source, release the vendor lease between retries, preserve existing quorum, identity, configured-pair and bounds checks, and never retry an archive-era failure or unknown error.
+- Report boot readiness deferrals and preserve the operating checkpoint; no autostart setting, service mode or shaper configuration changes. Native restart acceptance is still required.
+
 ## 1.17.0-rc9 — controlled target candidate (not released)
 - Recover known controller sample gaps, IPC deadlines/disconnects and pre-dispatch SIGKILL by retiring the isolated child, pinning the exact live recovery receipt, and waiting for two fresh quorum observations before replacement. Preserve valid same-generation RTT reference and settled operating rates; never replay a sample or write.
 - If a verified transaction completed before the acknowledgement was lost, publish the broker-confirmed result, never reuse the old IPC session, and roll back only a durable unconfirmed increase once fresh quorum and the original ownership proof are available. Malformed frames, untrusted proposals, unexpected native rates and ambiguous transactions remain terminal.

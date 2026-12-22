@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.17.0-rc9: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.17.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.17.0-rc9"
+VERSION = "1.17.0-rc10"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -1579,6 +1579,20 @@ def read_json(path):
 
 def normalized(value):
     return json.loads(json.dumps(value))
+
+
+def kernel_boot_token():
+    """Private hash of the kernel boot ID; no wall-clock/reboot inference."""
+    try:
+        result=subprocess.run(['/sbin/sysctl','-b','kern.boot_id'],
+            env={'PATH':'/sbin:/bin:/usr/sbin:/usr/bin','LC_ALL':'C'},
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=3,check=True,
+            close_fds=True)
+        if len(result.stdout)==16 and not result.stderr and any(result.stdout):
+            return hashlib.sha256(result.stdout).hexdigest()
+    except (OSError,subprocess.SubprocessError):
+        pass
+    return None
 
 
 def valid_boot_epoch(row):

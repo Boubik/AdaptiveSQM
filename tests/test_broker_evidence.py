@@ -47,6 +47,14 @@ class BrokerEvidenceTests(unittest.TestCase):
         for clock in (Mock(side_effect=[10.,12.01]),Mock(side_effect=[10.,9.])):
             with self.assertRaises(ValueError): self.reader(clock=clock).collect()
 
+    def test_only_coherent_positive_freshness_overrun_has_retryable_type(self):
+        with self.assertRaises(ev.EvidenceFreshnessExpired):
+            self.reader(clock=Mock(side_effect=[10.,12.01])).collect()
+        for value in (9.,float('nan'),float('inf')):
+            with self.subTest(value=value),self.assertRaises(ValueError) as caught:
+                self.reader(clock=Mock(side_effect=[10.,value])).collect()
+            self.assertNotIsInstance(caught.exception,ev.EvidenceFreshnessExpired)
+
     def test_invalid_snapshot_rate_and_id(self):
         for live in (
                 ((1,1),LIVE[1],LIVE[2]),((0,1),LIVE[1],LIVE[2]),

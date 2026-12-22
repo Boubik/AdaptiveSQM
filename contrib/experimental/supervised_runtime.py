@@ -135,10 +135,35 @@ def reset_observation(backend,config,initial):
     return journal,configured,live
 
 
+class BootRecoveryDeferred(ValueError):
+    """Temporary loss of read-only readiness before the first archival write."""
+    def __init__(self,reason):
+        if reason not in ('wan_interface_missing','wan_no_ipv4','probe_route_mismatch',
+                          'probe_quorum_lost','route_changed','evidence_freshness_expired'):
+            raise ValueError('Unknown boot recovery deferral')
+        super().__init__('Boot recovery readiness deferred')
+        self.reason=reason
+
+
+def startup_readiness_reason(exc):
+    if isinstance(exc,broker_evidence.RouteObservationChanged):
+        return 'route_changed'
+    if isinstance(exc,broker_evidence.EvidenceFreshnessExpired):
+        return 'evidence_freshness_expired'
+    if isinstance(exc,(sqm.RouteUnavailable,sqm.WANInterrupted)) and exc.reason in (
+            'wan_interface_missing','wan_no_ipv4','probe_route_mismatch','probe_quorum_lost','route_changed'):
+        return exc.reason
+    return None
+
+
 @contextmanager
 def startup_observation(gate,epoch,reader,*,stopping,progress,retry=False,
-                        clock=time.monotonic,sleep=time.sleep):
-    """Retry only read-only startup readiness; never retry a body mutation."""
+                        clock=time.monotonic,sleep=time.sleep,boot_review=None):
+    """Retry only startup readiness and explicitly pre-archive boot deferrals.
+
+    The body of this context, all ambiguous observations, and any failure
+    after a durable archive attempt remain terminal.
+    """
     started=clock()
     while not stopping():
         progress()
@@ -157,18 +182,27 @@ def startup_observation(gate,epoch,reader,*,stopping,progress,retry=False,
             else:
                 try:
                     evidence=reader.collect()
-                except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged) as exc:
-                    if not retry or (not isinstance(exc,broker_evidence.RouteObservationChanged)
-                            and exc.reason not in ('wan_interface_missing','wan_no_ipv4',
-                                'probe_route_mismatch','probe_quorum_lost','route_changed')):
+                except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged,
+                        broker_evidence.EvidenceFreshnessExpired) as exc:
+                    if not retry or startup_readiness_reason(exc) is None:
                         raise
                 else:
                     if stopping():
                         break
-                    # Yield outside the catches above: the caller's journal
-                    # mutation or worker-start exception cannot enter retry.
-                    yield stamp,evidence
-                    return
+                    if boot_review is not None:
+                        try:
+                            evidence=boot_review(evidence)
+                        except BootRecoveryDeferred:
+                            if not retry:
+                                raise
+                        else:
+                            yield stamp,evidence
+                            return
+                    else:
+                        # Yield outside readiness catches: later mutations
+                        # and controller startup errors cannot be replayed.
+                        yield stamp,evidence
+                        return
         delay=2. if clock()-started<60. else 5.
         deadline=clock()+delay
         while not stopping() and clock()<deadline:
@@ -177,17 +211,7 @@ def startup_observation(gate,epoch,reader,*,stopping,progress,retry=False,
 
 
 def kernel_boot_token():
-    """Hash the kernel's random per-boot ID; wall-clock changes are irrelevant."""
-    try:
-        result=subprocess.run(['/sbin/sysctl','-b','kern.boot_id'],
-            env={'PATH':'/sbin:/bin:/usr/sbin:/usr/bin','LC_ALL':'C'},
-            stdin=subprocess.DEVNULL,capture_output=True,timeout=3,check=True,
-            close_fds=True)
-        if len(result.stdout)==16 and not result.stderr and any(result.stdout):
-            return sqm.hashlib.sha256(result.stdout).hexdigest()
-    except (OSError,subprocess.SubprocessError):
-        pass
-    return None
+    return sqm.kernel_boot_token()
 
 
 def boot_recovery_candidate(journal,boot,reader,config,live,configured):
@@ -235,15 +259,31 @@ def boot_recovery_candidate(journal,boot,reader,config,live,configured):
     return initial
 
 
-def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=kernel_boot_token):
+def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=kernel_boot_token,
+                         expected_journal=None,allow_readiness_retry=False,progress=lambda:None):
     """Caller owns supervisor/writer/vendor leases. Never restore old rates."""
     path=state/'recovery.json'
-    def read():
+    def read(*,pre_archive=False):
         guard()
         if stopping() or boot_check()!=boot or reader.sources()!=reader.source:
             raise ValueError('Boot recovery observation changed')
         journal=sqm.read_recovery(path)
-        evidence=reader.collect()
+        if expected_journal is not None and journal!=expected_journal:
+            raise ValueError('Boot recovery observation changed')
+        # A known different boot and unchanged source are required even to
+        # wait. Do not mask an invalid/same-boot journal behind WAN downtime.
+        receipt=journal.get('boot_epoch')
+        if (not broker_policy.token(boot) or not sqm.valid_boot_epoch(receipt) or
+                receipt['boot']==boot or receipt['source']!=reader.source):
+            raise ValueError('Boot recovery provenance not verified')
+        try:
+            evidence=reader.collect()
+        except (sqm.RouteUnavailable,sqm.WANInterrupted,broker_evidence.RouteObservationChanged,
+                broker_evidence.EvidenceFreshnessExpired) as exc:
+            reason=startup_readiness_reason(exc)
+            if pre_archive and allow_readiness_retry and reason is not None:
+                raise BootRecoveryDeferred(reason) from exc
+            raise
         live=reader.snapshot()
         signature,rates=broker_evidence.snapshot_fields(live)
         if (rates!=evidence.rates or evidence.identity!=broker_evidence.fingerprint(
@@ -258,9 +298,10 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
                 sqm.config_bytes()!=data or sqm.read_recovery(path)!=journal):
             raise ValueError('Boot recovery observation changed')
         guard()
+        progress()
         return journal,configured,live
-    first=read()
-    if read()!=first:
+    first=read(pre_archive=True)
+    if read(pre_archive=True)!=first:
         raise ValueError('Boot recovery observation changed')
     archive=state/'last-boot-recovery.json'
     if os.path.lexists(archive):
@@ -282,6 +323,47 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
     sqm.emit(event='isolated_boot_recovery',automatic=True,outcome='completed')
     signature,rates=broker_evidence.snapshot_fields(first[2])
     return broker_evidence.fingerprint([reader.source,signature]),first[1]['route'],rates
+
+
+
+class BootStartupReview:
+    """One startup admission; retain the exact old receipt across deferrals."""
+    def __init__(self,state,reader,config,guard,stopping,progress,*,boot_check=kernel_boot_token):
+        self.state,self.reader,self.config=Path(state),reader,config
+        self.guard,self.stopping,self.progress=guard,stopping,progress
+        self.boot_check=boot_check
+        self.boot=self.receipt=self.wait_reason=None
+
+    def __call__(self,evidence):
+        current_boot=self.boot_check()
+        if self.receipt is not None and current_boot!=self.boot:
+            raise ValueError('Boot recovery observation changed')
+        self.boot=current_boot
+        journal_path=self.state/'recovery.json'
+        if not os.path.lexists(journal_path):
+            if self.receipt is not None:
+                raise ValueError('Boot recovery observation changed')
+            return evidence
+        observed=sqm.read_recovery(journal_path)
+        if self.receipt is None:
+            self.receipt=observed
+        elif self.receipt!=observed:
+            raise ValueError('Boot recovery observation changed')
+        try:
+            recovered=retire_boot_recovery(self.state,self.reader,self.config,self.boot,
+                self.guard,self.stopping,boot_check=self.boot_check,expected_journal=self.receipt,
+                allow_readiness_retry=True,progress=self.progress)
+        except BootRecoveryDeferred as exc:
+            if self.wait_reason!=exc.reason:
+                sqm.emit(event='isolated_boot_recovery_wait',reason=exc.reason,outcome='waiting')
+                self.wait_reason=exc.reason
+            raise
+        # The archive has already been attempted. Never turn failure here
+        # into a retry of the archival transaction.
+        fresh=self.reader.collect()
+        if (fresh.identity,fresh.route,fresh.rates)!=recovered:
+            raise ValueError('Boot recovery observation changed')
+        return fresh
 
 
 def route_rebind_observation(backend,config,initial,*,allow_original_route=False,
@@ -1451,8 +1533,13 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     if config.count is None and not os.path.lexists(STATE/'recovery.json'):
                         return dict(schema=1,ok=True,reason='stopped',samples=sequence,restored=True)
                     raise ValueError('Stop requested before native epoch')
+                boot_review=(BootStartupReview(STATE,reader,config,
+                    lambda:(verify(),native_backend.lifecycle_guard()),stopping,progress,
+                    boot_check=kernel_boot_token) if config.count is None and epoch is None and
+                    expected_restart is None else None)
                 context=startup_observation(gate,epoch,reader,stopping=stopping,
-                    progress=progress,retry=config.count is None and epoch is None)
+                    progress=progress,retry=config.count is None and epoch is None,
+                    **({'boot_review':boot_review} if boot_review is not None else {}))
                 # Keep the vendor shared lock until the initial journal is
                 # durable. Do not hold it across worker waits.
                 with ExitStack() as stack:
@@ -1470,15 +1557,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             epoch=stamp
                         boot=None
                         if config.count is None:
-                            boot=kernel_boot_token()
+                            boot=boot_review.boot if boot_review is not None else kernel_boot_token()
                             if os.path.lexists(STATE/'recovery.json'):
-                                if expected_restart is not None:
-                                    raise ValueError('Existing recovery journal')
-                                recovered=retire_boot_recovery(STATE,reader,config,boot,
-                                    lambda:(verify(),native_backend.lifecycle_guard()),stopping)
-                                evidence=reader.collect()
-                                if (evidence.identity,evidence.route,evidence.rates)!=recovered:
-                                    raise ValueError('Boot recovery observation changed')
+                                raise ValueError('Existing recovery journal')
                         if config.count is None:
                             # Never adopt arbitrary externally adapted live
                             # rates as the original power-loss recovery target.

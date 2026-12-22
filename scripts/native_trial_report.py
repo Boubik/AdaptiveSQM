@@ -304,6 +304,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     journal_path=state/'recovery.json'
     recovery={'present':os.path.lexists(journal_path),
               'boot_provenance':False,
+              'journal_boot_relation':'unknown',
               'boot_archive_present':os.path.lexists(state/'last-boot-recovery.json')}
     if recovery['present']:
         journal=read(journal_path,65536)
@@ -314,6 +315,11 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                         unconfirmed_increase='unconfirmed_increase' in journal,
                         readable=bool(journal),
                         boot_provenance=sqm.valid_boot_epoch(journal.get('boot_epoch')))
+        if recovery['boot_provenance']:
+            boot=sqm.kernel_boot_token()
+            if boot is not None:
+                recovery['journal_boot_relation']='current_boot' if journal['boot_epoch']['boot']==boot else 'previous_boot'
+    recovery['boot_relation_note']='Kernel boot comparison only; previous boot does not authorize retirement or identify the reboot cause.'
     pause_history=None
     try:
         log=diagnostics.read_events()
@@ -343,7 +349,7 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_stop','error')
+          'pause_history','last_stop','operating_rates','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None

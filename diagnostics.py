@@ -20,7 +20,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
-    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery',
+    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery','isolated_boot_recovery_wait',
     'isolated_measurement_resync','isolated_controller_retry','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint',
     'isolated_operating_checkpoint','isolated_operating_resume'))
@@ -74,6 +74,12 @@ def project_event(row):
                 any(num(v) is None or not .001<=v<=sqm.TECH_MAX for v in limit)):
             return None
         return dict(out,outcome=row['outcome'],limit_mbps=limit)
+    if row['event']=='isolated_boot_recovery_wait':
+        if row.get('outcome')!='waiting' or row.get('reason') not in (
+                'wan_interface_missing','wan_no_ipv4','probe_route_mismatch',
+                'probe_quorum_lost','route_changed','evidence_freshness_expired'):
+            return None
+        return dict(out,outcome='waiting',reason=row['reason'])
     if row['event']=='isolated_controller_retry':
         if (row.get('outcome')!='waiting' or row.get('reason') not in
                 ('worker_launch_resource','worker_launch_timeout','worker_launch_sigkill') or

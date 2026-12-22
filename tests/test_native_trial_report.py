@@ -90,6 +90,21 @@ class TrialReportTests(unittest.TestCase):
             self.assertNotIn('b'*64,str(row))
             self.assertNotIn('private',str(row))
 
+    def test_report_distinguishes_previous_and_current_boot_without_exporting_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            sqm.atomic_json(state/'recovery.json',dict(initial=[155.,30.],
+                allowed=[[194.1,31.7]],boot_epoch=dict(boot='a'*64,source='b'*64)))
+            for boot,relation in (('a'*64,'current_boot'),('c'*64,'previous_boot'),(None,'unknown')):
+                with self.subTest(relation=relation),patch.object(sqm,'kernel_boot_token',return_value=boot),                         patch.object(trial.diagnostics,'read_events',return_value={'events':[]}):
+                    row=trial.report(state,state/'installed.json',1000.)
+                    self.assertEqual(row['recovery']['journal_boot_relation'],relation)
+                    self.assertEqual(trial.brief_report(row)['recovery']['journal_boot_relation'],relation)
+                    self.assertNotIn('a'*64,str(row))
+                    self.assertNotIn('b'*64,str(row))
+                    self.assertNotIn('c'*64,str(row))
+                    self.assertTrue((state/'recovery.json').exists())
+
     def test_expected_commit_mismatch_is_nonzero_and_still_reports_json(self):
         import contextlib
         import io

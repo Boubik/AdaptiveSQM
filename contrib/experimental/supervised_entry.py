@@ -184,6 +184,7 @@ FAULT_CODES={
     'WAN rebind interrupted or expired':'wan_rebind_interrupted',
     'WAN rebind evidence changed during quiet interval':'wan_rebind_drift',
     'WAN rebind budget exhausted':'wan_rebind_budget',
+    'Boot recovery readiness deferred':'boot_recovery_wait',
     'Boot recovery provenance not verified':'boot_recovery_provenance',
     'Boot recovery rate receipt invalid':'boot_recovery_receipt',
     'Boot recovery configured pair not verified':'boot_recovery_configured_pair',

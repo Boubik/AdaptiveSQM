@@ -268,3 +268,48 @@ controller recovery started/completed events and durations, retained checkpoint
 and observed shaper pair, no unconfirmed receipt after recovery, and a clean
 stop/start plus overnight firewall reload. Do not induce system-wide memory
 exhaustion on a production firewall.
+
+
+### RC10: boot recovery readiness and autostart (controlled candidate)
+
+A host reboot is not the same as a controller or broker crash. If
+`adaptive_sqm_enable=NO`, a manually started service stops at reboot
+and will not be launched again by the boot service. The installer preserves
+that choice. To explicitly opt into automatic boot startup **after local
+candidate acceptance**, use:
+
+```sh
+sysrc -f /etc/rc.conf.d/adaptive_sqm adaptive_sqm_enable=YES
+service adaptive_sqm onestatus
+```
+
+This does not start a stopped service; use the documented start path.
+Do not enable it simply to bypass a recovery refusal. A same-boot fault
+still requires the ordinary guarded review. RC10 compares the current
+kernel boot ID with the private journal provenance and reports only
+`journal_boot_relation` (current/previous/unknown), not the identifiers.
+This is diagnostic only: a previous boot is not itself authorization.
+
+During continuous isolated startup, verified old-boot retirement waits
+out explicitly classified transient route/quorum or coherent observation
+freshness loss **before the first archival write**, releasing the vendor
+lease between checks. The exact original receipt remains pinned. Unknown
+source, changed pair, changed receipt, invalid bounds or any failure after
+an archive attempt remains terminal. No stale intent or saved baseline
+is replayed; a new boot requires fresh RTT reference before an exact-scope
+operating resume. A missing or changed boot ID cannot authorize recovery.
+No same-boot automatic supervisor restart or host memory policy is enabled.
+
+If a previous version left a journal after actual reboot, start that
+installed version first with the existing supported settings, let it
+perform its own verified boot retirement, then stop cleanly before
+installing a new candidate. If the review refuses, keep the receipt and
+inspect the supported stopped recovery review. Do not remove private
+state or run a competing shaper while waiting.
+
+Observe `isolated_boot_recovery_wait`, `isolated_boot_recovery`, and
+`isolated_operating_resume` in the logs and collect the exact-commit
+report. Test automatic boot startup only with independent local console
+access and planned maintenance; do not intentionally exhaust swap on
+the firewall. Host kernel resets and memory exhaustion require separate
+system diagnosis.

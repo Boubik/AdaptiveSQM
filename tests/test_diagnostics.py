@@ -213,6 +213,13 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn('learned_mbps',d.project_event(dict(row,learned_mbps=invalid)))
 
 
+    def test_boot_wait_events_only_export_fixed_reasons(self):
+        row=dict(ts=STAMP,event='isolated_boot_recovery_wait',outcome='waiting',
+                 reason='evidence_freshness_expired',boot='a'*64)
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_boot_recovery_wait',
+                         outcome='waiting',reason='evidence_freshness_expired'))
+        self.assertIsNone(d.project_event(dict(row,reason='private')))
+
     def test_boot_recovery_event_does_not_export_boot_identity_or_journal(self):
         row=dict(ts=STAMP,event='isolated_boot_recovery',outcome='completed',
                  automatic=True,boot_epoch={'boot':'a'*64,'source':'b'*64},
