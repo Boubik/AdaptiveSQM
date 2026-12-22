@@ -92,6 +92,12 @@ def from_supervisor(args,binding,count):
                   thresholds,count).validate()
 
 
+def runtime_source_fingerprint(identity,own_rc,binding,config):
+    """The same exact scope for runtime and stopped operating-rate review."""
+    return broker_evidence.fingerprint([identity,own_rc,binding,config.interface,
+        config.targets,config.floor_specs,config.caps,config.thresholds])
+
+
 def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     """Schedule from the last counter acquisition, including after reprime."""
     if collector.previous is None:
@@ -1457,9 +1463,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             parent()
             identity=identity_check()
             own_rc=upgrade.digest(upgrade.existing(Path('/')/upgrade.RC))
-            return broker_evidence.fingerprint([identity,own_rc,
-                sqm.binding_token(sqm.load_binding(STATE/'binding.json')),config.interface,
-                config.targets,config.floor_specs,config.caps,config.thresholds])
+            return runtime_source_fingerprint(identity,own_rc,
+                sqm.binding_token(sqm.load_binding(STATE/'binding.json')),config)
         def persistent():
             selection_check()
             return verify_identity.persistent()

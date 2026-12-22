@@ -164,6 +164,20 @@ class DiagnosticsTests(unittest.TestCase):
                          reason='counter_interval_long',outcome='completed'))
 
 
+    def test_freshness_deferral_and_fault_location_projection(self):
+        row=dict(ts=STAMP,event='isolated_operating_resume',outcome='deferred',
+                 reason='evidence_freshness_expired',retry_seconds=30,raw='private')
+        self.assertEqual(d.project_event(row),dict(ts=STAMP,event='isolated_operating_resume',
+            outcome='deferred',reason='evidence_freshness_expired',retry_seconds=30))
+        self.assertIsNone(d.project_event(dict(row,retry_seconds=50)))
+        fault=dict(ts=STAMP,event='isolated_runtime_fault',reason='evidence_freshness_expired',
+                   module='broker_evidence',function='collect',line=90,
+                   exception_type='EvidenceFreshnessExpired',traceback='private')
+        self.assertEqual(d.project_event(fault),{k:v for k,v in fault.items() if k!='traceback'})
+        invalid=d.project_event(dict(fault,function='/conf/config.xml',line=-1,exception_type='private'))
+        for key in ('function','line','exception_type'):
+            self.assertNotIn(key,invalid)
+
     def test_lifecycle_events_project_only_safe_fields(self):
         row=dict(ts=STAMP,event='isolated_baseline',outcome='ready',samples_total=15,
                  limit_mbps=[155,30],runtime_session='secret',probe_replies_ms=[1,2,3])

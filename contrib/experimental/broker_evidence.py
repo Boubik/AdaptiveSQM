@@ -8,7 +8,7 @@ import json
 import math
 import time
 
-from broker_policy import Evidence, MAX_KBIT, token, observable_rate_kbit
+from broker_policy import Evidence, EvidenceFreshnessExpired, MAX_KBIT, token, observable_rate_kbit
 
 
 def fingerprint(value):
@@ -38,10 +38,6 @@ def snapshot_fields(live):
 
 class RouteObservationChanged(ValueError):
     """Two valid route fingerprints differed in a read-only observation."""
-
-
-class EvidenceFreshnessExpired(ValueError):
-    """A read-only observation was coherent but too slow to authorize anything."""
 
 
 class Reader:

@@ -15,6 +15,10 @@ TOKEN = re.compile(r'[0-9a-f]{64}\Z')
 DIRECTIONS = ('down', 'up')
 
 
+class EvidenceFreshnessExpired(ValueError):
+    """Coherent trusted evidence exceeded the age limit; not a write authorization."""
+
+
 class CounterEpochFault(ValueError):
     """Trusted counter adapter fault; no raw native data in the reason."""
     REASONS=('native_read','native_schema','native_epoch','cli_before','cli_after','cli_parity')
@@ -129,8 +133,11 @@ class Policy:
                 len(evidence.rates) != 2 or not all(integer(v,1,MAX_KBIT) for v in evidence.rates) or
                 evidence.rates != rates or evidence.quorum is not True or
                 type(evidence.measured_at) not in (int, float) or
-                not math.isfinite(evidence.measured_at) or not 0 <= now-evidence.measured_at <= 2):
+                not math.isfinite(evidence.measured_at) or not math.isfinite(now) or
+                not 0 <= now-evidence.measured_at < math.inf):
             raise ValueError('Unverified broker evidence')
+        if now-evidence.measured_at>2:
+            raise EvidenceFreshnessExpired('Unverified broker evidence')
 
     def precheck(self, frame):
         """Reject malformed, unauthorized or flooding requests before native I/O."""

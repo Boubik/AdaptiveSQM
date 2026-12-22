@@ -14,7 +14,7 @@ import time
 
 import adaptive_sqm as sqm
 import install_guard
-from broker_evidence import snapshot_fields, fingerprint
+from broker_evidence import snapshot_fields, fingerprint, EvidenceFreshnessExpired
 from broker_policy import DIRECTIONS, Intent, Policy, integer, observable_rate_kbit
 from gain_guard import GainGuard
 
@@ -85,6 +85,10 @@ class FirewallEpoch:
                 raise ValueError('Vendor generation changed under shared lock')
         finally:
             os.close(fd)
+
+
+class OperatingResumeDeferred(ValueError):
+    """The first resume proof expired before any journal prepare or write."""
 
 
 class Backend:
@@ -184,6 +188,7 @@ class Backend:
                 not all(integer(v,lo,hi) and observable_rate_kbit(v)
                         for v,lo,hi in zip(target,p.floors,p.caps))):
             raise ValueError('Operating resume outside fresh settled epoch')
+        mutation_started=False
         try:
             for i,rate in enumerate(target):
                 if stopping():
@@ -208,6 +213,9 @@ class Backend:
                 if self.ops.read_recovery(self.path)!=j:
                     raise ValueError('Operating resume receipt changed')
                 j=dict(j,allowed=[old,new])
+                # Set before the durable prepare attempt, not after it. An
+                # exception from this point on is never a deferral.
+                mutation_started=True
                 self.ops.atomic_json(self.path,j)
                 if self.ops.read_recovery(self.path)!=j:
                     raise ValueError('Operating resume receipt not durable')
@@ -238,6 +246,11 @@ class Backend:
                 p.last_write=p.clock()
             self.gain.reset()
             return p.rates
+        except EvidenceFreshnessExpired as exc:
+            if not mutation_started and p.rates==initial and not p.closed:
+                raise OperatingResumeDeferred('Operating resume evidence expired before prepare') from exc
+            p.close()
+            raise
         except BaseException:
             p.close()
             raise

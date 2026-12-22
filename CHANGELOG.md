@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0-rc11 — controlled target candidate (not released)
+- Distinguish coherent expired broker evidence from invalid identity, route, rates, quorum or clocks. Defer startup operating-rate resume for 30 seconds if the initial read-only proof expires, including before the first durable prepare; restart only an unchanged settled worker epoch. Recollect fresh RTT/ownership evidence before the next attempt; never replay a prepared or possibly committed mutation.
+- Defer slow scheduled rotation proofs within the existing worker budget; bounded fresh read-only quiescence proofs for replacement and recovery. Preserve the two-second authorization limit and fail closed at ambiguous transaction or identity boundaries.
+- Include fixed exception category and trusted source function/line in local fault diagnostics without raw exceptions, paths, locals or traceback. Native runtime acceptance under memory contention remains required.
+- Source-only root stopped promotion preview and explicit token-confirmed save for the exact saved UUID pair, using the native TrafficShaper model. Require an unexpired exact-scope settled operating checkpoint, current configured/live equality, fresh quorum and stopped lifecycle locks. Save only changed bandwidth fields; manual GUI Apply and doctor remain separate. No runtime XML edits or automatic promotion. Native model save must be target-tested before general use.
+
 ## 1.17.0-rc10 — controlled target candidate (not released)
 - Distinguish a journal from a previous kernel boot from an interrupted same-boot session in read-only reports, without exporting boot IDs or implying recovery authorization.
 - During a continuous isolated startup, tolerate known transient WAN and coherent-but-stale measurement failures before the first boot recovery archive attempt. Retain the exact old receipt and source, release the vendor lease between retries, preserve existing quorum, identity, configured-pair and bounds checks, and never retry an archive-era failure or unknown error.

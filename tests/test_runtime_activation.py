@@ -152,6 +152,22 @@ run_rc_command() {
                 self.assertIn('Configured mode: active; autostart: '+label,result.stdout)
 
 
+    def test_fault_report_classifies_typed_freshness_and_location(self):
+        from broker_policy import EvidenceFreshnessExpired
+        ns={'EvidenceFreshnessExpired':EvidenceFreshnessExpired}
+        exec(compile("def collect():\n    raise EvidenceFreshnessExpired('private')",
+                     str(entry.BASE/'contrib/experimental/broker_evidence.py'),'exec'),ns)
+        try:
+            ns['collect']()
+        except EvidenceFreshnessExpired as exc:
+            row=entry.fault_report(exc)
+        self.assertEqual(row['reason'],'evidence_freshness_expired')
+        self.assertEqual(row['module'],'broker_evidence')
+        self.assertEqual(row['function'],'collect')
+        self.assertEqual(row['line'],2)
+        self.assertEqual(row['exception_type'],'EvidenceFreshnessExpired')
+        self.assertNotIn('private',str(row))
+
     def test_fault_report_only_fixed_codes_and_no_exception_details(self):
         for exc,reason in (
             (ValueError('Broker step exceeds approved envelope'),'proposal_step_envelope'),

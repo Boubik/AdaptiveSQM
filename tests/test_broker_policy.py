@@ -81,6 +81,22 @@ class BrokerPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError): p.authorize(self.frame(),self.evidence(**fields))
             self.assertTrue(p.closed)
 
+    def test_expired_evidence_is_typed_only_when_other_authority_is_valid(self):
+        p=self.policy()
+        with self.assertRaises(broker.EvidenceFreshnessExpired):
+            p.verify(self.evidence(measured_at=7.),p.rates,self.now)
+        p.verify(self.evidence(measured_at=8.),p.rates,self.now)
+        for changes in (dict(identity='d'*64),dict(route='d'*64),
+                        dict(rates=(199000,40000)),dict(quorum=False)):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError) as caught:
+                    p.verify(self.evidence(measured_at=7.,**changes),p.rates,self.now)
+                self.assertIs(type(caught.exception),ValueError)
+        for at in (11.,float('nan'),float('inf')):
+            with self.assertRaises(ValueError) as caught:
+                p.verify(self.evidence(measured_at=at),p.rates,self.now)
+            self.assertIs(type(caught.exception),ValueError)
+
     def test_pending_write_and_failed_verification_close_session(self):
         p=self.policy()
         pending=p.authorize(self.frame(),self.evidence())

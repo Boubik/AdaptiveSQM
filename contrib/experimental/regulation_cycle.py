@@ -11,7 +11,7 @@ import controller_bridge
 from controller_client import ControllerSampleInterrupted
 from worker_runtime import WorkerExited
 import broker_ipc
-from broker_policy import DIRECTIONS,CounterEpochFault
+from broker_policy import DIRECTIONS,CounterEpochFault,EvidenceFreshnessExpired
 from sqm_controller import NO_GAIN_RETRY_MAX
 from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
                                   IdleObservation,LowDemandObservation,ProbeTransportBoundary)
@@ -108,6 +108,19 @@ class Cycle:
         if self.backend.ops.read_recovery(self.backend.path)!=row:
             raise ValueError('Rotation recovery journal changed')
         return row
+
+    def fresh_rotation_receipt(self):
+        """Bounded read-only retry; no journal write or worker IPC is repeated.
+
+        Use when the old worker is already reaped or a fresh recovery proof
+        is required. Every attempt rechecks the full settled receipt.
+        """
+        for attempt in range(3):
+            try:
+                return self.rotation_receipt()
+            except EvidenceFreshnessExpired:
+                if attempt==2:
+                    raise
 
     def pause_receipt(self,initial,*,pending_gain=False):
         """Verify exact settled ownership without requiring Internet quorum.
@@ -254,7 +267,7 @@ class Cycle:
                 raise ValueError('Invalid replacement worker epoch')
             self.client,self.alive=client,alive
             self.holds=tuple(holds)
-            if self.rotation_receipt()!=receipt:
+            if self.fresh_rotation_receipt()!=receipt:
                 raise ValueError('Replacement worker recovery mismatch')
             if reset_measurements:
                 self.collector.discard_calibration()

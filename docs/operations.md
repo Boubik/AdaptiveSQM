@@ -313,3 +313,49 @@ report. Test automatic boot startup only with independent local console
 access and planned maintenance; do not intentionally exhaust swap on
 the firewall. Host kernel resets and memory exhaustion require separate
 system diagnosis.
+
+
+## RC11 stopped operating-rate promotion (controlled source-only candidate)
+
+The configured OPNsense pipe bandwidths are the recovery anchor. An ordinary
+AdaptiveSQM stop restores that anchor; an OPNsense reload or reboot can also
+reinstate it. The operating checkpoint is separate and is not configuration.
+Do not use manual ipfw changes or edit config.xml to promote it.
+
+A new experimental root-only checkout tool allows preview and explicit save
+of the settled pair while the service is stopped, autostart is disabled and
+there is no recovery, setup, reload or installer transaction pending:
+
+```sh
+/usr/local/bin/python3 -B scripts/native_operating_review.py
+```
+
+The preview makes read-only checks and ICMP probes (cooperating lock files
+may be created). It requires an exclusive supported native shaper, explicit
+UUID binding, an intact dedicated service identity, identical configured and
+live rates, matching unexpired operating checkpoint scope, and fresh native
+route/quorum/inventory observations. It proposes only directions with valid
+settled entries; an absent or expired entry leaves the configured value alone.
+If there is no matching change it refuses. Do not copy raw checkpoint values
+into the configuration just to bypass this check.
+
+After independent console access, verified backup, native candidate acceptance
+and explicit operator review, the same checkout can save the exact preview:
+
+```sh
+/usr/local/bin/python3 -B scripts/native_operating_review.py --save-confirmed TOKEN
+```
+
+The helper locks the native configuration, checks the complete configuration
+hash, validates the exclusive bound objects, saves the changed bandwidth
+fields through OPNsense's TrafficShaper model and configuration history, then
+rechecks the expected bound scope and unchanged live native pair. It **does
+not Apply, reload, start the service or edit any recovery receipt**. Inspect
+the two pipes in Firewall > Shaper > Pipes and apply manually through OPNsense.
+Run doctor, check both persistent and live rates agree, then start separately.
+If save is uncertain, inspect native configuration/history before any retry;
+a failed post-save verification is not proof that no config was saved. Changing
+the persistent bandwidth intentionally changes the old exact checkpoint scope
+and starting-rate-derived automatic floors; do not rewrite old scope hashes.
+This opt-in path is not a periodic writer or automatic clean-stop promotion.
+Native PHP/model, save/apply and changed-anchor restart tests remain required.

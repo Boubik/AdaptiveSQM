@@ -112,6 +112,49 @@ class NativeBackendTests(unittest.TestCase):
         self.assertIsNone(self.f.backend.gain.probe)
         self.assertEqual(self.f.policy.sequence,0)
 
+    def test_operating_resume_expired_before_prepare_is_deferred_without_mutation(self):
+        f=self.f
+        before=f.path.read_bytes()
+        original=f.reader.collect
+        def slow():
+            f.now+=3.
+            raise ev.EvidenceFreshnessExpired('coherent slow fixture')
+        with patch.object(f.reader,'collect',side_effect=slow):
+            with self.assertRaises(native_backend.OperatingResumeDeferred):
+                self.resume((220000,45000))
+        self.assertEqual(f.path.read_bytes(),before)
+        self.assertFalse(f.policy.closed)
+        self.assertEqual(f.writes,[])
+        self.assertEqual(f.policy.sequence,0)
+        self.assertEqual(f.reader.collect,original)
+        self.assertEqual(self.resume((220000,45000)),(220000,45000))
+
+    def test_expired_resume_evidence_after_prepare_is_not_replayed(self):
+        for expire_at,expected_writes,allowed in (
+                (2,[],[[200.,40.],[220.,40.]]),
+                (3,[(0,220.)],[[200.,40.],[220.,40.]]),
+                (4,[(0,220.)],[[220.,40.]])):
+            with self.subTest(expire_at=expire_at):
+                self.setUp()
+                f=self.f
+                original=f.reader.collect
+                calls=0
+                def collect():
+                    nonlocal calls
+                    calls+=1
+                    if calls==expire_at:
+                        raise ev.EvidenceFreshnessExpired('coherent slow fixture')
+                    return original()
+                with patch.object(f.reader,'collect',side_effect=collect):
+                    with self.assertRaises(ev.EvidenceFreshnessExpired):
+                        self.resume((220000,45000))
+                self.assertTrue(f.policy.closed)
+                self.assertEqual(f.writes,expected_writes)
+                self.assertEqual(self.journal()['allowed'],allowed)
+                with self.assertRaises(ValueError):
+                    self.resume((220000,45000))
+                self.assertEqual(f.writes,expected_writes)
+
     def test_operating_resume_uncertain_mutation_has_exact_receipt_no_replay(self):
         self.f.fault='write'
         with self.assertRaises(OSError):

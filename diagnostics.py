@@ -68,6 +68,10 @@ def project_event(row):
     if row['event'] in ('isolated_operating_checkpoint','isolated_operating_resume'):
         if row['event']=='isolated_operating_checkpoint' and row.get('outcome')=='storage_unavailable':
             return dict(out,outcome='storage_unavailable')
+        if row['event']=='isolated_operating_resume' and row.get('outcome')=='deferred':
+            if row.get('reason')!='evidence_freshness_expired' or row.get('retry_seconds')!=30:
+                return None
+            return dict(out,outcome='deferred',reason='evidence_freshness_expired',retry_seconds=30)
         outcomes=('saved',) if row['event']=='isolated_operating_checkpoint' else ('completed','interrupted')
         limit=row.get('limit_mbps')
         if (row.get('outcome') not in outcomes or type(limit) is not list or len(limit)!=2 or
@@ -175,6 +179,18 @@ def project_event(row):
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
         out['module']=row['module']
+        fn=row.get('function')
+        line=row.get('line')
+        kind=row.get('exception_type')
+        if type(fn) is str and fn.isascii() and fn.isidentifier() and len(fn)<=80:
+            out['function']=fn
+        if type(line) is int and 1<=line<=100000:
+            out['line']=line
+        if kind in ('ValueError','RuntimeError','TimeoutError','EOFError','OSError',
+                    'TypeError','NameError','AttributeError','KeyError','IndexError',
+                    'AssertionError','MemoryError','FileNotFoundError','PermissionError',
+                    'OtherError','EvidenceFreshnessExpired'):
+            out['exception_type']=kind
     if row['event'] in ('history_error','history_recovered') and row.get('history_kind') in ('recent','archive'):
         out['history_kind']=row['history_kind']
     if type(row.get('accepted')) is bool: out['accepted']=row['accepted']

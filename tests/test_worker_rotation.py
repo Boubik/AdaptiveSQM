@@ -83,6 +83,63 @@ class RotationTests(unittest.TestCase):
         self.assertEqual([n['outcome'] for n in notices if n['event']=='isolated_operating_resume'],['completed'])
         self.assertFalse(self.v.path.exists())
 
+    def test_startup_resume_retries_only_preprepare_expiry_and_retains_anchor(self):
+        from broker_evidence import EvidenceFreshnessExpired
+        for expire_at in (1,2):
+            with self.subTest(expire_at=expire_at):
+                # Each run gets an independent disposable native fixture.
+                if expire_at==2:
+                    self.setUp()
+                self.enable_local_shutdown_fixture()
+                notices=[]
+                transitions=[]
+                calls=0
+                original=self.v.reader.collect
+                def collect():
+                    nonlocal calls
+                    calls+=1
+                    if calls==expire_at:
+                        raise EvidenceFreshnessExpired('coherent slow fixture')
+                    return original()
+                def wait():
+                    self.v.advance((.1,.1))
+                    if self.v.now>=80:
+                        self.stop=True
+                    if notices and any(n.get('outcome')=='deferred' for n in notices) and self.v.now<45:
+                        self.assertEqual(self.v.writes,[])
+                self.wait=wait
+                with patch.object(self.v.reader,'collect',side_effect=collect):
+                    result=self.run_cycle(count=None,local_shutdown=True,
+                        worker_budget=100,rotate_at=88,
+                        resume_target=lambda:(220000,45000),
+                        resume_notice=lambda before,after:transitions.append((before,after)),
+                        lifecycle_notice=lambda **row:notices.append(row))
+                self.assertEqual([n['outcome'] for n in notices
+                    if n['event']=='isolated_operating_resume'],['deferred','completed'])
+                self.assertEqual(transitions,[((200000,40000),(220000,45000))])
+                self.assertEqual(self.v.writes,[(0,220.),(1,45.),(0,200.),(1,40.)])
+                self.assertEqual(result['commits'],2)
+                self.assertFalse(self.v.path.exists())
+
+    def test_scheduled_rotation_defers_readonly_expiry_before_reaping(self):
+        from broker_evidence import EvidenceFreshnessExpired
+        self.wait=lambda:self.v.advance((.1,.1))
+        original=self.v.reader.collect
+        calls=0
+        def collect():
+            nonlocal calls
+            calls+=1
+            if calls in (1,3):
+                # First rotation proof and first replacement proof.
+                raise EvidenceFreshnessExpired('coherent slow fixture')
+            return original()
+        with patch.object(self.v.reader,'collect',side_effect=collect):
+            result=self.run_cycle(count=32)
+        self.assertEqual(result['rotations'],1)
+        self.assertEqual(self.exits[0],21)
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+
     def test_startup_checkpoint_waits_without_current_baseline(self):
         self.enable_local_shutdown_fixture()
         def wait():

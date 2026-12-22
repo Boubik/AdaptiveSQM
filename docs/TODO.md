@@ -1247,3 +1247,21 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   changed WAN identity, storage failure, and intentional config changes.
 - [ ] Observe extended real traffic, actual disk writes and CPU; no
   stable publication before controlled native validation.
+
+
+## RC11 — readiness under load and persistent rate promotion
+
+- [x] Distinguish stale coherent evidence, defer startup rate restoration before
+  any durable prepare, and bound read-only rotation/replacement retries. Do
+  not retry an uncertain prepare/write/readback or accept a stale proof.
+- [x] Fixed sanitized fault location/type and timing reason; virtual tests of
+  both pre-prepare deferrals and terminal post-prepare expiry.
+- [x] Source-only stopped exact-scope rate promotion preview and token-confirmed
+  native model save; no automatic reload/start, no runtime XML writes.
+- [ ] FreeBSD target acceptance, real memory-pressure/reboot/reload soak; capture
+  fault location if any remaining interruption. System OOM can kill the entire
+  service and cannot be fixed by retrying an in-process read.
+- [ ] Test explicit promotion and manual Apply, native validation/history,
+  interruption recovery and changed-anchor restart. Then consider a separately
+  opt-in automatic promotion on clean stop or infrequent stable checkpoints,
+  including crash consistency and config lock ordering. Never save each sample.

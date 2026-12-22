@@ -7,7 +7,8 @@ journal for the established guarded recovery path, outside this session.
 from contextlib import ExitStack, nullcontext
 import os
 
-from broker_evidence import snapshot_fields
+from broker_evidence import snapshot_fields, EvidenceFreshnessExpired
+from native_backend import OperatingResumeDeferred
 
 
 def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
@@ -586,7 +587,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         # prove the exact settled receipt before retaining the
         # epoch. No old measurement or worker state is reused.
         record_generation()
-        receipt=cycle.rotation_receipt()
+        receipt=cycle.fresh_rotation_receipt()
         if receipt is None or cycle.pause_receipt(initial)!=receipt:
             raise ValueError('Vendor reconciliation requires settled state')
         previous=collector.previous
@@ -635,7 +636,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     cycle.start()
                 else:
                     cycle.start(minimum_counters=minimum)
-                    if cycle.rotation_receipt()!=initial_receipt:
+                    if cycle.fresh_rotation_receipt()!=initial_receipt:
                         raise ValueError('Measurement preparation changed during prime')
                 notice('isolated_worker_ready',limit_mbps=[v/1000 for v in policy.rates])
             while count is None or steps<count:
@@ -647,7 +648,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             if not reconcile_generation(stack):
                                 break
                             continue
-                        receipt=cycle.rotation_receipt()
+                        try:
+                            receipt=cycle.rotation_receipt()
+                        except EvidenceFreshnessExpired:
+                            # No receipt or mutation occurred. Leave the old
+                            # worker alive while there is reserve budget.
+                            if cycle.client.sequence>=worker_budget-1:
+                                raise
+                            receipt=None
                         if receipt is not None:
                             previous=collector.previous
                             if previous is None or previous[2]!=policy.rates:
@@ -675,7 +683,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             cycle.replace_worker(client,alive,receipt,holds,
                                 minimum_counters=minimum,
                                 planned_rotation=shorten_confirmed_rotation_hold)
-                            if measurement_epochs is not None and cycle.rotation_receipt()!=receipt:
+                            if measurement_epochs is not None and cycle.fresh_rotation_receipt()!=receipt:
                                 raise ValueError('Measurement renewal changed during prime')
                             rotations+=1
                             notice('isolated_worker_rotation',outcome='completed',
@@ -752,7 +760,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         # Local strict poll failed before IPC. No pending
                         # proposal, gain or durable write may cross this
                         # boundary. Reuse only the verified counter floor.
-                        receipt=cycle.rotation_receipt()
+                        receipt=cycle.fresh_rotation_receipt()
                         if receipt is None or measurement_renewal_receipt(backend,initial)!=receipt:
                             raise ValueError('Probe renewal requires settled receipt') from exc
                         holds=cycle.rotation_holds()
@@ -769,7 +777,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             raise ValueError('Probe renewal interrupted')
                         client,alive=enter(stack,holds)
                         cycle.replace_worker(client,alive,receipt,holds,minimum_counters=minimum)
-                        if cycle.rotation_receipt()!=receipt:
+                        if cycle.fresh_rotation_receipt()!=receipt:
                             raise ValueError('Probe renewal receipt changed during prime')
                         rotations+=1
                         notice('isolated_worker_rotation',outcome='completed',reason='probe_transport')
@@ -866,7 +874,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                             raise ValueError('Measurement resync budget exhausted') from exc
                         # Prove exact settled journal, live rates, source, route,
                         # worker liveness and fresh quorum under the vendor lease.
-                        receipt=cycle.rotation_receipt()
+                        receipt=cycle.fresh_rotation_receipt()
                         if receipt is None:
                             raise ValueError('Measurement resync requires settled state') from exc
                         holds=cycle.rotation_holds()
@@ -921,7 +929,13 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                     tuple(row['observed_rates_kbit'])==policy.rates==initial and
                                     all(type(row.get(k)) in (int,float) and 0<=row[k]<=resume_low
                                         for k in ('raw_excess_ms','excess_ms'))):
-                                receipt=cycle.rotation_receipt()
+                                try:
+                                    receipt=cycle.rotation_receipt()
+                                except EvidenceFreshnessExpired:
+                                    resume_next_attempt=policy.clock()+30.
+                                    notice('isolated_operating_resume',outcome='deferred',
+                                           reason='evidence_freshness_expired',retry_seconds=30)
+                                    continue
                                 previous=collector.previous
                                 if (receipt is None or cycle.pause_receipt(initial)!=receipt or
                                         previous is None or previous[2]!=initial):
@@ -941,8 +955,18 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                 resume_pending=target!=initial
                                 resumed=initial
                                 if resume_pending and 0<=policy.clock()-previous[0]<=2.:
-                                    resume_pending=False
-                                    resumed=backend.resume_operating(initial,target,stopping=stopping)
+                                    try:
+                                        resumed=backend.resume_operating(initial,target,stopping=stopping)
+                                    except OperatingResumeDeferred:
+                                        # The backend proved no prepare was
+                                        # attempted. Re-prime a fresh worker
+                                        # at the unchanged rates, not a stale
+                                        # proposal or old RTT authorization.
+                                        resume_next_attempt=policy.clock()+30.
+                                        notice('isolated_operating_resume',outcome='deferred',
+                                               reason='evidence_freshness_expired',retry_seconds=30)
+                                    else:
+                                        resume_pending=False
                                 else:
                                     resume_next_attempt=policy.clock()+30.
                                 if resumed!=initial:
@@ -961,7 +985,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                                 cycle.holds=holds
                                 cycle.sequence=steps
                                 cycle.start(minimum_counters=previous[1])
-                                resumed_receipt=cycle.rotation_receipt()
+                                resumed_receipt=cycle.fresh_rotation_receipt()
                                 if resumed_receipt is None or cycle.pause_receipt(initial)!=resumed_receipt:
                                     raise ValueError('Operating resume settlement changed')
                                 rotations+=1

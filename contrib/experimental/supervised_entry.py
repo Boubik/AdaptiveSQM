@@ -258,6 +258,7 @@ FAULT_CODES={
     'Measurement shaper epoch changed':'shaper_epoch_changed',
     'Pinned configuration changed':'configuration_changed',
     'Unverified broker evidence':'broker_evidence_invalid',
+    'Evidence collection exceeded freshness window':'evidence_clock_invalid',
     'Worker no longer available':'worker_unavailable',
     'Worker recovery budget exhausted':'worker_recovery_budget',
     'Worker recovery counter epoch unavailable':'worker_recovery_counter_epoch',
@@ -349,7 +350,12 @@ def fault_report(exc):
         row['reason']='ipc_eof'
     elif isinstance(exc,OSError):
         row['reason']='os_error'
-    # Identify only the innermost verified project module, not a raw traceback.
+    # A fixed typed category distinguishes a coherent slow read from invalid
+    # source/route/rates. Avoid importing project code during bundle failures.
+    cls=type(exc)
+    if cls.__module__=='broker_policy' and cls.__name__=='EvidenceFreshnessExpired':
+        row['reason']='evidence_freshness_expired'
+    # Identify only the innermost verified project code location, not a raw traceback.
     known={str(BASE/name):Path(name).stem for name in CORE}
     known.update({str(BASE/'contrib/experimental'/name):Path(name).stem for name in MODULES})
     tb=exc.__traceback__
@@ -357,7 +363,21 @@ def fault_report(exc):
         module=known.get(tb.tb_frame.f_code.co_filename)
         if module is not None:
             row['module']=module
+            row['line']=tb.tb_lineno
+            name=tb.tb_frame.f_code.co_name
+            if name.isascii() and name.isidentifier() and len(name)<=80:
+                row['function']=name
+            else:
+                row.pop('function',None)
         tb=tb.tb_next
+    if 'module' in row:
+        # Fixed names only; arbitrary class names/messages may carry data.
+        kind=cls.__name__ if cls in (ValueError,RuntimeError,TimeoutError,EOFError,
+            OSError,TypeError,NameError,AttributeError,KeyError,IndexError,
+            AssertionError,MemoryError,FileNotFoundError,PermissionError) else 'OtherError'
+        if row['reason']=='evidence_freshness_expired':
+            kind='EvidenceFreshnessExpired'
+        row['exception_type']=kind
     return row
 
 
