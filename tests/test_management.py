@@ -29,7 +29,12 @@ class ManagementTests(unittest.TestCase):
             self.assertFalse(mg.policy_view(state,BASE)['active'])
             self.assertIsNone(mg.selected_stop_session(state))
             mg.sqm.atomic_json(state/'status.json',dict(phase='running',version=mg.sqm.VERSION,runtime_session='a'*64))
-            self.assertEqual(mg.selected_stop_session(state),'a'*64)
+            self.assertEqual(mg.selected_stop_session(state),('a'*64,mg.policy_view(state,data)['revision']))
+            self.assertFalse(mg.policy_view(state,data)['auto_apply'])
+            request.update(auto_apply=True,revision=mg.policy_view(state,data)['revision'])
+            mg.set_stop_policy(state,request)
+            self.assertTrue(mg.policy_view(state,data)['auto_apply'])
+            request.pop('auto_apply')
             request.update(enabled=False,revision=mg.policy_view(state,data)['revision'])
             mg.set_stop_policy(state,request)
             self.assertIsNone(mg.selected_stop_session(state))
@@ -42,9 +47,9 @@ class ManagementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(mg,'STATE',Path(folder)), \
                 patch.object(mg,'os',wraps=mg.os) as system,patch.object(mg.sqm,'private_dir',return_value=Path(folder)), \
                 patch.object(mg,'stop',return_value=dict(status='ok')),patch.object(mg,'start',return_value=dict(status='ok')), \
-                patch.object(mg,'running',return_value=True),patch.object(mg,'selected_stop_session',return_value='b'*64), \
+                patch.object(mg,'running',return_value=True),patch.object(mg,'selected_stop_session',return_value=('b'*64,'c'*64)), \
                 patch.object(mg,'stop_promotion') as promote,patch('builtins.print'):
-            def check(state,session):
+            def check(state,session,revision):
                 with mg.sqm.open_lock(state/'management.lock') as lock:
                     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 return dict(status='ok')
@@ -55,7 +60,7 @@ class ManagementTests(unittest.TestCase):
             promote.assert_not_called()
             with patch.object(mg.sys,'argv',['management','stop']):
                 mg.main()
-            promote.assert_called_once_with(Path(folder),'b'*64)
+            promote.assert_called_once_with(Path(folder),'b'*64,'c'*64)
 
     def test_missing_active_defaults_observe(self):
         self.assertEqual(mg.settings(b'')['active'],'NO')

@@ -84,6 +84,7 @@ $(function () {
         $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-stop").prop("disabled",busy || running!==true);
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
+        $("#asqm-auto-apply").prop("disabled",busy || !stopPolicy || !stopPolicy.active || reload!==false);
         $("#asqm-policy-toggle").prop("disabled",busy || !stopPolicy || reload!==false);
         $("#asqm-load").prop("disabled",busy);
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || !revision || (running!==false && !canApply()));});
@@ -99,6 +100,7 @@ $(function () {
             var policy=r.stop_policy;
             stopPolicy=policy && typeof policy.enabled==="boolean" && typeof policy.active==="boolean" &&
                 typeof policy.revision==="string" && /^[a-f0-9]{64}$/.test(policy.revision) ? policy : null;
+            $("#asqm-auto-apply").text(stopPolicy && stopPolicy.auto_apply===true?"Disable automatic Apply":"Enable automatic Apply");
             $("#asqm-policy-toggle").text(stopPolicy && stopPolicy.enabled?"Disable":"Enable");
             $("#asqm-policy-status").text(!stopPolicy?"Unavailable":stopPolicy.active?"Enabled":
                 stopPolicy.enabled?"Inactive after settings change. Disable and enable again.":"Disabled");
@@ -133,6 +135,12 @@ $(function () {
         if(busy || !stopPolicy || reload!==false || !revision){return;}
         if(!stopPolicy.enabled && !window.confirm("Allow Stop to save stable rates to OPNsense? Manual Shaper Apply and CLI verification may be required before starting again.")){return;}
         action("save",{operation:"stop_policy",revision:stopPolicy.revision,enabled:!stopPolicy.enabled});
+    });
+    $("#asqm-auto-apply").on("click",function(){
+        if(busy || !stopPolicy || !stopPolicy.active || reload!==false || !revision){return;}
+        var enable=stopPolicy.auto_apply!==true;
+        if(enable && !window.confirm("After a successful Stop save, reload Shaper and IPFW? This may interrupt other traffic. Use independent console access.")){return;}
+        action("save",{operation:"stop_policy",revision:stopPolicy.revision,enabled:true,auto_apply:enable});
     });
     function values(){
         var data={};
@@ -180,7 +188,8 @@ $(function () {
                 <tr><td>Setup / recovery</td><td id="asqm-setup-state">Unknown</td></tr>
                 <tr><td>Save stable rates on Stop</td><td><span id="asqm-policy-status">Unknown</span>
                     <button id="asqm-policy-toggle" class="btn btn-default btn-sm" disabled>Enable</button>
-                    <p class="help-block">Explicit Stop only. Requires isolated active mode and disabled autostart. Saves after 15 stable minutes and a 3% change, at most once daily. Review Shaper Apply and finish verification via CLI before restart. Changing settings can deactivate this option.</p></td></tr>
+                    <button id="asqm-auto-apply" class="btn btn-default btn-sm" disabled>Enable automatic Apply</button>
+                    <p class="help-block">Explicit Stop only. Requires isolated active mode and disabled autostart. Saves after 15 stable minutes and a 3% change, at most once daily. Automatic Apply also reloads IPFW. If disabled or verification fails, inspect the pending save via CLI before restart. Changing settings can deactivate this option.</p></td></tr>
                 <tr><td>Service actions</td><td>
                     <span id="asqm-service-actions" class="btn-group">
                         <button id="asqm-start" class="btn btn-sm btn-default" title="Start" aria-label="Start" disabled><i class="fa fa-play fa-fw"></i></button>

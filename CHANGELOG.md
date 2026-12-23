@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.18.0 — development branch (not released)
+- Add separately opted-in Shaper/IPFW Apply on explicit Stop, with policy pinning, one-shot dispatch and exact readback. Reduce probe publication CPU with a rolling target mask. Native verification pending.
 - Connect Settings and explicit Stop to guarded native save, disabled by default. Skip restart, faststop and upgrade stops. Defer CPU, command and probe summaries until publication.
 - Add opt-in stopped automatic save and read-only eligibility check with a 15-minute stability window, 3% pair trigger, clean session check and durable 24-hour attempt budget. Apply and completion remain explicit.
 - Complete stopped operating-rate promotion with a durable pre-save reload handoff. Prevent start, installation and setup while pending. Reconcile only exact original or promoted configured/live anchors using a fresh token; never repeat an uncertain native save. Expose a redacted pending hint in Settings and trial reports. No automatic Apply, XML rewrite, or runtime promotion.

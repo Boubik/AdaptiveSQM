@@ -266,6 +266,37 @@ class OperatingReviewTests(unittest.TestCase):
         self.assertFalse(path.exists())
         save.assert_not_called()
 
+    def test_apply_requires_exact_readback_and_never_retries(self):
+        saved=dict(state='saved_apply_required',confirmation_token='old')
+        after=dict(state='promoted_anchor_verified',confirmation_token='new')
+        ok=Mock(returncode=0,stdout='OK\n')
+        for failed in range(4):
+            finish=Mock()
+            with patch.object(review.subprocess,'run',side_effect=[ok]*failed+[Mock(returncode=0,stdout='ERR')]) as run:
+                with self.assertRaisesRegex(ValueError,'apply_uncertain'):
+                    review.apply_saved(saved,lambda:saved,Mock(),finish)
+                self.assertEqual(run.call_count,failed+1)
+                finish.assert_not_called()
+        with patch.object(review.subprocess,'run',return_value=ok) as run:
+            finish=Mock()
+            review.apply_saved(saved,Mock(side_effect=[saved,after]),Mock(),finish)
+            self.assertEqual([x.args[0][1:] for x in run.call_args_list],[
+                ['template','reload','OPNsense/Shaper'],['template','reload','OPNsense/IPFW'],
+                ['shaper','reload'],['ipfw','reload']])
+            finish.assert_called_once_with('new')
+            run.reset_mock()
+            review.apply_saved(after,lambda:after,Mock(),finish)
+            run.assert_not_called()
+            with self.assertRaises(ValueError):
+                review.apply_saved(saved,lambda:after,Mock(),finish)
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'settings_changed'):
+                review.apply_saved(saved,lambda:saved,Mock(side_effect=[None,ValueError('settings_changed')]),finish)
+            self.assertEqual(run.call_count,1)
+            with self.assertRaisesRegex(ValueError,'apply_uncertain'):
+                review.apply_saved(saved,lambda:saved,Mock(),finish)
+            self.assertEqual(finish.call_count,2)
+
     def test_native_helper_fixed_arguments_and_no_reload(self):
         spec={'fixture':True}
         with patch.object(review.subprocess,'run',return_value=Mock(returncode=0,stdout='{"status":"saved"}')) as run:

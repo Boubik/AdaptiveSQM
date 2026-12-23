@@ -399,8 +399,24 @@ session and recheck it after stopping. Restart, Apply & Restart, installer
 stops and faststop skip this path. Use Restart for routine cycling.
 An explicit onestop from another automation also counts as Stop.
 
-Saving changes the native model only. The live pipes remain at their restored
-rates until manual Apply. Check the pending handoff with the installed helper
+By default saving changes the native model only. The live pipes remain at
+their restored rates until manual Apply. To also apply, separately enable
+**Enable automatic Apply** in Settings. Existing preferences default to off
+for Apply. Disabling Save clears Apply consent. The policy revision is pinned
+before Stop. Neither --auto-after-stop nor a pending receipt triggers Apply.
+
+On a new eligible Stop save, the helper checks the saved configuration and
+runs the two OPNsense template reloads (Shaper then IPFW), then shaper reload
+and ipfw reload via configctl, requiring OK each time. This can affect traffic
+and activate unrelated pending IPFW changes. Use independent console access
+and avoid concurrent configuration changes. Configuration checks between steps
+cannot make the four vendor calls atomic. Each call times out after six seconds.
+A timeout does not cancel a queued configd job. Wait for configd to settle,
+inspect the pending state and never blindly retry. The service stays stopped.
+The helper closes the receipt only after repeated exact promoted observations.
+Partial reload, timeout or drift leaves startup blocked for operator review.
+
+For manual Apply or interrupted operation: Check the pending handoff with the installed helper
 /usr/local/opnsense/scripts/adaptive_sqm/native_operating_review.py --pending
 and follow the verified finish procedure above. Do not retry an uncertain save.
 

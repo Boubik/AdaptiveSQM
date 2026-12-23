@@ -4,7 +4,8 @@
 Default is a read-only preview. --save-confirmed TOKEN only saves the two
 bound pipe bandwidths in the native model; it does not apply/reload or start.
 A durable reload handoff prevents startup until explicit verified reconciliation.
-Explicit --auto-after-stop opts into one guarded save. No Apply or restart.
+Explicit --auto-after-stop opts into one guarded save. Only the session-bound
+service Stop path can also apply, with separate permission. Never restart.
 """
 import hashlib
 import json
@@ -151,6 +152,30 @@ def commit_review(first,confirmation,read,guard,*,path,rc_revision,interface,
         raise ValueError('native_save_uncertain') from exc
 
 
+APPLY_STEPS=(('template','reload','OPNsense/Shaper'),
+             ('template','reload','OPNsense/IPFW'),('shaper','reload'),('ipfw','reload'))
+
+
+def apply_saved(saved,read,check,finish):
+    """Only invoked inline after a new successful save. No replay from disk."""
+    if saved['state']=='saved_apply_required':
+        if read()!=saved:
+            raise ValueError('observation_changed')
+        for step in APPLY_STEPS:
+            check()
+            result=subprocess.run(['/usr/local/sbin/configctl',*step],stdin=subprocess.DEVNULL,
+                                  capture_output=True,text=True,timeout=6,close_fds=True)
+            if result.returncode or result.stdout.strip()!='OK':
+                raise ValueError('apply_uncertain')
+    elif saved['state']!='promoted_anchor_verified':
+        raise ValueError('promotion_anchor_changed')
+    check()
+    applied=read()
+    if applied['state']!='promoted_anchor_verified':
+        raise ValueError('apply_uncertain')
+    return finish(applied['confirmation_token'])
+
+
 def finish_review(path,receipt,confirmation,read,guard):
     first=read()
     if first['state'] not in ('original_anchor_verified','promoted_anchor_verified'):
@@ -234,7 +259,7 @@ def automatic_check(state,spec,*,reserve=False):
     return session
 
 
-def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=None):
+def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=None,policy_revision=None):
     if automatic is not None and (automatic not in ('check','save') or pending or confirmation is not None):
         raise ValueError('invalid_arguments')
     native_backend.native_preflight()
@@ -250,7 +275,8 @@ def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=
         binding_token=sqm.configure_binding(state)
         guard()
         rc=mg.read_rc()
-        if stop_session is not None and (automatic!='save' or not mg.policy_view(state,rc)['active']):
+        if stop_session is not None and (automatic!='save' or not mg.policy_view(state,rc)['active'] or
+                mg.policy_view(state,rc)['revision']!=policy_revision):
             raise ValueError('stop_policy_changed')
         values=mg.service_settings(rc)
         if (mg.diagnostic_rc_options(rc) or values['enable']!='NO' or values['active']!='YES' or
@@ -362,6 +388,25 @@ def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=
                     rc_revision=rc_digest,interface=config.interface,reserve=reserve,
                     observe_after=lambda r:observe(r,fresh_identity=False))
                 out.update(saved)
+                if stop_session is not None and mg.policy_view(state,rc)['auto_apply']:
+                    # The receipt is already durable. Never dispatch under a filter
+                    # lock or replay a step after timeout, death or partial Apply.
+                    handoff=validate_receipt(promotion_receipt(first,rc_digest,config.interface))
+                    pinned=sqm.config_bytes()
+                    def check():
+                        guard(handoff)
+                        stable_settings()
+                        policy=mg.policy_view(state,rc)
+                        if (not policy['active'] or not policy['auto_apply'] or policy['revision']!=policy_revision or
+                                sqm.config_bytes()!=pinned or sqm.binding_token(sqm.load_binding(state/'binding.json'))!=binding_token):
+                            raise ValueError('settings_changed')
+                    def verify():
+                        check()
+                        return observe(handoff,fresh_identity=False)
+                    def finish(token):
+                        with gate.hold():
+                            return finish_review(path,handoff,token,verify,guard)
+                    out.update(apply_saved(saved,verify,check,finish))
             return out
 
 def main():
@@ -373,8 +418,8 @@ def main():
             result.update(native_review())
         elif args in (['--check-auto'],['--auto-after-stop']):
             result.update(native_review(automatic='check' if args==['--check-auto'] else 'save'))
-        elif len(args)==2 and args[0]=='--service-stop' and broker_policy.token(args[1]):
-            result.update(native_review(automatic='save',stop_session=args[1]))
+        elif len(args)==3 and args[0]=='--service-stop' and all(broker_policy.token(v) for v in args[1:]):
+            result.update(native_review(automatic='save',stop_session=args[1],policy_revision=args[2]))
         elif args==['--pending']:
             result.update(native_review(pending=True))
         elif (len(args)==2 and args[0] in ('--save-confirmed','--finish-confirmed') and
@@ -386,7 +431,7 @@ def main():
     except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         # Never display raw config text, subprocess stderr, routes or paths.
-        codes={'recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
+        codes={'apply_uncertain','recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
             'stable_history_required','invalid_arguments','requires_stopped_isolated_autostart_disabled',
             'no_matching_changed_operating_rates','configured_pair_changed','live_pair_changed',
             'inventory_not_ready','observation_changed','settings_changed','confirmation_changed',

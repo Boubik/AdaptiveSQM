@@ -1,7 +1,6 @@
 """Broker-only projection to existing overview field names, not live GUI wiring."""
 from bisect import bisect_left,insort
 from collections import deque
-from itertools import islice
 import math
 import os
 from pathlib import Path
@@ -35,6 +34,7 @@ class PublicationProbeWindow:
         self._rows=deque()
         self._ordered=[]
         self._missing=0
+        self._recent_masks=deque(maxlen=5)
 
     @staticmethod
     def differences(a,b):
@@ -58,15 +58,19 @@ class PublicationProbeWindow:
             for delta in self.differences(self._rows[-1],row):
                 insort(self._ordered,delta)
         self._rows.append(row)
-        self._missing+=sum(v is None for v in row)
+        # A bit per missing target. The five-cycle guard permits misses
+        # only for a single target, even across different observations.
+        mask=(row[0] is None) | ((row[1] is None)<<1) | ((row[2] is None)<<2)
+        self._recent_masks.append(mask)
+        self._missing+=mask.bit_count()
 
     def increase_allowed(self):
-        if len(self._rows)<5:
+        if len(self._recent_masks)<5:
             return False
-        rows=tuple(islice(reversed(self._rows),5))
-        if any(sum(v is not None for v in row)<2 for row in rows):
-            return False
-        return len({i for row in rows for i,v in enumerate(row) if v is None})<=1
+        missing=0
+        for mask in self._recent_masks:
+            missing|=mask
+        return missing.bit_count()<=1
 
     def summary(self):
         total=len(self._rows)*3

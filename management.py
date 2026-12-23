@@ -393,7 +393,9 @@ def stop_policy(state):
         row={'schema':1,'enabled':False}
     if (type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1 or
             type(row.get('enabled')) is not bool or
-            set(row)!=({'schema','enabled','binding','rc'} if row['enabled'] else {'schema','enabled'})):
+            type(row.get('auto_apply',False)) is not bool or
+            set(row)-({'auto_apply'} if row['enabled'] else set())!=(
+                {'schema','enabled','binding','rc'} if row['enabled'] else {'schema','enabled'})):
         raise ValueError('Invalid stop policy')
     return row
 
@@ -404,7 +406,7 @@ def policy_view(state,data):
     if policy['enabled']:
         binding=sqm.load_binding(state/'binding.json')
         active=bool(binding and policy['binding']==sqm.binding_token(binding) and policy['rc']==revision(data))
-    return dict(enabled=policy['enabled'],active=active,
+    return dict(enabled=policy['enabled'],active=active,auto_apply=policy.get('auto_apply',False),
                 revision=revision(json.dumps(policy,sort_keys=True).encode()+data))
 
 
@@ -417,7 +419,9 @@ def display_stop_policy(state,data):
 
 def set_stop_policy(state,payload):
     data=read_rc()
-    if (set(payload)!={'operation','enabled','revision'} or type(payload['enabled']) is not bool or
+    if (set(payload)-{'auto_apply'}!={'operation','enabled','revision'} or type(payload['enabled']) is not bool or
+            type(payload.get('auto_apply',False)) is not bool or
+            (payload.get('auto_apply') and not payload['enabled']) or
             payload['revision']!=policy_view(state,data)['revision']):
         raise ValueError('Stop policy changed or invalid. Refresh settings.')
     row=dict(schema=1,enabled=payload['enabled'])
@@ -429,23 +433,29 @@ def set_stop_policy(state,payload):
             raise ValueError('Requires active isolated mode, saved UUIDs and disabled autostart.')
         sqm.require_no_reload(state)
         row.update(binding=sqm.binding_token(binding),rc=revision(data))
+        if payload.get('auto_apply'):
+            row['auto_apply']=True
     if read_rc()!=data:
         raise ValueError('Settings changed. Refresh settings.')
     sqm.atomic_json(state/'stop-policy.json',row)
     return dict(status='ok',message='Stop policy saved. No restart required.')
 
 
-def stop_promotion(state,session):
+def stop_promotion(state,session,policy_revision):
     if not session or not policy_view(state,read_rc())['active']:
         return dict(status='ok',message='Service stopped. Automatic save inactive.')
     helper=Path(__file__).resolve().with_name('native_operating_review.py')
-    result=subprocess.run(['/usr/local/bin/python3','-I','-S','-B',str(helper),'--service-stop',session],
+    result=subprocess.run(['/usr/local/bin/python3','-I','-S','-B',str(helper),'--service-stop',session,policy_revision],
         stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=55,close_fds=True)
     if sqm.reload_pending(state):
         return dict(status='ok' if result.returncode==0 else 'failed',
             message='Service stopped. Inspect the pending operating-rate save before Apply and verification.')
     try:
-        reason=json.loads(result.stdout).get('reason')
+        reply=json.loads(result.stdout)
+        reason=reply.get('reason')
+        if (result.returncode==0 and reply.get('ok') is True and reply.get('state')=='handoff_completed'
+                and reply.get('resolved_anchor')=='promoted_anchor_verified'):
+            return dict(status='ok',message='Stopped. Saved and verified both live OPNsense limits.')
     except (ValueError,AttributeError):
         reason=None
     skips={'stable_history_required':'limits not stable for 15 minutes',
@@ -460,13 +470,16 @@ def stop_promotion(state,session):
 
 def selected_stop_session(state):
     try:
-        if not (state/'stop-policy.json').exists() or not policy_view(state,read_rc())['active']:
+        if not (state/'stop-policy.json').exists():
+            return None
+        policy=policy_view(state,read_rc())
+        if not policy['active']:
             return None
         row=sqm.bounded_private_json(state/'status.json',16384)
         token=row.get('runtime_session')
         if (row.get('phase')=='running' and row.get('version')==sqm.VERSION and
                 type(token) is str and re.fullmatch('[a-f0-9]{64}',token)):
-            return token
+            return token,policy['revision']
     except (OSError,ValueError,TypeError,AttributeError,RecursionError):
         pass
     return None
@@ -523,7 +536,7 @@ def main():
                     if args.action=='restart': stop(state)
                     result=start(state)
             if args.action=='stop' and session and not recovery_pending(state):
-                result=stop_promotion(state,session)
+                result=stop_promotion(state,*session)
     except (ValueError,RuntimeError,argparse.ArgumentTypeError,UnicodeError) as e:
         result=dict(status='failed',message=str(e))
     except (OSError,subprocess.SubprocessError,RecursionError,OverflowError):

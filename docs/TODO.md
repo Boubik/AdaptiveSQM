@@ -1298,3 +1298,5 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 
 - [x] Opt-in GUI and explicit service Stop integration with session recheck.
 - [ ] Verify GUI/configd timeout, CLI stop, faststop and installer exclusions on FreeBSD.
+- [x] Add separate Stop Apply consent, ordered configctl calls and verified completion.
+- [ ] Exercise nested configd calls, partial template generation, timeouts and readback after IPFW reload on disposable OPNsense.

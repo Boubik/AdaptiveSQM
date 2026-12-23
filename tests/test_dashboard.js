@@ -468,6 +468,11 @@ policyUI.requests[0].complete();
 policyUI.event("policy-toggle","click");
 assert.equal(policyUI.posts.length,1);
 assert.deepEqual({...policyUI.posts[0].payload},{operation:"stop_policy",revision:"a".repeat(64),enabled:true});
+const applyUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+applyUI.requests[0].success({...validSettingsReply,stop_policy:{enabled:true,active:true,auto_apply:false,revision:"b".repeat(64)}});
+applyUI.requests[0].complete();
+applyUI.event("auto-apply","click");
+assert.deepEqual({...applyUI.posts[0].payload},{operation:"stop_policy",auto_apply:true,revision:"b".repeat(64),enabled:true});
 strictReply(0,validSettingsReply);
 assert.equal(strictSettings.control("start").props.disabled,false);
 for(const invalid of [null,{...validSettingsReply,running:"false"},
