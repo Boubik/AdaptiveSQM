@@ -88,6 +88,17 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual(overview.main(),2)
             read.assert_not_called()
 
+    def test_live_command_without_site_or_current_working_directory(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as folder:
+            result=subprocess.run([sys.executable,'-E','-S','-B',str(Path(overview.__file__).resolve()),'live'],
+                text=True,capture_output=True,timeout=10,cwd=folder,check=True)
+            data=json.loads(result.stdout)
+            self.assertEqual(data['history_range'],'live')
+            self.assertEqual(data['history'],[])
+            self.assertNotIn('availability_history',data)
+
     def test_fixed_action_and_acl(self):
         import configparser
         import xml.etree.ElementTree as ET
@@ -98,7 +109,7 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(config['overview_live']['parameters'],'')
         self.assertEqual(config['overview_live']['command'],config['overview']['command']+' live')
         self.assertEqual(config['overview']['parameters'],'')
-        self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
+        self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 -E -S -B /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
         acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')
         patterns=[x.text for x in acl.findall('./page-firewall-adaptivesqm-overview/patterns/pattern')]
         self.assertEqual([p for p in patterns if p.startswith('api/')],['api/adaptivesqm/overview/get'])

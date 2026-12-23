@@ -42,13 +42,14 @@ class SecurityContractTests(unittest.TestCase):
         cfg=configparser.ConfigParser(interpolation=None)
         cfg.read(ROOT/'contrib/opnsense/service/conf/actions.d/actions_adaptivesqm.conf')
         expected={'overview':('overview.py','')}
-        expected.update({'overview_'+r:('overview.py '+r,'') for r in ('day','week','month')})
+        expected.update({'overview_'+r:('overview.py '+r,'') for r in ('day','week','month','live')})
         expected.update({'settings_'+r:('management.py '+r,'%s' if r=='save' else '') for r in ('get','save')})
         expected.update({'service_'+r:('management.py '+r,'') for r in ('start','stop','restart')})
         expected.update({'diagnostics_'+r:('diagnostics.py '+r,'') for r in ('doctor','setup','events')})
         self.assertEqual(set(cfg.sections()),set(expected))
         for name,(command,param) in expected.items():
-            self.assertEqual(cfg[name]['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/'+command)
+            flags='-E -S -B ' if name.startswith('overview') else ''
+            self.assertEqual(cfg[name]['command'],'/usr/local/bin/python3 '+flags+'/usr/local/opnsense/scripts/adaptive_sqm/'+command)
             self.assertEqual(cfg[name]['parameters'],param)
             self.assertEqual(cfg[name]['type'],'script_output')
             self.assertEqual(set(cfg[name]),{'command','parameters','type','message'})
