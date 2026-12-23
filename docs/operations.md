@@ -455,3 +455,20 @@ A timeout can leave work in progress. Inspect --pending before intervening.
 Only a timestamp, schema and known result code are written to last-stop-save.json
 once per returned Stop attempt. A killed helper or failed diagnostic write can
 leave an older result. Recovery decisions never use this file.
+
+
+### Overview load and command diagnostics (1.18)
+
+Recent views fetch all data on entry and manual refresh. Between full
+refreshes, the fixed overview_live action omits history and WAN availability
+summaries. The next automatic refresh at least 60 seconds after the last
+full response reads them again. Archive views keep their existing cadence.
+Hidden tabs suspend polling. A visible tab with auto-refresh enabled requests
+a fresh full view. If the live action fails the page falls back to full reads.
+Confirm configd activation before testing, especially after --install-only.
+
+Runtime diagnostics break out session-average calls per second and mean
+elapsed milliseconds per invocation for ping, route, ifconfig, netstat and
+ipfw. Concurrent calls may overlap. Elapsed time includes waiting and does
+not measure command CPU. Missing counters or timings show as unavailable.
+No additional probes or shaper calls are issued by the live action.

@@ -11,7 +11,7 @@ class OverviewController extends ApiControllerBase
         if (!$this->request->isGet()) {
             return ['status' => 'failed'];
         }
-        $actions = ['recent'=>'adaptivesqm overview', 'day'=>'adaptivesqm overview_day',
+        $actions = ['live'=>'adaptivesqm overview_live', 'recent'=>'adaptivesqm overview', 'day'=>'adaptivesqm overview_day',
             'week'=>'adaptivesqm overview_week', 'month'=>'adaptivesqm overview_month'];
         $range = $this->request->getQuery('range', null, 'recent');
         if (!is_string($range) || !isset($actions[$range])) {

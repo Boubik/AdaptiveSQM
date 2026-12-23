@@ -22,6 +22,7 @@ CHECKS={
     'overview':CONFIGCTL+('overview',),
     'settings':CONFIGCTL+('settings_get',),
     'events':CONFIGCTL+('diagnostics_events',),
+    'overview_live':CONFIGCTL+('overview_live',),
     'history_day':CONFIGCTL+('overview_day',),
 }
 MAX_OUTPUT=2*1024*1024
@@ -75,6 +76,10 @@ def evaluate(name,row):
         return False
     if name=='overview':
         return row.get('available') is True and isinstance(row.get('sample'),dict)
+    if name=='overview_live':
+        return (row.get('available') is True and isinstance(row.get('sample'),dict)
+                and row.get('history_range')=='live' and row.get('history')==[]
+                and row.get('history_available') is False)
     if name=='history_day':
         return row.get('history_range')=='day' and row.get('history_available') is True
     if name=='events':

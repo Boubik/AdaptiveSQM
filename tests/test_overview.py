@@ -63,6 +63,26 @@ class OverviewTests(unittest.TestCase):
             self.assertFalse(r['history_available'])
             self.assertEqual(r['history'],[])
 
+    def test_live_skips_history_and_projects_only_fixed_command_rates(self):
+        sample=dict(updated_at=1,worker_elapsed_seconds=10,subprocess_calls_total=dict(
+            route=120,ifconfig=40,netstat=10,ping=30,ipfw=60,secret=888))
+        with patch.object(sqm,'load_metrics',return_value=sample), \
+                patch.object(sqm,'read_history',side_effect=AssertionError), \
+                patch.object(sqm,'read_archive',side_effect=AssertionError), \
+                patch.object(sqm,'availability_summary',side_effect=AssertionError):
+            r=overview.overview(range_name='live')
+            self.assertEqual(r['history'],[])
+            self.assertFalse(r['history_available'])
+            self.assertEqual(r['sample']['diagnostics']['command_rates'],
+                dict(route=12,ifconfig=4,netstat=1,ping=3,ipfw=6))
+            sample['subprocess_wall_seconds_total']=dict(route=.12,ifconfig=.4,netstat=.05,ping=.9,ipfw=.6)
+            details=overview.overview(range_name='live')['sample']['diagnostics']
+            self.assertEqual(details['command_mean_ms']['ping'],30)
+            sample['subprocess_wall_seconds_total']['route']=True
+            self.assertNotIn('command_mean_ms',overview.overview(range_name='live')['sample']['diagnostics'])
+            del sample['subprocess_calls_total']['ping']
+            self.assertNotIn('command_rates',overview.overview(range_name='live')['sample']['diagnostics'])
+
     def test_no_arbitrary_arguments(self):
         with patch.object(overview.sys,'argv',['overview.py','--anything']),patch.object(overview,'overview') as read:
             self.assertEqual(overview.main(),2)
@@ -74,7 +94,9 @@ class OverviewTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]/'contrib/opnsense'
         config=configparser.ConfigParser()
         config.read(root/'service/conf/actions.d/actions_adaptivesqm.conf')
-        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart','diagnostics_doctor','diagnostics_setup','diagnostics_events','overview_day','overview_week','overview_month'])
+        self.assertEqual(config.sections(),['overview','settings_get','settings_save','service_start','service_stop','service_restart','diagnostics_doctor','diagnostics_setup','diagnostics_events','overview_day','overview_week','overview_month','overview_live'])
+        self.assertEqual(config['overview_live']['parameters'],'')
+        self.assertEqual(config['overview_live']['command'],config['overview']['command']+' live')
         self.assertEqual(config['overview']['parameters'],'')
         self.assertEqual(config['overview']['command'],'/usr/local/bin/python3 /usr/local/opnsense/scripts/adaptive_sqm/overview.py')
         acl=ET.parse(root/'mvc/app/models/OPNsense/AdaptiveSQM/ACL/ACL.xml')

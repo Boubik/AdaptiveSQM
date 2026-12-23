@@ -121,6 +121,24 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['limit_max_mbps'],[205,41])
         self.assertEqual(result['limit_min_mbps'],[200,38.9])
 
+    def test_bounded_history_io_and_cross_block_records(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'history.jsonl'
+            one=b'{"updated_at":1}\n'
+            two=b'{"updated_at":2}\n'
+            path.write_bytes(one*20000+two)
+            path.chmod(0o600)
+            with patch.object(sqm.os,'pread',wraps=sqm.os.pread) as read:
+                self.assertEqual(sqm.read_history(d,1),[dict(updated_at=2)])
+                self.assertEqual(read.call_count,1)
+                self.assertEqual(read.call_args.args[1],32768)
+            for suffix in (0,1,2,7,len(two)-1,len(two),len(two)+1):
+                path.write_bytes(one+b'x'*70000+b'\n'+two+b'x'*(32768-suffix))
+                self.assertEqual(sqm.read_history(d,2),[dict(updated_at=1),dict(updated_at=2)])
+            with patch.object(sqm.os,'pread',return_value=b''):
+                with self.assertRaises(ValueError):
+                    sqm.read_history(d,1)
+
     def test_recent_read_parses_only_requested_valid_tail(self):
         with tempfile.TemporaryDirectory() as d:
             for i in range(100):

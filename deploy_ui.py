@@ -137,7 +137,12 @@ def probe():
         if p.returncode!=0 or json.loads(p.stdout).get('schema')!=1:
             return False
         p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','overview_day'],capture_output=True,text=True,timeout=15)
-        return p.returncode==0 and json.loads(p.stdout).get('history_range')=='day'
+        if p.returncode or json.loads(p.stdout).get('history_range')!='day':
+            return False
+        p=subprocess.run(['/usr/local/sbin/configctl','adaptivesqm','overview_live'],capture_output=True,text=True,timeout=15)
+        live=json.loads(p.stdout)
+        return (p.returncode==0 and live.get('schema')==1 and live.get('history_range')=='live'
+                and live.get('history')==[] and live.get('history_available') is False)
     except (OSError,ValueError,AttributeError,subprocess.SubprocessError):
         return False
 

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.18.0 — development branch (not released)
+- Split frequent Overview refreshes from minute history, pause polling in hidden tabs and show per-command rates and mean wall times. Read recent history backwards in bounded blocks. Add live endpoint activation and smoke checks.
 - Show the last automatic save attempt in Settings and trial reports with bounded reason codes for individual Apply steps. Reuse verified light traffic deltas, simplify probe quality checks and avoid a redundant filesystem lookup after atomic replacement.
 - Add separately opted-in Shaper/IPFW Apply on explicit Stop, with policy pinning, one-shot dispatch and exact readback. Reduce probe publication CPU with a rolling target mask. Native verification pending.
 - Connect Settings and explicit Stop to guarded native save, disabled by default. Skip restart, faststop and upgrade stops. Defer CPU, command and probe summaries until publication.

@@ -13,6 +13,7 @@ def rows():
         overview=dict(schema=1,available=True,sample=dict(secret='private')),
         settings=dict(status='ok',settings=dict(secret='private')),
         events=dict(schema=1,available=True,events=[dict(secret='private')]),
+        overview_live=dict(schema=1,available=True,sample={},history_range='live',history=[],history_available=False),
         history_day=dict(schema=1,history_range='day',history_available=True))
 
 

@@ -6,7 +6,7 @@ const path = require("node:path");
 const view = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/index.volt"),"utf8");
 const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function harness(initial={},script=source) {
+function harness(initial={},script=source,Clock=Date) {
     let seq=0, requests=[], posts=[], timers=new Map(), storage=new Map(Object.entries(initial)), controls=new Map(), nodes=new Map(), window={confirm:()=>true};
     function node() {
         return {children:[],attrs:{},textContent:"",
@@ -37,13 +37,14 @@ function harness(initial={},script=source) {
         requests.push(req);
         return req;
     };
-    vm.runInNewContext(script,{$,window,Date,Number,JSON,Math,
+    const document={hidden:false};
+    vm.runInNewContext(script,{$,window,Date:Clock,Number,JSON,Math,
         ajaxCall:(url,payload,callback)=>posts.push({url,payload,callback}),
-        document:{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node},
+        document:Object.assign(document,{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node}),
         localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
         setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
         clearTimeout:id=>timers.delete(id)});
-    return {requests,posts,timers,storage,controls,nodes,window,
+    return {requests,posts,timers,storage,controls,nodes,window,document,
         control(id){return controls.get("#asqm-"+id);},
         event(id,k,context){this.control(id).events[k].call(context);},
         fire(){const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();},
@@ -75,6 +76,37 @@ assert.equal(h.requests.length,3);
 h.controls.get(h.window).events.pagehide();
 h.requests[2].complete();
 assert.equal(h.timers.size,0,"no timer after navigation");
+let clockMs=100000;
+class Clock extends Date {static now(){return clockMs;}}
+const timed=harness({},source,Clock);
+timed.finish(0);
+for(let n=1;n<=4;n++){
+    clockMs+=15000;
+    timed.fire();
+    assert.match(timed.requests[n].options.url,n===4?/range=recent$/:/range=live$/);
+    timed.requests[n].success({status:"ok",overview:{available:false,history_range:n===4?"recent":"live",history_available:n===4,history:[]}});
+    timed.requests[n].complete();
+}
+const light=harness();
+light.finish(0);
+light.fire();
+assert.match(light.requests[1].options.url,/range=live$/);
+light.requests[1].success({status:"ok",overview:{available:true,history_range:"live",history:[],
+    sample:{diagnostics:{command_rates:{ping:3,netstat:1,ifconfig:2,route:6,ipfw:5}}}}});
+light.requests[1].complete();
+assert.match(light.control("command-rates").label,/ping 3.00/);
+light.document.hidden=true;
+light.controls.get(light.document).events.visibilitychange();
+assert.equal(light.timers.size,0);
+light.document.hidden=false;
+light.controls.get(light.document).events.visibilitychange();
+assert.match(light.requests[2].options.url,/range=recent$/);
+light.finish(2);
+light.fire();
+light.requests[3].failure();
+light.requests[3].complete();
+light.fire();
+assert.match(light.requests[4].options.url,/range=recent$/);
 const paused=harness({"adaptivesqm.auto":"false","adaptivesqm.interval":"60","adaptivesqm.range":"15"});
 assert.equal(paused.control("auto").props.checked,false);
 assert.equal(paused.control("interval").value,"60");

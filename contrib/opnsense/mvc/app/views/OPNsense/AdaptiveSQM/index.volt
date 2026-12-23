@@ -110,6 +110,8 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
+                    <tr><th>Mean command time (ms, includes waits)</th><td id="asqm-command-time" colspan="3">—</td></tr>
+                    <tr><th>Commands/s by type (session average)</th><td id="asqm-command-rates" colspan="3">—</td></tr>
                     <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
                     <tr id="asqm-detail-observation" hidden><th>Full / idle / light samples</th><td id="asqm-observation-counts">—</td><th>Telemetry-only share</th><td id="asqm-observation-share">—</td></tr>
                     <tr id="asqm-detail-capacity"><th>Observed loaded throughput P90 (DL / UL)</th><td id="asqm-capacity" colspan="3">—</td></tr>
@@ -159,7 +161,10 @@ $(function () {
     var intervals = [5,10,15,30,60,120], ranges = [15,60,120,1440,10080,43200];
     function rangeName(){return range===1440?"day":range===10080?"week":range===43200?"month":"recent";}
     function rangeStep(){return range===1440?900:range>1440?3600:60;}
-    var loadedRange=null;
+    var loadedRange=null, historyAt=null, liveSupported=true;
+    function autoRefresh(){refresh(true);}
+    // Keep an explicit manual refresh and range changes authoritative.
+    function visible(){return document.hidden!==true;}
     function preference(key, fallback, allowed) {
         try {
             var value = JSON.parse(localStorage.getItem("adaptivesqm."+key));
@@ -387,6 +392,12 @@ $(function () {
         $("#asqm-cpu").text(numeric(d.cpu_core_fraction) ? fmt(d.cpu_core_fraction*100)+"%" : "—");
         $("#asqm-ipfw").text(fmt(d.ipfw_calls_per_second));
         $("#asqm-native-calls").text(fmt(d.native_calls_per_second));
+        var rates=d.command_rates, names=["ping","netstat","route","ifconfig","ipfw"];
+        $("#asqm-command-rates").text(rates && names.every(function(k){return numeric(rates[k]) && rates[k]>=0;}) ?
+            names.map(function(k){return k+" "+fmt(rates[k]);}).join(" · ") : "—");
+        var times=d.command_mean_ms;
+        $("#asqm-command-time").text(times && names.some(function(k){return numeric(times[k]);}) ?
+            names.map(function(k){return k+" "+fmt(times[k]);}).join(" · ") : "—");
         $("#asqm-elapsed").text(fmt(d.worker_elapsed_seconds));
         $("#asqm-samples").text(numeric(d.samples_total) ? d.samples_total : "—");
         $("#asqm-missed").text(numeric(d.missed_quorum_total) ? d.missed_quorum_total : "—");
@@ -483,19 +494,27 @@ $(function () {
     function schedule() {
         clearTimeout(timer);
         var effective=range>120?Math.max(60,interval):interval;
-        $("#asqm-refresh-mode").text(auto ? "Auto: "+effective+" s"+(effective!==interval?" (archive view)":"") : "Paused — values may be stale");
-        if (!disposed && auto && !inflight) { timer=setTimeout(refresh,effective*1000); }
+        $("#asqm-refresh-mode").text(auto ? "Auto: "+effective+" s"+(range>120?" (archive view)":effective<60?" · History about once a minute":"") : "Paused — values may be stale");
+        if (!disposed && visible() && auto && !inflight) { timer=setTimeout(autoRefresh,effective*1000); }
     }
-    function refresh() {
+    function refresh(automatic) {
         clearTimeout(timer);
-        if (disposed || inflight) { return; }
+        if (disposed || inflight || !visible() || (automatic===true && !auto)) { return; }
         inflight=true;
-        var requested=rangeName();
+        var requested=rangeName(),age=Date.now()-historyAt;
+        var light=automatic===true && liveSupported && requested==="recent" && loadedRange===requested &&
+            historyAvailable && historyAt!==null && age>=0 && age<60000;
+        var endpoint=light?"live":requested;
         $("#asqm-refresh").prop("disabled",true);
         $("#asqm-refresh-state").text("Refreshing…");
-        $.ajax({url:"/api/adaptivesqm/overview/get?range="+requested,method:"GET",dataType:"json",cache:false,timeout:10000})
+        $.ajax({url:"/api/adaptivesqm/overview/get?range="+endpoint,method:"GET",dataType:"json",cache:false,timeout:10000})
             .done(function (response) {
                 var data = response && response.status === "ok" ? response.overview : null;
+                if(light && (!data || data.history_range!=="live")){
+                    liveSupported=false;
+                    historyAt=null;
+                    data=null;
+                }
                 live(data && data.available === true ? data.sample : null);
                 var sup=data && data.supervisor, reconnect=sup && sup.reconnect_wait;
                 var message=sup && sup.phase==="waiting_wan" ? "Waiting for WAN / shaper readiness" : "";
@@ -505,19 +524,23 @@ $(function () {
                 if(sup && sup.phase==="waiting_wan" && Object.prototype.hasOwnProperty.call(reasons,sup.wait_reason)){message+=" · "+reasons[sup.wait_reason];}
                 if(sup && sup.degraded===true){message=sup.wait_reason==="controller_recovery"?"Degraded — regulation paused; verifying recovery before replacing the controller.":sup.wait_reason==="firewall_reload_pending"?"Degraded — regulation paused; waiting for firewall reload to settle. No new rates are applied.":sup.wait_reason==="config_lock_busy"?"Degraded — regulation paused; waiting for OPNsense configuration save. No new rates are applied.":sup.wait_reason==="wan_route_unavailable"?"Degraded — regulation paused; waiting for the original WAN route. No new rates are applied.":"Degraded — regulation paused; waiting for probe quorum. No new rates are applied.";}
                 $("#asqm-wan-status").text(message);
-                ["day","week"].forEach(function(key){
-                    var a=data && data.availability_history && data.availability_history[key];
-                    $("#asqm-availability-"+key).text(a ? "Quorum "+fmt(a.quorum)+" · Missing "+fmt(a.missing)+" · Waiting "+fmt(a.waiting)+" · Unknown "+fmt(a.unknown)+" sampled min" : "—");
-                });
-                loadedRange=requested;
-                if(requested===rangeName()){
-                    lastRows=data && Array.isArray(data.history) ? data.history.slice(-744) : [];
-                    historyAvailable=!!(data && data.history_available);
-                    history(lastRows,historyAvailable);
+                if(!light){
+                    ["day","week"].forEach(function(key){
+                        var a=data && data.availability_history && data.availability_history[key];
+                        $("#asqm-availability-"+key).text(a ? "Quorum "+fmt(a.quorum)+" · Missing "+fmt(a.missing)+" · Waiting "+fmt(a.waiting)+" · Unknown "+fmt(a.unknown)+" sampled min" : "—");
+                    });
+                    loadedRange=requested;
+                    historyAt=Date.now();
+                    if(requested===rangeName()){
+                        lastRows=data && Array.isArray(data.history) ? data.history.slice(-744) : [];
+                        historyAvailable=!!(data && data.history_available);
+                        history(lastRows,historyAvailable);
+                    }
                 }
                 $("#asqm-refresh-state").text(data ? "Last refresh: "+new Date().toLocaleTimeString(undefined,{hourCycle:"h23"}) : "Refresh failed");
             })
             .fail(function () {
+                if(light){liveSupported=false;} historyAt=null;
                 $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
@@ -531,8 +554,12 @@ $(function () {
         else{chartIds.slice(3).forEach(function(id){clearInspection(id,false);});}
     });
     $("#asqm-refresh").on("click",refresh);
+    $(document).on("visibilitychange",function(){
+        clearTimeout(timer);
+        if(visible() && (auto || loadedRange===null) && !disposed){refresh();}
+    });
     $(window).on("pagehide",function () { disposed = true; clearTimeout(timer); });
     $(window).on("pageshow",function(e){if(e.originalEvent && e.originalEvent.persisted){disposed=false;refresh();}});
-    refresh();
+    if(visible()){refresh();}else{schedule();}
 });
 </script>

@@ -2092,6 +2092,36 @@ def append_history(state, sample):
         if fd is not None: os.close(fd)
 
 
+def history_tail(fd):
+    """Complete LF records newest first, pinned to the original file length."""
+    offset=os.fstat(fd).st_size
+    if offset>HISTORY_BYTES:
+        raise ValueError('History segment exceeds configured size')
+    # The first LF found terminates the newest complete line. Ignore an
+    # interrupted suffix. Keep a bounded fragment for a line crossing blocks.
+    fragment=None
+    while offset:
+        count=min(offset,32768)
+        offset-=count
+        data=os.pread(fd,count,offset)
+        if len(data)!=count or os.fstat(fd).st_size>HISTORY_BYTES:
+            raise ValueError('History segment changed during read')
+        end=count
+        while end:
+            start=data.rfind(b'\n',0,end)+1
+            if fragment is not None:
+                if end-start+len(fragment)<=4096:
+                    fragment=data[start:end]+fragment
+                    if start or not offset:
+                        yield fragment
+                else:
+                    fragment=None
+            if not start:
+                break
+            fragment=b'\n'
+            end=start-1
+
+
 def read_history(state, limit):
     if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
         raise ValueError('History limit must be 1–1440')
@@ -2118,25 +2148,17 @@ def read_history(state, limit):
         except FileNotFoundError:
             continue
         with os.fdopen(fd,'rb') as f:
-            if os.fstat(f.fileno()).st_size>HISTORY_BYTES:
-                raise ValueError('History segment exceeds configured size')
-            data=f.read(HISTORY_BYTES+1)
-        if len(data)>HISTORY_BYTES:
-            raise ValueError('History segment exceeds configured size')
-        # Only LF terminates a writer record. Ignore an interrupted tail.
-        end=data.rfind(b'\n')+1
-        while end and len(records)<limit:
-            start=data.rfind(b'\n',0,end-1)+1
-            if end-start<=4096:
+            for line in history_tail(f.fileno()):
                 try:
-                    row=json.loads(data[start:end],object_pairs_hook=unique,
+                    row=json.loads(line,object_pairs_hook=unique,
                                    parse_constant=invalid_constant,parse_float=finite_float)
                     ts=row.get('updated_at') if type(row) is dict else None
                     if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
                         records.append(row)
                 except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
                     pass
-            end=start
+                if len(records)==limit:
+                    break
         if len(records)==limit:
             break
     return list(reversed(records))

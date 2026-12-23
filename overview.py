@@ -181,14 +181,28 @@ def project(row):
                 mode=row.get('mode') if row.get('mode') in ('apply_service','observe') else None)
 
 def overview(state=STATE,range_name='recent'):
-    if range_name!='recent' and range_name not in sqm.ARCHIVE_RANGES:
+    if range_name not in ('recent','live') and range_name not in sqm.ARCHIVE_RANGES:
         raise ValueError('Unknown overview range')
     sample=sqm.load_metrics(state)
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
                 supervisor=supervisor_status(state),
                 history_available=True,history=[],history_range=range_name,
-                history_step_seconds=60 if range_name=='recent' else sqm.ARCHIVE_RANGES[range_name][1])
+                history_step_seconds=60 if range_name in ('recent','live') else sqm.ARCHIVE_RANGES[range_name][1])
+    if sample is not None:
+        calls=sample.get('subprocess_calls_total')
+        elapsed=sample.get('worker_elapsed_seconds')
+        if result['sample']['diagnostics']['native_calls_per_second'] is not None:
+            names=('ping','netstat','route','ifconfig','ipfw')
+            detail=result['sample']['diagnostics']
+            detail['command_rates']={name:ratio(calls[name],elapsed) for name in names}
+            wall=sample.get('subprocess_wall_seconds_total')
+            if (isinstance(wall,dict) and all(type(wall.get(k)) in (int,float)
+                    and 0<=wall[k]<=10**10 and (calls[k] or wall[k]==0) for k in names)):
+                detail['command_mean_ms']={k:ratio(wall[k]*1000,calls[k]) for k in names}
+    if range_name=='live':
+        result['history_available']=False
+        return result
     try:
         result['availability_history']=sqm.availability_summary(state)
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
@@ -204,7 +218,7 @@ def overview(state=STATE,range_name='recent'):
     return result
 
 def main():
-    if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1] not in sqm.ARCHIVE_RANGES):
+    if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1]!='live' and sys.argv[1] not in sqm.ARCHIVE_RANGES):
         return 2
     print(json.dumps(overview(range_name=sys.argv[1] if len(sys.argv)==2 else 'recent'),allow_nan=False,separators=(',',':')))
     return 0
