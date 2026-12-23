@@ -18,7 +18,7 @@ class CounterShadowTests(unittest.TestCase):
         reader=Mock()
         reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
         with patch.object(shadow.time,'sleep'), patch.object(shadow.sqm,'run') as cli, patch.object(
-                shadow.sqm,'parse_counters',return_value=(100,200)):
+                shadow.sqm,'parse_counter_link',return_value=(7,(100,200))):
             trial=shadow.sparse_trial(reader,scope,20)
             self.assertEqual(cli.call_count,10)
             self.assertEqual(trial['modeled_netstat_calls_saved'],10)
@@ -29,6 +29,31 @@ class CounterShadowTests(unittest.TestCase):
                 shadow.sparse_trial(reader,scope,10)
         with self.assertRaises(ValueError):
             shadow.collect(9,sparse=True)
+
+    def test_sparse_serial_readers_require_cli_index_and_monotonic_boundary(self):
+        from contextlib import nullcontext
+        scope=Mock(interface='pppoe0')
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        for failure in ('ok','first','last','rotation','regress'):
+            endpoints=[(7,(100,200))]*12
+            if failure=='regress':
+                endpoints[6]=(7,(99,200))
+            elif failure!='ok':
+                endpoints[{'first':0,'last':11,'rotation':6}[failure]]=(8,(100,200))
+            with patch.object(shadow.time,'sleep'),patch.object(shadow.sqm,'run'),patch.object(
+                    shadow.sqm,'parse_counter_link',side_effect=endpoints):
+                if failure!='ok':
+                    with self.assertRaises((ValueError,shadow.CounterEpochFault)):
+                        shadow.sparse_trial(reader,scope,20,2)
+                    continue
+                row=shadow.sparse_trial(reader,scope,20,2)
+                self.assertEqual((row['epochs'],row['cli_counter_reads'],row['native_only_samples']),(2,12,14))
+                self.assertGreaterEqual(row['native_only_cpu']['median_ms'],0)
+        for args in ((20,3),(10,2),(20,False),(99,10)):
+            with self.assertRaises(ValueError):
+                shadow.collect(args[0],sparse=True,epochs=args[1])
 
     def library(self,abi=1,code=0,index=7,rx=2**63,tx=123):
         library=Mock()
@@ -154,7 +179,7 @@ class CounterShadowTests(unittest.TestCase):
                         patch.object(shadow.sqm,'snapshot',return_value=((10,20),(155.,30.),('d','u'))), \
                         patch.object(shadow.sqm,'route_identity',side_effect=routes), \
                         patch.object(shadow.sqm,'run'), \
-                        patch.object(shadow.sqm,'parse_counters',side_effect=counters):
+                        patch.object(shadow.sqm,'parse_counter_link',side_effect=[(7,c) for c in counters]):
                     result=shadow.collect(2)
                 self.assertEqual(result['ok'],kind=='ok',result)
                 self.assertFalse(result['production_authorization'])
@@ -494,7 +519,7 @@ class CounterShadowTests(unittest.TestCase):
                     patch.object(shadow.sqm,'route_identity',return_value='c'*64), \
                     patch.object(shadow.sqm,'snapshot',return_value=('fixture',)), \
                     patch.object(shadow.sqm,'run',return_value='fixture'), \
-                    patch.object(shadow.sqm,'parse_counters',side_effect=cli), \
+                    patch.object(shadow.sqm,'parse_counter_link',side_effect=[(7,c) for c in cli]), \
                     patch.object(native_library,'counter_library',library), \
                     patch.object(native_counter_source,'CounterReader',return_value=reader) as create:
                 result=shadow.collect_owner(4,2)
@@ -562,7 +587,7 @@ class CounterShadowTests(unittest.TestCase):
                     patch.object(shadow.sqm,'route_identity',return_value='route'), \
                     patch.object(shadow.sqm,'snapshot',return_value='snapshot'), \
                     patch.object(shadow.sqm,'run'), \
-                    patch.object(shadow.sqm,'parse_counters',return_value=(100,200)), \
+                    patch.object(shadow.sqm,'parse_counter_link',return_value=(7,(100,200))), \
                     patch.object(shadow.time,'monotonic',side_effect=ticks):
                 result=shadow.collect(1)
             self.assertFalse(result['ok'])

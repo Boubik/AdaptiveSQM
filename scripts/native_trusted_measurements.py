@@ -214,7 +214,7 @@ class CounterCoverage:
 
 
 def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_source=None,
-            cycle_boundary=nullcontext,counter_bracketed=None,verified_counter_source=None):
+            cycle_boundary=nullcontext,counter_bracketed=None,verified_counter_source=None,paired=False):
     if type(compact_poll) is not bool or type(lean_poll) is not bool or (lean_poll and not compact_poll):
         raise ValueError('Invalid native measurement profile')
     if ((counter_source is None)!=(probe_source is None) or
@@ -225,6 +225,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
         raise ValueError('Invalid counter coverage policy')
     if verified_counter_source is not None and (counter_source is None or not callable(verified_counter_source)):
         raise ValueError('Invalid full counter bracket policy')
+    if type(paired) is not bool or (paired and (counter_bracketed is None or verified_counter_source is None)):
+        raise ValueError('Paired profile requires independent parity')
     coverage=CounterCoverage(counter_bracketed) if counter_bracketed is not None else None
     stage='trusted_state'
     result=dict(schema=1,ok=False,measurement_mode='lean' if lean_poll else 'compact' if compact_poll else 'strict',
@@ -302,11 +304,27 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
                 if coverage is not None:
                     coverage.prime()
             next_at=time.monotonic()+1.
-            for _ in range(COUNT):
+            transitions=0
+            if paired and not coverage.previous:
+                raise ValueError('Unverified initial endpoint')
+            while result['samples']<COUNT:
                 time.sleep(max(0,next_at-time.monotonic()))
                 started=time.monotonic()
                 with cycle_boundary():
-                    sample=collector.poll(evidence.rates)
+                    if paired:
+                        sample=collector.poll(evidence.rates,previous_bracketed=coverage.previous)
+                        if sample is None:
+                            transitions+=1
+                            if transitions>COUNT or coverage.previous:
+                                raise ValueError('Invalid counter transition')
+                            coverage.prime()
+                            if not coverage.previous:
+                                raise ValueError('Invalid counter transition')
+                            previous_cadence=None
+                            next_at+=1.
+                            continue
+                    else:
+                        sample=collector.poll(evidence.rates)
                 elapsed=time.monotonic()-started
                 durations.append(elapsed)
                 result['samples']+=1
@@ -317,6 +335,8 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
                 observations[kind]+=1
                 if coverage is not None:
                     coverage.observe(kind)
+                    if paired and kind=='full' and coverage.counts['full']['both']!=observations['full']:
+                        raise ValueError('Mixed full counter interval')
                 if lean_poll:
                     reference=cadence_reference_row(sample,previous_cadence)
                     cadence_rows.append(reference)
@@ -330,6 +350,9 @@ def collect(*,compact_poll=False,lean_poll=False,counter_source=None,probe_sourc
             # the last row was telemetry-only. No stale pair passes a lab run.
             with cycle_boundary():
                 collector.state(evidence.rates)
+        if paired:
+            result['counter_transitions_discarded']=transitions
+            result['collection_attempts']=COUNT+transitions
         result['observations']=observations
         if coverage is not None:
             result['counter_endpoint_coverage']=coverage.report()
@@ -389,7 +412,7 @@ def check_cli_profile_scope(interface,names,route,local):
     return check_cli_scope(interface,names,route,local)
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,paired=False):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -408,8 +431,10 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
         raise ValueError('Invalid full counter bracket profile')
     mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
         (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
+    if type(paired) is not bool or (paired and not verify_full):
+        raise ValueError('Paired profile requires verified reads')
     if verify_full:
-        mode='guarded_counter_full'
+        mode='guarded_counter_paired' if paired else 'guarded_counter_full'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -443,6 +468,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 check_cli_profile_scope(iface,names,route,local)
             def cli_counters():
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
+            reference=counters.LinkReference(iface) if counter_native else None
             native_reads=parity=echo_rounds=0
             stage='setup'
             # Pin the same vendor generation before compilation, loading
@@ -454,7 +480,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     data=shadow.read_source(counters.SOURCE)
                     library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
                     stage='load'
-                    pinned=counters.PinnedCounter(counters.CounterReader(library),iface,cli_counters,parity_interval=10,max_parity_seconds=10)
+                    pinned=counters.PinnedCounter(counters.CounterReader(library),iface,reference,parity_interval=10,max_parity_seconds=10)
                     stack.callback(pinned.retire)
                 if not echo_native:
                     pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
@@ -473,8 +499,12 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     guard()
                     yield
                     guard()
-            def counter():
-                return pinned() if counter_native else cli_counters()
+            def counter(verify=False):
+                if not counter_native:
+                    return cli_counters()
+                values=pinned.read(verify=verify)
+                reference.check(pinned.index)
+                return values
             probe_failure=None
             def probe():
                 nonlocal echo_rounds,probe_failure
@@ -490,7 +520,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             measured=collect(compact_poll=True,lean_poll=True,counter_source=counter,
                              probe_source=probe,cycle_boundary=boundary,
                              counter_bracketed=(lambda:pinned.last_bracketed) if counter_native else None,
-                             verified_counter_source=(lambda:pinned.read(verify=True)) if verify_full else None)
+                             verified_counter_source=(lambda:counter(verify=True)) if verify_full else None,paired=paired)
             if measured.get('ok') is not True:
                 refused=dict(result,failed_stage=stage,measurement_failure=measured.get('failed_stage'))
                 if counter_native and pinned.failure is not None:
@@ -501,7 +531,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             stage='final_state'
             with boundary():
                 if counter_native:
-                    pinned.read(verify=True)
+                    counter(verify=True)
                     native_reads=pinned.native_reads
                     parity=pinned.parity_checks
                 if acceptance.stopped_observation(lease)!=before:
@@ -526,11 +556,13 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-counter-paired-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode==['--native-counter-full-poll']:
+    if mode==['--native-counter-paired-poll']:
+        report=native_profile(use_native=False,native_counters=True,verify_full=True,paired=True)
+    elif mode==['--native-counter-full-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True)
     elif mode in (['--native-counter-poll'],['--native-echo-poll']):
         report=native_profile(use_native=False,native_counters=mode==['--native-counter-poll'],

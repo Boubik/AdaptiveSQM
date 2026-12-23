@@ -92,6 +92,55 @@ class SourceOwnershipTests(unittest.TestCase):
                 self.assertEqual(full.call_count,before+1)
                 self.assertGreaterEqual(fast.call_count,2)
 
+    def test_threshold_cache_tracks_rates_and_floors_at_float_boundaries(self):
+        import math
+        c=tm.Collector(Mock(),Mock(),Mock(),'a'*64,'b'*64,(31000,6000))
+        for floors in ((31000,6000),(100000,12000)):
+            c.floors=floors
+            for rates in ((155000,30000),(90000,14000),(155000,30000)):
+                for check,formula in ((c.idle_traffic,lambda r,f:min(.05*r,.10*f)/1000),
+                        (c.low_demand_traffic,lambda r,f:.90*max(.05*r,min(.60*r,.50*f))/1000)):
+                    for i in range(2):
+                        pair=[0.,0.]
+                        pair[i]=formula(rates[i],floors[i])
+                        self.assertFalse(check(pair,rates))
+                        pair[i]=math.nextafter(pair[i],0.)
+                        self.assertTrue(check(pair,rates))
+                        pair[i]=-1.
+                        self.assertFalse(check(pair,rates))
+
+    def test_unbracketed_idle_to_full_reanchors_without_emitting_or_learning(self):
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from virtual_regulation_fixture import Virtual
+        with TemporaryDirectory() as tmp:
+            v=Virtual(tmp)
+            rates=v.policy.rates
+            with tm.owned_sources(lambda:v.counts,lambda:v.rtts,verified_counters=lambda:v.counts) as pair:
+                c=pair.collector(v.reader,v.policy.identity,v.policy.route,v.policy.floors,
+                    compact_poll=True,lean_idle=True,lean_demand=True)
+                c.prime(rates)
+                for _ in range(16):
+                    v.advance((.1,.1))
+                    sample=c.poll(rates)
+                self.assertIsInstance(sample.evidence,tm.IdleObservation)
+                previous=[list(b) for b in c.baseline]
+                v.advance((190.,1.))
+                self.assertIsNone(c.poll(rates,previous_bracketed=False))
+                self.assertEqual(previous,[list(b) for b in c.baseline])
+                self.assertFalse(c.recent or c.quality)
+                self.assertEqual(c.previous[1],v.counts)
+                v.advance((80.,1.))
+                sample=c.poll(rates)
+                self.assertIsInstance(sample.evidence,tm.Evidence)
+                self.assertAlmostEqual(sample.traffic[0],80.)
+                self.assertFalse(sample.quality)
+                self.assertEqual(v.writes,[])
+                with self.assertRaises(ValueError):
+                    c.poll(rates,force_full=True,previous_bracketed=False)
+                with self.assertRaises(ValueError):
+                    c.poll(rates,previous_bracketed=0)
+
     def test_typed_source_fault_immediately_retires_both_paths_and_calibration(self):
         from broker_policy import CounterEpochFault,ProbeEpochFault
         for kind in ('counter','verified','probe'):

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import resource
 import statistics
 import subprocess
 import time
@@ -55,46 +56,94 @@ class CounterScope:
             self.check()
 
 
-def sparse_trial(reader,scope,count):
-    """Lab only. No observation from this trial can authorize a write."""
-    def cli():
-        return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',scope.interface))
-    source=PinnedCounter(reader,scope.interface,cli,parity_interval=5,max_parity_seconds=10)
+class LinkReference:
+    """Pin the independent CLI index across all reader rotations."""
+    def __init__(self,interface):
+        self.interface=interface
+        self.index=None
+        self.calls=0
+        self.minimum=None
+
+    def __call__(self):
+        index,values=sqm.parse_counter_link(
+            sqm.run('/usr/bin/netstat','-ibn','-I',self.interface),self.interface)
+        if ((self.index is not None and index!=self.index) or
+                (self.minimum is not None and any(a<b for a,b in zip(values,self.minimum)))):
+            raise ValueError('Counter reference epoch changed')
+        self.index,self.minimum=index,values
+        self.calls+=1
+        return values
+
+    def check(self,index):
+        if self.index is None or index!=self.index:
+            raise ValueError('Counter link identity mismatch')
+
+
+def combined_cpu():
+    child=resource.getrusage(resource.RUSAGE_CHILDREN)
+    return time.process_time()+child.ru_utime+child.ru_stime
+
+
+def sparse_trial(reader,scope,count,epochs=1):
+    """Carry only the CLI lower bound and interface identity across epochs."""
+    if (type(epochs) is not int or type(count) is not int or
+            not 1<=epochs<=10 or not 10*epochs<=count<=100 or count%epochs):
+        raise ValueError('Invalid sparse epoch budget')
+    cli=LinkReference(scope.interface)
     verified=[]
     native=[]
-    gap=peak=0
-    try:
-        for i in range(count):
-            if i:
-                time.sleep(1)  # never hold the firewall gate across sleep
-            with scope.bracket():
-                started=time.monotonic()
-                source.read(verify=i==count-1)
-                elapsed=time.monotonic()-started
-                if not 0<=elapsed<10:
-                    raise ValueError('Counter deadline exceeded')
-                if source.last_bracketed:
-                    verified.append(elapsed*1000)
-                    gap=0
-                else:
-                    gap+=1
-                    peak=max(peak,gap)
-                    native.append(elapsed*1000)
-                if gap>4 or (gap and i in (0,count-1)):
-                    raise ValueError('Counter parity gap')
-        reads=2*source.parity_checks
-        return dict(samples=count,native_reads=source.native_reads,
-                    cli_parity_checks=source.parity_checks,cli_counter_reads=reads,
-                    native_only_samples=len(native),peak_native_only_run=peak,
-                    modeled_netstat_calls_saved=count-reads,
-                    verified_wall=timing(verified),native_only_wall=timing(native) if native else None)
-    finally:
-        source.retire()
+    verified_cpu=[]
+    native_cpu=[]
+    gap=peak=parity=total=0
+    size=count//epochs
+    for epoch in range(epochs):
+        source=PinnedCounter(reader,scope.interface,cli,parity_interval=5,max_parity_seconds=10,
+                             expected_index=cli.index,minimum_counters=cli.minimum)
+        try:
+            for i in range(size):
+                if epoch or i:
+                    time.sleep(1)  # never hold the firewall gate across sleep
+                with scope.bracket():
+                    started=time.monotonic()
+                    cpu_start=combined_cpu()
+                    source.read(verify=i in (0,size-1))
+                    cli.check(source.index)
+                    cpu=combined_cpu()-cpu_start
+                    elapsed=time.monotonic()-started
+                    if not 0<=elapsed<10 or not 0<=cpu<60:
+                        raise ValueError('Counter timing invalid')
+                    if source.last_bracketed:
+                        verified.append(elapsed*1000)
+                        verified_cpu.append(cpu*1000)
+                        gap=0
+                    else:
+                        gap+=1
+                        peak=max(peak,gap)
+                        native.append(elapsed*1000)
+                        native_cpu.append(cpu*1000)
+                    if gap>4 or (gap and i in (0,size-1)):
+                        raise ValueError('Counter parity gap')
+            total+=source.native_reads
+            parity+=source.parity_checks
+        finally:
+            source.retire()
+    if total!=count or cli.calls!=2*parity or parity!=len(verified):
+        raise ValueError('Incomplete sparse counter trial')
+    return dict(samples=count,epochs=epochs,native_reads=total,
+                cli_parity_checks=parity,cli_counter_reads=cli.calls,
+                native_only_samples=len(native),peak_native_only_run=peak,
+                modeled_netstat_calls_saved=count-cli.calls,
+                verified_cpu=timing(verified_cpu),native_only_cpu=timing(native_cpu) if native else None,
+                verified_wall=timing(verified),native_only_wall=timing(native) if native else None,
+                note='Read CPU includes reaped children. Excludes compilation, scope checks and sleeps. No control authority.')
 
 
-def collect(count,*,sparse=False):
+def collect(count,*,sparse=False,epochs=1):
     if type(sparse) is not bool or type(count) is not int or not (10 if sparse else 1)<=count<=100:
         raise ValueError('Invalid counter shadow sample count')
+    if (type(epochs) is not int or not 1<=epochs<=10 or
+            (epochs!=1 and (not sparse or count<epochs*10 or count%epochs))):
+        raise ValueError('Invalid sparse epoch budget')
     result=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False)
     stage='lease'
@@ -114,18 +163,23 @@ def collect(count,*,sparse=False):
                 reader=CounterReader(library)
                 if sparse:
                     stage='sparse_observation'
-                    trial=sparse_trial(reader,scope,count)
+                    trial=sparse_trial(reader,scope,count,epochs)
                 else:
+                    reference=LinkReference(interface)
                     index=None
                     native_times=[]
                     cli_times=[]
+                    native_cpu=[]
+                    cli_cpu=[]
                     previous=None
                     for _ in range(count):
                         stage='observation'
                         with scope.bracket():
                             bracket_started=time.monotonic()
                             started=bracket_started
-                            first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                            cpu_start=combined_cpu()
+                            first=reference()
+                            cli_cpu.append((combined_cpu()-cpu_start)*1000)
                             first_done=time.monotonic()
                             cli_elapsed=first_done-started
                             if (not 0<=cli_elapsed<10 or type(first) is not tuple or
@@ -133,16 +187,19 @@ def collect(count,*,sparse=False):
                                     (previous is not None and any(a<b for a,b in zip(first,previous)))):
                                 raise ValueError('Counter epoch changed')
                             started=first_done
+                            cpu_start=combined_cpu()
                             row=reader.collect(interface)
+                            native_cpu.append((combined_cpu()-cpu_start)*1000)
                             native_done=time.monotonic()
                             native_elapsed=native_done-started
                             if not 0<=native_elapsed<10:
                                 raise ValueError('Invalid native counter duration')
-                            last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                            last=reference()
                             finished=time.monotonic()
                             if not native_done<=finished< bracket_started+10:
                                 raise ValueError('Counter bracket deadline exceeded')
                             observed=shadow.counters(row,first,last)
+                            reference.check(observed)
                             if index is not None and observed!=index:
                                 raise ValueError('Counter epoch changed')
                             index=observed
@@ -156,12 +213,15 @@ def collect(count,*,sparse=False):
             if sparse:
                 return dict(result,ok=True,mode='sparse',**trial)
             return dict(result,ok=True,samples=count,native=timing(native_times),
-                        cli=timing(cli_times),subprocesses_per_native_read=0)
+                        cli=timing(cli_times),native_cpu=timing(native_cpu),cli_cpu=timing(cli_cpu),
+                        subprocesses_per_native_read=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
             RecursionError,subprocess.SubprocessError) as exc:
         failure=dict(result,error='counter_shadow_refused_or_incomplete',failed_stage=stage)
         if stage=='compile':
             failure['failure_code']=shadow.compile_failure(exc)
+        if isinstance(exc,CounterEpochFault):
+            failure['counter_failure']=exc.reason
         return failure
 
 
@@ -185,18 +245,8 @@ def collect_owner(count,epochs):
                 raise ValueError('Unverified stopped state')
             scope=CounterScope(lease)
             interface=scope.interface
-            highwater=None
+            cli=LinkReference(interface)
             index=None
-            cli_reads=0
-            def cli():
-                nonlocal highwater,cli_reads
-                values=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
-                if (type(values) is not tuple or not shadow.pair(list(values),0,2**64-1) or
-                        (highwater is not None and any(a<b for a,b in zip(values,highwater)))):
-                    raise ValueError('Counter owner CLI high-water changed')
-                highwater=values
-                cli_reads+=1
-                return values
             stage='source'
             data=shadow.read_source(SOURCE)
             times=[]
@@ -212,6 +262,7 @@ def collect_owner(count,epochs):
                             with scope.bracket():
                                 start=time.monotonic()
                                 counter()
+                                cli.check(counter.index)
                                 elapsed=time.monotonic()-start
                                 if not 0<=elapsed<10 or not counter.last_bracketed:
                                     raise ValueError('Unverified counter owner observation')
@@ -226,6 +277,7 @@ def collect_owner(count,epochs):
                     completed+=1
                 scope.guard()
             stage='final_state'
+            cli_reads=cli.calls
             if (not owner.closed or acceptance.stopped_observation(lease)!=before or
                     (native_reads,parity,cli_reads,completed)!=(count,count,2*count,epochs)):
                 raise ValueError('Counter owner acceptance incomplete')
@@ -249,7 +301,11 @@ def main():
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--sparse',action='store_true',help='lab only, 10–100 samples spaced one second apart')
     modes.add_argument('--owner-epochs',type=int,help='optional serial owner epochs (2–10), samples divisible by epochs')
+    parser.add_argument('--sparse-epochs',type=int,default=1,help='independent sparse readers, at least 10 samples each')
     args=parser.parse_args()
+    if (not 1<=args.sparse_epochs<=10 or (args.sparse_epochs!=1 and
+            (not args.sparse or args.samples<10*args.sparse_epochs or args.samples%args.sparse_epochs))):
+        parser.error('Invalid sparse epoch budget')
     if args.owner_epochs is not None and (not 2<=args.owner_epochs<=10 or
             args.samples<2*args.owner_epochs or args.samples%args.owner_epochs):
         parser.error('Invalid serial counter owner budget')
@@ -260,7 +316,7 @@ def main():
     if args.owner_epochs is not None:
         row=collect_owner(args.samples,args.owner_epochs)
     elif args.sparse:
-        row=collect(args.samples,sparse=True)
+        row=collect(args.samples,sparse=True,epochs=args.sparse_epochs)
     else:
         row=collect(args.samples)
     print(json.dumps(row,sort_keys=True,allow_nan=False))

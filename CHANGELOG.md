@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.18.0 — development branch (not released)
+- Verify AF_LINK identity across CLI and native counter reads, measure direct and sparse CPU including child processes, and rotate sparse adapters in a stopped lab. Add paired full interval profiling with explicit transition discard counts. Reuse traffic thresholds and avoid unused ping/netstat stderr pipes.
 - Keep the latest selected broker fault across log rotation. Logs and trial reports compare its session with reported status and attach only a matching supervisor failure. Add a capacity history filter. Missing fault data cannot establish a clean exit.
 - Add a stopped FreeBSD lab trial with `scripts/native_counter_shadow.py --samples 20 --sparse`. Compare native-only read times with paired CLI checks at the first and last samples and every five reads or ten seconds. Modeled netstat savings exclude scope checks and do not measure service CPU. Continuous runtime policy is unchanged.
 - Split frequent Overview refreshes from minute history, pause polling in hidden tabs and show per-command rates and mean wall times. Read recent history backwards in bounded blocks. Add live endpoint activation and smoke checks.

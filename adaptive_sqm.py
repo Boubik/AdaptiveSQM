@@ -47,13 +47,14 @@ SEVERE_RTT = 50.
 
 
 def run(*args, timeout=2):
-    command=Path(args[0]).name
+    command=os.path.basename(args[0])
     with COMMAND_LOCK:
         COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
     started=time.monotonic()
     try:
         return subprocess.check_output(args, text=True, timeout=timeout,
-                                       stderr=subprocess.PIPE, env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+                                       stderr=(subprocess.DEVNULL if args[0] in ('/sbin/ping','/usr/bin/netstat')
+                                               else subprocess.PIPE), env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
     finally:
         if command in NATIVE_COMMANDS:
             elapsed=max(0.,time.monotonic()-started)
@@ -83,30 +84,45 @@ def configure_targets(targets):
     TARGETS=tuple(targets)
 
 
-def parse_counters(text, iface=None):
-    iface = iface or IFACE
-    lines = text.splitlines()
-    if not lines:
+def parse_counter_link(text,iface=None):
+    """Return one AF_LINK index and byte pair from the same observation."""
+    iface=iface or IFACE
+    lines=iter(text.splitlines())
+    header=next(lines,None)
+    if header is None:
         raise ValueError('Missing counter header')
-    header = lines[0].split()
+    header=header.split()
     if header.count('Ibytes')!=1 or header.count('Obytes')!=1:
         raise ValueError('Ambiguous or missing counter header')
-    rx, tx = header.index('Ibytes'), header.index('Obytes')
-    matches=[]
-    for line in lines[1:]:
-        fields = line.split()
-        if len(fields)>2 and fields[0]==iface and fields[2].startswith('<Link#'):
-            if (len(fields)<=max(rx,tx) or
-                    not re.fullmatch(r'<Link#[0-9]+>',fields[2]) or
-                    any(not re.fullmatch(r'[0-9]{1,20}',fields[i]) for i in (rx,tx))):
-                raise ValueError('Invalid AF_LINK counters')
-            values=(int(fields[rx]),int(fields[tx]))
-            if any(v>2**64-1 for v in values):
-                raise ValueError('Invalid AF_LINK counters')
-            matches.append(values)
-    if len(matches)!=1:
+    rx,tx=header.index('Ibytes'),header.index('Obytes')
+    required=max(rx,tx)
+    match=None
+    for line in lines:
+        fields=line.split()
+        if len(fields)<=2 or fields[0]!=iface or not fields[2].startswith('<Link#'):
+            continue
+        if match is not None:
+            raise ValueError('Missing or ambiguous AF_LINK counters')
+        link=fields[2]
+        digits=link[6:-1]
+        if (len(fields)<=required or not link.endswith('>') or len(digits)>10 or
+                not digits.isascii() or not digits.isdecimal() or not 1<=int(digits)<2**32):
+            raise ValueError('Invalid AF_LINK counters')
+        incoming,outgoing=fields[rx],fields[tx]
+        if (len(incoming)>20 or len(outgoing)>20 or not incoming.isascii() or
+                not outgoing.isascii() or not incoming.isdecimal() or not outgoing.isdecimal()):
+            raise ValueError('Invalid AF_LINK counters')
+        first,second=int(incoming),int(outgoing)
+        if first>=2**64 or second>=2**64:
+            raise ValueError('Invalid AF_LINK counters')
+        match=int(digits),(first,second)
+    if match is None:
         raise ValueError('Missing or ambiguous AF_LINK counters')
-    return matches[0]
+    return match
+
+
+def parse_counters(text, iface=None):
+    return parse_counter_link(text,iface)[1]
 
 
 def parse_shaper(rules, queues, schedulers, iface=None, selected=None):

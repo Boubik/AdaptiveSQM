@@ -278,6 +278,7 @@ class Collector:
         self.verified_counters=verified_counters
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
+        self._limits_key=None
         self.clock=reader.clock
         self.previous=None
         self.retired=False
@@ -428,8 +429,11 @@ class Collector:
             raise ValueError('Counter prime deadline exceeded')
         self.previous=(at,counters,rates)
 
-    def poll(self,rates,*,force_full=False):
+    def poll(self,rates,*,force_full=False,previous_bracketed=True):
         self.require_open()
+        if type(previous_bracketed) is not bool or (not previous_bracketed and
+                (self.verified_counters is None or force_full)):
+            raise ValueError('Invalid counter transition policy')
         if self.previous is None:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
@@ -460,7 +464,8 @@ class Collector:
             light=.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old))
             if light:
                 tentative=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
-                light=(self.idle_traffic(tentative,rates) or
+                tentative_idle=self.idle_traffic(tentative,rates)
+                light=(tentative_idle or
                        (self.lean_demand and self.low_demand_traffic(tentative,rates)))
             if not light and any(a<b for a,b in zip(counters,old)):
                 self.state(rates)
@@ -543,6 +548,13 @@ class Collector:
             self.recent.clear()
             self.quality.clear()
             raise ProbeQuorumFault(counters)
+        if not light and not previous_bracketed:
+            # Stopped paired-counter trial only. The previous telemetry point
+            # lacked independent CLI parity. Keep the newly verified endpoint
+            # but never emit a mixed interval or learn from its RTT.
+            self.reset_interval()
+            self.previous=(at,counters,rates)
+            return None
         self.previous=(at,counters,rates)
         self.quality.append(missing)
         missed_targets=0
@@ -551,7 +563,7 @@ class Collector:
         quality=len(self.quality)==5 and missed_targets.bit_count()<=1
         # Conservative idle threshold (five percent of current rate, capped by
         # ten percent of floor); no cache restoration in this initial runtime.
-        idle=self.idle_traffic(traffic,rates)
+        idle=tentative_idle if light else self.idle_traffic(traffic,rates)
         if idle and not light:
             updated=False
             for baseline,v in zip(self.baseline,replies):
@@ -582,23 +594,34 @@ class Collector:
         delay=statistics.median(self.recent) if len(self.recent)==3 else None
         self.was_idle=idle and ready
         self.was_low_demand=(self.lean_demand and ready and not idle and
-                             self.low_demand_traffic(traffic,rates))
+                             (light or self.low_demand_traffic(traffic,rates)))
         if not light and not single:
             self.last_full=end
         kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)
 
+    def _traffic_limits(self,rates):
+        # Cache only arithmetic for the current rate and floor pair. Always
+        # compare the actual sample again, including during independent checks.
+        down,up=rates
+        key=(down,up,self.floors)
+        if key!=self._limits_key:
+            self._idle_limits=tuple(min(.05*r,.10*f)/1000 for r,f in zip((down,up),self.floors))
+            # 10% margin below minimum reduction demand, same rounding order.
+            self._low_limits=tuple(.90*max(.05*r,min(.60*r,.50*f))/1000
+                                   for r,f in zip((down,up),self.floors))
+            self._limits_key=key
+
     def idle_traffic(self,traffic,rates):
-        return all(0<=t<min(.05*r,.10*f)/1000 for t,r,f in zip(traffic,rates,self.floors))
+        self._traffic_limits(rates)
+        down,up=traffic
+        return 0<=down<self._idle_limits[0] and 0<=up<self._idle_limits[1]
 
     def low_demand_traffic(self,traffic,rates):
-        # Both directions must be strictly below the controller's smallest
-        # possible reduction demand; leave a 10% margin for rounding.
-        # Increase thresholds are higher still. Pending gains force full
-        # collection independently at the cycle boundary.
-        return all(0<=t<.90*max(.05*r,min(.60*r,.50*f))/1000
-                   for t,r,f in zip(traffic,rates,self.floors))
+        self._traffic_limits(rates)
+        down,up=traffic
+        return 0<=down<self._low_limits[0] and 0<=up<self._low_limits[1]
 
     def verify_low_demand(self,sample,rates,now):
         self.require_open()

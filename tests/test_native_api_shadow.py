@@ -109,12 +109,29 @@ class NativeTextValidationTests(unittest.TestCase):
         header='Name Mtu Network Address Ibytes Obytes\n'
         valid='pppoe0 1492 <Link#7> - 100 200\n'
         self.assertEqual(sqm.parse_counters(header+valid,'pppoe0'),(100,200))
+        self.assertEqual(sqm.parse_counter_link(header+valid,'pppoe0'),(7,(100,200)))
+        for bad in ('0','4294967296','７','+7','7_0'):
+            with self.assertRaises(ValueError):
+                sqm.parse_counter_link(header+valid.replace('#7','#'+bad),'pppoe0')
+        with self.assertRaises(ValueError):
+            sqm.parse_counters(header+valid.replace('100','１００'),'pppoe0')
         for data in ('',header,header+valid+valid,header.replace('Obytes','Ibytes')+valid,
                      header+valid.replace('100','-1'),header+valid.replace('100',str(2**64)),
                      header+valid.replace('100','1e3'),header+valid.replace('200','-'),
                      header+valid.replace('<Link#7>','<Link#x>')):
             with self.subTest(data=data),self.assertRaises(ValueError):
                 sqm.parse_counters(data,'pppoe0')
+
+    def test_only_ping_and_netstat_discard_unused_stderr(self):
+        import subprocess
+        with patch.object(sqm.subprocess,'check_output',return_value='ok') as call:
+            for path,stream in (('/sbin/ping',subprocess.DEVNULL),('/usr/bin/netstat',subprocess.DEVNULL),
+                                ('/sbin/route',subprocess.PIPE),('/sbin/ipfw',subprocess.PIPE)):
+                self.assertEqual(sqm.run(path),'ok')
+                self.assertEqual(call.call_args.kwargs['stderr'],stream)
+            call.side_effect=subprocess.CalledProcessError(1,['netstat'])
+            with self.assertRaises(subprocess.CalledProcessError):
+                sqm.run('/usr/bin/netstat')
 
     def test_duplicate_or_missing_route_fields_are_terminal_not_wan_pause(self):
         for route in ('gateway: 192.0.2.1\n',

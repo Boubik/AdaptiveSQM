@@ -142,8 +142,8 @@ class MeasurementProfileTests(unittest.TestCase):
         names=('1.1.1.1','8.8.8.8','9.9.9.9')
         output='inet 192.0.2.4'
         route=cli_scope_fingerprint('pppoe0',names,output,(('pppoe0',''),)*3)
-        for counter_native,echo_native,verify_full in ((False,False,False),(True,False,False),
-                (False,True,False),(True,True,False),(True,False,True)):
+        for counter_native,echo_native,verify_full,paired in ((False,False,False,False),(True,False,False,False),
+                (False,True,False,False),(True,True,False,False),(True,False,True,False),(True,False,True,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -161,6 +161,7 @@ class MeasurementProfileTests(unittest.TestCase):
             def fixture_collect(**options):
                 self.assertTrue(options['lean_poll'])
                 self.assertTrue(options['compact_poll'])
+                self.assertIs(options['paired'],paired)
                 counter=options['verified_counter_source'] if verify_full else options['counter_source']
                 with options['cycle_boundary']():
                     self.assertTrue(held)
@@ -200,6 +201,7 @@ class MeasurementProfileTests(unittest.TestCase):
                     (sqm,'wan_interface_observation',dict(return_value='inet 192.0.2.4')),
                     (sqm,'run',dict(return_value='fixture')),
                     (sqm,'parse_counters',dict(return_value=(100,200))),
+                    (sqm,'parse_counter_link',dict(return_value=(7,(100,200)))),
                     (sqm,'ping',dict(side_effect=lambda host:{'1.1.1.1':10.,'8.8.8.8':12.,'9.9.9.9':14.}[host])),
                     (echo,'FirewallEpoch',dict(return_value=gate)),
                     (native_echo,'freebsd_echo_transport',dict(return_value=nullcontext(Mock()))),
@@ -210,8 +212,8 @@ class MeasurementProfileTests(unittest.TestCase):
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
                     stack.enter_context(patch.object(obj,name,**kw))
-                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full)
-                self.assertEqual(result['measurement_mode'],'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
+                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,paired=paired)
+                self.assertEqual(result['measurement_mode'],'guarded_counter_paired' if paired else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
