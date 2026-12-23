@@ -85,6 +85,8 @@ class Projection:
         self.sequence=0
         self.previous=None
         self.writes=0
+        self.resume_writes=0
+        self.recovery_writes=0
         self.gains=0
         self.full_observations=0
         self.low_demand_observations=0
@@ -139,7 +141,9 @@ class Projection:
                     limit_mbps=[v/1000 for v in after],traffic_mbps=list(row['traffic_mbps']),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
-                    samples_total=self.sequence,writes_total=self.writes,
+                    samples_total=self.sequence,writes_total=self.writes+self.resume_writes+self.recovery_writes,
+                    rate_writes=dict(sample=self.writes,operating_resume=self.resume_writes,
+                                     recovery_rollback=self.recovery_writes),
                     independently_confirmed_gains=self.gains)
         if self.traffic_sample_sums is not None:
             result['traffic_sample_sum_milli_mbps']=list(self.traffic_sample_sums)
@@ -161,7 +165,7 @@ class Publisher:
     Current samples use a distinct session envelope. Existing bounded history
     and archive formats are reused; unavailable counters remain null.
     """
-    def __init__(self,state,session,broker_pid,supervisor_pid,profile,*,clock=time.monotonic,archive_batch=1):
+    def __init__(self,state,session,broker_pid,supervisor_pid,profile,*,clock=time.monotonic,archive_batch=1,metrics_interval=0):
         if (type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session) or
                 any(type(v) is not int or v<=1 for v in (broker_pid,supervisor_pid)) or
                 broker_pid==supervisor_pid or profile not in sqm.PROFILES):
@@ -186,6 +190,13 @@ class Publisher:
             raise ValueError('Invalid archive checkpoint batch')
         self.archive_batch=archive_batch
         self.archive_pending=[]
+        if type(metrics_interval) not in (int,float) or not 0<=metrics_interval<=2:
+            raise ValueError('Invalid metrics publication interval')
+        self.metrics_interval=metrics_interval
+        self.last_metrics=-math.inf
+        self.last_metrics_state=None
+        self.metrics_replacements=0
+        self.recovery_noted=False
 
     @staticmethod
     def command_snapshot():
@@ -240,10 +251,24 @@ class Publisher:
             if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
                 metrics['subprocess_wall_seconds_total']=durations
-        sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
-            session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
-            metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
-            probe_quality=row['probe_quality']))
+        # Continue processing every measurement, gain, probe and history
+        # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
+        at=self.clock()
+        view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
+                    row['probe_quality'],metrics['limit_mbps'])
+        if (at-self.last_metrics>=self.metrics_interval or
+                at-self.last_history>=sqm.HISTORY_PERIOD or
+                row['committed'] or row['gain_confirmed'] or
+                view_state!=self.last_metrics_state):
+            metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
+                                        minimum_interval_seconds=self.metrics_interval)
+            sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
+                session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
+                metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
+                probe_quality=row['probe_quality']))
+            self.metrics_replacements+=1
+            self.last_metrics=at
+            self.last_metrics_state=view_state
         if replies is not None and metrics['baseline_ready']!=self.baseline_state:
             self.baseline_state=metrics['baseline_ready']
             sqm.emit(event='isolated_baseline',outcome='ready' if self.baseline_state else 'calibrating',
@@ -279,6 +304,7 @@ class Publisher:
             # A live memory hint is not a historical throughput measurement.
             history.pop('learned_advice',None)
             history.pop('traffic_sample_sum_milli_mbps',None)
+            history.pop('publication',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             self.last_history=at
@@ -330,6 +356,7 @@ class Publisher:
                 broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 reason=reason,started_at=time.time()))
             self.paused=True
+            self.recovery_noted=False
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
@@ -343,13 +370,41 @@ class Publisher:
                 self.projector.previous!=list(before)):
             raise ValueError('Invalid operating resume publication boundary')
         self.rebase()
-        self.projector.writes+=sum(a!=b for a,b in zip(before,after))
+        self.projector.resume_writes+=sum(a!=b for a,b in zip(before,after))
+
+    def recovery_rollback(self,before,after):
+        """Count a trusted settled rollback during a no-sample recovery pause."""
+        self.selected()
+        if (not self.paused or self.recovery_noted or self.projector.previous is not None or
+                type(before) is not tuple or type(after) is not tuple or
+                not rates(list(before)) or not rates(list(after)) or
+                sum(a!=b for a,b in zip(before,after))!=1 or
+                not all(b<=a for a,b in zip(before,after))):
+            raise ValueError('Invalid recovery rollback publication boundary')
+        self.projector.recovery_writes+=1
+        self.recovery_noted=True
+
+    def finish(self):
+        """Flush the existing bounded archive batch after a verified clean stop.
+
+        No new heartbeat/sample, no recovery authority, no retry. The
+        supervisor still owns the session until this broker exits.
+        """
+        if self.archive_pending:
+            pending,self.archive_pending=self.archive_pending,[]
+            try:
+                self.selected()
+            except (OSError,ValueError,TypeError,KeyError):
+                return
+            self.write_history('archive',sqm.append_archive_batch,pending,self.clock())
 
     def rebase(self):
         """Trusted broker-only boundary: discard stale samples, retain totals."""
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        self.last_metrics=-math.inf
+        self.last_metrics_state=None
         if self.paused:
             self.pause_notice('completed')
         self.baseline_state=None

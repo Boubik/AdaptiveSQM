@@ -74,7 +74,14 @@ def project(row):
     samples = count(row.get('samples'))
     writes = count(row.get('writes'))
     gains = count(row.get('confirmed_gains'))
-    if samples == 0 or writes > samples or gains > samples:
+    sample_writes=writes
+    if 'rate_writes' in row:
+        breakdown=row['rate_writes']
+        if (type(breakdown) is not dict or set(breakdown)!={'sample','operating_resume','recovery_rollback'} or
+                sum(count(v) for v in breakdown.values())!=writes):
+            raise ValueError('Invalid rate write breakdown')
+        sample_writes=breakdown['sample']
+    if samples == 0 or sample_writes > samples or gains > samples:
         raise ValueError('Inconsistent interval counters')
     calls = row.get('native_command_counts')
     if type(calls) is not dict or set(calls) != set(COMMANDS):

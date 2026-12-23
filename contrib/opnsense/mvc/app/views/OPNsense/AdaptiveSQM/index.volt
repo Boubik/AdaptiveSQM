@@ -108,6 +108,7 @@
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
+                    <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
                     <tr><th>Snapshot interval (s)</th><td id="asqm-snapshot">—</td><th>Native commands/s</th><td id="asqm-native-calls">—</td></tr>
                     <tr id="asqm-detail-observation" hidden><th>Full / idle / light samples</th><td id="asqm-observation-counts">—</td><th>Telemetry-only share</th><td id="asqm-observation-share">—</td></tr>
@@ -391,6 +392,15 @@ $(function () {
         $("#asqm-missed").text(numeric(d.missed_quorum_total) ? d.missed_quorum_total : "—");
         $("#asqm-gains").text(numeric(d.independently_confirmed_gains) ? d.independently_confirmed_gains : "—");
         $("#asqm-writes").text(numeric(d.writes_total) ? d.writes_total : "—");
+        var writeParts=d.rate_writes && [d.rate_writes.sample,d.rate_writes.operating_resume,d.rate_writes.recovery_rollback];
+        var partsOk=Array.isArray(writeParts) && writeParts.every(function(n){return Number.isSafeInteger(n) && n>=0;}) &&
+            writeParts.reduce(function(a,b){return a+b;},0)===d.writes_total;
+        var publication=d.publication;
+        var pubOk=publication && Number.isSafeInteger(publication.metrics_replacements) &&
+            publication.metrics_replacements>0 && publication.metrics_replacements<=d.samples_total;
+        $("#asqm-detail-write-breakdown").prop("hidden",!partsOk && !pubOk);
+        $("#asqm-write-breakdown").text(partsOk?writeParts.join(" / "):"—");
+        $("#asqm-publication-count").text(pubOk?publication.metrics_replacements:"—");
         $("#asqm-snapshot").text(sample ? fmt(sample.snapshot_interval_seconds) : "—");
         $("#asqm-capacity").text(sample && Array.isArray(sample.observed_capacity_mbps) ? sample.observed_capacity_mbps.map(fmt).join(" / ") : "—");
         [["asqm-sustained","sustained_latest_mbps"],["asqm-capacity-age","sustained_age_seconds"],["asqm-sustained-peak","sustained_peak_15m_mbps"],["asqm-capacity-count","sustained_windows_15m"]].forEach(function(entry){

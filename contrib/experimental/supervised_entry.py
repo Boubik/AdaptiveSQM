@@ -427,7 +427,8 @@ def main():
         session=os.environ.get('ADAPTIVE_SQM_ISOLATED_SESSION','')
         profile=os.environ.get('ADAPTIVE_SQM_ISOLATED_PROFILE','')
         publisher=isolated_telemetry.Publisher(STATE,session,os.getpid(),parent_pid,profile,
-            archive_batch=5 if config.count is None else 1)
+            archive_batch=5 if config.count is None else 1,
+            metrics_interval=2 if config.count is None else 0)
         def stop(_signal,_frame):
             nonlocal stopping
             stopping=True
@@ -449,7 +450,10 @@ def main():
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
             rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice,
-            operating_resume_notice=publisher.operating_resume)
+            operating_resume_notice=publisher.operating_resume,
+            recovery_rollback_notice=publisher.recovery_rollback)
+        if result.get('ok') is True and result.get('restored') is True:
+            publisher.finish()
         print(json.dumps(result,sort_keys=True))
         return 0
     except Exception as exc:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.17.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.17.0-rc12"
+VERSION = "1.18.0"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2402,6 +2402,30 @@ def project_learned_advice(value):
                 reason=value['reason'],writable=value['writable'])
 
 
+def project_rate_writes(row):
+    """Optional exact breakdown; old metrics have no such attribution."""
+    value=row.get('rate_writes')
+    if (type(value) is not dict or set(value)!={'sample','operating_resume','recovery_rollback'} or
+            any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX for v in value.values()) or
+            type(row.get('writes_total')) is not int or sum(value.values())!=row['writes_total'] or
+            type(row.get('samples_total')) is not int or value['sample']>row['samples_total'] or
+            type(row.get('independently_confirmed_gains')) is not int or
+            not 0<=row['independently_confirmed_gains']<=value['sample']):
+        return None
+    return dict(value)
+
+
+def project_publication(row):
+    value=row.get('publication')
+    if (type(value) is not dict or set(value)!={'metrics_replacements','minimum_interval_seconds'} or
+            type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or
+            not 1<=value['metrics_replacements']<=row['samples_total'] or
+            type(value['minimum_interval_seconds']) not in (int,float) or
+            not 0<=value['minimum_interval_seconds']<=2):
+        return None
+    return dict(value)
+
+
 def isolated_metrics(state,status,now):
     """Select only a matching broker session, never fall back to stale legacy data."""
     if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
@@ -2439,7 +2463,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','rate_writes','publication'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
                 keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
@@ -2453,7 +2477,18 @@ def isolated_metrics(state,status,now):
             any(type(row[k]) is not int or not 0<=row[k]<=ISOLATED_COUNTER_MAX
                 for k in ('samples_total','writes_total','independently_confirmed_gains')) or
             not 1<=row['samples_total'] or
-            not row['independently_confirmed_gains']<=row['writes_total']<=row['samples_total']):
+            not row['independently_confirmed_gains']<=row['writes_total']):
+        return None
+    write_counts=project_rate_writes(row)
+    if 'rate_writes' in row:
+        if write_counts is None:
+            return None
+        sample_writes=write_counts['sample']
+    else:
+        sample_writes=row['writes_total']
+        if sample_writes>row['samples_total']:
+            return None
+    if 'publication' in row and project_publication(row) is None:
         return None
     if 'learned_advice' in row and not valid_learned_advice(row['learned_advice']):
         return None
@@ -2476,7 +2511,7 @@ def isolated_metrics(state,status,now):
                 any(type(v) is not int or not 0<=v<=ISOLATED_COUNTER_MAX
                     for v in (obs['full_samples'],obs['idle_samples'],low)) or
                 obs['full_samples']+obs['idle_samples']+low!=row['samples_total'] or
-                obs['full_samples']<row['writes_total'] or
+                obs['full_samples']<sample_writes or
                 (obs['full_samples'] if obs['last_full'] else low if last_low else obs['idle_samples'])<1):
             return None
     if 'subprocess_calls_total' in row:

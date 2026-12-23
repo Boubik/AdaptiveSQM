@@ -1401,7 +1401,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
         native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
-        operating_resume_notice=lambda before,after:None):
+        operating_resume_notice=lambda before,after:None,
+        recovery_rollback_notice=lambda before,after:None):
     """Run a finite or explicitly continuous native session under the parent lock.
 
     The caller owns the watchdog and status publishing. Publication receives
@@ -1736,6 +1737,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             # Recovery is a transaction, not a throughput or
                             # RTT sample. Never learn from a lost interval;
                             # the old settled checkpoint remains untouched.
+                            recovery_rollback_notice(intent.previous,intent.desired)
                             if learned is not None:
                                 decision=learned.observe(dict(committed=True,gain_confirmed=False,
                                     verified_rollback=True,observed_rates_kbit=list(intent.previous),

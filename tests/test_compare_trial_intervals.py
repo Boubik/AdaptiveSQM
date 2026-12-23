@@ -62,6 +62,13 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare.compare([(a, b)], load_relative=float('nan'))
 
+    def test_out_of_band_writes_are_not_sample_writes(self):
+        a=report(samples=2,writes=3,rate_writes=dict(sample=1,operating_resume=2,recovery_rollback=0))
+        b=report('b',samples=2,writes=3,rate_writes=dict(sample=1,operating_resume=1,recovery_rollback=1))
+        self.assertTrue(compare.compare([(a,b)])['screen_passed'])
+        with self.assertRaises(ValueError):
+            compare.compare([(a,dict(b,rate_writes=dict(sample=3,operating_resume=0,recovery_rollback=0)))])
+
     def test_median_of_explicit_pairs(self):
         a = report()
         pairs = [(a, report('b', cpu_seconds=x)) for x in (3, 5, 9)]

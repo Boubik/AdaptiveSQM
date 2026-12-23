@@ -226,6 +226,86 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.publisher.operating_resume((200000,40000),(220000,45000))
 
+    def test_steady_metrics_coalescing_preserves_all_samples_and_immediate_changes(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
+            for seq in range(1,9):
+                self.clock=seq-1.
+                self.publish(sample(sequence=seq,traffic_mbps=[float(seq),1.],
+                                    probe_replies_ms=[10.,12.,14.]))
+            metrics=[c for c in write.call_args_list if c.args[1]=='isolated-metrics.json']
+            heartbeat=[c for c in write.call_args_list if c.args[1]=='heartbeat']
+            self.assertEqual(len(metrics),4)
+            self.assertEqual(len(heartbeat),8)
+            self.assertEqual(self.publisher.projector.sequence,8)
+            self.assertEqual(self.publisher.projector.traffic_sample_sums,[36000,8000])
+            self.clock=7.1
+            self.publish(sample(sequence=9,verified_rates_kbit=[205000,40000],
+                                committed=True,probe_replies_ms=[10.,12.,14.]))
+            row=sqm.load_metrics(self.state,self.now+1)
+            self.assertEqual(row['limit_mbps'],[205.,40.])
+            self.assertEqual(row['samples_total'],9)
+            self.assertEqual(row['probe_stats']['probe_attempts'],27)
+            self.assertEqual(row['publication']['metrics_replacements'],5)
+
+    def test_coalescing_does_not_hide_baseline_or_advice_change(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        self.publish(sample(baseline_ready=False))
+        self.clock=.1
+        self.publish(sample(sequence=2,baseline_ready=True))
+        self.assertTrue(sqm.load_metrics(self.state,self.now+1)['baseline_ready'])
+        self.clock=.2
+        self.publish(sample(sequence=3,learned_advice=dict(target_kbit=[189300,31000],
+            reason='source_matched_advice',writable=True)))
+        self.assertEqual(sqm.load_metrics(self.state,self.now+1)['publication']['metrics_replacements'],3)
+
+    def test_out_of_band_writes_do_not_invalidate_light_only_metrics(self):
+        self.publish(sample(full_observation=True))
+        self.publisher.operating_resume((200000,40000),(220000,45000))
+        self.publish(sample(sequence=2,observed_rates_kbit=[220000,45000],
+            verified_rates_kbit=[220000,45000],full_observation=False))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['rate_writes'],dict(sample=0,operating_resume=2,recovery_rollback=0))
+        self.assertEqual(row['observation']['full_samples'],1)
+        self.publish(sample(sequence=3,observed_rates_kbit=[220000,45000],
+            verified_rates_kbit=[225000,45000],committed=True,full_observation=True))
+        self.publisher.rebase()
+        self.publisher.pause_notice('started','controller_recovery')
+        self.publisher.recovery_rollback((225000,45000),(220000,45000))
+        with self.assertRaises(ValueError):
+            self.publisher.recovery_rollback((225000,45000),(220000,45000))
+        self.publisher.pause_notice('completed')
+        self.publish(sample(sequence=4,observed_rates_kbit=[220000,45000],
+            verified_rates_kbit=[220000,45000],full_observation=False))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['writes_total'],4)
+        self.assertEqual(row['rate_writes'],dict(sample=1,operating_resume=2,recovery_rollback=1))
+        self.assertEqual(overview.project(row)['diagnostics']['rate_writes'],row['rate_writes'])
+
+    def test_rate_breakdown_and_publication_are_validated(self):
+        self.publish()
+        path=self.state/'isolated-metrics.json'
+        envelope=sqm.bounded_private_json(path,65536)
+        for changes in (dict(rate_writes=dict(sample=0,operating_resume=3,recovery_rollback=0)),
+                        dict(rate_writes=dict(sample=False,operating_resume=0,recovery_rollback=0)),
+                        dict(publication=dict(metrics_replacements=2,minimum_interval_seconds=2)),
+                        dict(publication=dict(metrics_replacements=1,minimum_interval_seconds=5))):
+            sqm.atomic_json(path,dict(envelope,metrics=dict(envelope['metrics'],**changes)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+    def test_clean_finish_flushes_archive_tail_once_without_heartbeat(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,archive_batch=5)
+        self.publish()
+        with patch.object(sqm,'append_archive_batch') as archive, patch.object(sqm,'publish_ephemeral_json') as ephemeral:
+            self.publisher.finish()
+            self.publisher.finish()
+            archive.assert_called_once()
+            self.assertEqual(len(archive.call_args.args[1]),1)
+            ephemeral.assert_not_called()
+
     def test_probe_window_cleared_after_rebase(self):
         self.publish(sample(probe_replies_ms=[10.,12.,None],probe_quality=False))
         self.publisher.rebase()

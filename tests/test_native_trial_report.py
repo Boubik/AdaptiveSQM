@@ -328,6 +328,27 @@ class TrialReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial.interval_delta((key,a),(('b'*64,*key[1:]),b))
 
+    def test_interval_separates_resume_and_recovery_from_sample_writes(self):
+        key=('a'*64,10,11,'c'*40,'version')
+        a=dict(updated_at=1000.,worker_elapsed_seconds=100.,worker_cpu_seconds=20.,
+            samples_total=100,writes_total=1,independently_confirmed_gains=1,
+            rate_writes=dict(sample=1,operating_resume=0,recovery_rollback=0),
+            publication=dict(metrics_replacements=50,minimum_interval_seconds=2),
+            subprocess_calls_total=dict.fromkeys(trial.COMMANDS,100))
+        b=dict(a,updated_at=1002.,worker_elapsed_seconds=102.,worker_cpu_seconds=20.1,
+            samples_total=101,writes_total=4,
+            rate_writes=dict(sample=1,operating_resume=2,recovery_rollback=1),
+            publication=dict(metrics_replacements=51,minimum_interval_seconds=2))
+        result=trial.interval_delta((key,a),(key,b))
+        self.assertEqual(result['writes'],3)
+        self.assertEqual(result['rate_writes'],dict(sample=0,operating_resume=2,recovery_rollback=1))
+        self.assertEqual(result['publication'],dict(metrics_replacements=1,minimum_interval_seconds=2))
+        for changed in (dict(b,rate_writes=dict(sample=0,operating_resume=3,recovery_rollback=1)),
+                        dict(b,publication=dict(metrics_replacements=52,minimum_interval_seconds=2)),
+                        dict(b,rate_writes=None)):
+            with self.assertRaises(ValueError):
+                trial.interval_delta((key,a),(key,changed))
+
     def test_interval_commit_mismatch_does_not_sleep(self):
         from unittest.mock import Mock
         sleep=Mock()

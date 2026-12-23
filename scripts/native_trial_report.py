@@ -111,6 +111,10 @@ def sample_projection(row,now):
     v=row.get('excess_rtt_ms')
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
+    for key,projector in (('rate_writes',sqm.project_rate_writes),('publication',sqm.project_publication)):
+        value=projector(row)
+        if value is not None:
+            result[key]=value
     advice=sqm.project_learned_advice(row.get('learned_advice'))
     if advice is not None:
         result['active_learned_advice']=dict(advice,
@@ -356,7 +360,7 @@ def brief_report(row):
     if type(sample) is dict:
         fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
                 'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
-                'excess_rtt_ms','active_learned_advice','observation')
+                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication')
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
@@ -418,9 +422,31 @@ def interval_delta(first,second):
     writes=delta(a.get('writes_total'),b.get('writes_total'))
     gains=delta(a.get('independently_confirmed_gains'),b.get('independently_confirmed_gains'))
     if (not all(type(v) is int for v in (samples,writes,gains)) or
-            not 0<samples or writes>samples or gains>samples or cpu/elapsed>1024 or
+            not 0<samples or gains>samples or cpu/elapsed>1024 or
             pa['native_command_counts'] is None or pb['native_command_counts'] is None):
         raise ValueError('Incomplete interval accounting')
+    write_counts=None
+    sample_writes=writes
+    if 'rate_writes' in a or 'rate_writes' in b:
+        wa,wb=sqm.project_rate_writes(a),sqm.project_rate_writes(b)
+        if wa is None or wb is None:
+            raise ValueError('Missing rate write breakdown')
+        write_counts={k:delta(wa[k],wb[k]) for k in wa}
+        if sum(write_counts.values())!=writes:
+            raise ValueError('Inconsistent interval write breakdown')
+        sample_writes=write_counts['sample']
+    if sample_writes>samples:
+        raise ValueError('Inconsistent interval sample writes')
+    publications=None
+    if 'publication' in a or 'publication' in b:
+        va,vb=sqm.project_publication(a),sqm.project_publication(b)
+        if va is None or vb is None or va['minimum_interval_seconds']!=vb['minimum_interval_seconds']:
+            raise ValueError('Publication accounting changed')
+        replacements=delta(va['metrics_replacements'],vb['metrics_replacements'])
+        if not 1<=replacements<=samples:
+            raise ValueError('Inconsistent interval publication counts')
+        publications=dict(metrics_replacements=replacements,
+            minimum_interval_seconds=vb['minimum_interval_seconds'])
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
     load=None
     def traffic_sums(row):
@@ -447,12 +473,14 @@ def interval_delta(first,second):
     if oa is not None and ob is not None:
         counts={k:delta(oa.get(k,0),ob.get(k,0)) for k in
                 ('full_samples','idle_samples','low_demand_samples')}
-        if sum(counts.values())!=samples or counts['full_samples']<writes:
+        if sum(counts.values())!=samples or counts['full_samples']<sample_writes:
             raise ValueError('Inconsistent interval observation counts')
         observation=dict(counts,telemetry_only_percent=round(
             100*(counts['idle_samples']+counts['low_demand_samples'])/samples,2))
     return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
         interval_seconds=round(elapsed,3),samples=samples,writes=writes,confirmed_gains=gains,
+        **({'rate_writes':write_counts} if write_counts is not None else {}),
+        **({'publication':publications} if publications is not None else {}),
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),
         native_calls_per_sample=round(sum(calls.values())/samples,3),
