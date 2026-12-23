@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.18.0 — development branch (not released)
+- Complete stopped operating-rate promotion with a durable pre-save reload handoff. Prevent start, installation and setup while pending. Reconcile only exact original or promoted configured/live anchors using a fresh token; never repeat an uncertain native save. Expose a redacted pending hint in Settings and trial reports. No automatic Apply, XML rewrite, or runtime promotion.
 - Coalesce routine live metrics replacements in the continuous isolated runtime (two-second target interval). Keep every measurement, heartbeat and regulation decision; publish rate, baseline, advice and probe-quality transitions promptly. Flush a bounded pending history archive tail on verified clean stop. Transaction and operating-rate durability are unchanged.
 - Account for verified directional writes during operating resume and pending-gain recovery separately from sample-triggered regulation. Expose bounded breakdown and successful live metrics replacement counters in runtime diagnostics, compact and interval reports; retain compatibility with older metrics.
 - Offline and native validation required before release. No automatic OPNsense configuration promotion or changes to RC12.

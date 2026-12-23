@@ -340,7 +340,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status),
                 learned_rates=learned_projection(state,now),operating_rates=operating_projection(state,now),
-                pause_history=pause_history,
+                pause_history=pause_history,promotion_handoff=sqm.promotion_handoff_projection(state),
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
@@ -353,7 +353,7 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_stop','operating_rates','error')
+          'pause_history','last_stop','operating_rates','promotion_handoff','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None

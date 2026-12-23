@@ -953,7 +953,47 @@ def reload_pending(state):
     return path.exists() or path.is_symlink()
 
 
-def require_no_reload(state):
+def validate_promotion_receipt(row):
+    fields={'schema','kind','binding','before_kbit','after_kbit','before_scope','after_scope',
+            'route','signature','interface','rc_revision','review_token'}
+    if (type(row) is not dict or set(row)!=fields or type(row['schema']) is not int or
+            row['schema']!=1 or row['kind']!='operating_promotion' or
+            any(type(row[k]) is not str or not re.fullmatch(r'[0-9a-f]{64}',row[k])
+                for k in ('before_scope','after_scope','route','signature','rc_revision','review_token')) or
+            type(row['interface']) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',row['interface'])):
+        raise ValueError('invalid_promotion_receipt')
+    validate_binding(row['binding'])
+    for key in ('before_kbit','after_kbit'):
+        value=row[key]
+        if (type(value) is not list or len(value)!=2 or
+                any(not observable_rate_kbit(v) for v in value)):
+            raise ValueError('invalid_promotion_receipt')
+    if row['before_kbit']==row['after_kbit'] or row['before_scope']==row['after_scope']:
+        raise ValueError('invalid_promotion_receipt')
+    return row
+
+
+def promotion_handoff_projection(state):
+    """Receipt-only public hint; never authorize save, completion or startup."""
+    path=Path(state)/RELOAD_RECEIPT
+    try:
+        row=bounded_private_json(path,16384)
+        if row.get('kind')!='operating_promotion':
+            return None
+        row=validate_promotion_receipt(row)
+        return dict(state='verification_required',before_mbps=[v/1000 for v in row['before_kbit']],
+                    target_mbps=[v/1000 for v in row['after_kbit']],
+                    note='Stored promotion handoff only; current configuration and live rates not verified.')
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError,OverflowError):
+        return None
+
+
+def require_no_reload(state, *, expected=None):
+    if expected is not None:
+        # Only the stopped promotion owner may continue with its exact receipt.
+        if bounded_private_json(Path(state)/RELOAD_RECEIPT,16384)!=validate_promotion_receipt(expected):
+            raise RuntimeError('Shaper reload handoff changed')
+        return
     if reload_pending(state):
         raise RuntimeError('Shaper reload handoff pending; verify before starting or modifying setup')
 

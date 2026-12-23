@@ -69,40 +69,137 @@ class OperatingReviewTests(unittest.TestCase):
         self.data=config(extra='<dummy>changed</dummy>')
         self.assertNotEqual(self.plan()[1],token)
 
-    def test_commit_refuses_drift_and_never_replays_uncertain_save(self):
+    def transaction(self):
         self.checkpoint.record(0,194100,self.now)
         spec,token=self.plan()
-        first=(spec,token,self.data,self.snapshot)
+        first=(spec,token,self.data,self.snapshot,self.policy.route)
+        path=self.path.parent/sqm.RELOAD_RECEIPT
+        receipt=review.promotion_receipt(first,'e'*64,'igc0')
+        return first,path,receipt
+
+    def observe(self,receipt,data=None,live=None,**changes):
+        args=dict(route=self.policy.route,binding=self.binding,rc_revision='e'*64,interface='igc0')
+        args.update(changes)
+        return review.pending_observation(receipt,data or self.data,live or self.snapshot,**args)
+
+    def updated(self):
+        return self.data.replace(b'<bandwidth>200</bandwidth><bandwidthMetric>Mbit',
+                                  b'<bandwidth>194100</bandwidth><bandwidthMetric>Kbit',1)
+
+    def test_commit_refuses_drift_and_never_replays_uncertain_save(self):
+        first,path,receipt=self.transaction()
+        spec,token,*_=first
         save=Mock()
         read=Mock(return_value=first)
         guard=Mock()
+        kw=dict(path=path,rc_revision='e'*64,interface='igc0',save=save,observe_after=Mock())
         with self.assertRaisesRegex(ValueError,'confirmation_changed'):
-            review.commit_review(first,'d'*64,read,guard,save=save)
+            review.commit_review(first,'d'*64,read,guard,**kw)
         save.assert_not_called()
+        self.assertFalse(path.exists())
         read.return_value=None
         with self.assertRaisesRegex(ValueError,'observation_changed'):
-            review.commit_review(first,token,read,guard,save=save)
+            review.commit_review(first,token,read,guard,**kw)
         save.assert_not_called()
+        self.assertFalse(path.exists())
         read.return_value=first
-        save.side_effect=OSError('private')
+        def fail_after_prepare(spec):
+            self.assertEqual(sqm.bounded_private_json(path,16384),receipt)
+            raise OSError('private')
+        save.side_effect=fail_after_prepare
         with self.assertRaisesRegex(ValueError,'native_save_uncertain'):
-            review.commit_review(first,token,read,guard,save=save)
+            review.commit_review(first,token,read,guard,**kw)
+        save.assert_called_once_with(spec)
+        self.assertTrue(path.exists())
+        with self.assertRaisesRegex(ValueError,'promotion_handoff_pending'):
+            review.commit_review(first,token,read,guard,**kw)
         save.assert_called_once_with(spec)
 
-    def test_commit_checks_exact_expected_scope_and_unchanged_native_pair(self):
-        self.checkpoint.record(0,194100,self.now)
-        spec,token=self.plan()
-        first=(spec,token,self.data,self.snapshot)
-        updated=self.data.replace(b'<bandwidth>200</bandwidth><bandwidthMetric>Mbit',
-                                  b'<bandwidth>194100</bandwidth><bandwidthMetric>Kbit',1)
+    def test_commit_checks_expected_scope_and_retains_handoff(self):
+        first,path,receipt=self.transaction()
         save=Mock()
-        review.commit_review(first,token,Mock(return_value=first),Mock(),save=save,
-                             fetch_config=lambda:updated,snapshot=lambda:self.snapshot)
-        save.assert_called_once_with(spec)
-        with self.assertRaisesRegex(ValueError,'native_save_uncertain'):
-            review.commit_review(first,token,Mock(return_value=first),Mock(),save=Mock(),
-                fetch_config=lambda:updated.replace(b'<mask>none</mask>',b'<mask>src-ip</mask>',1),
-                snapshot=lambda:self.snapshot)
+        result=review.commit_review(first,first[1],Mock(return_value=first),Mock(),
+            path=path,rc_revision='e'*64,interface='igc0',save=save,
+            observe_after=lambda r:self.observe(r,self.updated()))
+        save.assert_called_once_with(first[0])
+        self.assertTrue(result['apply_required'])
+        self.assertTrue(result['handoff_pending'])
+        self.assertEqual(sqm.bounded_private_json(path,16384),receipt)
+        with self.assertRaisesRegex(RuntimeError,'handoff pending'):
+            sqm.require_no_reload(path.parent)
+        sqm.require_no_reload(path.parent,expected=receipt)
+        with self.assertRaisesRegex(RuntimeError,'handoff changed'):
+            sqm.require_no_reload(path.parent,expected=dict(receipt,interface='igc1'))
+
+    def test_pending_exact_original_saved_and_applied_states(self):
+        first,path,receipt=self.transaction()
+        new_live=(self.snapshot[0],(194.1,41.),self.snapshot[2])
+        original=self.observe(receipt)
+        saved=self.observe(receipt,self.updated())
+        applied=self.observe(receipt,self.updated(),new_live)
+        self.assertEqual([x['state'] for x in (original,saved,applied)],
+            ['original_anchor_verified','saved_apply_required','promoted_anchor_verified'])
+        self.assertEqual(len({x['confirmation_token'] for x in (original,saved,applied)}),3)
+        for data,live in ((self.data,new_live),
+                (self.updated(),(self.snapshot[0],(190.,41.),self.snapshot[2])),
+                (self.updated().replace(b'<mask>none</mask>',b'<mask>src-ip</mask>',1),new_live)):
+            with self.assertRaisesRegex(ValueError,'promotion_anchor_changed'):
+                self.observe(receipt,data,live)
+        for changes in (dict(route='d'*64),dict(rc_revision='d'*64),dict(interface='igc1')):
+            with self.assertRaisesRegex(ValueError,'promotion_identity_changed'):
+                self.observe(receipt,**changes)
+        with self.assertRaisesRegex(ValueError,'promotion_identity_changed'):
+            self.observe(receipt,self.updated(),((10,11),new_live[1],new_live[2]))
+
+    def test_handoff_resolves_only_verified_equal_anchors_never_mutates_config(self):
+        first,path,receipt=self.transaction()
+        original=self.observe(receipt)
+        saved=self.observe(receipt,self.updated())
+        applied=self.observe(receipt,self.updated(),(self.snapshot[0],(194.1,41.),self.snapshot[2]))
+        sqm.atomic_json(path,receipt)
+        with self.assertRaisesRegex(ValueError,'promotion_apply_required'):
+            review.finish_review(path,receipt,saved['confirmation_token'],lambda:saved,Mock())
+        with self.assertRaisesRegex(ValueError,'confirmation_changed'):
+            review.finish_review(path,receipt,original['confirmation_token'],lambda:applied,Mock())
+        with self.assertRaisesRegex(ValueError,'observation_changed'):
+            review.finish_review(path,receipt,applied['confirmation_token'],Mock(side_effect=[applied,original]),Mock())
+        self.assertTrue(path.exists())
+        for row in (original,applied):
+            sqm.atomic_json(path,receipt)
+            result=review.finish_review(path,receipt,row['confirmation_token'],lambda:row,
+                lambda r:sqm.require_no_reload(path.parent,expected=r))
+            self.assertEqual(result['resolved_anchor'],row['state'])
+            self.assertFalse(result['handoff_pending'])
+            self.assertFalse(path.exists())
+
+    def test_unrelated_xml_change_invalidates_completion_token(self):
+        first,path,receipt=self.transaction()
+        original=self.observe(receipt)
+        changed=self.observe(receipt,self.data.replace(b'</opnsense>',b'<dummy>changed</dummy></opnsense>'))
+        self.assertNotEqual(original['confirmation_token'],changed['confirmation_token'])
+        self.assertEqual(changed['state'],original['state'])
+
+    def test_malformed_handoff_never_grants_bypass(self):
+        first,path,receipt=self.transaction()
+        for bad in (dict(receipt,schema=True),dict(receipt,before_kbit=[True,41000]),
+                    dict(receipt,after_kbit=receipt['before_kbit']),dict(receipt,kind='reload'),
+                    dict(receipt,after_scope='untrusted'),dict(receipt,extra='private')):
+            with self.assertRaises(ValueError):
+                review.validate_receipt(bad)
+
+    def test_report_redacts_proof_and_never_treats_receipt_as_live(self):
+        first,path,receipt=self.transaction()
+        self.assertIsNone(sqm.promotion_handoff_projection(path.parent))
+        sqm.atomic_json(path,receipt)
+        row=sqm.promotion_handoff_projection(path.parent)
+        self.assertEqual(row['target_mbps'],[194.1,41.])
+        self.assertEqual(row['state'],'verification_required')
+        self.assertNotIn(receipt['route'],str(row))
+        self.assertNotIn(receipt['review_token'],str(row))
+        sqm.atomic_json(path,dict(receipt,signature='invalid'))
+        self.assertIsNone(sqm.promotion_handoff_projection(path.parent))
+        with self.assertRaises(RuntimeError):
+            sqm.require_no_reload(path.parent)
 
     def test_native_helper_fixed_arguments_and_no_reload(self):
         spec={'fixture':True}

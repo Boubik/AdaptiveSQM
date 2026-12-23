@@ -276,8 +276,8 @@ def migration_plan(data,config,state):
                 note='Read-only prototype; rc.conf remains authoritative. No save, start or migration.')
 
 
-def stopped_clean(state):
-    sqm.require_no_reload(state)
+def stopped_clean(state, *, expected_reload=None):
+    sqm.require_no_reload(state,expected=expected_reload)
     resume=Path(state)/'install-resume.json'
     if resume.exists() or resume.is_symlink():
         raise ValueError('Interrupted installation; rerun installer before changing settings or starting')
@@ -413,7 +413,8 @@ def main():
             data=read_rc()
             result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
                         revision=revision(data),running=running(),
-                        recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state))
+                        recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state),
+                        promotion_handoff=sqm.promotion_handoff_projection(state))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

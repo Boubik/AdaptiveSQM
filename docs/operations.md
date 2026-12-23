@@ -315,7 +315,7 @@ the firewall. Host kernel resets and memory exhaustion require separate
 system diagnosis.
 
 
-## RC11 stopped operating-rate promotion (controlled source-only candidate)
+## Stopped operating-rate promotion (1.18 development, source-only candidate)
 
 The configured OPNsense pipe bandwidths are the recovery anchor. An ordinary
 AdaptiveSQM stop restores that anchor; an OPNsense reload or reboot can also
@@ -346,16 +346,45 @@ and explicit operator review, the same checkout can save the exact preview:
 /usr/local/bin/python3 -B scripts/native_operating_review.py --save-confirmed TOKEN
 ```
 
-The helper locks the native configuration, checks the complete configuration
-hash, validates the exclusive bound objects, saves the changed bandwidth
-fields through OPNsense's TrafficShaper model and configuration history, then
-rechecks the expected bound scope and unchanged live native pair. It **does
-not Apply, reload, start the service or edit any recovery receipt**. Inspect
-the two pipes in Firewall > Shaper > Pipes and apply manually through OPNsense.
-Run doctor, check both persistent and live rates agree, then start separately.
-If save is uncertain, inspect native configuration/history before any retry;
-a failed post-save verification is not proof that no config was saved. Changing
-the persistent bandwidth intentionally changes the old exact checkpoint scope
-and starting-rate-derived automatic floors; do not rewrite old scope hashes.
-This opt-in path is not a periodic writer or automatic clean-stop promotion.
-Native PHP/model, save/apply and changed-anchor restart tests remain required.
+Before the native save is dispatched, the tool durably creates an operating
+promotion handoff in the existing reload-pending receipt. This blocks service
+start, installer, binding changes and setup. The helper locks the native
+configuration, checks its complete hash, validates the exclusive UUID-bound
+objects and saves changed bandwidth fields via the TrafficShaper model. The
+filter reload lease is not held across the PHP save. Afterward the tool checks
+the expected scope and actual native pair. It does not Apply, reload, start the
+service, or alter the recovery journal.
+
+Inspect the result, then preview the pending handoff:
+
+```sh
+/usr/local/bin/python3 -B scripts/native_operating_review.py --pending
+```
+
+- `saved_apply_required`: inspect the pipes in Firewall > Shaper > Pipes and
+  Apply manually in OPNsense; repeat the pending preview.
+- `promoted_anchor_verified`: both configured and live rates match the
+  planned target; use the **new** confirmation token to finish.
+- `original_anchor_verified`: the original configured and live pair is still
+  exact; the same finish operation retires the handoff without saving again.
+- Any unknown outcome or changed route, saved binding, rc settings, native
+  identity or selected model scope: stop and inspect the configuration and
+  history. Do not remove the receipt or replay a possibly committed save.
+
+```sh
+/usr/local/bin/python3 -B scripts/native_operating_review.py --finish-confirmed TOKEN
+service adaptive_sqm onedoctor
+```
+
+Only after successful reconciliation and doctor should the administrator start
+the service separately. Reconciliation performs no pipe write and does not
+prove that a reload occurred. The new configured pair becomes the recovery
+anchor after Apply; auto floors derive from that anchor and old exact-scope
+checkpoints are not relabeled or renewed. Keep the service stopped and its
+autostart setting disabled throughout. A changed native numeric ID or route
+may require manual review; the tool deliberately refuses ambiguous ownership.
+
+The Settings page and trial report show only a redacted receipt hint, not proof
+of a pending or successful save. This opt-in path is not a periodic writer or
+automatic clean-stop promotion. Native PHP/model, save/apply, interrupted
+dispatch and changed-anchor restart tests remain required before broader use.

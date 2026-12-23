@@ -474,8 +474,8 @@ def native_preflight():
         raise ValueError('Unsafe native broker state')
 
 
-def lifecycle_guard():
-    sqm.require_no_reload(STATE)
+def lifecycle_guard(*,expected_reload=None):
+    sqm.require_no_reload(STATE,expected=expected_reload)
     sqm.require_setup_finalized(STATE)
     for name in ('upgrade-pending.json','install-resume.json','broker-pending.json'):
         if os.path.lexists(STATE/name):

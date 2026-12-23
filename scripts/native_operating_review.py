@@ -3,6 +3,7 @@
 
 Default is a read-only preview. --save-confirmed TOKEN only saves the two
 bound pipe bandwidths in the native model; it does not apply/reload or start.
+A durable reload handoff prevents startup until explicit verified reconciliation.
 No automatic promotion, IPFW write, recovery retirement or checkpoint rewrite.
 """
 import hashlib
@@ -77,38 +78,105 @@ def save_native(spec):
         raise ValueError('native_save_uncertain')
 
 
-def commit_review(first,confirmation,read,guard,*,save=save_native,
-                  fetch_config=sqm.config_bytes,snapshot=sqm.snapshot):
-    spec,token,data,live=first
+def promotion_receipt(first,rc_revision,interface):
+    spec,token,data,live,route=first
+    signature,rates=broker_evidence.snapshot_fields(live)
+    if rates!=tuple(spec['before_kbit']):
+        raise ValueError('live_pair_changed')
+    return dict(schema=1,kind='operating_promotion',binding=spec['binding'],
+                before_kbit=spec['before_kbit'],after_kbit=spec['after_kbit'],
+                before_scope=sqm.runtime_shaper_scope(data,spec['binding'])[0],
+                after_scope=expected_scope(data,spec),route=route,signature=signature,
+                interface=interface,rc_revision=rc_revision,review_token=token)
+
+
+def validate_receipt(row):
+    return sqm.validate_promotion_receipt(row)
+
+
+def pending_observation(receipt,data,live,route,binding,rc_revision,interface):
+    """Classify exact original/target anchors, never infer a native reload."""
+    r=validate_receipt(receipt)
+    signature,rates=broker_evidence.snapshot_fields(live)
+    if (binding!=r['binding'] or route!=r['route'] or signature!=r['signature'] or
+            interface!=r['interface'] or rc_revision!=r['rc_revision']):
+        raise ValueError('promotion_identity_changed')
+    scope,persistent=sqm.runtime_shaper_scope(data,binding)
+    configured=sqm.configured_binding_rates(persistent,binding)
+    before,after=tuple(r['before_kbit']),tuple(r['after_kbit'])
+    if scope==r['before_scope'] and configured==before and rates==before:
+        outcome='original_anchor_verified'
+    elif scope==r['after_scope'] and configured==after and rates==before:
+        outcome='saved_apply_required'
+    elif scope==r['after_scope'] and configured==after and rates==after:
+        outcome='promoted_anchor_verified'
+    else:
+        raise ValueError('promotion_anchor_changed')
+    # The completion token also pins current full configuration bytes. An
+    # unrelated concurrent save invalidates the preview, not the receipt.
+    token=broker_evidence.fingerprint([r,hashlib.sha256(data).hexdigest(),live,outcome])
+    return dict(state=outcome,configured_mbps=[v/1000 for v in configured],
+                live_mbps=[v/1000 for v in rates],confirmation_token=token,
+                apply_required=outcome=='saved_apply_required',
+                config_saved=outcome!='original_anchor_verified',handoff_pending=True)
+
+
+def commit_review(first,confirmation,read,guard,*,path,rc_revision,interface,
+                  save=save_native,observe_after):
+    spec,token,data,live,route=first
     if confirmation!=token:
         raise ValueError('confirmation_changed')
-    expected=expected_scope(data,spec)
+    receipt=validate_receipt(promotion_receipt(first,rc_revision,interface))
     guard()
     if read()!=first:
         raise ValueError('observation_changed')
-    # Native adapter locks and checks the FULL config hash again.
-    # A failure after the save attempt is uncertain, not replayable.
+    # Durable before dispatch: even a killed PHP process leaves a startup
+    # blocker. Never replace a foreign handoff or retry a possible save.
+    if os.path.lexists(path):
+        raise ValueError('promotion_handoff_pending')
+    sqm.atomic_json(path,receipt)
     try:
+        guard(receipt)
         save(spec)
-        saved=fetch_config()
-        if (sqm.runtime_shaper_scope(saved,spec['binding'])[0]!=expected or
-                sqm.configured_binding_rates(sqm.persistent_shaper(saved),spec['binding'])!=
-                tuple(spec['after_kbit']) or snapshot()!=live):
+        after=observe_after(receipt)
+        if after['state'] not in ('saved_apply_required','promoted_anchor_verified'):
             raise ValueError('native_save_uncertain')
-        guard()
+        guard(receipt)
+        return after
     except Exception as exc:
         raise ValueError('native_save_uncertain') from exc
 
 
-def native_review(confirmation=None):
+def finish_review(path,receipt,confirmation,read,guard):
+    first=read()
+    if first['state'] not in ('original_anchor_verified','promoted_anchor_verified'):
+        raise ValueError('promotion_apply_required')
+    if confirmation!=first['confirmation_token']:
+        raise ValueError('confirmation_changed')
+    guard(receipt)
+    if read()!=first:
+        raise ValueError('observation_changed')
+    guard(receipt)
+    path.unlink()
+    fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return dict(first,state='handoff_completed',handoff_pending=False,
+                resolved_anchor=first['state'])
+
+def native_review(confirmation=None,*,pending=False):
     native_backend.native_preflight()
     state=native_backend.STATE
+    path=state/sqm.RELOAD_RECEIPT
     paths=(state/'installer.lock',state/'management.lock',state/'supervisor.lock',Path(sqm.WRITER_LOCK))
     with native_backend.lease(paths) as lease:
-        def guard():
+        receipt=validate_receipt(sqm.bounded_private_json(path,16384)) if pending else None
+        def guard(expected=receipt):
             lease()
-            mg.stopped_clean(state)
-            native_backend.lifecycle_guard()
+            mg.stopped_clean(state,expected_reload=expected)
+            native_backend.lifecycle_guard(expected_reload=expected)
         binding_token=sqm.configure_binding(state)
         guard()
         rc=mg.read_rc()
@@ -122,63 +190,114 @@ def native_review(confirmation=None):
         gate=native_backend.FirewallEpoch()
         with launch_identity.authorized_identity(
                 configuration_scope=lambda root:sqm.runtime_shaper_scope_tree(root,binding),
-                scope_from_tree=True) as (_,__,identity), gate.hold():
-            inventory=sqm.collect_inventory(values['interface'],sqm.binding_rules(binding))
-            if not inventory.get('ready'):
-                raise ValueError('inventory_not_ready')
-            sqm.IFACE=inventory['interface']
-            config=effective_config(values,sqm.IFACE,binding_token)
-            def source():
-                guard()
+                scope_from_tree=True) as (_,__,identity):
+            with gate.hold():
+                inventory=sqm.collect_inventory(values['interface'],sqm.binding_rules(binding))
+                if not inventory.get('ready'):
+                    raise ValueError('inventory_not_ready')
+                sqm.IFACE=inventory['interface']
+                config=effective_config(values,sqm.IFACE,binding_token)
+            def stable_settings():
                 own_rc=upgrade.digest(upgrade.existing(Path('/')/upgrade.RC))
                 if own_rc!=rc_digest or mg.read_rc()!=rc:
                     raise ValueError('settings_changed')
-                return runtime.runtime_source_fingerprint(identity(),own_rc,
+                return own_rc
+            def source():
+                guard()
+                return runtime.runtime_source_fingerprint(identity(),stable_settings(),
                     sqm.binding_token(sqm.load_binding(state/'binding.json')),config)
-            reader=broker_evidence.Reader(source,lambda:sqm.snapshot(persistent_reader=identity.persistent),
-                sqm.route_identity,sqm.verify_online)
+            def observe(expected,*,fresh_identity=True):
+                # Before and after native model save the filter lock is held
+                # only for observation, never while PHP takes Config::lock.
+                with gate.hold():
+                    guard(expected)
+                    stable_settings()
+                    data=sqm.config_bytes()
+                    if fresh_identity:
+                        reader=broker_evidence.Reader(source,lambda:sqm.snapshot(persistent_reader=identity.persistent),
+                            sqm.route_identity,sqm.verify_online)
+                        evidence=reader.collect()
+                        live=reader.snapshot()
+                        sig,rates=broker_evidence.snapshot_fields(live)
+                        if (evidence.identity!=broker_evidence.fingerprint([reader.source,sig]) or
+                                rates!=evidence.rates):
+                            raise ValueError('observation_changed')
+                        route=evidence.route
+                    else:
+                        # Old source hash intentionally changes after save.
+                        # No worker or native write is authorized by this read.
+                        route=sqm.route_identity()
+                        live=sqm.snapshot()
+                        sqm.verify_online(route)
+                        rates=broker_evidence.snapshot_fields(live)[1]
+                    inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(binding))
+                    sqm.reload_evidence(data,inventory,binding,route,
+                                        authorized_live_rates=tuple(v/1000 for v in rates))
+                    result=pending_observation(expected,data,live,route,binding,rc_digest,config.interface)
+                    if (sqm.snapshot()!=live or sqm.route_identity()!=route or sqm.config_bytes()!=data):
+                        raise ValueError('observation_changed')
+                    stable_settings()
+                    guard(expected)
+                    return result
+            if pending:
+                read=lambda:observe(receipt)
+                out=read()
+                if confirmation is not None:
+                    with gate.hold():
+                        out=finish_review(path,receipt,confirmation,read,guard)
+                return out
             def read():
-                data=sqm.config_bytes()
-                evidence=reader.collect()
-                live=reader.snapshot()
-                signature,rates=broker_evidence.snapshot_fields(live)
-                if (evidence.identity!=broker_evidence.fingerprint([reader.source,signature]) or
-                        rates!=evidence.rates):
-                    raise ValueError('observation_changed')
-                configured=sqm.reload_evidence(data,
-                    sqm.collect_inventory(config.interface,sqm.binding_rules(binding)),binding,evidence.route)
-                if tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=rates:
-                    raise ValueError('configured_pair_changed')
-                floors,caps=config.bounds(rates)
-                p=broker_policy.Policy('a'*64,evidence.identity,evidence.route,rates,floors,caps)
-                checkpoint=runtime.OperatingCheckpoint(state/'operating-rates.json',p,reader.source)
-                spec,token=promotion(checkpoint,config,data,binding,live)
-                if (reader.sources()!=reader.source or reader.route()!=evidence.route or
-                        reader.snapshot()!=live or sqm.config_bytes()!=data):
-                    raise ValueError('observation_changed')
-                return spec,token,data,live
+                with gate.hold():
+                    reader=broker_evidence.Reader(source,lambda:sqm.snapshot(persistent_reader=identity.persistent),
+                        sqm.route_identity,sqm.verify_online)
+                    data=sqm.config_bytes()
+                    evidence=reader.collect()
+                    live=reader.snapshot()
+                    signature,rates=broker_evidence.snapshot_fields(live)
+                    if (evidence.identity!=broker_evidence.fingerprint([reader.source,signature]) or
+                            rates!=evidence.rates):
+                        raise ValueError('observation_changed')
+                    configured=sqm.reload_evidence(data,
+                        sqm.collect_inventory(config.interface,sqm.binding_rules(binding)),binding,evidence.route)
+                    if tuple(sqm.creation_rate(v) for v in configured['rates_mbps'])!=rates:
+                        raise ValueError('configured_pair_changed')
+                    floors,caps=config.bounds(rates)
+                    p=broker_policy.Policy('a'*64,evidence.identity,evidence.route,rates,floors,caps)
+                    checkpoint=runtime.OperatingCheckpoint(state/'operating-rates.json',p,reader.source)
+                    spec,token=promotion(checkpoint,config,data,binding,live)
+                    if (reader.sources()!=reader.source or reader.route()!=evidence.route or
+                            reader.snapshot()!=live or sqm.config_bytes()!=data):
+                        raise ValueError('observation_changed')
+                    return spec,token,data,live,evidence.route
             first=read()
             if read()!=first:
                 raise ValueError('observation_changed')
-            spec,token,data,live=first
+            spec,token,data,live,route=first
             out=dict(configured_mbps=[v/1000 for v in spec['before_kbit']],
                      proposed_mbps=[v/1000 for v in spec['after_kbit']],
                      interface=config.interface,confirmation_token=token,
-                     state='preview',config_saved=False,apply_required=False)
+                     state='preview',config_saved=False,apply_required=False,handoff_pending=False)
             if confirmation is not None:
-                commit_review(first,confirmation,read,guard)
-                out.update(state='saved_apply_required',config_saved=True,apply_required=True)
+                saved=commit_review(first,confirmation,read,guard,path=path,
+                    rc_revision=rc_digest,interface=config.interface,
+                    observe_after=lambda r:observe(r,fresh_identity=False))
+                out.update(saved)
             return out
-
 
 def main():
     args=sys.argv[1:]
     result=dict(schema=1,ok=False,service_started=False,shaper_written=False,
                 config_saved=False,apply_required=False)
     try:
-        if args and (len(args)!=2 or args[0]!='--save-confirmed' or not re.fullmatch(r'[0-9a-f]{64}',args[1])):
+        if not args:
+            result.update(native_review())
+        elif args==['--pending']:
+            result.update(native_review(pending=True))
+        elif (len(args)==2 and args[0] in ('--save-confirmed','--finish-confirmed') and
+                re.fullmatch(r'[0-9a-f]{64}',args[1])):
+            result.update(native_review(args[1],pending=args[0]=='--finish-confirmed'))
+        else:
             raise ValueError('invalid_arguments')
-        result.update(native_review(args[1] if args else None))
         result['ok']=True
     except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
@@ -186,11 +305,13 @@ def main():
         codes={'invalid_arguments','requires_stopped_isolated_autostart_disabled',
             'no_matching_changed_operating_rates','configured_pair_changed','live_pair_changed',
             'inventory_not_ready','observation_changed','settings_changed','confirmation_changed',
-            'native_save_uncertain','pipe_shape_changed'}
+            'native_save_uncertain','pipe_shape_changed','promotion_handoff_pending',
+            'invalid_promotion_receipt','promotion_identity_changed','promotion_anchor_changed',
+            'promotion_apply_required'}
         code=str(exc)
         result.update(state='review_required',reason=code if code in codes else 'preflight_refused')
         if code=='native_save_uncertain':
-            result.update(config_saved=None,apply_required=None)
+            result.update(config_saved=None,apply_required=None,handoff_pending=None)
     print(json.dumps(result,sort_keys=True,indent=2))
     return 0 if result['ok'] else 1
 

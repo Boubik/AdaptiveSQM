@@ -1286,6 +1286,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Native A/B interval comparison at matched load; inspect successful
   replacement counts, sample cadence and CPU (replacement counts are not disk I/O).
 - [ ] Native test of clean-stop archive flush and injected recovery rollback.
-- [ ] Native persistent operating-rate promotion with manual Apply,
-  then design opt-in automatic promotion and crash-safe anchor migration.
+- [x] Durable pre-save operating promotion receipt; block start and upgrades,
+  independent stopped reconciliation for original or promoted anchor,
+  redacted Settings and trial report diagnostics, no retry after dispatch.
+- [ ] Native persistent operating-rate promotion, manual Apply and exact-anchor
+  reconciliation (including interrupted native save and rule-ID verification).
+- [ ] Design optional periodic or clean-stop auto-promotion only after proving
+  target model save, Apply and crash consistency.
 - [ ] Release only after reviewed source, independent CI and sustained target soak.

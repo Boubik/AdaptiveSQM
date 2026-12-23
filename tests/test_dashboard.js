@@ -479,6 +479,16 @@ for(const invalid of [null,{...validSettingsReply,running:"false"},
     strictReply(strictSettings.requests.length-1,validSettingsReply);
     assert.equal(strictSettings.control("start").props.disabled,false);
 }
+strictSettings.event("load","click");
+strictReply(strictSettings.requests.length-1,{...validSettingsReply,reload_pending:true,
+    promotion_handoff:{state:"verification_required",before_mbps:[155,30],target_mbps:[204.1,31.7]}});
+assert.match(strictSettings.control("setup-state").label,/Operating-rate promotion pending/);
+assert.equal(strictSettings.control("start").props.disabled,true);
+assert.equal(strictSettings.control("apply").props.disabled,true);
+strictSettings.event("start","click");
+assert.equal(strictSettings.posts.length,0);
+strictSettings.event("load","click");
+strictReply(strictSettings.requests.length-1,validSettingsReply);
 strictSettings.event("start","click");
 assert.equal(strictSettings.posts.length,1);
 assert.match(strictSettings.posts[0].url,/\/start$/);

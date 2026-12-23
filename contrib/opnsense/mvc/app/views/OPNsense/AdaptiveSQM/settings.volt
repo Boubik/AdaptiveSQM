@@ -100,7 +100,11 @@ $(function () {
             reload=typeof r.reload_pending==="boolean" ? r.reload_pending : null;
             var state=setup==="no_pending_receipt" ? "No pending setup receipt (live shaper not verified)" : setup==="setup_review_required" ? "Setup review required; start blocked" : "Unknown";
             if(recovery===true){state+=running ? " · Recovery journal present (normal during active operation)" : " · Recovery journal retained; resolve before save/start";}
-            if(reload===true){state+=" · Shaper reload verification pending; start/save blocked";}
+            if(reload===true){
+                state+=r.promotion_handoff && r.promotion_handoff.state==="verification_required" ?
+                    " · Operating-rate promotion pending; inspect native review, Apply if required, then verify before start/save" :
+                    " · Shaper reload verification pending; start/save blocked";
+            }
             $("#asqm-setup-state").text(state);
             fields.forEach(function(k){var v=r.settings[k];$("#asqm-setting-"+k).val(automaticFields.indexOf(k)>=0 && v==="auto"?"":v);});
             $("#asqm-service-state").text(running?"Service running":"Service stopped").removeClass("label-success label-danger").addClass("label "+(running?"label-success":"label-danger"));
