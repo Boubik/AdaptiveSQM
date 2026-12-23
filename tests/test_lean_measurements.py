@@ -34,6 +34,24 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertTrue(row['baseline_ready'])
         return v,client,cycle
 
+    def test_rotating_missing_targets_and_light_to_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,_,_=self.calibrated(tmp)
+            c=v.collector
+            recent=[]
+            for n in range(120):
+                missing=n%11
+                replies=tuple(None if i==missing else value for i,value in enumerate((10.,12.,14.)))
+                busy=n%13==12
+                traffic=(180.,3.) if busy else (.5,.5)
+                v.advance(traffic,replies)
+                row=c.poll(v.policy.rates)
+                recent.append(missing)
+                self.assertEqual(row.quality,len(set(recent[-5:]) & {0,1,2})<=1)
+                self.assertEqual(row.traffic,traffic)
+                if busy:
+                    self.assertIsInstance(row.evidence,Evidence)
+
     def test_idle_cycle_skips_snapshots_and_route_checks_but_rechecks_periodically(self):
         with tempfile.TemporaryDirectory() as tmp:
             v,client,cycle=self.calibrated(tmp)

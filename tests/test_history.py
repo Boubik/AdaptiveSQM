@@ -14,6 +14,17 @@ def sample(ts=1):
         subprocess_calls_total={'ipfw':12},secret='not stored')
 
 class HistoryTests(unittest.TestCase):
+    def test_atomic_cleanup_only_on_unsuccessful_replace(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'data.json'
+            with patch.object(sqm.os.path,'exists',side_effect=AssertionError):
+                sqm.atomic_json(path,{'ok':True})
+            with patch.object(sqm.os,'replace',side_effect=OSError):
+                with self.assertRaises(OSError):
+                    sqm.atomic_json(path,{'ok':False})
+            self.assertEqual(list(path.parent.iterdir()),[path])
+            self.assertEqual(json.loads(path.read_text()),{'ok':True})
+
     def test_period_and_projection(self):
         with tempfile.TemporaryDirectory() as d:
             p=sqm.MetricsPublisher(d)

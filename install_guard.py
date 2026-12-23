@@ -29,7 +29,7 @@ BUNDLE_MANIFEST='isolated-bundle.json'
 # Fixed state paths touched by the privileged runtime or installer. Optional
 # legacy files may be absent. The consuming code still verifies exact private
 # modes, schema and ownership when opening them.
-STATE_FILES=('stop-policy.json','last-operating-attempt.json','operating-rates.json','recovery.json','supervisor.lock','management.lock','upgrade-pending.json',
+STATE_FILES=('last-stop-save.json','stop-policy.json','last-operating-attempt.json','operating-rates.json','recovery.json','supervisor.lock','management.lock','upgrade-pending.json',
     'reload-pending.json','installer.lock','install-resume.json','service-identity.json',
     'service-identity.lock','isolated-metrics.json','broker-pending.json','binding.json',
     'setup-receipt.json','learned-rates.json','isolated-calibration.json','last-boot-recovery.json',

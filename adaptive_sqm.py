@@ -973,6 +973,37 @@ def validate_promotion_receipt(row):
     return row
 
 
+STOP_RESULTS={
+    'verified':'Saved and verified both live limits.',
+    'manual':'Saved. Review pending Apply and verify before starting.',
+    'cooldown':'Skipped. Daily attempt budget used.',
+    'unstable':'Skipped. Need 15 stable minutes.',
+    'small':'Skipped. Change below 3%.',
+    'unchanged':'Skipped. No eligible change.',
+    'session':'Skipped. Clean stop not verified.',
+    'timeout':'Timed out. Check pending state before any retry.',
+    'refused':'Save not confirmed. Inspect configuration and pending state.',
+    'uncertain':'Save outcome uncertain. Check pending state before any retry.',
+    'readback':'Apply not verified. Inspect live limits and pending state.',
+    **{'step_'+str(i):'Apply interrupted at '+name+'. Inspect pending state.'
+       for i,name in enumerate(('Shaper template','IPFW template','Shaper reload','IPFW reload'))}
+}
+
+
+def stop_result_projection(state,now):
+    """Display only, independent of the authoritative reload receipt."""
+    try:
+        row=bounded_private_json(Path(state)/'last-stop-save.json',512)
+        if (type(row) is not dict or set(row)!={'schema','at','code'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                type(row['at']) is not int or not 0<row['at']<=now or
+                type(row['code']) is not str or row['code'] not in STOP_RESULTS):
+            return None
+        return dict(code=row['code'],age_seconds=int(now-row['at']),message=STOP_RESULTS[row['code']])
+    except (OSError,ValueError,TypeError,OverflowError,RecursionError):
+        return None
+
+
 def promotion_handoff_projection(state):
     """Receipt-only public hint; never authorize save, completion or startup."""
     path=Path(state)/RELOAD_RECEIPT
@@ -1584,12 +1615,17 @@ def _atomic_json_bytes(path, data, *, durable):
             if durable:
                 os.fsync(f.fileno())
         os.replace(tmp, path)
+        tmp=None
         if durable:
             fd = os.open(path.parent, os.O_RDONLY)
             try: os.fsync(fd)
             finally: os.close(fd)
     finally:
-        if os.path.exists(tmp): os.unlink(tmp)
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
 
 
 def atomic_json(path, value):

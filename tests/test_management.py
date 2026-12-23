@@ -62,6 +62,29 @@ class ManagementTests(unittest.TestCase):
                 mg.main()
             promote.assert_called_once_with(Path(folder),'b'*64,'c'*64)
 
+    def test_save_diagnostics_redacted_and_pending_dominates(self):
+        for i in range(4):
+            result=mg.subprocess.CompletedProcess([],1,json.dumps(dict(reason='apply_uncertain_'+str(i))))
+            self.assertEqual(mg.classify_save(result,True),'step_'+str(i))
+        result.stdout='{"reason":"stable_history_required"}'
+        self.assertEqual(mg.classify_save(result,False),'unstable')
+        self.assertEqual(mg.classify_save(result,True),'uncertain')
+        result.stdout='{"reason":["invalid"]}'
+        self.assertEqual(mg.classify_save(result,True),'refused')
+        result.returncode=0
+        result.stdout='{"ok":true,"state":"handoff_completed","resolved_anchor":"promoted_anchor_verified"}'
+        self.assertEqual(mg.classify_save(result,False),'verified')
+        self.assertEqual(mg.classify_save(result,True),'refused')
+        with tempfile.TemporaryDirectory() as folder:
+            state=Path(folder)
+            path=state/'last-stop-save.json'
+            for code in mg.sqm.STOP_RESULTS:
+                mg.sqm.atomic_json(path,dict(schema=1,at=10,code=code))
+                self.assertEqual(mg.sqm.stop_result_projection(state,70)['age_seconds'],60)
+                self.assertIsNone(mg.sqm.stop_result_projection(state,9))
+            mg.sqm.atomic_json(path,dict(schema=1,at=10,code='verified',token='private'))
+            self.assertIsNone(mg.sqm.stop_result_projection(state,70))
+
     def test_missing_active_defaults_observe(self):
         self.assertEqual(mg.settings(b'')['active'],'NO')
         self.assertEqual(mg.settings(BASE)['active'],'YES')

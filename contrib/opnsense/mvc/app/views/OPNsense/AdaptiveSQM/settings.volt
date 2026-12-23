@@ -55,7 +55,7 @@ $(function () {
         $(".asqm-rate-policy-text").text(text);
         $(".asqm-rate-policy-info").attr("title",text);
     }
-    function unknown(){stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){$("#asqm-last-save").text("Unknown");stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     // Never retain a previously valid revision or partially load a malformed reply.
     function validReply(r){
         return r && r.status==="ok" && typeof r.revision==="string" &&
@@ -97,6 +97,10 @@ $(function () {
         .done(function(r){
             if(!validReply(r)){unknown();message(r && typeof r.message==="string"?r.message:"Settings unavailable; refresh before retrying");return;}
             policyHelp(r.rate_policy);
+            var last=r.stop_save;
+            $("#asqm-last-save").text(last && Number.isSafeInteger(last.age_seconds) && last.age_seconds>=0 &&
+                typeof last.message==="string" ? last.message+" ("+Math.floor(last.age_seconds/60)+" min ago at refresh)" :
+                "No recorded result");
             var policy=r.stop_policy;
             stopPolicy=policy && typeof policy.enabled==="boolean" && typeof policy.active==="boolean" &&
                 typeof policy.revision==="string" && /^[a-f0-9]{64}$/.test(policy.revision) ? policy : null;
@@ -190,6 +194,7 @@ $(function () {
                     <button id="asqm-policy-toggle" class="btn btn-default btn-sm" disabled>Enable</button>
                     <button id="asqm-auto-apply" class="btn btn-default btn-sm" disabled>Enable automatic Apply</button>
                     <p class="help-block">Explicit Stop only. Requires isolated active mode and disabled autostart. Saves after 15 stable minutes and a 3% change, at most once daily. Automatic Apply also reloads IPFW. If disabled or verification fails, inspect the pending save via CLI before restart. Changing settings can deactivate this option.</p></td></tr>
+                <tr><td>Last automatic save attempt</td><td id="asqm-last-save">Unknown</td></tr>
                 <tr><td>Service actions</td><td>
                     <span id="asqm-service-actions" class="btn-group">
                         <button id="asqm-start" class="btn btn-sm btn-default" title="Start" aria-label="Start" disabled><i class="fa fa-play fa-fw"></i></button>

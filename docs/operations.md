@@ -443,3 +443,15 @@ After a save, use the pending preview, manual Apply and verified finish above.
 A pending handoff blocks startup. If no eligible change exists, a nonzero
 exit is expected. Inspect the reason and any pending handoff before starting.
 This is experimental. Verify on a disposable OPNsense system first.
+
+
+### Last automatic save attempt
+
+Refresh Settings or inspect stop_save in the compact trial report. The age is
+relative to refresh. This is a historical diagnostic, independent of the
+current receipt. A skipped save does not mean the limits were changed. Step
+errors identify the template or reload that did not acknowledge success.
+A timeout can leave work in progress. Inspect --pending before intervening.
+Only a timestamp, schema and known result code are written to last-stop-save.json
+once per returned Stop attempt. A killed helper or failed diagnostic write can
+leave an older result. Recovery decisions never use this file.

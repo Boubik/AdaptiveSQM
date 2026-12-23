@@ -161,12 +161,15 @@ def apply_saved(saved,read,check,finish):
     if saved['state']=='saved_apply_required':
         if read()!=saved:
             raise ValueError('observation_changed')
-        for step in APPLY_STEPS:
+        for index,step in enumerate(APPLY_STEPS):
             check()
-            result=subprocess.run(['/usr/local/sbin/configctl',*step],stdin=subprocess.DEVNULL,
-                                  capture_output=True,text=True,timeout=6,close_fds=True)
-            if result.returncode or result.stdout.strip()!='OK':
-                raise ValueError('apply_uncertain')
+            try:
+                result=subprocess.run(['/usr/local/sbin/configctl',*step],stdin=subprocess.DEVNULL,
+                                      capture_output=True,text=True,timeout=6,close_fds=True)
+                if result.returncode or result.stdout.strip()!='OK':
+                    raise ValueError('unexpected_response')
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                raise ValueError('apply_uncertain_'+str(index)) from exc
     elif saved['state']!='promoted_anchor_verified':
         raise ValueError('promotion_anchor_changed')
     check()
@@ -431,7 +434,7 @@ def main():
     except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         # Never display raw config text, subprocess stderr, routes or paths.
-        codes={'apply_uncertain','recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
+        codes={'apply_uncertain','apply_uncertain_0','apply_uncertain_1','apply_uncertain_2','apply_uncertain_3','recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
             'stable_history_required','invalid_arguments','requires_stopped_isolated_autostart_disabled',
             'no_matching_changed_operating_rates','configured_pair_changed','live_pair_changed',
             'inventory_not_ready','observation_changed','settings_changed','confirmation_changed',

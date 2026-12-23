@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import adaptive_sqm as sqm
 from sqm_controller import NO_GAIN_RETRY_INITIAL, NO_GAIN_RETRY_MAX
@@ -445,27 +446,45 @@ def stop_promotion(state,session,policy_revision):
     if not session or not policy_view(state,read_rc())['active']:
         return dict(status='ok',message='Service stopped. Automatic save inactive.')
     helper=Path(__file__).resolve().with_name('native_operating_review.py')
-    result=subprocess.run(['/usr/local/bin/python3','-I','-S','-B',str(helper),'--service-stop',session,policy_revision],
-        stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=55,close_fds=True)
-    if sqm.reload_pending(state):
-        return dict(status='ok' if result.returncode==0 else 'failed',
-            message='Service stopped. Inspect the pending operating-rate save before Apply and verification.')
+    try:
+        result=subprocess.run(['/usr/local/bin/python3','-I','-S','-B',str(helper),'--service-stop',session,policy_revision],
+            stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=55,close_fds=True)
+        code=classify_save(result,sqm.reload_pending(state))
+    except subprocess.TimeoutExpired:
+        code='timeout'
+    except (OSError,ValueError,subprocess.SubprocessError,RecursionError):
+        code='refused'
+    message='Service stopped. '+sqm.STOP_RESULTS[code]
+    try:
+        sqm.atomic_json(state/'last-stop-save.json',dict(schema=1,at=int(time.time()),code=code))
+    except (OSError,ValueError):
+        message+=' Could not record diagnostic history.'
+    ok=code in ('verified','manual','cooldown','unstable','small','unchanged','session')
+    return dict(status='ok' if ok else 'failed',message=message)
+
+
+def classify_save(result,pending):
     try:
         reply=json.loads(result.stdout)
-        reason=reply.get('reason')
-        if (result.returncode==0 and reply.get('ok') is True and reply.get('state')=='handoff_completed'
-                and reply.get('resolved_anchor')=='promoted_anchor_verified'):
-            return dict(status='ok',message='Stopped. Saved and verified both live OPNsense limits.')
-    except (ValueError,AttributeError):
-        reason=None
-    skips={'stable_history_required':'limits not stable for 15 minutes',
-           'automatic_save_cooldown':'daily attempt budget used',
-           'change_below_threshold':'change below 3%',
-           'no_matching_changed_operating_rates':'no eligible change',
-           'recent_clean_stop_required':'clean stop not verified'}
-    if type(reason) is str and reason in skips:
-        return dict(status='ok',message='Service stopped. Automatic save skipped: '+skips[reason]+'.')
-    return dict(status='failed',message='Service stopped. Save not confirmed. Inspect configuration and pending handoff.')
+    except (ValueError,RecursionError):
+        return 'refused'
+    if type(reply) is not dict:
+        return 'refused'
+    if result.returncode==0 and reply.get('ok') is True:
+        if (not pending and reply.get('state')=='handoff_completed' and
+                reply.get('resolved_anchor')=='promoted_anchor_verified'):
+            return 'verified'
+        if pending and reply.get('state')=='saved_apply_required':
+            return 'manual'
+    reason=reply.get('reason')
+    if type(reason) is not str:
+        return 'refused'
+    if pending:
+        return {'apply_uncertain_'+str(i):'step_'+str(i) for i in range(4)}.get(
+            reason,'readback' if reason=='apply_uncertain' else 'uncertain')
+    return {'stable_history_required':'unstable','automatic_save_cooldown':'cooldown',
+            'change_below_threshold':'small','no_matching_changed_operating_rates':'unchanged',
+            'recent_clean_stop_required':'session'}.get(reason,'refused')
 
 
 def selected_stop_session(state):
@@ -517,6 +536,7 @@ def main():
             result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
                         revision=revision(data),running=running(),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state),
+                        stop_save=sqm.stop_result_projection(state,time.time()),
                         promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
         else:
             with sqm.open_lock(state/'management.lock') as lock:

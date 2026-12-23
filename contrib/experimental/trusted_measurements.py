@@ -508,7 +508,7 @@ class Collector:
             if reason in ('short_interval','long_interval') and gap<=8:
                 raise CounterTimingFault(message,counters)
             raise ValueError(message)
-        traffic=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
+        traffic=tentative if light else tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
         if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
             raise ValueError('Invalid measured traffic')
         try:
@@ -522,10 +522,12 @@ class Collector:
                     exc.__cause__.errno==errno.ENOBUFS):
                 raise ProbeTransportBoundary(counters) from exc
             raise
+        missing=(replies[0] is None) | ((replies[1] is None)<<1) | ((replies[2] is None)<<2)
+        quorum=missing.bit_count()<=1
         if light:
             # No full shaper or route scan. Source changes still fail closed.
             # Missing quorum requires the original native route/ownership check.
-            if sum(v is not None for v in replies)<2:
+            if not quorum:
                 self.state(rates)
             elif self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed during idle observation')
@@ -536,15 +538,17 @@ class Collector:
         end=self.clock()
         if not 0<=at-start<=end-start<=2:
             raise ValueError('Measurement collection deadline exceeded')
-        if sum(v is not None for v in replies)<2:
+        if not quorum:
             self.previous=None
             self.recent.clear()
             self.quality.clear()
             raise ProbeQuorumFault(counters)
         self.previous=(at,counters,rates)
-        self.quality.append(replies)
-        quality=len(self.quality)==5 and len({
-            i for row in self.quality for i,v in enumerate(row) if v is None})<=1
+        self.quality.append(missing)
+        missed_targets=0
+        for mask in self.quality:
+            missed_targets|=mask
+        quality=len(self.quality)==5 and missed_targets.bit_count()<=1
         # Conservative idle threshold (five percent of current rate, capped by
         # ten percent of floor); no cache restoration in this initial runtime.
         idle=self.idle_traffic(traffic,rates)
