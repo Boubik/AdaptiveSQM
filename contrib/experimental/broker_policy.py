@@ -167,27 +167,35 @@ class Policy:
             self.close()
             raise
 
-    def authorize(self, frame, evidence):
+    def authorize(self, frame, evidence, *, defer_freshness=False):
         row = self.precheck(frame)
         try:
             now = self.clock()
-            self.last_request = now
             self.verify(evidence, self.rates, now)
+            self.last_request = now
             desired = list(self.rates)
             desired[DIRECTIONS.index(row['direction'])] = row['rate_kbit']
             self.pending = Intent(row['direction'], self.rates, tuple(desired))
             self.sequence = row['sequence']
             return self.pending
+        except EvidenceFreshnessExpired:
+            if not defer_freshness:
+                self.close()
+            raise
         except (ValueError, TypeError, RecursionError, OverflowError):
             self.close()
             raise
 
-    def commit(self, evidence):
+    def commit(self, evidence, *, defer_freshness=False):
         if self.closed or self.pending is None:
             raise ValueError('No authorized broker write')
         try:
             now = self.clock()
             self.verify(evidence, self.pending.desired, now)
+        except EvidenceFreshnessExpired:
+            if not defer_freshness:
+                self.close()
+            raise
         except (ValueError, TypeError, OverflowError):
             self.close()
             raise

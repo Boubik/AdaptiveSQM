@@ -1265,3 +1265,11 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   interruption recovery and changed-anchor restart. Then consider a separately
   opt-in automatic promotion on clean stop or infrequent stable checkpoints,
   including crash consistency and config lock ordering. Never save each sample.
+
+## RC12 — transaction readiness and reconciliation
+
+- [x] Reconcile a proven undispatched prepare on coherent evidence expiry; preserve exact prior gain marker, consume sequence, retire worker, fresh quorum recovery.
+- [x] Retry only readback after successful dispatch, refresh settlement proof, and report a fixed transaction stage on terminal fault.
+- [x] Virtual regression coverage for expired rollback including a second expiry during paused recovery, stale upward prepare, readback/settlement delay, changed receipt/route/lease and ambiguous native dispatch.
+- [ ] Native exact-commit acceptance and 24–48 h soak including midnight reload, overlapping downloads/uploads, restart and memory pressure.
+- [ ] Explicit persistent promotion on target, then opt-in infrequent automatic promotion only after proving lock ordering, native Apply semantics and crash consistency.

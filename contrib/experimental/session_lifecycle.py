@@ -9,6 +9,7 @@ import os
 
 from broker_evidence import snapshot_fields, EvidenceFreshnessExpired
 from native_backend import OperatingResumeDeferred
+from broker_ipc import TransactionDeferred
 
 
 def restore_clean(backend,initial,*,local_stop=False,closed_epoch=False):
@@ -422,7 +423,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                     if stopping():
                         raise StopDuringPause() if local_shutdown else ValueError('Quorum pause interrupted by stop')
                     if pending_gain:
-                        receipt,rollback=cycle.rollback_paused_gain(initial,receipt,stopping)
+                        try:
+                            receipt,rollback=cycle.rollback_paused_gain(initial,receipt,stopping)
+                        except TransactionDeferred:
+                            # No dispatch; keep exact pending gain receipt.
+                            # Re-enter quorum collection before a new rollback.
+                            consecutive=0
+                            progress()
+                            continue
                         commits+=1
                         i=('down','up').index(rollback.direction)
                         notice('isolated_probe_rollback',reason=reason,outcome='completed',

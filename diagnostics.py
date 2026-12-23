@@ -179,6 +179,9 @@ def project_event(row):
         out['exit_status']=row['exit_status']
     if row['event']=='isolated_runtime_fault' and row.get('module') in ('supervised_entry','supervised_runtime','native_backend','session_lifecycle','regulation_cycle','trusted_measurements','broker_policy','broker_evidence','gain_guard','worker_runtime','controller_client','controller_bridge','controller_channel','isolated_telemetry','identity_system','launch_identity','adaptive_sqm','upgrade','install_guard','broker_ipc','management','service_identity'):
         out['module']=row['module']
+        stage=row.get('transaction_stage')
+        if stage in ('authorization','prepare','pre_dispatch','dispatch','cancel','readback','settlement'):
+            out['transaction_stage']=stage
         fn=row.get('function')
         line=row.get('line')
         kind=row.get('exception_type')

@@ -172,10 +172,10 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIsNone(d.project_event(dict(row,retry_seconds=50)))
         fault=dict(ts=STAMP,event='isolated_runtime_fault',reason='evidence_freshness_expired',
                    module='broker_evidence',function='collect',line=90,
-                   exception_type='EvidenceFreshnessExpired',traceback='private')
+                   exception_type='EvidenceFreshnessExpired',transaction_stage='readback',traceback='private')
         self.assertEqual(d.project_event(fault),{k:v for k,v in fault.items() if k!='traceback'})
-        invalid=d.project_event(dict(fault,function='/conf/config.xml',line=-1,exception_type='private'))
-        for key in ('function','line','exception_type'):
+        invalid=d.project_event(dict(fault,function='/conf/config.xml',line=-1,exception_type='private',transaction_stage='private'))
+        for key in ('function','line','exception_type','transaction_stage'):
             self.assertNotIn(key,invalid)
 
     def test_lifecycle_events_project_only_safe_fields(self):

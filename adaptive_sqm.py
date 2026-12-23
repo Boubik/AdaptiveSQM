@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.17.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.17.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,9 +34,9 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.17.0-rc11"
+VERSION = "1.17.0-rc12"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
-    'controller_sample_eof','controller_sample_io','controller_worker_sigkill',
+    'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
 # Advisory only; no native write or recovery authority.
 LEARNED_RATE_MAX_AGE = 7 * 86400

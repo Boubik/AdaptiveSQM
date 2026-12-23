@@ -82,10 +82,11 @@ class Fixture:
         return json.dumps(dict(schema=1,session=SESSION,sequence=sequence,
             operation='set_rate',direction=direction,rate_kbit=rate)).encode()
 
-    def execute(self,*args,**kw):
+    def execute(self,*args,recover_freshness=False,**kw):
         with patch.object(sqm,'snapshot',self.snapshot),patch.object(sqm,'write_rate',self.write), \
                 patch.object(sqm,'checked_route',self.checked_route):
-            return broker_ipc.execute(self.policy,self.backend,self.request(*args,**kw))
+            return broker_ipc.execute(self.policy,self.backend,self.request(*args,**kw),
+                recover_freshness=recover_freshness)
 
 
 class NativeBackendTests(unittest.TestCase):
@@ -281,6 +282,132 @@ class NativeBackendTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             f.execute()
         self.assertEqual(f.writes,[])
+        self.assertTrue(f.policy.closed)
+
+    def test_expired_prepared_rollback_cancels_without_dispatch(self):
+        f=self.f
+        f.baseline()
+        f.execute(203000)
+        receipt=self.journal()
+        f.now=14.
+        original=f.backend.prepare
+        def prepare(intent):
+            original(intent)
+            f.now+=2.001
+        f.backend.prepare=prepare
+        with self.assertRaises(broker_ipc.TransactionDeferred):
+            f.execute(200000,2,recover_freshness=True)
+        self.assertEqual(self.journal(),receipt)
+        self.assertEqual(f.writes,[(0,203.)])
+        self.assertFalse(f.policy.closed)
+        self.assertIsNone(f.policy.pending)
+        self.assertEqual(f.policy.sequence,2)
+        self.assertIsNotNone(f.backend.gain.probe)
+        f.backend.prepare=original
+        f.now+=1.
+        f.execute(200000,3,recover_freshness=True)
+        self.assertEqual(f.writes,[(0,203.),(0,200.)])
+        self.assertNotIn('unconfirmed_increase',self.journal())
+
+    def test_expired_new_increase_removes_only_its_unattempted_marker(self):
+        f=self.f
+        f.baseline()
+        receipt=self.journal()
+        original=f.backend.prepare
+        def prepare(intent):
+            original(intent)
+            f.now+=3.
+        f.backend.prepare=prepare
+        with self.assertRaises(broker_ipc.TransactionDeferred):
+            f.execute(203000,recover_freshness=True)
+        self.assertEqual(self.journal(),receipt)
+        self.assertEqual(f.writes,[])
+        self.assertFalse(f.policy.closed)
+        self.assertIsNone(f.backend.authorized)
+        self.assertIsNone(f.backend.gain.probe)
+
+    def test_expired_post_dispatch_evidence_is_read_only_retried(self):
+        f=self.f
+        original=f.reader.collect
+        calls=[]
+        def collect():
+            calls.append(1)
+            if len(calls)==3:
+                raise ev.EvidenceFreshnessExpired('fixture readback expiry')
+            return original()
+        f.reader.collect=collect
+        f.execute(recover_freshness=True)
+        self.assertEqual(len(calls),4)
+        self.assertEqual(f.writes,[(0,195.)])
+        self.assertEqual(self.journal()['allowed'],[[195.,40.]])
+        self.assertFalse(f.policy.closed)
+
+    def test_expired_completion_refreshes_proof_not_native_write(self):
+        f=self.f
+        original=f.backend.complete
+        def complete(intent,**kw):
+            f.now+=3.
+            return original(intent,**kw)
+        f.backend.complete=complete
+        f.execute(recover_freshness=True)
+        self.assertEqual(f.writes,[(0,195.)])
+        self.assertEqual(self.journal()['allowed'],[[195.,40.]])
+        self.assertFalse(f.policy.closed)
+
+    def test_expired_cancel_refuses_changed_receipt_or_route(self):
+        for fault in ('journal','route','snapshot','lease'):
+            with self.subTest(fault=fault):
+                self.setUp()
+                f=self.f
+                original=f.backend.prepare
+                def prepare(intent):
+                    original(intent)
+                    f.now+=3.
+                    if fault=='journal':
+                        row=self.journal()
+                        row['initial']=[198.,40.]
+                        sqm.atomic_json(f.path,row)
+                    elif fault=='route':
+                        f.route='f'*64
+                    elif fault=='snapshot':
+                        f.live=(f.live[0],(201.,40.),f.live[2])
+                    else:
+                        f.lease=False
+                f.backend.prepare=prepare
+                with self.assertRaises(ValueError) as caught:
+                    f.execute(recover_freshness=True)
+                self.assertNotIsInstance(caught.exception,broker_ipc.TransactionDeferred)
+                self.assertTrue(f.policy.closed)
+                self.assertEqual(f.writes,[])
+                self.assertEqual(len(self.journal()['allowed']),2)
+
+    def test_dispatch_exception_never_cancels_or_replays(self):
+        f=self.f
+        def write(live,i,rate):
+            f.writes.append((i,rate))
+            raise ev.EvidenceFreshnessExpired('fixture uncertain dispatch')
+        f.write=write
+        with self.assertRaises(ev.EvidenceFreshnessExpired):
+            f.execute(recover_freshness=True)
+        self.assertEqual(f.writes,[(0,195.)])
+        self.assertEqual(len(self.journal()['allowed']),2)
+        self.assertTrue(f.policy.closed)
+
+    def test_all_readback_attempts_expire_retain_authority(self):
+        f=self.f
+        original=f.reader.collect
+        calls=[]
+        def collect():
+            calls.append(1)
+            if len(calls)>=3:
+                raise ev.EvidenceFreshnessExpired('fixture readback expiry')
+            return original()
+        f.reader.collect=collect
+        with self.assertRaises(ev.EvidenceFreshnessExpired):
+            f.execute(recover_freshness=True)
+        self.assertEqual(len(calls),5)
+        self.assertEqual(f.writes,[(0,195.)])
+        self.assertEqual(len(self.journal()['allowed']),2)
         self.assertTrue(f.policy.closed)
 
     def test_external_change_never_prepares(self):

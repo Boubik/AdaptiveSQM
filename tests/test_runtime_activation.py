@@ -160,7 +160,9 @@ run_rc_command() {
         try:
             ns['collect']()
         except EvidenceFreshnessExpired as exc:
+            exc.transaction_stage='readback'
             row=entry.fault_report(exc)
+        self.assertEqual(row['transaction_stage'],'readback')
         self.assertEqual(row['reason'],'evidence_freshness_expired')
         self.assertEqual(row['module'],'broker_evidence')
         self.assertEqual(row['function'],'collect')

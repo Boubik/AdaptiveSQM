@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.0-rc12 — controlled target candidate (not released)
+- Recover coherent evidence expiry before native dispatch by independently proving exact live ownership and cancelling only the prepared receipt. Consume accepted sequence, retire old worker without ACK, and enter existing quorum/counter recovery. A pending gain marker survives cancellation and is rolled back only after two fresh quorum rounds; repeated no-dispatch expiry never replays a worker proposal.
+- After a successful native write, retry only bounded read-only verification and refresh expired settlement proof. Unknown dispatch, invalid ownership, failed journal persistence and exhausted fresh proof remain terminal. The two-second freshness window, writer locks and original configured recovery anchor are unchanged.
+- Include fixed transaction stage in sanitized runtime fault diagnostics. No automatic persistent OPNsense configuration promotion; native acceptance and overnight load/OOM soak remain required.
+
 ## 1.17.0-rc11 — controlled target candidate (not released)
 - Distinguish coherent expired broker evidence from invalid identity, route, rates, quorum or clocks. Defer startup operating-rate resume for 30 seconds if the initial read-only proof expires, including before the first durable prepare; restart only an unchanged settled worker epoch. Recollect fresh RTT/ownership evidence before the next attempt; never replay a prepared or possibly committed mutation.
 - Defer slow scheduled rotation proofs within the existing worker budget; bounded fresh read-only quiescence proofs for replacement and recovery. Preserve the two-second authorization limit and fail closed at ambiguous transaction or identity boundaries.

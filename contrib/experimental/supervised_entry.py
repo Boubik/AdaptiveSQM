@@ -204,6 +204,11 @@ FAULT_CODES={
     'controller_sample_eof':'controller_sample_eof',
     'controller_sample_io':'controller_sample_io',
     'controller_worker_sigkill':'controller_worker_sigkill',
+    'controller_transaction_expired':'controller_transaction_expired',
+    'Expired transaction dispatch unresolved':'transaction_dispatch_unresolved',
+    'Expired transaction receipt changed':'transaction_receipt_changed',
+    'Expired transaction settlement mismatch':'transaction_settlement_mismatch',
+    'Expired transaction cancellation not durable':'transaction_cancel_not_durable',
     'controller_ack_timeout':'controller_ack_timeout',
     'controller_ack_eof':'controller_ack_eof',
     'controller_ack_io':'controller_ack_io',
@@ -355,6 +360,9 @@ def fault_report(exc):
     cls=type(exc)
     if cls.__module__=='broker_policy' and cls.__name__=='EvidenceFreshnessExpired':
         row['reason']='evidence_freshness_expired'
+    stage=getattr(exc,'transaction_stage',None)
+    if stage in ('authorization','prepare','pre_dispatch','dispatch','cancel','readback','settlement'):
+        row['transaction_stage']=stage
     # Identify only the innermost verified project code location, not a raw traceback.
     known={str(BASE/name):Path(name).stem for name in CORE}
     known.update({str(BASE/'contrib/experimental'/name):Path(name).stem for name in MODULES})

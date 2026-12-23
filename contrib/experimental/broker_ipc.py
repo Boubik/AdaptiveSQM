@@ -9,7 +9,7 @@ import socket
 import struct
 import time
 
-from broker_policy import MAX_FRAME, Policy
+from broker_policy import MAX_FRAME, Policy, EvidenceFreshnessExpired
 
 
 def _deadline(timeout):
@@ -55,31 +55,72 @@ def send_frame(sock, frame, timeout=2):
     sock.sendall(struct.pack('!H', len(frame)) + frame)
 
 
-def execute(policy, backend, frame, live_check=None):
-    """Trusted transaction path, shared by IPC and the controller bridge."""
+class TransactionDeferred(ValueError):
+    """Trusted native coordinator proved that no dispatch occurred."""
+
+
+def execute(policy, backend, frame, live_check=None, *, recover_freshness=False):
+    """Never replay a write. Only opt-in native recovery can reconcile expiry."""
+    intent=None
+    deferred=False
+    stage="authorization"
     try:
-        policy.precheck(frame)
-        if live_check is not None:
-            live_check()
-        evidence = backend.evidence()
-        intent = policy.authorize(frame, evidence)
-        if live_check is not None:
-            live_check()
-        backend.prepare(intent)
-        # A slow durable prepare must not turn fresh authorization into a
-        # stale write. This rechecks age, not the native state itself; the
-        # real backend still needs its own writer lock and binding checks.
-        if policy.closed or policy.pending != intent:
-            raise ValueError('Broker authorization lost before write')
-        policy.verify(evidence, intent.previous, policy.clock())
-        if live_check is not None:
-            live_check()
-        backend.write(intent)
-        verified = backend.evidence()
-        policy.commit(verified)
-        backend.complete(intent)
+        try:
+            policy.precheck(frame)
+            if live_check is not None:
+                live_check()
+            evidence = backend.evidence()
+            intent = policy.authorize(frame, evidence,
+                **({'defer_freshness':True} if recover_freshness else {}))
+            if live_check is not None:
+                live_check()
+            stage="prepare"
+            backend.prepare(intent)
+            stage="pre_dispatch"
+            if policy.closed or policy.pending != intent:
+                raise ValueError('Broker authorization lost before write')
+            policy.verify(evidence, intent.previous, policy.clock())
+            if live_check is not None:
+                live_check()
+            backend.write(intent)
+        except EvidenceFreshnessExpired:
+            if not recover_freshness or backend.dispatch_attempted:
+                raise
+            # Backend alone can prove that the native dispatch was never
+            # attempted and reconcile the exact prepared receipt.
+            stage="cancel"
+            backend.cancel_expired(intent)
+            deferred=True
+            raise TransactionDeferred('Transaction evidence expired before dispatch')
+        stage="readback"
+        if recover_freshness:
+            # Write returned successfully. Retry only fresh read-only proof,
+            # never native dispatch, controller IPC or journal mutation.
+            for attempt in range(3):
+                try:
+                    verified=backend.evidence()
+                    policy.commit(verified,defer_freshness=True)
+                    break
+                except EvidenceFreshnessExpired:
+                    if attempt==2:
+                        raise
+            stage="settlement"
+            backend.complete(intent,refresh_freshness=True)
+        else:
+            verified = backend.evidence()
+            policy.commit(verified)
+            stage="settlement"
+            backend.complete(intent)
         return intent
-    except BaseException:
+    except TransactionDeferred:
+        if not deferred:
+            policy.close()
+        raise
+    except BaseException as exc:
+        # Fixed stage only; no worker data or arbitrary exception message.
+        if stage=='pre_dispatch' and recover_freshness and backend.dispatch_attempted:
+            stage='dispatch'
+        exc.transaction_stage=stage
         policy.close()
         raise
 

@@ -810,6 +810,64 @@ class RotationTests(unittest.TestCase):
         self.assertIn('unconfirmed_increase',self.v.journal())
         self.assertEqual(self.v.writes,[(0,205.)])
 
+    def test_expired_rollback_recovers_without_replaying_worker_proposal(self):
+        notices=[]
+        rollbacks=[]
+        expired=[]
+        original=self.v.backend.prepare
+        def prepare(intent):
+            original(intent)
+            if intent.desired[0]<intent.previous[0] and len(expired)<2:
+                # First expiry during the worker proposal, second during
+                # trusted paused gain rollback; neither may dispatch.
+                expired.append(True)
+                self.v.now+=2.01
+        self.v.backend.prepare=prepare
+        def wait():
+            traffic=(.5,.5) if self.v.now<16 or self.v.live[1][0]>200 or expired else (195.,1.)
+            self.v.advance(traffic)
+        self.wait=wait
+        result=self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
+            quorum_wait=lambda:self.v.advance((.1,.1)),recover_pending_quorum=True,
+            recover_controller_fault=True,preserve_calibration=True,
+            pending_rollback_notice=rollbacks.append)
+        self.assertTrue(result['ok'])
+        self.assertEqual(expired,[True,True])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual(result['commits'],2)
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(len(rollbacks),1)
+        self.assertEqual(notices,[('started','controller_transaction_expired'),
+                                  ('completed','controller_transaction_expired')])
+        self.assertFalse(self.v.path.exists())
+
+    def test_expired_gain_confirmation_reverts_unconfirmed_probe(self):
+        from broker_policy import EvidenceFreshnessExpired
+        notices=[]
+        expired=[]
+        original=self.v.backend.evidence
+        def evidence():
+            if self.v.backend.gain.probe is not None and not expired:
+                # The next proof at independent confirmation expires.
+                expired.append(True)
+                raise EvidenceFreshnessExpired('fixture slow confirmation')
+            return original()
+        self.v.backend.evidence=evidence
+        def wait():
+            traffic=(.5,.5) if self.v.now<16 or expired else (
+                (202.,1.) if self.v.live[1][0]>200 else (195.,1.))
+            self.v.advance(traffic)
+        self.wait=wait
+        result=self.run_cycle(count=40,resync_notice=lambda *r:notices.append(r),
+            quorum_wait=lambda:self.v.advance((.1,.1)),recover_pending_quorum=True,
+            recover_controller_fault=True,preserve_calibration=True)
+        self.assertTrue(result['ok'])
+        self.assertEqual(expired,[True])
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertEqual(result['gain_confirmations'],0)
+        self.assertEqual(notices,[('started','controller_transaction_expired'),
+                                  ('completed','controller_transaction_expired')])
+
     def test_controller_gap_after_verified_rollback_recovers_at_same_rates(self):
         notices=[]
         events=[]

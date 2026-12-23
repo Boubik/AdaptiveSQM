@@ -192,7 +192,8 @@ class Cycle:
                     raise ValueError('Quorum pause recovery journal changed')
             self.backend.dispatch_check=guard
             try:
-                result=broker_ipc.execute(p,self.backend,frame,live_check=guard)
+                result=broker_ipc.execute(p,self.backend,frame,live_check=guard,
+                    recover_freshness=True)
             finally:
                 self.backend.dispatch_check=None
             if (result.previous!=original.desired or result.desired!=original.previous or
@@ -212,6 +213,8 @@ class Cycle:
             self.adverse_rotation_until=max(self.adverse_rotation_until,
                 p.last_write-self.origin+NO_GAIN_RETRY_MAX)
             return expected,result
+        except broker_ipc.TransactionDeferred:
+            raise
         except BaseException:
             self.close()
             raise
@@ -389,6 +392,15 @@ class Cycle:
                 try:
                     controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh,
                         **({'allow_ack_recovery':True} if allow_controller_recovery else {}))
+                except broker_ipc.TransactionDeferred as exc:
+                    if (not allow_controller_recovery or not self.client.closed or
+                            p.closed or p.pending is not None or self.backend.prepared is not None or
+                            self.backend.authorized is not None or tuple(self.client.rates)!=p.rates or
+                            self.client.pending is None or self.client.pending[:2]!=(i,rate)):
+                        raise ValueError('Controller transaction deferral unsettled') from exc
+                    self.client.pending=None
+                    controller_dispatch=True
+                    raise ControllerSampleInterrupted('controller_transaction_expired') from exc
                 except controller_bridge.CommittedAckLost as exc:
                     # Only the trusted execute result settles this transition.
                     # Retire the dead IPC endpoint; never pretend the worker
@@ -418,7 +430,18 @@ class Cycle:
                 if row['gain_state'] in ('rollback','no_gain'):
                     raise ValueError('Required gain rollback not proposed')
                 if row['gain_state']=='confirm':
-                    confirmed=self.backend.confirm_gain()
+                    try:
+                        confirmed=self.backend.confirm_gain(
+                            **({'defer_freshness':True} if allow_controller_recovery else {}))
+                    except EvidenceFreshnessExpired as exc:
+                        if not allow_controller_recovery or p.closed:
+                            raise
+                        # The worker may have consumed the confirmation state;
+                        # never clear a marker or claim gain on stale evidence.
+                        self.backend.cancel_expired(None)
+                        self.client.close()
+                        controller_dispatch=True
+                        raise ControllerSampleInterrupted('controller_transaction_expired') from exc
                     if not confirmed:
                         # Worker was told confirmation was possible. Never
                         # continue with divergent epochs or clear the marker.
@@ -439,6 +462,20 @@ class Cycle:
                         **({'low_demand_observation':True} if low_only else {}),
                         probe_replies_ms=list(sample.replies) if sample.replies is not None else None,
                         verified_rollback=committed and rollback)
+        except EvidenceFreshnessExpired as exc:
+            if (allow_controller_recovery and pre_dispatch and not self.policy.closed and
+                    self.policy.pending is None and self.client.pending is None and
+                    self.backend.prepared is None and self.collector.previous is not None and
+                    self.collector.previous[2]==self.policy.rates):
+                try:
+                    self.backend.cancel_expired(None)
+                    self.client.close()
+                except BaseException:
+                    self.close()
+                    raise
+                raise ControllerSampleInterrupted('controller_transaction_expired') from exc
+            self.close()
+            raise
         except ControllerSampleInterrupted:
             if not (allow_controller_recovery and controller_dispatch and self.client.closed and
                     not self.policy.closed and self.policy.pending is None and

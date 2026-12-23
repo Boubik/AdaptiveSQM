@@ -103,6 +103,9 @@ class Backend:
         self.authorized=None
         self.gain=GainGuard(policy,high)
         self.dispatch_check=None
+        self.prepare_attempted=False
+        self.dispatch_attempted=False
+        self.before_prepare=None
 
     def observe_gain(self,evidence,traffic,raw,delay,ready,quality):
         """Trusted local collector only; not an IPC operation."""
@@ -115,9 +118,10 @@ class Backend:
             self.policy.close()
             raise
 
-    def confirm_gain(self):
+    def confirm_gain(self,*,defer_freshness=False):
         """Clear the marker only after independent, current native evidence."""
         p=self.policy
+        mutation_attempted=False
         try:
             if p.closed or p.pending is not None or self.prepared is not None or self.gain.probe is None:
                 raise ValueError('No verified gain probe')
@@ -140,11 +144,16 @@ class Backend:
             if self.ops.read_recovery(self.path)!=j:
                 raise ValueError('Gain recovery journal changed')
             j.pop('unconfirmed_increase')
+            mutation_attempted=True
             self.ops.atomic_json(self.path,j)
             if self.ops.read_recovery(self.path)!=j:
                 raise ValueError('Gain confirmation not durable')
             self.gain.reset()
             return True
+        except EvidenceFreshnessExpired:
+            if not defer_freshness or mutation_attempted:
+                p.close()
+            raise
         except BaseException:
             p.close()
             raise
@@ -278,7 +287,14 @@ class Backend:
         elif after[i]>before[i]:
             baseline=self.gain.baseline(intent)
             j['unconfirmed_increase']={'direction':i,'before':before,'after':after}
+        # Pin the complete prior receipt, including any pending gain marker.
+        # Mark the attempt before entering storage code; a failed write is
+        # never interpreted as an unprepared transaction.
+        self.before_prepare=dict(j,allowed=[before])
+        if pending is None:
+            self.before_prepare.pop('unconfirmed_increase',None)
         j['allowed']=[before,after]
+        self.prepare_attempted=True
         self.ops.atomic_json(self.path,j)
         if self.ops.read_recovery(self.path)!=j:
             raise ValueError('Native recovery prepare verification failed')
@@ -302,6 +318,7 @@ class Backend:
         if self.dispatch_check is not None:
             self.dispatch_check()
         i=DIRECTIONS.index(intent.direction)
+        self.dispatch_attempted=True
         result=self.ops.write_rate(live,i,intent.desired[i]/1000)
         signature,observed=snapshot_fields(result)
         if (observed!=intent.desired or
@@ -309,14 +326,78 @@ class Backend:
             raise ValueError('Native writer result mismatch')
         self.ops.checked_route(p.route)
 
-    def complete(self,intent):
+    def fresh_receipt(self,rates,receipt):
+        """Bounded independent proof; no writes, no stale evidence reuse."""
+        p=self.policy
+        for attempt in range(3):
+            try:
+                evidence=self.evidence()
+                live=self.snapshot(rates)
+                if self.journal(live)!=receipt:
+                    raise ValueError('Native recovery receipt changed')
+                self.ops.checked_route(p.route)
+                self.guard()
+                if self.ops.read_recovery(self.path)!=receipt:
+                    raise ValueError('Native recovery receipt changed')
+                p.verify(evidence,rates,p.clock())
+                return
+            except EvidenceFreshnessExpired:
+                if attempt==2:
+                    raise
+
+    def cancel_expired(self,intent):
+        """Cancel only an undispatched transaction with exact live ownership.
+
+        The sequence of an accepted request remains consumed. No old
+        authorization or controller proposal may be reused.
+        """
+        p=self.policy
+        if (p.closed or self.dispatch_attempted or p.pending!=intent or
+                (intent is not None and intent.previous!=p.rates) or
+                (self.prepare_attempted and self.prepared is None)):
+            raise ValueError('Expired transaction dispatch unresolved')
+        live=self.snapshot(p.rates)
+        receipt=self.journal(live)
+        if self.prepared is not None:
+            if (self.prepared[0]!=intent or receipt!=self.prepared[1] or
+                    self.before_prepare is None):
+                raise ValueError('Expired transaction receipt changed')
+            settled=self.before_prepare
+        else:
+            settled=receipt
+        expected_marker=None
+        if self.gain.probe is not None:
+            original=self.gain.probe[0]
+            expected_marker=dict(direction=DIRECTIONS.index(original.direction),
+                before=[v/1000 for v in original.previous],
+                after=[v/1000 for v in original.desired])
+            if original.desired!=p.rates:
+                raise ValueError('Expired transaction gain changed')
+        if (settled['allowed']!=[list(live[1])] or
+                settled.get('unconfirmed_increase')!=expected_marker):
+            raise ValueError('Expired transaction settlement mismatch')
+        self.fresh_receipt(p.rates,receipt)
+        if self.prepared is not None:
+            self.ops.atomic_json(self.path,settled)
+            if self.ops.read_recovery(self.path)!=settled:
+                raise ValueError('Expired transaction cancellation not durable')
+        p.pending=None
+        self.prepared=self.authorized=self.before_prepare=None
+        self.prepare_attempted=self.dispatch_attempted=False
+
+    def complete(self,intent,*,refresh_freshness=False):
         p=self.policy
         if (self.prepared is None or self.prepared[0]!=intent or p.closed or
                 p.pending is not None or p.rates!=intent.desired):
             raise ValueError('Native commit not verified')
         self.guard()
-        p.verify(self.last,intent.desired,p.clock())
         _,j,rollback,baseline=self.prepared
+        try:
+            p.verify(self.last,intent.desired,p.clock())
+        except EvidenceFreshnessExpired:
+            if not refresh_freshness or not self.dispatch_attempted:
+                raise
+            self.fresh_receipt(intent.desired,j)
         if self.ops.read_recovery(self.path)!=j:
             raise ValueError('Native recovery receipt changed')
         j=dict(j,allowed=[[v/1000 for v in intent.desired]])
@@ -326,7 +407,8 @@ class Backend:
         if self.ops.read_recovery(self.path)!=j:
             raise ValueError('Native recovery commit verification failed')
         self.prepared=None
-        self.authorized=None
+        self.authorized=self.before_prepare=None
+        self.prepare_attempted=self.dispatch_attempted=False
         if baseline is not None:
             self.gain.begin(intent,baseline)
         else:

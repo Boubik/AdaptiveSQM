@@ -28,7 +28,7 @@ def transport_reason(exc):
 class ControllerSampleInterrupted(ValueError):
     """No proposal was accepted and no native transaction was dispatched."""
     REASONS=('controller_sample_gap','controller_sample_timeout',
-        'controller_sample_eof','controller_sample_io','controller_worker_sigkill')
+        'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired')
     def __init__(self,reason):
         if reason not in self.REASONS:
             raise ValueError('Unknown controller interruption')

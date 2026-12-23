@@ -31,7 +31,8 @@ def commit_pending(client,policy,backend,live_check=None,*,allow_ack_recovery=Fa
         frame=json.dumps(dict(schema=1,session=policy.session,sequence=policy.sequence+1,
             operation='set_rate',direction=('down','up')[i],rate_kbit=rate),
             separators=(',',':'),allow_nan=False).encode('ascii')
-        intent=broker_ipc.execute(policy,backend,frame,live_check=live_check)
+        intent=broker_ipc.execute(policy,backend,frame,live_check=live_check,
+            **({'recover_freshness':True} if allow_ack_recovery else {}))
         # The completed, verified broker transaction is the only source of
         # an applied acknowledgement. Failure here closes both sides; a
         # production supervisor must reconcile from trusted durable state.
@@ -45,6 +46,9 @@ def commit_pending(client,policy,backend,live_check=None,*,allow_ack_recovery=Fa
             # The write itself MUST NOT be retried or acknowledged again.
             ack_loss=CommittedAckLost(intent,'controller_ack_'+reason)
             ack_loss.__cause__=exc
+    except broker_ipc.TransactionDeferred:
+        client.close()
+        raise
     except BaseException:
         policy.close()
         client.close()
