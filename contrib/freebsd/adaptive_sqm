@@ -139,6 +139,10 @@ if [ "$1" = faststop ]; then
     if [ -n "$(check_pidfile "$pidfile" "$command")" ]; then
         run_rc_command onestop
     fi
+elif { [ "$1" = onestop ] || [ "$1" = stop ]; } && [ "${2:-}" != without-promotion ] &&
+    [ -f /var/db/adaptive_sqm/stop-policy.json ] && [ -n "$(check_pidfile "$pidfile" "$command")" ] &&
+    { [ "$1" = onestop ] || checkyesno adaptive_sqm_configured_enable; }; then
+    /usr/local/bin/python3 -E -s -B /usr/local/opnsense/scripts/adaptive_sqm/management.py stop --rc-stop
 else
     run_rc_command "$1"
 fi

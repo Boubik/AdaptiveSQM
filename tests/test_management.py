@@ -12,6 +12,51 @@ import management as mg
 BASE=b'# test settings\nadaptive_sqm_enable="YES"\nadaptive_sqm_active="YES"\nadaptive_sqm_snapshot_interval="3"\nadaptive_sqm_log_interval="10"\n'
 
 class ManagementTests(unittest.TestCase):
+    def test_stop_policy_is_scoped_and_session_bound(self):
+        from test_setup import config,live
+        data=BASE.replace(b'enable="YES"',b'enable="NO"')+b'adaptive_sqm_runtime="isolated"\n'
+        with tempfile.TemporaryDirectory() as folder, patch.object(mg,'read_rc',return_value=data):
+            state=Path(folder)
+            plan=mg.sqm.setup_plan(mg.sqm.persistent_shaper(config()),live())
+            mg.sqm.atomic_json(state/'binding.json',mg.sqm.binding_from_plan(plan))
+            initial=mg.policy_view(state,data)
+            self.assertFalse(initial['enabled'])
+            request=dict(operation='stop_policy',enabled=True,revision=initial['revision'])
+            mg.set_stop_policy(state,request)
+            self.assertTrue(mg.policy_view(state,data)['active'])
+            with self.assertRaises(ValueError):
+                mg.set_stop_policy(state,request)
+            self.assertFalse(mg.policy_view(state,BASE)['active'])
+            self.assertIsNone(mg.selected_stop_session(state))
+            mg.sqm.atomic_json(state/'status.json',dict(phase='running',version=mg.sqm.VERSION,runtime_session='a'*64))
+            self.assertEqual(mg.selected_stop_session(state),'a'*64)
+            request.update(enabled=False,revision=mg.policy_view(state,data)['revision'])
+            mg.set_stop_policy(state,request)
+            self.assertIsNone(mg.selected_stop_session(state))
+            mg.sqm.atomic_json(state/'stop-policy.json',dict(enabled=1))
+            self.assertIsNone(mg.display_stop_policy(state,data))
+            self.assertIsNone(mg.selected_stop_session(state))
+
+    def test_only_explicit_stop_dispatches_after_unlock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as folder, patch.object(mg,'STATE',Path(folder)), \
+                patch.object(mg,'os',wraps=mg.os) as system,patch.object(mg.sqm,'private_dir',return_value=Path(folder)), \
+                patch.object(mg,'stop',return_value=dict(status='ok')),patch.object(mg,'start',return_value=dict(status='ok')), \
+                patch.object(mg,'running',return_value=True),patch.object(mg,'selected_stop_session',return_value='b'*64), \
+                patch.object(mg,'stop_promotion') as promote,patch('builtins.print'):
+            def check(state,session):
+                with mg.sqm.open_lock(state/'management.lock') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                return dict(status='ok')
+            system.geteuid.return_value=0
+            promote.side_effect=check
+            with patch.object(mg.sys,'argv',['management','restart']):
+                mg.main()
+            promote.assert_not_called()
+            with patch.object(mg.sys,'argv',['management','stop']):
+                mg.main()
+            promote.assert_called_once_with(Path(folder),'b'*64)
+
     def test_missing_active_defaults_observe(self):
         self.assertEqual(mg.settings(b'')['active'],'NO')
         self.assertEqual(mg.settings(BASE)['active'],'YES')

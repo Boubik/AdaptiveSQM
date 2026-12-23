@@ -192,7 +192,7 @@ if [ "$mode" = auto ] && [ "$was_running" = YES ] && [ "$resume" = NO ]; then
     resume=YES
 fi
 # A foreground trial must not be killed. Managed stop performs guarded recovery.
-if [ "$was_running" = YES ]; then service adaptive_sqm onestop 9>&-; fi
+if [ "$was_running" = YES ]; then service adaptive_sqm onestop without-promotion 9>&-; fi
 if pgrep -f '[a]daptive_sqm.py|[s]upervise.py.*--interface' >/dev/null; then
     echo 'Stop existing AdaptiveSQM processes before installation'; exit 1
 fi

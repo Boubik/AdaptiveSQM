@@ -1295,3 +1295,6 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
 - [ ] Verify on a disposable target before enabling any scheduled saves. Check
   target model save, Apply and crash consistency.
 - [ ] Release only after reviewed source, independent CI and sustained target soak.
+
+- [x] Opt-in GUI and explicit service Stop integration with session recheck.
+- [ ] Verify GUI/configd timeout, CLI stop, faststop and installer exclusions on FreeBSD.

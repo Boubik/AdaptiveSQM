@@ -462,6 +462,12 @@ function strictReply(i,reply){
     strictSettings.requests[i].success(reply);
     strictSettings.requests[i].complete();
 }
+const policyUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+policyUI.requests[0].success({...validSettingsReply,stop_policy:{enabled:false,active:false,revision:"a".repeat(64)}});
+policyUI.requests[0].complete();
+policyUI.event("policy-toggle","click");
+assert.equal(policyUI.posts.length,1);
+assert.deepEqual({...policyUI.posts[0].payload},{operation:"stop_policy",revision:"a".repeat(64),enabled:true});
 strictReply(0,validSettingsReply);
 assert.equal(strictSettings.control("start").props.disabled,false);
 for(const invalid of [null,{...validSettingsReply,running:"false"},

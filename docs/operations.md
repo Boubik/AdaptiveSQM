@@ -315,14 +315,14 @@ the firewall. Host kernel resets and memory exhaustion require separate
 system diagnosis.
 
 
-## Stopped operating-rate promotion (1.18 development, source-only candidate)
+## Stopped operating-rate promotion (1.18 development)
 
 The configured OPNsense pipe bandwidths are the recovery anchor. An ordinary
 AdaptiveSQM stop restores that anchor; an OPNsense reload or reboot can also
 reinstate it. The operating checkpoint is separate and is not configuration.
 Do not use manual ipfw changes or edit config.xml to promote it.
 
-A new experimental root-only checkout tool allows preview and explicit save
+A new experimental root-only tool allows preview and explicit save
 of the settled pair while the service is stopped, autostart is disabled and
 there is no recovery, setup, reload or installer transaction pending:
 
@@ -390,6 +390,19 @@ automatic clean-stop promotion. Native PHP/model, save/apply, interrupted
 dispatch and changed-anchor restart tests remain required before broader use.
 
 ### Optional automatic selection after a clean stop (1.18 development)
+
+Settings → Save stable rates on Stop is off by default. Enable separately
+after configuring active isolated mode, saved UUIDs and disabled autostart.
+The preference is bound to the current rc settings and UUID binding. Recheck
+it after changes. GUI Stop and service adaptive_sqm onestop capture the running
+session and recheck it after stopping. Restart, Apply & Restart, installer
+stops and faststop skip this path. Use Restart for routine cycling.
+An explicit onestop from another automation also counts as Stop.
+
+Saving changes the native model only. The live pipes remain at their restored
+rates until manual Apply. Check the pending handoff with the installed helper
+/usr/local/opnsense/scripts/adaptive_sqm/native_operating_review.py --pending
+and follow the verified finish procedure above. Do not retry an uncertain save.
 
 A root-operated maintenance script can invoke the following from the matching
 source checkout after a deliberate service stop. Nothing is scheduled or

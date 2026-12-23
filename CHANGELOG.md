@@ -1,11 +1,12 @@
 # Changelog
 
 ## 1.18.0 — development branch (not released)
+- Connect Settings and explicit Stop to guarded native save, disabled by default. Skip restart, faststop and upgrade stops. Defer CPU, command and probe summaries until publication.
 - Add opt-in stopped automatic save and read-only eligibility check with a 15-minute stability window, 3% pair trigger, clean session check and durable 24-hour attempt budget. Apply and completion remain explicit.
 - Complete stopped operating-rate promotion with a durable pre-save reload handoff. Prevent start, installation and setup while pending. Reconcile only exact original or promoted configured/live anchors using a fresh token; never repeat an uncertain native save. Expose a redacted pending hint in Settings and trial reports. No automatic Apply, XML rewrite, or runtime promotion.
 - Coalesce routine live metrics replacements in the continuous isolated runtime (two-second target interval). Keep every measurement, heartbeat and regulation decision; publish rate, baseline, advice and probe-quality transitions promptly. Flush a bounded pending history archive tail on verified clean stop. Transaction and operating-rate durability are unchanged.
 - Account for verified directional writes during operating resume and pending-gain recovery separately from sample-triggered regulation. Expose bounded breakdown and successful live metrics replacement counters in runtime diagnostics, compact and interval reports; retain compatibility with older metrics.
-- Offline and native validation required before release. No automatic OPNsense configuration promotion or changes to RC12.
+- Offline and native validation required before release. RC12 unchanged.
 
 ## 1.17.0-rc12 — controlled target candidate (not released)
 - Recover coherent evidence expiry before native dispatch by independently proving exact live ownership and cancelling only the prepared receipt. Consume accepted sequence, retire old worker without ACK, and enter existing quorum/counter recovery. A pending gain marker survives cancellation and is rolled back only after two fresh quorum rounds; repeated no-dispatch expiry never replays a worker proposal.

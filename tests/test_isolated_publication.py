@@ -230,6 +230,9 @@ class PublicationTests(unittest.TestCase):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
         with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
+            snapshot=patch.object(self.publisher,"command_snapshot",wraps=self.publisher.command_snapshot)
+            calls=snapshot.start()
+            self.addCleanup(snapshot.stop)
             for seq in range(1,9):
                 self.clock=seq-1.
                 self.publish(sample(sequence=seq,traffic_mbps=[float(seq),1.],
@@ -237,6 +240,7 @@ class PublicationTests(unittest.TestCase):
             metrics=[c for c in write.call_args_list if c.args[1]=='isolated-metrics.json']
             heartbeat=[c for c in write.call_args_list if c.args[1]=='heartbeat']
             self.assertEqual(len(metrics),4)
+            self.assertEqual(calls.call_count,4)
             self.assertEqual(len(heartbeat),8)
             self.assertEqual(self.publisher.projector.sequence,8)
             self.assertEqual(self.publisher.projector.traffic_sample_sums,[36000,8000])

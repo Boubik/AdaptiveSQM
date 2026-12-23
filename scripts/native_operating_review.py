@@ -16,7 +16,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-ROOT=Path(__file__).resolve().parents[1]
+HERE=Path(__file__).resolve().parent
+ROOT=HERE.parent if HERE.name=='scripts' else HERE
 sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'contrib/experimental'))
 import adaptive_sqm as sqm
@@ -73,7 +74,7 @@ def expected_scope(data,spec):
 
 
 def save_native(spec):
-    result=subprocess.run(['/usr/local/bin/php',str(ROOT/'scripts/native_operating_save.php')],
+    result=subprocess.run(['/usr/local/bin/php',str(HERE/'native_operating_save.php')],
         input=json.dumps(spec),text=True,capture_output=True,timeout=20,check=False)
     if result.returncode!=0 or json.loads(result.stdout)!={'status':'saved'}:
         raise ValueError('native_save_uncertain')
@@ -233,7 +234,7 @@ def automatic_check(state,spec,*,reserve=False):
     return session
 
 
-def native_review(confirmation=None,*,pending=False,automatic=None):
+def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=None):
     if automatic is not None and (automatic not in ('check','save') or pending or confirmation is not None):
         raise ValueError('invalid_arguments')
     native_backend.native_preflight()
@@ -249,6 +250,8 @@ def native_review(confirmation=None,*,pending=False,automatic=None):
         binding_token=sqm.configure_binding(state)
         guard()
         rc=mg.read_rc()
+        if stop_session is not None and (automatic!='save' or not mg.policy_view(state,rc)['active']):
+            raise ValueError('stop_policy_changed')
         values=mg.service_settings(rc)
         if (mg.diagnostic_rc_options(rc) or values['enable']!='NO' or values['active']!='YES' or
                 mg.parse_rc(rc).get('adaptive_sqm_runtime')!='isolated'):
@@ -347,7 +350,9 @@ def native_review(confirmation=None,*,pending=False,automatic=None):
                      interface=config.interface,confirmation_token=token,
                      state='preview',config_saved=False,apply_required=False,handoff_pending=False)
             if automatic is not None:
-                automatic_check(state,spec)
+                session=automatic_check(state,spec)
+                if stop_session is not None and session!=stop_session:
+                    raise ValueError("stop_policy_changed")
                 out.update(state='automatic_save_eligible',automatic=True)
                 if automatic=='save':
                     confirmation=token
@@ -368,6 +373,8 @@ def main():
             result.update(native_review())
         elif args in (['--check-auto'],['--auto-after-stop']):
             result.update(native_review(automatic='check' if args==['--check-auto'] else 'save'))
+        elif len(args)==2 and args[0]=='--service-stop' and broker_policy.token(args[1]):
+            result.update(native_review(automatic='save',stop_session=args[1]))
         elif args==['--pending']:
             result.update(native_review(pending=True))
         elif (len(args)==2 and args[0] in ('--save-confirmed','--finish-confirmed') and

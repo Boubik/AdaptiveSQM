@@ -11,7 +11,7 @@ DIRECTORIES=('/usr/local/opnsense/scripts/adaptive_sqm','/usr/local/etc/rc.d',
              '/usr/local/opnsense/scripts/adaptive_sqm/contrib/experimental')
 FILES=('/etc/rc.conf.d/adaptive_sqm','/usr/local/etc/rc.d/adaptive_sqm',
        '/usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf')
-CORE=('sqm_controller.py','adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
+CORE=('native_operating_review.py','native_operating_save.php','sqm_controller.py','adaptive_sqm.py','supervise.py','overview.py','management.py','diagnostics.py',
       'stage_shaper.php','activate_shaper.php','release_check.py','installed.json','ui-manifest.json','ui-activation-pending.json')
 
 BUNDLE_CORE=('adaptive_sqm.py','sqm_controller.py','upgrade.py','install_guard.py',
@@ -29,7 +29,7 @@ BUNDLE_MANIFEST='isolated-bundle.json'
 # Fixed state paths touched by the privileged runtime or installer. Optional
 # legacy files may be absent. The consuming code still verifies exact private
 # modes, schema and ownership when opening them.
-STATE_FILES=('recovery.json','supervisor.lock','management.lock','upgrade-pending.json',
+STATE_FILES=('stop-policy.json','last-operating-attempt.json','operating-rates.json','recovery.json','supervisor.lock','management.lock','upgrade-pending.json',
     'reload-pending.json','installer.lock','install-resume.json','service-identity.json',
     'service-identity.lock','isolated-metrics.json','broker-pending.json','binding.json',
     'setup-receipt.json','learned-rates.json','isolated-calibration.json','last-boot-recovery.json',

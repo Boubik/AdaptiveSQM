@@ -37,6 +37,7 @@
 $(function () {
     "use strict";
     var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null, reload=null;
+    var stopPolicy=null;
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
     function policyHelp(policy){
@@ -54,7 +55,7 @@ $(function () {
         $(".asqm-rate-policy-text").text(text);
         $(".asqm-rate-policy-info").attr("title",text);
     }
-    function unknown(){policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     // Never retain a previously valid revision or partially load a malformed reply.
     function validReply(r){
         return r && r.status==="ok" && typeof r.revision==="string" &&
@@ -83,6 +84,7 @@ $(function () {
         $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-stop").prop("disabled",busy || running!==true);
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
+        $("#asqm-policy-toggle").prop("disabled",busy || !stopPolicy || reload!==false);
         $("#asqm-load").prop("disabled",busy);
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || !revision || (running!==false && !canApply()));});
         $("#asqm-settings select.selectpicker").selectpicker("refresh");
@@ -94,6 +96,12 @@ $(function () {
         .done(function(r){
             if(!validReply(r)){unknown();message(r && typeof r.message==="string"?r.message:"Settings unavailable; refresh before retrying");return;}
             policyHelp(r.rate_policy);
+            var policy=r.stop_policy;
+            stopPolicy=policy && typeof policy.enabled==="boolean" && typeof policy.active==="boolean" &&
+                typeof policy.revision==="string" && /^[a-f0-9]{64}$/.test(policy.revision) ? policy : null;
+            $("#asqm-policy-toggle").text(stopPolicy && stopPolicy.enabled?"Disable":"Enable");
+            $("#asqm-policy-status").text(!stopPolicy?"Unavailable":stopPolicy.active?"Enabled":
+                stopPolicy.enabled?"Inactive after settings change. Disable and enable again.":"Disabled");
             revision=r.revision;running=r.running;
             recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
             setup=r.setup_state;
@@ -121,6 +129,11 @@ $(function () {
             load();
         });
     }
+    $("#asqm-policy-toggle").on("click",function(){
+        if(busy || !stopPolicy || reload!==false || !revision){return;}
+        if(!stopPolicy.enabled && !window.confirm("Allow Stop to save stable rates to OPNsense? Manual Shaper Apply and CLI verification may be required before starting again.")){return;}
+        action("save",{operation:"stop_policy",revision:stopPolicy.revision,enabled:!stopPolicy.enabled});
+    });
     function values(){
         var data={};
         fields.forEach(function(k){data[k]=String($("#asqm-setting-"+k).val());});
@@ -165,6 +178,9 @@ $(function () {
                 <tr><td>Service status</td><td><span id="asqm-service-state">Unknown</span>
                     <button id="asqm-load" class="btn btn-default btn-sm"><i class="fa fa-refresh"></i> Refresh</button></td></tr>
                 <tr><td>Setup / recovery</td><td id="asqm-setup-state">Unknown</td></tr>
+                <tr><td>Save stable rates on Stop</td><td><span id="asqm-policy-status">Unknown</span>
+                    <button id="asqm-policy-toggle" class="btn btn-default btn-sm" disabled>Enable</button>
+                    <p class="help-block">Explicit Stop only. Requires isolated active mode and disabled autostart. Saves after 15 stable minutes and a 3% change, at most once daily. Review Shaper Apply and finish verification via CLI before restart. Changing settings can deactivate this option.</p></td></tr>
                 <tr><td>Service actions</td><td>
                     <span id="asqm-service-actions" class="btn-group">
                         <button id="asqm-start" class="btn btn-sm btn-default" title="Start" aria-label="Start" disabled><i class="fa fa-play fa-fw"></i></button>

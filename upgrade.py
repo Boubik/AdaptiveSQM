@@ -39,6 +39,8 @@ CORE_FILES={
         'stage_shaper.php','activate_shaper.php')},
     'usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf':('contrib/freebsd/newsyslog.conf',0o644),
 }
+CORE_FILES.update({f'{BASE}/{name}':('scripts/'+name,0o750) for name in
+                   ('native_operating_review.py','native_operating_save.php')})
 CORE_FILES.update({f'{BASE}/{name}':(name,0o750) for name in install_guard.BUNDLE_PATHS})
 BUNDLE_MANIFEST=f'{BASE}/{install_guard.BUNDLE_MANIFEST}'
 UI_BASE='usr/local/opnsense'

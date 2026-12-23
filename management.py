@@ -116,6 +116,8 @@ def run_service(action,timeout=45):
     if action not in ('onestatus','onestop','onestart','onedoctor'):
         raise ValueError('Unknown service operation')
     command=['/usr/sbin/service','adaptive_sqm',action]
+    if action=='onestop':
+        command=['/usr/local/etc/rc.d/adaptive_sqm','onestop','without-promotion']
     if action=='onestart':
         # daemon(8) may keep its inherited output descriptors open after
         # the rc command exits. Waiting for pipe EOF then times out even
@@ -383,10 +385,98 @@ def decode(value):
     return json.loads(base64.b64decode(value,validate=True),
                       object_pairs_hook=unique,parse_constant=invalid_constant)
 
+def stop_policy(state):
+    """Private preference, bound to the reviewed rc and UUID pair."""
+    try:
+        row=sqm.bounded_private_json(state/'stop-policy.json',1024)
+    except FileNotFoundError:
+        row={'schema':1,'enabled':False}
+    if (type(row) is not dict or type(row.get('schema')) is not int or row['schema']!=1 or
+            type(row.get('enabled')) is not bool or
+            set(row)!=({'schema','enabled','binding','rc'} if row['enabled'] else {'schema','enabled'})):
+        raise ValueError('Invalid stop policy')
+    return row
+
+
+def policy_view(state,data):
+    policy=stop_policy(state)
+    active=False
+    if policy['enabled']:
+        binding=sqm.load_binding(state/'binding.json')
+        active=bool(binding and policy['binding']==sqm.binding_token(binding) and policy['rc']==revision(data))
+    return dict(enabled=policy['enabled'],active=active,
+                revision=revision(json.dumps(policy,sort_keys=True).encode()+data))
+
+
+def display_stop_policy(state,data):
+    try:
+        return policy_view(state,data)
+    except (ValueError,OSError,RecursionError,TypeError):
+        return None
+
+
+def set_stop_policy(state,payload):
+    data=read_rc()
+    if (set(payload)!={'operation','enabled','revision'} or type(payload['enabled']) is not bool or
+            payload['revision']!=policy_view(state,data)['revision']):
+        raise ValueError('Stop policy changed or invalid. Refresh settings.')
+    row=dict(schema=1,enabled=payload['enabled'])
+    if row['enabled']:
+        values=service_settings(data)
+        binding=sqm.load_binding(state/'binding.json')
+        if (not binding or diagnostic_rc_options(data) or values['active']!='YES' or
+                values['enable']!='NO' or parse_rc(data).get(PREFIX+'runtime')!='isolated'):
+            raise ValueError('Requires active isolated mode, saved UUIDs and disabled autostart.')
+        sqm.require_no_reload(state)
+        row.update(binding=sqm.binding_token(binding),rc=revision(data))
+    if read_rc()!=data:
+        raise ValueError('Settings changed. Refresh settings.')
+    sqm.atomic_json(state/'stop-policy.json',row)
+    return dict(status='ok',message='Stop policy saved. No restart required.')
+
+
+def stop_promotion(state,session):
+    if not session or not policy_view(state,read_rc())['active']:
+        return dict(status='ok',message='Service stopped. Automatic save inactive.')
+    helper=Path(__file__).resolve().with_name('native_operating_review.py')
+    result=subprocess.run(['/usr/local/bin/python3','-I','-S','-B',str(helper),'--service-stop',session],
+        stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=55,close_fds=True)
+    if sqm.reload_pending(state):
+        return dict(status='ok' if result.returncode==0 else 'failed',
+            message='Service stopped. Inspect the pending operating-rate save before Apply and verification.')
+    try:
+        reason=json.loads(result.stdout).get('reason')
+    except (ValueError,AttributeError):
+        reason=None
+    skips={'stable_history_required':'limits not stable for 15 minutes',
+           'automatic_save_cooldown':'daily attempt budget used',
+           'change_below_threshold':'change below 3%',
+           'no_matching_changed_operating_rates':'no eligible change',
+           'recent_clean_stop_required':'clean stop not verified'}
+    if type(reason) is str and reason in skips:
+        return dict(status='ok',message='Service stopped. Automatic save skipped: '+skips[reason]+'.')
+    return dict(status='failed',message='Service stopped. Save not confirmed. Inspect configuration and pending handoff.')
+
+
+def selected_stop_session(state):
+    try:
+        if not (state/'stop-policy.json').exists() or not policy_view(state,read_rc())['active']:
+            return None
+        row=sqm.bounded_private_json(state/'status.json',16384)
+        token=row.get('runtime_session')
+        if (row.get('phase')=='running' and row.get('version')==sqm.VERSION and
+                type(token) is str and re.fullmatch('[a-f0-9]{64}',token)):
+            return token
+    except (OSError,ValueError,TypeError,AttributeError,RecursionError):
+        pass
+    return None
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan','migration-verify'))
     p.add_argument('payload',nargs='?')
+    p.add_argument('--rc-stop',action='store_true')
     args=p.parse_args()
     try:
         if os.geteuid()!=0: raise ValueError('Root backend required')
@@ -414,26 +504,32 @@ def main():
             result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
                         revision=revision(data),running=running(),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state),
-                        promotion_handoff=sqm.promotion_handoff_projection(state))
+                        promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 if args.action=='save':
                     payload=decode(args.payload)
-                    if type(payload) is dict and 'operation' in payload:
+                    if type(payload) is dict and payload.get('operation')=='stop_policy':
+                        result=set_stop_policy(state,payload)
+                    elif type(payload) is dict and 'operation' in payload:
                         result=apply_restart(payload,state)
                     else:
                         result=save(payload,state)
-                elif args.action=='stop': result=stop(state)
+                elif args.action=='stop':
+                    session=selected_stop_session(state) if running() else None
+                    result=stop(state)
                 else:
                     if args.action=='restart': stop(state)
                     result=start(state)
+            if args.action=='stop' and session and not recovery_pending(state):
+                result=stop_promotion(state,session)
     except (ValueError,RuntimeError,argparse.ArgumentTypeError,UnicodeError) as e:
         result=dict(status='failed',message=str(e))
     except (OSError,subprocess.SubprocessError,RecursionError,OverflowError):
         result=dict(status='failed',message='Operation failed, busy or timed out. Check CLI status before retrying.')
     print(json.dumps(result,allow_nan=False))
-    return 0
+    return 1 if args.action=="stop" and result.get("status")!="ok" and args.rc_stop else 0
 
 if __name__=='__main__':
     sys.exit(main())

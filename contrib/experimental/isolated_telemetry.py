@@ -237,7 +237,15 @@ class Publisher:
         replies=row.get('probe_replies_ms')
         if replies is not None:
             self.probes.add(replies)
-            elapsed=self.clock()-self.started
+        at=self.clock()
+        view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
+                    row['probe_quality'],metrics['limit_mbps'])
+        due=(at-self.last_metrics>=self.metrics_interval or
+                at-self.last_history>=sqm.HISTORY_PERIOD or
+                row['committed'] or row['gain_confirmed'] or
+                view_state!=self.last_metrics_state)
+        if due and replies is not None:
+            elapsed=at-self.started
             cpu=self.cpu_time()-self.cpu_start
             commands,wall=self.command_snapshot()
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
@@ -253,13 +261,7 @@ class Publisher:
                 metrics['subprocess_wall_seconds_total']=durations
         # Continue processing every measurement, gain, probe and history
         # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
-        at=self.clock()
-        view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
-                    row['probe_quality'],metrics['limit_mbps'])
-        if (at-self.last_metrics>=self.metrics_interval or
-                at-self.last_history>=sqm.HISTORY_PERIOD or
-                row['committed'] or row['gain_confirmed'] or
-                view_state!=self.last_metrics_state):
+        if due:
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
@@ -296,7 +298,6 @@ class Publisher:
         self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
                            row['excess_ms'],row['raw_excess_ms'])
         self.aggregate.limits(metrics['limit_mbps'])
-        at=self.clock()
         if at-self.last_history>=sqm.HISTORY_PERIOD:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 profile=self.profile,missed_quorum_total=None,
