@@ -201,6 +201,71 @@ class OperatingReviewTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             sqm.require_no_reload(path.parent)
 
+    def auto_fixture(self):
+        session='c'*64
+        status=dict(runtime_session=session,supervisor_pid=128,updated_at=100000,
+            phase='stopped',runtime='isolated',mode='active',version=sqm.VERSION)
+        stop=dict(runtime_session=session,supervisor_pid=128,version=sqm.VERSION,
+            event='supervisor_finished',outcome='stopped',requested_stop=True,
+            fault=False,reason='sigterm',worker_status=0)
+        rates=[204.1,31.7]
+        history=[dict(version=sqm.VERSION,supervisor_pid=128,mode='apply_service',
+            updated_at=99990-60*(15-i),baseline_ready=True,probe_quorum=True,
+            limit_mbps=rates,aggregate=dict(limit_min_mbps=rates,limit_max_mbps=rates,
+            samples=58)) for i in range(16)]
+        return status,stop,history,dict(before_kbit=[155000,30000],after_kbit=[204100,31700])
+
+    def test_automatic_requires_recent_clean_matching_session(self):
+        status,stop,rows,spec=self.auto_fixture()
+        self.assertEqual(review.stable_stop(status,stop,rows,spec,100010),'c'*64)
+        for changes in (dict(fault=True),dict(worker_status=2),dict(outcome='fault'),
+                        dict(runtime_session='a'*64),dict(requested_stop=False)):
+            with self.assertRaises(ValueError):
+                review.stable_stop(status,dict(stop,**changes),rows,spec,100010)
+        for now in (99999,100301):
+            with self.assertRaises(ValueError):
+                review.stable_stop(status,stop,rows,spec,now)
+
+    def test_automatic_rejects_tentative_minute_and_missing_evidence(self):
+        status,stop,rows,spec=self.auto_fixture()
+        for change in (dict(aggregate=dict(rows[2]['aggregate'],limit_max_mbps=[205.1,31.7])),
+                       dict(probe_quorum=False),dict(baseline_ready=False),dict(supervisor_pid=22),
+                       dict(updated_at=99991),dict(aggregate={}),dict(limit_mbps=[155,30])):
+            with self.assertRaisesRegex(ValueError,'stable_history'):
+                review.stable_stop(status,stop,rows[:2]+[dict(rows[2],**change)]+rows[3:],spec,100010)
+        with self.assertRaisesRegex(ValueError,'change_below'):
+            review.stable_stop(status,stop,rows,dict(spec,before_kbit=[204000,31700]),100010)
+
+    def test_auto_check_read_only_and_reservation_survives_restart(self):
+        status,stop,rows,spec=self.auto_fixture()
+        state=self.path.parent
+        sqm.atomic_json(state/'status.json',status)
+        sqm.atomic_json(state/'last-isolated-stop.json',stop)
+        with patch.object(review.time,'time',return_value=100010),patch.object(sqm,'read_history',return_value=rows):
+            review.automatic_check(state,spec)
+            path=state/'last-operating-attempt.json'
+            self.assertFalse(path.exists())
+            review.automatic_check(state,spec,reserve=True)
+            self.assertTrue(path.exists())
+            with self.assertRaisesRegex(ValueError,'cooldown'):
+                review.automatic_check(state,spec)
+            for stamp in (100011,100000):
+                sqm.atomic_json(path,dict(session='d'*64,attempted_at=stamp))
+                with self.assertRaisesRegex(ValueError,'cooldown'):
+                    review.automatic_check(state,spec)
+            sqm.atomic_json(path,dict(session='d'*64,attempted_at=13610))
+            review.automatic_check(state,spec)
+
+    def test_reservation_failure_stops_before_prepare(self):
+        first,path,receipt=self.transaction()
+        save=Mock()
+        with self.assertRaises(OSError):
+            review.commit_review(first,first[1],lambda:first,Mock(),path=path,
+                rc_revision='e'*64,interface='igc0',save=save,observe_after=Mock(),
+                reserve=Mock(side_effect=OSError()))
+        self.assertFalse(path.exists())
+        save.assert_not_called()
+
     def test_native_helper_fixed_arguments_and_no_reload(self):
         spec={'fixture':True}
         with patch.object(review.subprocess,'run',return_value=Mock(returncode=0,stdout='{"status":"saved"}')) as run:

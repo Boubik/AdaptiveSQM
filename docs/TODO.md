@@ -1291,6 +1291,7 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   redacted Settings and trial report diagnostics, no retry after dispatch.
 - [ ] Native persistent operating-rate promotion, manual Apply and exact-anchor
   reconciliation (including interrupted native save and rule-ID verification).
-- [ ] Design optional periodic or clean-stop auto-promotion only after proving
+- [x] Add one-shot automatic selection after a verified clean stop and a durable daily attempt budget.
+- [ ] Verify on a disposable target before enabling any scheduled saves. Check
   target model save, Apply and crash consistency.
 - [ ] Release only after reviewed source, independent CI and sustained target soak.

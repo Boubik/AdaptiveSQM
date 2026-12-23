@@ -385,6 +385,32 @@ autostart setting disabled throughout. A changed native numeric ID or route
 may require manual review; the tool deliberately refuses ambiguous ownership.
 
 The Settings page and trial report show only a redacted receipt hint, not proof
-of a pending or successful save. This opt-in path is not a periodic writer or
+of a pending or successful save. Manual review does not install a periodic writer or
 automatic clean-stop promotion. Native PHP/model, save/apply, interrupted
 dispatch and changed-anchor restart tests remain required before broader use.
+
+### Optional automatic selection after a clean stop (1.18 development)
+
+A root-operated maintenance script can invoke the following from the matching
+source checkout after a deliberate service stop. Nothing is scheduled or
+enabled by installation. Do not attach this to shutdown or ordinary restarts.
+The check and save each require a stopped, autostart-disabled service.
+
+    /usr/local/bin/python3 -I -B scripts/native_operating_review.py --check-auto
+    /usr/local/bin/python3 -I -B scripts/native_operating_review.py --auto-after-stop
+
+The first command only previews eligibility. The second explicitly authorizes
+one automatic selection and native save without pasting a token. It repeats
+the normal scoped checkpoint and live checks. It requires a matching clean
+SIGTERM stop within five minutes and 16 consecutive recent minute summaries
+spanning at least 15 minutes. Both directions must match the candidate
+throughout each sampled window, including minima and maxima. A change of
+at least 3% in either direction qualifies the pair. History can veto a
+candidate but cannot supply rates. A private attempt record prevents another
+automatic attempt within 24 hours, even after a failed save. Manual reviewed
+saves remain independent. Missing or unstable history means no automatic save.
+
+After a save, use the pending preview, manual Apply and verified finish above.
+A pending handoff blocks startup. If no eligible change exists, a nonzero
+exit is expected. Inspect the reason and any pending handoff before starting.
+This is experimental. Verify on a disposable OPNsense system first.
