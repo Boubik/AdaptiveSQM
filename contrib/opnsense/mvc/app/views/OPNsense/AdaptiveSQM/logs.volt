@@ -23,6 +23,7 @@ $(function(){
         rows.slice().reverse().forEach(function(r){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
             var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
+            if(type==="learning" && ["isolated_learned_decision","isolated_learned_rates","isolated_operating_checkpoint","isolated_operating_resume","isolated_rate_bounds","isolated_configured_reset"].indexOf(r.event)<0){return;}
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery","isolated_learned_decision","isolated_operating_resume"].indexOf(r.event)<0){return;}
             var supervisorFault=r.event==="supervisor_finished" && r.fault===true;
             if(type==="important" && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation" && r.event!=="supervisor_stop_requested" && !supervisorFault){return;}
@@ -63,9 +64,15 @@ $(function(){
     }
     function refresh(){
         if(busy){return;}busy=true;$("#asqm-log-refresh").prop("disabled",true);
-        $("#asqm-log-status").text("Loading…");showPauses(null);
+        $("#asqm-log-status").text("Loading…");showPauses(null);$("#asqm-last-fault").text("");
         $.ajax({url:"/api/adaptivesqm/diagnostics/events",method:"GET",dataType:"json",cache:false,timeout:15000})
           .done(function(r){rows=r&&r.available&&Array.isArray(r.events)?r.events.slice(-200).filter(function(v){return v&&typeof v==="object"&&typeof v.event==="string";}):[];
+            var last=r&&r.last_fault, f=last&&last.fault;
+            if(f && f.reason){
+                var relation=last.matches_reported_session===true?"same reported session":last.matches_reported_session===false?"different session":"session unknown";
+                $("#asqm-last-fault").text(["Last recorded broker fault ("+relation+")",last.version,f.ts,f.reason,
+                    f.module,f.function,f.line?"line "+f.line:"",f.exception_type,f.transaction_stage,last.supervisor_reason].filter(Boolean).join(" · "));
+            }
             $("#asqm-log-status").text(r&&r.available?"Current log tail only"+(r.tail_truncated?" (bounded)":""):"Unavailable");showPauses(r&&r.available?r.pause_history:null);render();})
           .fail(function(){rows=[];render();$("#asqm-log-status").text("Unavailable");})
           .always(function(){busy=false;$("#asqm-log-refresh").prop("disabled",false);});
@@ -83,12 +90,13 @@ $(function(){
 <div class="content-box __mb">
     <div class="content-box-main" style="padding:12px">
         <div class="form-inline">
-            <select class="selectpicker" data-width="210px" data-style="btn-default" id="asqm-log-type" aria-label="Event category"><option value="important">Important events</option><option value="all">All events</option><option value="writes">Rate changes</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
+            <select class="selectpicker" data-width="210px" data-style="btn-default" id="asqm-log-type" aria-label="Event category"><option value="important">Important events</option><option value="all">All events</option><option value="writes">Rate changes</option><option value="learning">Capacity history</option><option value="faults">Faults / warnings</option><option value="lifecycle">Worker / calibration</option><option value="recovery">Recovery / WAN</option></select>
             <input id="asqm-log-filter" class="form-control" type="search" placeholder="Filter events" aria-label="Filter events">
             <button id="asqm-log-refresh" class="btn btn-default"><i class="fa fa-refresh"></i> Refresh</button>
             <span id="asqm-log-status" role="status"></span>
         </div>
         <p class="help-block">Up to 200 structured events from the last 512 KiB of the current service log. Rotated logs, raw errors and periodic samples are excluded. Verified changes are logged as events; missing historical events cannot be reconstructed.</p>
+        <p id="asqm-last-fault" class="help-block"></p>
         <p id="asqm-pause-summary" class="help-block"></p>
         <div class="form-inline" style="margin:8px 0">
             <button id="asqm-log-prev" class="btn btn-default" type="button">Previous</button>

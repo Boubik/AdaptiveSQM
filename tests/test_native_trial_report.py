@@ -12,6 +12,12 @@ import adaptive_sqm as sqm
 
 
 class TrialReportTests(unittest.TestCase):
+    def test_compact_retains_cause_across_terminal_and_lifecycle_noise(self):
+        cause=dict(event='isolated_runtime_fault',reason='evidence_freshness_expired')
+        stop=dict(event='supervisor_finished',fault=True,reason='unresolved_recovery')
+        rows=[cause,stop]+[dict(event='isolated_worker_rotation') for _ in range(20)]
+        self.assertEqual(trial.compact_events(rows)[:2],[cause,stop])
+
     def test_last_stop_survives_new_session_and_redacts_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

@@ -55,8 +55,45 @@ class CounterScope:
             self.check()
 
 
-def collect(count):
-    if type(count) is not int or not 1<=count<=100:
+def sparse_trial(reader,scope,count):
+    """Lab only. No observation from this trial can authorize a write."""
+    def cli():
+        return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',scope.interface))
+    source=PinnedCounter(reader,scope.interface,cli,parity_interval=5,max_parity_seconds=10)
+    verified=[]
+    native=[]
+    gap=peak=0
+    try:
+        for i in range(count):
+            if i:
+                time.sleep(1)  # never hold the firewall gate across sleep
+            with scope.bracket():
+                started=time.monotonic()
+                source.read(verify=i==count-1)
+                elapsed=time.monotonic()-started
+                if not 0<=elapsed<10:
+                    raise ValueError('Counter deadline exceeded')
+                if source.last_bracketed:
+                    verified.append(elapsed*1000)
+                    gap=0
+                else:
+                    gap+=1
+                    peak=max(peak,gap)
+                    native.append(elapsed*1000)
+                if gap>4 or (gap and i in (0,count-1)):
+                    raise ValueError('Counter parity gap')
+        reads=2*source.parity_checks
+        return dict(samples=count,native_reads=source.native_reads,
+                    cli_parity_checks=source.parity_checks,cli_counter_reads=reads,
+                    native_only_samples=len(native),peak_native_only_run=peak,
+                    modeled_netstat_calls_saved=count-reads,
+                    verified_wall=timing(verified),native_only_wall=timing(native) if native else None)
+    finally:
+        source.retire()
+
+
+def collect(count,*,sparse=False):
+    if type(sparse) is not bool or type(count) is not int or not (10 if sparse else 1)<=count<=100:
         raise ValueError('Invalid counter shadow sample count')
     result=dict(schema=1,ok=False,production_authorization=False,
                 native_backend_active=False)
@@ -75,43 +112,49 @@ def collect(count):
             with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),scope.guard) as library:
                 stage='load'
                 reader=CounterReader(library)
-                index=None
-                native_times=[]
-                cli_times=[]
-                previous=None
-                for _ in range(count):
-                    stage='observation'
-                    with scope.bracket():
-                        bracket_started=time.monotonic()
-                        started=bracket_started
-                        first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
-                        first_done=time.monotonic()
-                        cli_elapsed=first_done-started
-                        if (not 0<=cli_elapsed<10 or type(first) is not tuple or
-                                not shadow.pair(list(first),0,2**64-1) or
-                                (previous is not None and any(a<b for a,b in zip(first,previous)))):
-                            raise ValueError('Counter epoch changed')
-                        started=first_done
-                        row=reader.collect(interface)
-                        native_done=time.monotonic()
-                        native_elapsed=native_done-started
-                        if not 0<=native_elapsed<10:
-                            raise ValueError('Invalid native counter duration')
-                        last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
-                        finished=time.monotonic()
-                        if not native_done<=finished< bracket_started+10:
-                            raise ValueError('Counter bracket deadline exceeded')
-                        observed=shadow.counters(row,first,last)
-                        if index is not None and observed!=index:
-                            raise ValueError('Counter epoch changed')
-                        index=observed
-                        previous=last
-                    cli_times.append(cli_elapsed*1000)
-                    native_times.append(native_elapsed*1000)
+                if sparse:
+                    stage='sparse_observation'
+                    trial=sparse_trial(reader,scope,count)
+                else:
+                    index=None
+                    native_times=[]
+                    cli_times=[]
+                    previous=None
+                    for _ in range(count):
+                        stage='observation'
+                        with scope.bracket():
+                            bracket_started=time.monotonic()
+                            started=bracket_started
+                            first=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                            first_done=time.monotonic()
+                            cli_elapsed=first_done-started
+                            if (not 0<=cli_elapsed<10 or type(first) is not tuple or
+                                    not shadow.pair(list(first),0,2**64-1) or
+                                    (previous is not None and any(a<b for a,b in zip(first,previous)))):
+                                raise ValueError('Counter epoch changed')
+                            started=first_done
+                            row=reader.collect(interface)
+                            native_done=time.monotonic()
+                            native_elapsed=native_done-started
+                            if not 0<=native_elapsed<10:
+                                raise ValueError('Invalid native counter duration')
+                            last=sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',interface))
+                            finished=time.monotonic()
+                            if not native_done<=finished< bracket_started+10:
+                                raise ValueError('Counter bracket deadline exceeded')
+                            observed=shadow.counters(row,first,last)
+                            if index is not None and observed!=index:
+                                raise ValueError('Counter epoch changed')
+                            index=observed
+                            previous=last
+                        cli_times.append(cli_elapsed*1000)
+                        native_times.append(native_elapsed*1000)
                 scope.guard()
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
+            if sparse:
+                return dict(result,ok=True,mode='sparse',**trial)
             return dict(result,ok=True,samples=count,native=timing(native_times),
                         cli=timing(cli_times),subprocesses_per_native_read=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
@@ -203,14 +246,23 @@ def collect_owner(count,epochs):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
-    parser.add_argument('--owner-epochs',type=int,help='optional serial owner epochs (2–10), samples divisible by epochs')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--sparse',action='store_true',help='lab only, 10–100 samples spaced one second apart')
+    modes.add_argument('--owner-epochs',type=int,help='optional serial owner epochs (2–10), samples divisible by epochs')
     args=parser.parse_args()
     if args.owner_epochs is not None and (not 2<=args.owner_epochs<=10 or
             args.samples<2*args.owner_epochs or args.samples%args.owner_epochs):
         parser.error('Invalid serial counter owner budget')
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=100:
         parser.error('Requires root on FreeBSD, stopped service and 1–100 samples')
-    row=collect(args.samples) if args.owner_epochs is None else collect_owner(args.samples,args.owner_epochs)
+    if args.sparse and args.samples<10:
+        parser.error('Sparse trial requires at least 10 samples')
+    if args.owner_epochs is not None:
+        row=collect_owner(args.samples,args.owner_epochs)
+    elif args.sparse:
+        row=collect(args.samples,sparse=True)
+    else:
+        row=collect(args.samples)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

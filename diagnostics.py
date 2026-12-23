@@ -332,6 +332,50 @@ def check(name):
                 state=row.get('state') if row.get('state') in ('ready','review_required','setup_required','unavailable') else 'unknown',
                 proposed_action=row.get('proposed_action') if row.get('proposed_action') in ('reuse_existing_pair','create_dedicated_pair') else None)
 
+def fault_summary(state=Path('/var/db/adaptive_sqm')):
+    """Historical evidence only. Never correlate by PID or timestamp alone."""
+    def read(name,limit=4096):
+        try:
+            row=sqm.bounded_private_json(state/name,limit)
+            return row if type(row) is dict else {}
+        except (ValueError,OSError,RecursionError,OverflowError,TypeError):
+            return {}
+
+    def identity(row):
+        session,pid,version=(row.get(k) for k in ('runtime_session','supervisor_pid','version'))
+        if (type(session) is str and re.fullmatch('[a-f0-9]{64}',session) and
+                type(pid) is int and pid>1 and type(version) is str and
+                re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?',version)):
+            return session,pid,version
+
+    record=read('last-isolated-fault.json')
+    key=identity(record)
+    if not key or type(record.get('schema')) is not int or record['schema']!=1:
+        return None
+    raw=record.get('fault')
+    if type(raw) is not dict or raw.get('event')!='isolated_runtime_fault':
+        return None
+    try:
+        fault=project_event(raw)
+        if not fault or 'reason' not in fault:
+            return None
+        datetime.fromisoformat(fault['ts'].replace('Z','+00:00'))
+    except (ValueError,TypeError,OverflowError):
+        return None
+    status=read('status.json',16384)
+    reported=identity(status) if status.get('runtime')=='isolated' else None
+    fields=('ts','reason','module','exception_type','transaction_stage','function','line')
+    result=dict(version=key[2],matches_reported_session=None if not reported else reported==key,
+                fault={k:fault[k] for k in fields if k in fault})
+    stop=read('last-isolated-stop.json')
+    if (identity(stop)==key and stop.get('event')=='supervisor_finished' and
+            type(stop.get('schema')) is int and stop['schema']==1):
+        terminal=project_event(stop)
+        if terminal and terminal.get('fault') is True:
+            result['supervisor_reason']=terminal['reason']
+    return result
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=('events','doctor','setup'))
@@ -340,6 +384,8 @@ def main():
         result=read_events() if a.action=='events' else check(a.action)
     except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
         result=dict(schema=1,available=False)
+    if a.action=='events':
+        result['last_fault']=fault_summary()
     print(json.dumps(result,allow_nan=False))
     return 0
 

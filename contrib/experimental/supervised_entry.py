@@ -390,6 +390,7 @@ def fault_report(exc):
 
 
 def main():
+    publisher=None
     # Import no project code before verifying protected installed paths.
     try:
         sources=verify_bundle()
@@ -461,6 +462,12 @@ def main():
         row=fault_report(exc)
         row.update(event='isolated_runtime_fault',
                    ts=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+        if publisher is not None:
+            try:
+                publisher.record_fault(row)
+            except Exception:
+                # A failed diagnostic write must preserve the original exit.
+                row['fault_record_unavailable']=True
         print(json.dumps(row,sort_keys=True),flush=True)
         return 2
 

@@ -162,7 +162,8 @@ def compact_events(events):
            (row['event']=='supervisor_finished' and row.get('fault') is True)]
     learned=[row for direction in ('down','up') for row in [next((v for v in reversed(events)
              if v['event']=='isolated_learned_decision' and v.get('direction')==direction),None)] if row is not None]
-    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+learned}
+    runtime=[row for row in fault if row['event']=='isolated_runtime_fault']
+    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+runtime[-1:]+learned}
     return [row for row in events if id(row) in keep]
 
 
@@ -338,7 +339,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 report_version=sqm.VERSION,report_version_matches=None if version is None else version==sqm.VERSION,
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
-                last_sample=sample,recovery=recovery,events=events,last_stop=last_stop_projection(state,now,status),
+                last_sample=sample,recovery=recovery,events=events,last_fault=diagnostics.fault_summary(state),last_stop=last_stop_projection(state,now,status),
                 learned_rates=learned_projection(state,now),operating_rates=operating_projection(state,now),
                 stop_save=sqm.stop_result_projection(state,now),
                 pause_history=pause_history,promotion_handoff=sqm.promotion_handoff_projection(state),
@@ -354,7 +355,7 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_stop','operating_rates','promotion_handoff','stop_save','error')
+          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None

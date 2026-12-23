@@ -235,6 +235,13 @@ class Publisher:
             raise ValueError('Broker session not selected')
         return True
 
+    def record_fault(self,row):
+        """Keep one broker-generated fault beyond log rotation."""
+        self.selected()
+        sqm.atomic_json(self.state/'last-isolated-fault.json',dict(schema=1,
+            version=sqm.VERSION,runtime_session=self.session,
+            supervisor_pid=self.supervisor_pid,fault=row))
+
     def publish(self,row,now=None):
         self.selected(now)
         metrics=self.projector.project(row,now=now)

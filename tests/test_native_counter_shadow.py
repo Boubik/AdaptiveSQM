@@ -11,6 +11,25 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_sparse_counter_budget_and_epoch_failure(self):
+        from contextlib import nullcontext
+        scope=Mock(interface='pppoe0')
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(shadow.time,'sleep'), patch.object(shadow.sqm,'run') as cli, patch.object(
+                shadow.sqm,'parse_counters',return_value=(100,200)):
+            trial=shadow.sparse_trial(reader,scope,20)
+            self.assertEqual(cli.call_count,10)
+            self.assertEqual(trial['modeled_netstat_calls_saved'],10)
+            self.assertEqual(trial['peak_native_only_run'],4)
+            self.assertEqual(trial['native_only_samples'],15)
+            reader.collect.side_effect=[reader.collect.return_value,dict(schema=1,ifindex=8,counters=[101,201])]
+            with self.assertRaises(shadow.CounterEpochFault):
+                shadow.sparse_trial(reader,scope,10)
+        with self.assertRaises(ValueError):
+            shadow.collect(9,sparse=True)
+
     def library(self,abi=1,code=0,index=7,rx=2**63,tx=123):
         library=Mock()
         library.asqm_counter_abi.return_value=abi

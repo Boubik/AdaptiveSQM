@@ -42,6 +42,34 @@ class PublicationTests(unittest.TestCase):
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
+    def test_fault_history_is_private_and_session_scoped(self):
+        import diagnostics
+        row=dict(ts='2026-12-23T03:31:01+00:00',event='isolated_runtime_fault',
+                 reason='evidence_freshness_expired',module='broker_policy',line=140,
+                 transaction_stage='prepare',message='SECRET')
+        self.publisher.record_fault(row)
+        stop=dict(self.status,schema=1,event='supervisor_finished',ts=row['ts'],
+                  reason='unresolved_recovery',fault=True,outcome='fault',
+                  requested_stop=False,worker_status=2)
+        sqm.atomic_json(self.state/'last-isolated-stop.json',stop)
+        result=diagnostics.fault_summary(self.state)
+        self.assertTrue(result['matches_reported_session'])
+        self.assertEqual(result['supervisor_reason'],'unresolved_recovery')
+        self.assertEqual(result['fault']['transaction_stage'],'prepare')
+        self.assertNotIn('SECRET',str(result))
+        self.assertNotIn(SESSION,str(result))
+        for name in ('status','last-isolated-stop'):
+            sqm.atomic_json(self.state/(name+'.json'),dict(stop,supervisor_pid=333))
+        with self.assertRaises(ValueError):
+            self.publisher.record_fault(row)
+        result=diagnostics.fault_summary(self.state)
+        self.assertIs(result['matches_reported_session'],False)
+        self.assertNotIn('supervisor_reason',result)
+        (self.state/'status.json').unlink()
+        self.assertIsNone(diagnostics.fault_summary(self.state)['matches_reported_session'])
+        sqm.atomic_json(self.state/'last-isolated-fault.json',[])
+        self.assertIsNone(diagnostics.fault_summary(self.state))
+
     def publish(self,row=None):
         self.publisher.publish(row or sample(),now=self.now)
         self.publisher.progress()
