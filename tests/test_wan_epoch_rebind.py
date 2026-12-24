@@ -175,6 +175,27 @@ class WanEpochTests(unittest.TestCase):
         archive=sqm.bounded_private_json(self.v.path.parent/'last-reload-recovery.json',131072)
         self.assertEqual(archive['evidence']['config_sha256'],'1'*64)
 
+    def test_route_changes_at_final_read_restart_quiet_proof(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        original=runtime.route_rebind_observation
+        calls=[]
+        def observation(*args,**kwargs):
+            calls.append(self.v.now)
+            if len(calls)==4:
+                self.v.route='e'*64
+            self.assertEqual(self.v.journal(),old)
+            return original(*args,**kwargs)
+        sqm.reload_evidence.side_effect=lambda data,live,binding,route,**kw:dict(self.configured,route=route)
+        with patch.object(runtime,'route_rebind_observation',side_effect=observation):
+            self.assertEqual(runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+                stopping=lambda:False,progress=Mock(),clock=lambda:self.v.now,sleep=self.sleep,
+                follow_route=True,continuous=True),('new','e'*64,INITIAL))
+        self.assertEqual(len(calls),8)
+        self.assertGreaterEqual(self.v.now,30.)
+        self.assertFalse(self.v.writes)
+
     def test_continuous_reset_waits_for_config_lock_and_quorum(self):
         old=self.adapted()
         self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
