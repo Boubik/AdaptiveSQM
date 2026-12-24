@@ -7,6 +7,7 @@ name=adaptive_sqm
 rcvar=adaptive_sqm_enable
 load_rc_config "$name"
 : ${adaptive_sqm_enable:=NO}
+: ${adaptive_sqm_svcj:=NO}
 # run_rc_command temporarily forces rcvar=YES for one* commands.
 adaptive_sqm_configured_enable=$adaptive_sqm_enable
 : ${adaptive_sqm_active:=NO}

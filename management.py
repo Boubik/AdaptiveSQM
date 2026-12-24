@@ -527,7 +527,7 @@ def classify_save(result,pending):
     if pending:
         return {'apply_uncertain_'+str(i):'step_'+str(i) for i in range(4)}.get(
             reason,'readback' if reason=='apply_uncertain' else 'uncertain')
-    return {'stable_history_required':'unstable','automatic_save_cooldown':'cooldown',
+    return {'php_root_unverified':'php_root','stable_history_required':'unstable','automatic_save_cooldown':'cooldown',
             'change_below_threshold':'small','no_matching_changed_operating_rates':'unchanged',
             'recent_clean_stop_required':'session'}.get(reason,'refused')
 

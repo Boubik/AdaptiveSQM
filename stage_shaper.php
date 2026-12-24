@@ -11,7 +11,34 @@ function failStage(): never {
     exit(1);
 }
 
-if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0 || $argc !== 1) {
+// Some OPNsense PHP CLI builds omit ext-posix. Never use the script owner
+// as the caller identity. Run a fixed executable without a shell or PATH.
+function asqmRootCli(): bool {
+    if (PHP_SAPI !== 'cli') {
+        return false;
+    }
+    if (function_exists('posix_geteuid')) {
+        return posix_geteuid() === 0;
+    }
+    if (!function_exists('proc_open') || !function_exists('proc_close')) {
+        return false;
+    }
+    $process = @proc_open(['/usr/bin/id', '-u'], [
+        0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'],
+        2 => ['file', '/dev/null', 'w']
+    ], $pipes, '/', ['LC_ALL' => 'C']);
+    if (!is_resource($process)) {
+        return false;
+    }
+    $uid = stream_get_contents($pipes[1], 32);
+    fclose($pipes[1]);
+    return proc_close($process) === 0 && $uid === "0\n";
+}
+
+if ($argc === 2 && $argv[1] === '--check-root') {
+    exit(asqmRootCli() ? 0 : 1);
+}
+if ($argc !== 1 || !asqmRootCli()) {
     failStage();
 }
 try {

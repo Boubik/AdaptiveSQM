@@ -1,4 +1,5 @@
 <style>
+#asqm-recover-start[hidden] { display: none !important; }
 #asqm-service-actions .btn-success[disabled], #asqm-service-actions .btn-danger[disabled] { opacity: 1; }
 /* Match the text inputs instead of deriving a button width from an
    initially disabled selection. Keep the label and caret fully visible. */

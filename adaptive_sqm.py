@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0-rc1"
+VERSION = "1.18.0-rc2"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -990,6 +990,7 @@ def validate_promotion_receipt(row):
 
 
 STOP_RESULTS={
+    'php_root':'PHP CLI root check failed before saving. Check POSIX or proc_open and /usr/bin/id.',
     'verified':'Saved and verified both live limits.',
     'manual':'Saved. Review pending Apply and verify before starting.',
     'cooldown':'Skipped. Daily attempt budget used.',

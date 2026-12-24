@@ -297,6 +297,16 @@ class OperatingReviewTests(unittest.TestCase):
                 review.apply_saved(saved,lambda:saved,Mock(),finish)
             self.assertEqual(finish.call_count,2)
 
+    def test_php_root_preflight(self):
+        with patch.object(review.subprocess,"run") as run:
+            run.return_value=Mock(returncode=0,stdout=b"")
+            review.check_native_root()
+            self.assertEqual(run.call_args.args[0][-1],"--check-root")
+            for code,out in ((1,b""),(0,b"unexpected")):
+                run.return_value=Mock(returncode=code,stdout=out)
+                with self.assertRaisesRegex(ValueError,"php_root_unverified"):
+                    review.check_native_root()
+
     def test_native_helper_fixed_arguments_and_no_reload(self):
         spec={'fixture':True}
         with patch.object(review.subprocess,'run',return_value=Mock(returncode=0,stdout='{"status":"saved"}')) as run:

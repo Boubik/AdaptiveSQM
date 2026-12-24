@@ -74,6 +74,16 @@ def expected_scope(data,spec):
     return sqm.runtime_shaper_scope_tree(root,spec['binding'])[0]
 
 
+def check_native_root():
+    try:
+        result=subprocess.run(['/usr/local/bin/php',str(HERE/'native_operating_save.php'),'--check-root'],
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=5,check=False)
+    except (OSError,subprocess.SubprocessError) as exc:
+        raise ValueError('php_root_unverified') from exc
+    if result.returncode!=0 or result.stdout:
+        raise ValueError('php_root_unverified')
+
+
 def save_native(spec):
     result=subprocess.run(['/usr/local/bin/php',str(HERE/'native_operating_save.php')],
         input=json.dumps(spec),text=True,capture_output=True,timeout=20,check=False)
@@ -386,6 +396,7 @@ def native_review(confirmation=None,*,pending=False,automatic=None,stop_session=
                 if automatic=='save':
                     confirmation=token
             if confirmation is not None:
+                check_native_root()
                 reserve=(lambda plan:automatic_check(state,plan,reserve=True)) if automatic=='save' else None
                 saved=commit_review(first,confirmation,read,guard,path=path,
                     rc_revision=rc_digest,interface=config.interface,reserve=reserve,
@@ -434,7 +445,7 @@ def main():
     except (OSError,ValueError,TypeError,RuntimeError,KeyError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         # Never display raw config text, subprocess stderr, routes or paths.
-        codes={'apply_uncertain','apply_uncertain_0','apply_uncertain_1','apply_uncertain_2','apply_uncertain_3','recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
+        codes={'php_root_unverified','apply_uncertain','apply_uncertain_0','apply_uncertain_1','apply_uncertain_2','apply_uncertain_3','recent_clean_stop_required','automatic_save_cooldown','change_below_threshold',
             'stable_history_required','invalid_arguments','requires_stopped_isolated_autostart_disabled',
             'no_matching_changed_operating_rates','configured_pair_changed','live_pair_changed',
             'inventory_not_ready','observation_changed','settings_changed','confirmation_changed',

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.0-rc2 — controlled target candidate (not released)
+- Verify effective UID via a fixed, shell-free id fallback on CLI PHP without POSIX. Probe before reserving the automatic save attempt or creating a handoff. Preserve all model and receipt checks.
+- Default the FreeBSD service jail flag to NO and hide unavailable recovery actions.
+
 ## 1.18.0-rc1 — controlled target candidate (not released)
 - Restart the quiet interval on verified XML digest or route drift before journal removal during continuous firewall reconciliation. Keep the original receipt pinned. Unknown changes and archive errors still block.
 - Allow a stopped isolated broker to finish an interrupted reload only with a matching durable archive, the same boot, source, route, binding and settled receipt, plus three fresh matching configured/live observations. Settings offers Verify & Start for broker review after a boot or matching interrupted reload. No GUI journal deletion, autostart change or automatic settings save.
