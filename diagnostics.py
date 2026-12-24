@@ -20,7 +20,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'baseline_cache','applied','probe_result','decrease_result','external_change','interrupted_probe_resolved',
     'watchdog_timeout','watchdog_recovery_timeout','recovery','restored','restore_failed',
     'active_finished','observe_finished','fatal','sample_error','metrics_error','history_error','history_recovered','availability_error',
-    'isolated_runtime_fault','isolated_worker_exit','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery','isolated_boot_recovery_wait',
+    'isolated_runtime_fault','isolated_worker_exit','isolated_reload_recheck','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery','isolated_boot_recovery_wait',
     'isolated_measurement_resync','isolated_controller_retry','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint',
     'isolated_operating_checkpoint','isolated_operating_resume'))

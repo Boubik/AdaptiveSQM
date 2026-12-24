@@ -37,7 +37,7 @@
 $(function () {
     "use strict";
     var base="/api/adaptivesqm/management/", revision=null, busy=false, running=null, recovery=null, setup=null, reload=null;
-    var stopPolicy=null;
+    var stopPolicy=null, recoveryOffer=null;
     var fields=["enable","active","interface","profile","probe_targets","snapshot_interval","min_down","min_up","max_down","max_up"];
     function message(text){$("#asqm-settings-message").text(text);}
     function policyHelp(policy){
@@ -55,7 +55,7 @@ $(function () {
         $(".asqm-rate-policy-text").text(text);
         $(".asqm-rate-policy-info").attr("title",text);
     }
-    function unknown(){$("#asqm-last-save").text("Unknown");stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){recoveryOffer=null;$("#asqm-last-save").text("Unknown");stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     // Never retain a previously valid revision or partially load a malformed reply.
     function validReply(r){
         return r && r.status==="ok" && typeof r.revision==="string" &&
@@ -82,6 +82,7 @@ $(function () {
             .attr("title",running===false?"Service stopped":"Stop")
             .attr("aria-label",running===false?"Service stopped":"Stop");
         $("#asqm-start").prop("disabled",busy || running!==false || recovery!==false || reload!==false || setup!=="no_pending_receipt");
+        $("#asqm-recover-start").prop("hidden",!recoveryOffer).prop("disabled",busy || !recoveryOffer);
         $("#asqm-stop").prop("disabled",busy || running!==true);
         $("#asqm-restart").prop("disabled",busy || running!==true || reload!==false || setup!=="no_pending_receipt");
         $("#asqm-auto-apply").prop("disabled",busy || !stopPolicy || !stopPolicy.active || reload!==false);
@@ -114,6 +115,14 @@ $(function () {
             reload=typeof r.reload_pending==="boolean" ? r.reload_pending : null;
             var state=setup==="no_pending_receipt" ? "No pending setup receipt (live shaper not verified)" : setup==="setup_review_required" ? "Setup review required; start blocked" : "Unknown";
             if(recovery===true){state+=running ? " · Recovery journal present (normal during active operation)" : " · Recovery journal retained; resolve before save/start";}
+            var offer=r.recovery_offer;
+            recoveryOffer=!running && recovery && !reload && setup==="no_pending_receipt" &&
+                offer && ["previous_boot","interrupted_reload"].indexOf(offer.kind)>=0 &&
+                typeof offer.revision==="string" && /^[a-f0-9]{64}$/.test(offer.revision) ? offer : null;
+            if(recoveryOffer){
+                state=recoveryOffer.kind==="previous_boot"?"Previous boot journal":"Interrupted firewall reload";
+                state+=" · Verify & Start requests a live check. A mismatch keeps the journal and blocks regulation.";
+            }
             if(reload===true){
                 state+=r.promotion_handoff && r.promotion_handoff.state==="verification_required" ?
                     " · Operating-rate promotion pending; inspect native review, Apply if required, then verify before start/save" :
@@ -135,6 +144,12 @@ $(function () {
             load();
         });
     }
+    $("#asqm-recover-start").on("click",function(){
+        if(busy || !recoveryOffer){return;}
+        if(window.confirm("Verify recovery and start AdaptiveSQM if safe? This can change traffic limits. Use independent console access.")){
+            action("save",{operation:"recovery_start",kind:recoveryOffer.kind,revision:recoveryOffer.revision});
+        }
+    });
     $("#asqm-policy-toggle").on("click",function(){
         if(busy || !stopPolicy || reload!==false || !revision){return;}
         if(!stopPolicy.enabled && !window.confirm("Allow Stop to save stable rates to OPNsense? Manual Shaper Apply and CLI verification may be required before starting again.")){return;}
@@ -201,6 +216,7 @@ $(function () {
                         <button id="asqm-stop" class="btn btn-sm btn-default" title="Stop" aria-label="Stop" disabled><i class="fa fa-stop fa-fw"></i></button>
                         <button id="asqm-restart" class="btn btn-sm btn-default" title="Restart" aria-label="Restart" disabled><i class="fa fa-repeat fa-fw"></i></button>
                     </span>
+                    <button id="asqm-recover-start" type="button" class="btn btn-sm btn-warning" hidden disabled>Verify &amp; Start</button>
                     <p class="help-block">Use independent console access. Apply & Restart performs a clean stop, saves settings and starts the service. Unresolved recovery blocks the operation.</p>
                 </td></tr>
             </tbody>

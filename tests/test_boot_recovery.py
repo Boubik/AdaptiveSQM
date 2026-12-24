@@ -221,6 +221,87 @@ os._exit(92)
         return runtime.BootStartupReview(self.state,self.v.reader,self.config,self.guard,
             lambda:self.stopping,Mock(),boot_check=lambda:self.boot)
 
+    def interrupted(self):
+        self.boot=OLD_BOOT
+        row=self.v.journal()
+        row.update(route=self.v.route,allowed=[[204.1,31.7]])
+        sqm.atomic_json(self.v.path,row)
+        record=dict(schema=1,automatic=True,retired_at=100.,
+            reason='configured_reset_after_vendor_generation_change',
+            journal=row,evidence=dict(self.configured,config_sha256='0'*64))
+        path=self.state/'last-reload-recovery.json'
+        sqm.atomic_json(path,record)
+        return path,record
+
+    def test_resume_interrupted_archive_with_fresh_proof_and_no_writes(self):
+        path,record=self.interrupted()
+        with patch.object(sqm,'write_rate') as write:
+            result=self.startup_review()(self.v.reader.collect())
+            self.assertEqual(result.rates,INITIAL)
+            write.assert_not_called()
+        self.assertFalse(self.v.path.exists())
+        self.assertFalse((self.state/'last-boot-recovery.json').exists())
+        self.assertEqual(sqm.bounded_private_json(path,131072),record)
+
+    def test_interrupted_reload_cannot_launder_unknown_receipts_or_route(self):
+        for kind in ('foreign','pending','route','archive','pair','late','stale'):
+            with self.subTest(kind=kind):
+                path,record=self.interrupted()
+                row=record['journal']
+                if kind=='foreign':
+                    record['reason']='unknown'
+                if kind=='pending':
+                    row['allowed'].append([205.,31.7])
+                    sqm.atomic_json(self.v.path,row)
+                if kind=='route':
+                    record['evidence']['route']='1'*64
+                if kind=='archive':
+                    record['journal']=dict(row,allowed=[[199.,39.]])
+                if kind=='pair':
+                    record['evidence']['rates_mbps']=[204.1,31.7]
+                sqm.atomic_json(path,record)
+                if kind=='stale':
+                    import os
+                    os.utime(path,(1,1))
+                def progress():
+                    if kind=='late':
+                        path.unlink()
+                reviewer=self.startup_review()
+                reviewer.progress=progress
+                with self.assertRaises(ValueError):
+                    reviewer(self.v.reader.collect())
+                self.assertEqual(self.v.journal(),row)
+                self.assertFalse(self.v.writes)
+
+    def test_management_offer_pins_receipt_and_rechecks_after_doctor(self):
+        import management as mg
+        path,record=self.interrupted()
+        data=b'adaptive_sqm_runtime="isolated"\nadaptive_sqm_active="YES"\n'
+        with patch.object(mg,'read_rc',return_value=data),patch.object(mg,'running',return_value=False), \
+                patch.object(sqm,'kernel_boot_token',return_value=OLD_BOOT), \
+                patch.object(sqm,'load_binding',return_value={'fixture':True}), \
+                patch.object(sqm,'binding_token',return_value=BINDING),patch.object(mg,'run_service') as run:
+            offer=mg.recovery_offer(self.state,data)
+            self.assertEqual(offer['kind'],'interrupted_reload')
+            request=dict(offer,operation='recovery_start')
+            with self.assertRaises(ValueError):
+                mg.start(self.state)
+            with self.assertRaises(ValueError):
+                mg.recovery_start(self.state,dict(request,revision='invalid'))
+            run.assert_not_called()
+            run.return_value.returncode=0
+            self.assertEqual(mg.recovery_start(self.state,request)['status'],'ok')
+            self.assertEqual([c.args[0] for c in run.call_args_list],['onedoctor','onestart'])
+            run.reset_mock()
+            def doctor(action):
+                path.unlink()
+                return SimpleNamespace(returncode=0)
+            run.side_effect=doctor
+            with self.assertRaises(ValueError):
+                mg.recovery_start(self.state,request)
+            run.assert_called_once_with('onedoctor')
+            self.assertEqual(self.v.journal(),record['journal'])
+
     def test_startup_waits_through_second_read_quorum_failure_before_archive(self):
         from contextlib import contextmanager
         old=self.v.journal()

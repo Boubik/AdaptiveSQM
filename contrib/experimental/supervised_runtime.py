@@ -220,12 +220,17 @@ def kernel_boot_token():
     return sqm.kernel_boot_token()
 
 
-def boot_recovery_candidate(journal,boot,reader,config,live,configured):
-    """No write authority: only discard an obsolete receipt after real reboot."""
+def boot_recovery_candidate(journal,boot,reader,config,live,configured,*,reload_record=None):
+    """Same-boot continuation also requires an exact interrupted archive."""
+    if reload_record is not None:
+        if (reload_record['journal']!=journal or journal['boot_epoch']['boot']!=boot or
+                journal['route']!=configured['route'] or not broker_policy.token(configured['config_sha256']) or
+                dict(reload_record['evidence'],config_sha256=configured['config_sha256'])!=configured):
+            raise ValueError('Boot recovery observation changed')
     fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
     receipt=journal.get('boot_epoch')
     if (not broker_policy.token(boot) or not sqm.valid_boot_epoch(receipt) or
-            receipt['boot']==boot or receipt['source']!=reader.source or
+            (receipt['boot']==boot and reload_record is None) or receipt['source']!=reader.source or
             type(journal.get('schema')) is not int or journal['schema']!=1 or
             not fields<=set(journal) or set(journal)-fields-{'suspended','unconfirmed_increase','boot_epoch'} or
             not broker_policy.token(journal['route']) or
@@ -269,6 +274,8 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
                          expected_journal=None,allow_readiness_retry=False,progress=lambda:None):
     """Caller owns supervisor/writer/vendor leases. Never restore old rates."""
     path=state/'recovery.json'
+    reload_record=(sqm.interrupted_reload(state,expected_journal,boot)
+                   if expected_journal is not None else None)
     def read(*,pre_archive=False):
         guard()
         if stopping() or boot_check()!=boot or reader.sources()!=reader.source:
@@ -276,11 +283,12 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
         journal=sqm.read_recovery(path)
         if expected_journal is not None and journal!=expected_journal:
             raise ValueError('Boot recovery observation changed')
-        # A known different boot and unchanged source are required even to
-        # wait. Do not mask an invalid/same-boot journal behind WAN downtime.
+        # Never treat a generic same-boot receipt as reboot evidence.
+        if reload_record is not None and sqm.interrupted_reload(state,journal,boot)!=reload_record:
+            raise ValueError('Boot recovery observation changed')
         receipt=journal.get('boot_epoch')
         if (not broker_policy.token(boot) or not sqm.valid_boot_epoch(receipt) or
-                receipt['boot']==boot or receipt['source']!=reader.source):
+                (receipt['boot']==boot and reload_record is None) or receipt['source']!=reader.source):
             raise ValueError('Boot recovery provenance not verified')
         try:
             evidence=reader.collect()
@@ -298,7 +306,7 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
         data=sqm.config_bytes()
         inventory=sqm.collect_inventory(config.interface,sqm.binding_rules(sqm.BINDING))
         configured=sqm.reload_evidence(data,inventory,sqm.BINDING,evidence.route)
-        boot_recovery_candidate(journal,boot,reader,config,live,configured)
+        boot_recovery_candidate(journal,boot,reader,config,live,configured,reload_record=reload_record)
         if (configured['route']!=evidence.route or reader.snapshot()!=live or
                 reader.route()!=evidence.route or reader.sources()!=reader.source or
                 sqm.config_bytes()!=data or sqm.read_recovery(path)!=journal):
@@ -309,24 +317,31 @@ def retire_boot_recovery(state,reader,config,boot,guard,stopping,*,boot_check=ke
     first=read(pre_archive=True)
     if read(pre_archive=True)!=first:
         raise ValueError('Boot recovery observation changed')
-    archive=state/'last-boot-recovery.json'
-    if os.path.lexists(archive):
-        previous=sqm.bounded_private_json(archive,262144)
-        if (type(previous) is not dict or set(previous)!={'schema','reason','journal','evidence'} or
-                type(previous['schema']) is not int or previous['schema']!=1 or
-                previous['reason']!='verified_new_boot_configured_pair'):
-            raise ValueError('Unknown boot recovery archive')
-    record=dict(schema=1,reason='verified_new_boot_configured_pair',
-                journal=first[0],evidence=first[1])
-    sqm.atomic_json(archive,record)
-    if sqm.bounded_private_json(archive,262144)!=record or read()!=first:
-        raise ValueError('Boot recovery observation changed')
+    if reload_record is not None:
+        # The durable archive already exists. Never overwrite it or an
+        # unrelated boot archive. All three live reads must agree exactly.
+        if read()!=first or sqm.interrupted_reload(state,first[0],boot)!=reload_record:
+            raise ValueError('Boot recovery observation changed')
+    else:
+        archive=state/'last-boot-recovery.json'
+        if os.path.lexists(archive):
+            previous=sqm.bounded_private_json(archive,262144)
+            if (type(previous) is not dict or set(previous)!={'schema','reason','journal','evidence'} or
+                    type(previous['schema']) is not int or previous['schema']!=1 or
+                    previous['reason']!='verified_new_boot_configured_pair'):
+                raise ValueError('Unknown boot recovery archive')
+        record=dict(schema=1,reason='verified_new_boot_configured_pair',
+                    journal=first[0],evidence=first[1])
+        sqm.atomic_json(archive,record)
+        if sqm.bounded_private_json(archive,262144)!=record or read()!=first:
+            raise ValueError('Boot recovery observation changed')
     if stopping():
         raise ValueError('Boot recovery observation changed')
     guard()
     path.unlink()
     sync_dir(state)
-    sqm.emit(event='isolated_boot_recovery',automatic=True,outcome='completed')
+    sqm.emit(event='isolated_configured_reset' if reload_record is not None else 'isolated_boot_recovery',
+             automatic=True,outcome='completed')
     signature,rates=broker_evidence.snapshot_fields(first[2])
     return broker_evidence.fingerprint([reader.source,signature]),first[1]['route'],rates
 
@@ -551,11 +566,26 @@ def sync_dir(path):
         os.close(fd)
 
 
+class ReloadObservationChanged(ValueError):
+    """Only the XML digest or a verified route changed before unlink."""
+
+
+def compare_reload(first,current,message):
+    if current==first:
+        return
+    if (type(current) is tuple and len(current)==3 and first[0]==current[0] and first[2]==current[2]
+            and broker_policy.token(first[1].get('config_sha256'))
+            and broker_policy.token(current[1].get('config_sha256'))
+            and broker_policy.token(first[1].get('route')) and broker_policy.token(current[1].get('route'))
+            and dict(first[1],config_sha256=current[1]['config_sha256'],route=current[1]['route'])==current[1]):
+        raise ReloadObservationChanged(message)
+    raise ValueError(message)
+
+
 def archive_reset(backend,observation,read,*,wan=False,adapted=False):
     """Archive the old settled receipt durably, with no kernel writes."""
     journal,configured,_=observation
-    if read()!=observation:
-        raise ValueError('Reload evidence changed before archive')
+    compare_reload(observation,read(),'Reload evidence changed before archive')
     state=backend.path.parent
     # Bound automatic disk use: retain the most recent verified automatic
     # archive only. Administrator-created recovery-retired-* archives are
@@ -577,8 +607,7 @@ def archive_reset(backend,observation,read,*,wan=False,adapted=False):
     sqm.atomic_json(archive,record)
     if sqm.bounded_private_json(archive,131072)!=record:
         raise ValueError('Reload archive verification failed')
-    if read()!=observation:
-        raise ValueError('Reload evidence changed after archive')
+    compare_reload(observation,read(),'Reload evidence changed after archive')
     backend.guard()
     if not adapted:
         backend.path.unlink()
@@ -673,13 +702,19 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
         raise ValueError('Invalid reset route policy')
     started=clock()
     end=started+120.
+    pinned_journal=None
     def active():
         return not stopping() and (continuous or clock()<end)
     def read():
         if not follow_route:
             return reset_observation(backend,config,initial)
+        nonlocal pinned_journal
         observation=route_rebind_observation(backend,config,initial,
             allow_original_route=True,allow_configured_reset=True)
+        if pinned_journal is None:
+            pinned_journal=observation[0]
+        elif observation[0]!=pinned_journal:
+            raise ValueError('WAN rebind receipt not settled')
         if broker_evidence.snapshot_fields(observation[2])[1]!=initial:
             raise ValueError('Reload configured pair not restored')
         return observation
@@ -737,15 +772,24 @@ def settle_reset(gate,old,backend,config,initial,*,stopping,progress,
             second=observe()
             if second is None:
                 continue
-            if second!=first:
-                if follow_route and same_rebind_scope(first,second):
-                    continue
-                raise ValueError('Reload evidence changed during quiet interval')
+            if second!=first and follow_route and same_rebind_scope(first,second):
+                continue
             if not active():
                 break
-            # From this point on no retry or cancellation is allowed to
-            # misclassify a partially completed durable mutation.
-            archive_reset(backend,first,read)
+            # Retry only a verified route or XML digest mismatch before
+            # unlink. Never catch general archive, lease, sync or I/O errors.
+            try:
+                compare_reload(first,second,'Reload evidence changed during quiet interval')
+                archive_reset(backend,first,read)
+            except ReloadObservationChanged as change:
+                if not continuous or backend.ops.read_recovery(backend.path)!=first[0]:
+                    raise
+                backend.guard()
+                sqm.emit(event='isolated_reload_recheck',reason={
+                    'Reload evidence changed after archive':'after_archive',
+                    'Reload evidence changed before archive':'before_archive'
+                }.get(str(change),'quiet_interval'))
+                continue
             rates=tuple(sqm.creation_rate(v) for v in first[1]['rates_mbps'])
             return (confirmed,first[1]['route'],rates) if follow_route else (confirmed,rates)
     if continuous and stopping():

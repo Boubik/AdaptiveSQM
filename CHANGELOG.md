@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.18.0 — development branch (not released)
+## 1.18.0-rc1 — controlled target candidate (not released)
+- Restart the quiet interval on verified XML digest or route drift before journal removal during continuous firewall reconciliation. Keep the original receipt pinned. Unknown changes and archive errors still block.
+- Allow a stopped isolated broker to finish an interrupted reload only with a matching durable archive, the same boot, source, route, binding and settled receipt, plus three fresh matching configured/live observations. Settings offers Verify & Start for broker review after a boot or matching interrupted reload. No GUI journal deletion, autostart change or automatic settings save.
 - Verify AF_LINK identity across CLI and native counter reads, measure direct and sparse CPU including child processes, and rotate sparse adapters in a stopped lab. Add paired full interval profiling with explicit transition discard counts. Reuse traffic thresholds and avoid unused ping/netstat stderr pipes.
 - Keep the latest selected broker fault across log rotation. Logs and trial reports compare its session with reported status and attach only a matching supervisor failure. Add a capacity history filter. Missing fault data cannot establish a clean exit.
 - Add a stopped FreeBSD lab trial with `scripts/native_counter_shadow.py --samples 20 --sparse`. Compare native-only read times with paired CLI checks at the first and last samples and every five reads or ten seconds. Modeled netstat savings exclude scope checks and do not measure service CPU. Continuous runtime policy is unchanged.

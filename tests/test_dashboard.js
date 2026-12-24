@@ -492,6 +492,22 @@ console.log("Select widths, caret spacing, scoped refresh and hidden help layout
 const strictSettings=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const validSettingsReply={status:"ok",revision:"revision",running:false,
     recovery_pending:false,reload_pending:false,setup_state:"no_pending_receipt",settings:settingsValues};
+for(const allowed of [true,false]){
+    const recoveryUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const offer={kind:"interrupted_reload",revision:"a".repeat(64)};
+    recoveryUI.requests[0].success({...validSettingsReply,recovery_pending:true,
+        recovery_offer:offer,reload_pending:!allowed});
+    recoveryUI.requests[0].complete();
+    assert.equal(recoveryUI.control("start").props.disabled,true);
+    assert.equal(recoveryUI.control("recover-start").props.disabled,!allowed);
+    recoveryUI.window.confirm=()=>false;
+    recoveryUI.event("recover-start","click");
+    assert.equal(recoveryUI.posts.length,0);
+    recoveryUI.window.confirm=()=>true;
+    recoveryUI.event("recover-start","click");
+    assert.equal(recoveryUI.posts.length,allowed?1:0);
+    if(allowed){assert.deepEqual({...recoveryUI.posts[0].payload},{...offer,operation:"recovery_start"});}
+}
 function strictReply(i,reply){
     strictSettings.requests[i].success(reply);
     strictSettings.requests[i].complete();

@@ -279,7 +279,7 @@ def migration_plan(data,config,state):
                 note='Read-only prototype; rc.conf remains authoritative. No save, start or migration.')
 
 
-def stopped_clean(state, *, expected_reload=None):
+def stopped_clean(state, *, expected_reload=None,recovery_review=None):
     sqm.require_no_reload(state,expected=expected_reload)
     resume=Path(state)/'install-resume.json'
     if resume.exists() or resume.is_symlink():
@@ -288,7 +288,10 @@ def stopped_clean(state, *, expected_reload=None):
     if pending.exists() or pending.is_symlink():
         raise ValueError('Incomplete core upgrade; rerun installer')
     if running(): raise ValueError('Stop the service before saving settings')
-    if recovery_pending(state):
+    if recovery_review is not None:
+        if recovery_offer(state,read_rc())!=recovery_review:
+            raise ValueError('Recovery state changed. Refresh Settings.')
+    elif recovery_pending(state):
         raise ValueError('Unresolved recovery journal')
 
 def apply_restart(payload,state,rc=RC):
@@ -353,14 +356,56 @@ def save(payload,state,rc=RC):
         replace_rc(rc,new)
     return dict(status='ok',message='Settings saved. Start the service explicitly to apply.')
 
-def start(state):
-    stopped_clean(state)
+def recovery_offer(state,data):
+    """Offer a broker check only. No management-side recovery or journal writes."""
+    try:
+        if not recovery_pending(state) or diagnostic_rc_options(data):
+            return None
+        values=service_settings(data)
+        if (parse_rc(data).get(PREFIX+'runtime')!='isolated' or
+                values['active']!='YES' or values['snapshot_interval']!='1' or
+                os.path.lexists(state/'broker-pending.json')):
+            return None
+        boot=sqm.kernel_boot_token()
+        row=sqm.read_recovery(state/'recovery.json')
+        epoch=row.get('boot_epoch')
+        binding=sqm.load_binding(state/'binding.json')
+        if (not boot or not sqm.valid_boot_epoch(epoch) or not binding or
+                row.get('binding_token')!=sqm.binding_token(binding) or row.get('suspended',False)):
+            return None
+        archive=None
+        kind='previous_boot'
+        if epoch['boot']==boot:
+            archive=sqm.interrupted_reload(state,row,boot)
+            if archive is None:
+                return None
+            kind='interrupted_reload'
+        pinned=json.dumps([boot,row,archive],sort_keys=True,allow_nan=False).encode()
+        return dict(kind=kind,revision=revision(data+b'\0'+pinned))
+    except (ValueError,TypeError,KeyError,OSError,AttributeError,OverflowError,RecursionError):
+        return None
+
+
+def recovery_start(state,payload):
+    offer=recovery_offer(state,read_rc())
+    if not offer or payload!=dict(offer,operation='recovery_start'):
+        raise ValueError('Recovery review unavailable or changed. Refresh Settings.')
+    return start(state,recovery_review=offer)
+
+
+def start(state,*,recovery_review=None):
+    stopped_clean(state,recovery_review=recovery_review)
     sqm.require_setup_finalized(state)
     validate(settings(read_rc()))
     if run_service('onedoctor').returncode!=0:
         raise ValueError('Doctor did not pass; check setup before starting')
+    if recovery_review is not None:
+        stopped_clean(state,recovery_review=recovery_review)
+        sqm.require_setup_finalized(state)
     if run_service('onestart').returncode!=0:
         raise RuntimeError('Start failed; inspect service status')
+    if recovery_review is not None:
+        return dict(status='ok',message='Recovery check requested. Verify readiness in Overview and inspect Log File if stopped.')
     return dict(status='ok',message='Start requested. Check Overview for worker readiness.')
 
 def stop(state):
@@ -533,8 +578,10 @@ def main():
             if result['blockers']: result['state']='review_required'
         elif args.action=='get':
             data=read_rc()
+            active=running()
             result=dict(status='ok',settings=settings(data),rate_policy=rate_policy_info(),
-                        revision=revision(data),running=running(),
+                        revision=revision(data),running=active,
+                        recovery_offer=None if active else recovery_offer(state,data),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state),
                         stop_save=sqm.stop_result_projection(state,time.time()),
                         promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
@@ -545,6 +592,8 @@ def main():
                     payload=decode(args.payload)
                     if type(payload) is dict and payload.get('operation')=='stop_policy':
                         result=set_stop_policy(state,payload)
+                    elif type(payload) is dict and payload.get('operation')=='recovery_start':
+                        result=recovery_start(state,payload)
                     elif type(payload) is dict and 'operation' in payload:
                         result=apply_restart(payload,state)
                     else:

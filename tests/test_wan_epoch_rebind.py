@@ -155,6 +155,26 @@ class WanEpochTests(unittest.TestCase):
         self.assertFalse(self.v.path.exists())
         self.assertEqual(self.v.writes,[])
 
+    def test_xml_digest_changes_trigger_fresh_quiet_interval_even_after_archive(self):
+        old=self.adapted()
+        self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])
+        self.generation_gate(lambda:'new')
+        calls=[]
+        def evidence(*args,**kwargs):
+            calls.append(self.v.now)
+            self.assertEqual(self.v.journal(),old)
+            return dict(self.configured,config_sha256=('0' if len(calls)<4 else '1')*64)
+        sqm.reload_evidence.side_effect=evidence
+        self.assertEqual(runtime.settle_reset(self.gate,'epoch',self.v.backend,self.config,INITIAL,
+            stopping=lambda:False,progress=Mock(),clock=lambda:self.v.now,sleep=self.sleep,
+            follow_route=True,continuous=True),('new',NEW_ROUTE,INITIAL))
+        self.assertEqual(len(calls),8)
+        self.assertGreaterEqual(self.v.now,30.)
+        self.assertFalse(self.v.path.exists())
+        self.assertFalse(self.v.writes)
+        archive=sqm.bounded_private_json(self.v.path.parent/'last-reload-recovery.json',131072)
+        self.assertEqual(archive['evidence']['config_sha256'],'1'*64)
+
     def test_continuous_reset_waits_for_config_lock_and_quorum(self):
         old=self.adapted()
         self.v.live=(self.v.live[0],(200.,40.),self.v.live[2])

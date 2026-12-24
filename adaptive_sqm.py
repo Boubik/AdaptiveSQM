@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0"
+VERSION = "1.18.0-rc1"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -1691,6 +1691,35 @@ def valid_boot_epoch(row):
     return (type(row) is dict and set(row)=={'boot','source'} and
             all(type(row[k]) is str and re.fullmatch(r'[a-f0-9]{64}',row[k])
                 for k in ('boot','source')))
+
+
+def interrupted_reload(state,journal,boot):
+    """Match a durable reload archive. Never sufficient to retire a receipt."""
+    epoch=journal.get('boot_epoch')
+    if (not valid_boot_epoch(epoch) or epoch['boot']!=boot or
+            journal.get('suspended',False) is not False or 'unconfirmed_increase' in journal or
+            len(journal['allowed'])!=1 or not isinstance(journal.get('binding_token'),str) or
+            not re.fullmatch('[a-f0-9]{64}',journal['binding_token'])):
+        return None
+    path=Path(state)/'last-reload-recovery.json'
+    if (not os.path.lexists(path) or
+            path.lstat().st_mtime_ns<(Path(state)/'recovery.json').lstat().st_mtime_ns):
+        return None
+    record=bounded_private_json(path,131072)
+    if (type(record) is not dict or set(record)!={'schema','reason','automatic','journal','evidence','retired_at'}
+            or type(record['schema']) is not int or record['schema']!=1 or record['automatic'] is not True
+            or record['reason']!='configured_reset_after_vendor_generation_change'
+            or type(record['retired_at']) not in (int,float) or not 0<record['retired_at']<1e12
+            or record['journal']!=journal):
+        return None
+    evidence=record['evidence']
+    if (type(evidence) is not dict or evidence.get('binding_token')!=journal['binding_token']
+            or evidence.get('probe_targets')!=journal.get('probe_targets')
+            or evidence.get('route')!=journal['route'] or evidence.get('rates_mbps')!=journal['initial']
+            or type(evidence.get('config_sha256')) is not str
+            or not re.fullmatch('[a-f0-9]{64}',evidence['config_sha256'])):
+        return None
+    return record
 
 
 def read_recovery(path):
