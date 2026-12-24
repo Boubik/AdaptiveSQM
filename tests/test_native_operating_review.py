@@ -17,6 +17,35 @@ from test_setup import config,live
 
 
 class OperatingReviewTests(unittest.TestCase):
+    def test_promotion_timestamp_and_legacy_receipt(self):
+        def stamp(data,value):
+            return data.replace(b'<TrafficShaper ',b'<TrafficShaper persisted_at="'+value+b'" ')
+        self.data=stamp(self.data,b'1798115940.507')
+        _,_,receipt=self.transaction()
+        updated=self.updated()
+        current=updated.replace(b'1798115940.507',b'1798117346.33')
+        self.assertNotEqual(sqm.runtime_shaper_scope(current,self.binding)[0],
+                            sqm.runtime_shaper_scope(updated,self.binding)[0])
+        self.assertEqual(self.observe(receipt,current)['state'],'saved_apply_required')
+        legacy=dict(receipt,after_scope=sqm.runtime_shaper_scope(updated,self.binding)[0])
+        lookup=review.legacy_scope_matches
+        with patch.object(review,'legacy_scope_matches',side_effect=lambda root,r:lookup(root,r,self.path.parent)):
+            backup=self.path.parent/'config-1798117346.3282.xml'
+            backup.write_bytes(current)
+            with self.assertRaisesRegex(ValueError,'promotion_anchor_changed'):
+                self.observe(legacy,current)
+            backup.write_bytes(self.data)
+            self.assertEqual(self.observe(legacy,current)['state'],'saved_apply_required')
+            new_live=(self.snapshot[0],(194.1,41.),self.snapshot[2])
+            self.assertEqual(self.observe(legacy,current,new_live)['state'],'promoted_anchor_verified')
+            for r in (legacy,receipt):
+                for changed in (current.replace(b'1798117346.33',b'bad'),
+                        current.replace(b'<TrafficShaper ',b'<TrafficShaper extra="1" '),
+                        current.replace(b'<queue ',b'<queue persisted_at="1" ',1),
+                        current.replace(b'<mask>none',b'<mask>src-ip',1)):
+                    with self.assertRaisesRegex(ValueError,'promotion_anchor_changed'):
+                        self.observe(r,changed)
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

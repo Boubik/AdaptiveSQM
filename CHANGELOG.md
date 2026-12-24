@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.18.0-rc3 — controlled target candidate (not released)
+- Account for generated TrafficShaper 1.0.3 persisted_at only in promotion target checks. Verify older pending target hashes using the prior timestamp from a matching bounded backup. Never restore a backup or replay a save.
+
 ## 1.18.0-rc2 — controlled target candidate (not released)
 - Verify effective UID via a fixed, shell-free id fallback on CLI PHP without POSIX. Probe before reserving the automatic save attempt or creating a handoff. Preserve all model and receipt checks.
 - Default the FreeBSD service jail flag to NO and hide unavailable recovery actions.

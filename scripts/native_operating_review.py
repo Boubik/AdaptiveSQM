@@ -15,7 +15,6 @@ import re
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent if HERE.name=='scripts' else HERE
@@ -60,8 +59,51 @@ def promotion(checkpoint,config,data,binding,live):
     return spec,token
 
 
+def target_scope(root,binding):
+    """Only promotion targets ignore the model's generated save timestamp."""
+    model=root.find('./OPNsense/TrafficShaper')
+    if model is not None and model.get('version')=='1.0.3' and 'persisted_at' in model.attrib:
+        if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,9})?',model.get('persisted_at')):
+            raise ValueError('promotion_anchor_changed')
+        del model.attrib['persisted_at']
+    return sqm.runtime_shaper_scope_tree(root,binding)[0]
+
+
+def legacy_scope_matches(root,receipt,directory=Path('/conf/backup')):
+    """RC1/2 pinned the previous timestamp in the target hash. Only recover
+    that one attribute from a matching backup. Never restore backup XML."""
+    import stat
+    model=root.find('./OPNsense/TrafficShaper')
+    if model is None or model.get('version')!='1.0.3':
+        return False
+    try:
+        paths=sorted((p for p in directory.iterdir() if re.fullmatch(
+            r'config-[0-9]+(?:\.[0-9]+)?\.xml',p.name)),reverse=True)[:8]
+    except OSError:
+        return False
+    for path in paths:
+        try:
+            with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+                info=os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size>sqm.CONFIG_LIMIT:
+                    continue
+                old=sqm._parse_shaper_config(f.read(sqm.CONFIG_LIMIT+1))
+            old_hash,persistent=sqm.runtime_shaper_scope_tree(old,receipt['binding'])
+            if (old_hash!=receipt['before_scope'] or
+                    sqm.configured_binding_rates(persistent,receipt['binding'])!=tuple(receipt['before_kbit'])):
+                continue
+            stamp=old.find('./OPNsense/TrafficShaper').get('persisted_at')
+            if stamp is None:
+                return False
+            model.set('persisted_at',stamp)
+            return sqm.runtime_shaper_scope_tree(root,receipt['binding'])[0]==receipt['after_scope']
+        except (OSError,ValueError,RecursionError):
+            continue
+    return False
+
+
 def expected_scope(data,spec):
-    root=ET.fromstring(data)
+    root=sqm._parse_shaper_config(data)
     for i,pair in enumerate(spec['binding']['pairs']):
         if spec['before_kbit'][i]==spec['after_kbit'][i]:
             continue
@@ -71,7 +113,7 @@ def expected_scope(data,spec):
             raise ValueError('pipe_shape_changed')
         nodes[0].find('bandwidth').text=str(spec['after_kbit'][i])
         nodes[0].find('bandwidthMetric').text='Kbit'
-    return sqm.runtime_shaper_scope_tree(root,spec['binding'])[0]
+    return target_scope(root,spec['binding'])
 
 
 def check_native_root():
@@ -119,10 +161,12 @@ def pending_observation(receipt,data,live,route,binding,rc_revision,interface):
     before,after=tuple(r['before_kbit']),tuple(r['after_kbit'])
     if scope==r['before_scope'] and configured==before and rates==before:
         outcome='original_anchor_verified'
-    elif scope==r['after_scope'] and configured==after and rates==before:
-        outcome='saved_apply_required'
-    elif scope==r['after_scope'] and configured==after and rates==after:
-        outcome='promoted_anchor_verified'
+    elif configured==after and rates in (before,after):
+        root=sqm._parse_shaper_config(data)
+        if (target_scope(root,binding)!=r['after_scope'] and scope!=r['after_scope'] and
+                not legacy_scope_matches(root,r)):
+            raise ValueError('promotion_anchor_changed')
+        outcome='saved_apply_required' if rates==before else 'promoted_anchor_verified'
     else:
         raise ValueError('promotion_anchor_changed')
     # The completion token also pins current full configuration bytes. An
