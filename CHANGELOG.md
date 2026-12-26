@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.0-rc4 — controlled target candidate (not released)
+- Show Stop history progress, checkpoint estimate, threshold and remaining daily cooldown in Settings and trial reports. Reuse the same 16-window continuity checks for the final stopped decision.
+- Distinguish a mismatched report checkout from a recovery fault. Add recent CPU, call rates and write deltas across contiguous recorded windows. Round log display only.
+- After four successful automatic Apply responses, allow up to three additional reads of an unchanged pending state. Never replay a mutation or accept changed evidence.
+- Avoid unused stderr pipes on routine read-only network queries. Preserve command failures, timeouts and write diagnostics.
+
 ## 1.18.0-rc3 — controlled target candidate (not released)
 - Account for generated TrafficShaper 1.0.3 persisted_at only in promotion target checks. Verify older pending target hashes using the prior timestamp from a matching bounded backup. Never restore a backup or replay a save.
 

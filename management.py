@@ -583,6 +583,7 @@ def main():
                         revision=revision(data),running=active,
                         recovery_offer=None if active else recovery_offer(state,data),
                         recovery_pending=recovery_pending(state),reload_pending=sqm.reload_pending(state),setup_state=setup_state(state),
+                        stop_progress=sqm.stop_progress(state,time.time()) if active else None,
                         stop_save=sqm.stop_result_projection(state,time.time()),
                         promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
         else:

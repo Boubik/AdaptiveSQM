@@ -622,3 +622,10 @@ stopLog.control("log-type").val("lifecycle");stopLog.control("log-filter").val("
 stopLog.event("log-type","change");
 assert.match(stopLog.control("log-count").label,/3 matching/);
 console.log("Supervisor stop and fault classification regression passed");
+
+const readinessUI=harness({},settings.match(/<script>([\s\S]*?)<\/script>/)[1]);
+readinessUI.requests[0].success({...validSettingsReply,running:true,
+    stop_policy:{enabled:true,active:true,auto_apply:true,revision:"b".repeat(64)},
+    stop_progress:{initial_mbps:[204.1,32.3],target_mbps:[206.6,33.8],
+        windows:16,span_seconds:905,cooldown_seconds:61,reason:"cooldown"}});
+assert.match(readinessUI.control("stop-progress").label,/206.6 \/ 33.8.*16\/16.*Cooldown 2 min.*Automatic Apply on/);

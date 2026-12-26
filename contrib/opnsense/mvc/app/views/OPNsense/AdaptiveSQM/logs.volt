@@ -14,6 +14,10 @@ $(function(){
     var recovery=["isolated_operating_resume","isolated_operating_checkpoint","isolated_measurement_resync","isolated_controller_retry","isolated_probe_rollback","isolated_calibration_recovery","isolated_calibration_checkpoint","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","isolated_boot_recovery_wait","recovery","restored",
         "restore_failed","wan_suspended","wan_wait_retry","wan_reconnect_wait","wan_readiness_restored",
         "probe_quorum_missing","probe_quorum_restored","watchdog_timeout","watchdog_recovery_timeout"];
+    function displayValue(v){
+        if(Array.isArray(v)){return v.map(displayValue).join(", ");}
+        return Number.isFinite(v) && !Number.isInteger(v)?String(Number(v.toFixed(3))):String(v);
+    }
     function render(){
         var query=String($("#asqm-log-filter").val()||"").toLowerCase();
         var type=$("#asqm-log-type").val();
@@ -22,7 +26,7 @@ $(function(){
         if([25,50,100].indexOf(size)<0){size=25;}
         rows.slice().reverse().forEach(function(r){
             var rate=Array.isArray(r.limit_mbps)?r.limit_mbps.join(" / "):"—";
-            var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+String(r[k]);}).join(" · ");
+            var details=Object.keys(r).filter(function(k){return ["ts","event","limit_mbps"].indexOf(k)<0;}).map(function(k){return k+": "+displayValue(r[k]);}).join(" · ");
             if(type==="learning" && ["isolated_learned_decision","isolated_learned_rates","isolated_operating_checkpoint","isolated_operating_resume","isolated_rate_bounds","isolated_configured_reset"].indexOf(r.event)<0){return;}
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery","isolated_learned_decision","isolated_operating_resume"].indexOf(r.event)<0){return;}
             var supervisorFault=r.event==="supervisor_finished" && r.fault===true;

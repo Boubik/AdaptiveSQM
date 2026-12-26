@@ -12,6 +12,38 @@ import adaptive_sqm as sqm
 
 
 class TrialReportTests(unittest.TestCase):
+    def test_read_only_descriptors_preserve_write_errors(self):
+        import subprocess
+        with patch.object(sqm,"IFACE","igc0"),patch.object(sqm.subprocess,"check_output",return_value="ok") as run:
+            for cmd in (('/sbin/route','-n','get','-inet','1.1.1.1'),('/sbin/ifconfig','igc0'),
+                        ('/sbin/ipfw','list'),('/sbin/ipfw','sched','show'),('/sbin/ipfw','queue','show')):
+                self.assertEqual(sqm.run(*cmd),'ok')
+                self.assertEqual(run.call_args.kwargs['stderr'],subprocess.DEVNULL)
+            sqm.run('/sbin/ipfw','pipe','10000','config','bw','155000Kbit/s')
+            self.assertEqual(run.call_args.kwargs['stderr'],subprocess.PIPE)
+            run.side_effect=subprocess.CalledProcessError(1,'route')
+            with self.assertRaises(subprocess.CalledProcessError):
+                sqm.run('/sbin/route','-n','get','-inet','1.1.1.1')
+
+    def test_recent_cpu_resets_and_gap(self):
+        status=dict(version=sqm.VERSION,worker_pid=123,supervisor_pid=456,phase='running')
+        rows=[dict(status,mode='apply_service',updated_at=100+i*60,worker_elapsed_seconds=50+i*60,
+                   worker_cpu_seconds=2+i*3,samples_total=45+i*58,writes_total=i,
+                   subprocess_calls_total={name:10+i*60 for name in sqm.NATIVE_COMMANDS}) for i in range(4)]
+        with patch.object(sqm,'read_history',return_value=rows):
+            recent=trial.recent_performance(None,status,285)
+            self.assertEqual(recent['cpu_percent_one_core'],5)
+            self.assertEqual(recent['samples'],174)
+            self.assertEqual(recent['commands_per_second'],5)
+            rows[1]['worker_pid']=222
+            self.assertEqual(trial.recent_performance(None,status,285)['windows'],2)
+            rows[2]['updated_at']-=30
+            self.assertIsNone(trial.recent_performance(None,status,285))
+            rows[2]['updated_at']+=30
+            rows[2]['subprocess_calls_total']['ping']=999
+            self.assertIsNone(trial.recent_performance(None,status,285))
+            self.assertIsNone(trial.recent_performance(None,status,400))
+
     def test_compact_retains_cause_across_terminal_and_lifecycle_noise(self):
         cause=dict(event='isolated_runtime_fault',reason='evidence_freshness_expired')
         stop=dict(event='supervisor_finished',fault=True,reason='unresolved_recovery')
@@ -80,6 +112,9 @@ class TrialReportTests(unittest.TestCase):
                         row=trial.report(state,state/'installed.json',1000.)
                     self.assertEqual(row['report_version'],sqm.VERSION)
                     self.assertIs(row['report_version_matches'],match)
+                    if match is False:
+                        self.assertEqual(row['health']['state'],'report_version_mismatch')
+                        self.assertIn('unknown',trial.brief_report(row)['warning'])
                     self.assertIs(trial.brief_report(row)['report_version_matches'],match)
 
     def test_report_exposes_only_boot_provenance_presence(self):

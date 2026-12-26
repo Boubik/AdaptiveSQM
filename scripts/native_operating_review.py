@@ -210,7 +210,7 @@ APPLY_STEPS=(('template','reload','OPNsense/Shaper'),
              ('template','reload','OPNsense/IPFW'),('shaper','reload'),('ipfw','reload'))
 
 
-def apply_saved(saved,read,check,finish):
+def apply_saved(saved,read,check,finish,*,wait=time.sleep):
     """Only invoked inline after a new successful save. No replay from disk."""
     if saved['state']=='saved_apply_required':
         if read()!=saved:
@@ -226,11 +226,19 @@ def apply_saved(saved,read,check,finish):
                 raise ValueError('apply_uncertain_'+str(index)) from exc
     elif saved['state']!='promoted_anchor_verified':
         raise ValueError('promotion_anchor_changed')
-    check()
-    applied=read()
-    if applied['state']!='promoted_anchor_verified':
-        raise ValueError('apply_uncertain')
-    return finish(applied['confirmation_token'])
+    # Some backends acknowledge a reload before both pipes are visible.
+    # Only an exact, unchanged saved observation can justify another read.
+    # No lock is held during these sleeps. Never repeat configctl or save.
+    for delay in (0,0.25,0.5,1.0):
+        if delay:
+            wait(delay)
+        check()
+        applied=read()
+        if applied['state']=='promoted_anchor_verified':
+            return finish(applied['confirmation_token'])
+        if applied!=saved or saved['state']!='saved_apply_required':
+            break
+    raise ValueError('apply_uncertain')
 
 
 def finish_review(path,receipt,confirmation,read,guard):
@@ -277,23 +285,7 @@ def stable_stop(status,stop,history,spec,now,last=None):
     if not any(abs(x-y)*100>=3*x for x,y in zip(before,after)):
         raise ValueError('change_below_threshold')
     target=[v/1000 for v in after]
-    if len(history)!=16:
-        raise ValueError('stable_history_required')
-    prev=None
-    for row in history:
-        at=row.get('updated_at')
-        agg=row.get('aggregate')
-        if (row.get('version')!=sqm.VERSION or row.get('supervisor_pid')!=pid or
-                row.get('mode')!='apply_service' or row.get('baseline_ready') is not True or
-                row.get('probe_quorum') is not True or row.get('limit_mbps')!=target or
-                type(at) not in (int,float) or not 0<=stamp-at<=1200 or
-                (prev is not None and not 55<=at-prev<=75) or
-                type(agg) is not dict or agg.get('limit_min_mbps')!=target or
-                agg.get('limit_max_mbps')!=target or type(agg.get('samples')) is not int or
-                not 40<=agg['samples']<=80):
-            raise ValueError('stable_history_required')
-        prev=at
-    if stamp-prev>90 or prev-history[0]['updated_at']<900:
+    if len(history)!=16 or not sqm.stop_history_progress(history,pid,target,stamp)['stable']:
         raise ValueError('stable_history_required')
     return session
 

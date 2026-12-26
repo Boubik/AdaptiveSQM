@@ -281,6 +281,47 @@ def last_stop_projection(state,now,status=None):
                 outcome=projected,note='Historical terminal outcome only; comparison is to the reported session, not current health or sender verification.')
 
 
+def recent_performance(state,status,now):
+    """Difference cumulative CPU and command counters over contiguous minutes."""
+    try:
+        if status.get('phase')!='running' or status.get('version')!=sqm.VERSION:
+            return None
+        rows=[]
+        for row in reversed(sqm.read_history(state,16)):
+            if (row.get('version')!=sqm.VERSION or row.get('mode')!='apply_service' or
+                    any(type(row.get(k)) is not int or row[k]<=1 or row[k]!=status.get(k)
+                        for k in ('worker_pid','supervisor_pid')) or
+                    not 0<=now-row['updated_at']<=1200 or
+                    (not rows and now-row['updated_at']>90) or
+                    (rows and not 55<=rows[-1]['updated_at']-row['updated_at']<=75)):
+                break
+            calls=row['subprocess_calls_total']
+            if type(calls) is not dict or set(calls)!=set(sqm.NATIVE_COMMANDS):
+                break
+            nums=[row[k] for k in ('worker_elapsed_seconds','worker_cpu_seconds')]
+            counts=[row['samples_total'],row['writes_total']]+[calls[k] for k in sqm.NATIVE_COMMANDS]
+            if (any(type(x) not in (int,float) or not 0<=x<=2**53-1 for x in nums) or
+                    any(type(x) is not int or not 0<=x<=2**53-1 for x in counts)):
+                break
+            values=nums+counts
+            if rows and (not 55<=previous[0]-values[0]<=75 or previous[2]<=values[2] or
+                         any(a<b for a,b in zip(previous,values))):
+                break
+            if not rows:
+                newest=values
+            previous=values
+            rows.append(row)
+        if len(rows)<2:
+            return None
+        elapsed,cpu,samples,writes,*counts=[a-b for a,b in zip(newest,previous)]
+        return dict(windows=len(rows),elapsed_seconds=round(elapsed,2),
+                    cpu_percent_one_core=round(100*cpu/elapsed,2),samples=samples,writes=writes,
+                    commands_per_second=round(sum(counts)/elapsed,3),
+                    calls_per_second={k:round(v/elapsed,3) for k,v in zip(sqm.NATIVE_COMMANDS,counts)})
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError,OverflowError):
+        return None
+
+
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     now=time.time() if now is None else now
     state=Path(state)
@@ -294,7 +335,10 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     version=installed.get('version')
     if type(version) is not str or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?',version):
         version=None
-    health=sqm.runtime_health(state,now)
+    mismatch=version is not None and version!=sqm.VERSION
+    health=(dict(state='report_version_mismatch',ready=False,phase=None,baseline_ready=None,
+                 probe_quorum=None,version=sqm.VERSION,schema=1,wait_reason=None)
+            if mismatch else sqm.runtime_health(state,now))
     status=read(state/'status.json')
     phase=status.get('phase')
     envelope=read(state/'isolated-metrics.json')
@@ -341,6 +385,9 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_fault=diagnostics.fault_summary(state),last_stop=last_stop_projection(state,now,status),
                 learned_rates=learned_projection(state,now),operating_rates=operating_projection(state,now),
+                warning='Use the report from the installed release. Health is unknown.' if mismatch else None,
+                recent_performance=None if mismatch else recent_performance(state,status,now),
+                stop_progress=None if mismatch else sqm.stop_progress(state,now),
                 stop_save=sqm.stop_result_projection(state,now),
                 pause_history=pause_history,promotion_handoff=sqm.promotion_handoff_projection(state),
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
@@ -355,7 +402,7 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','error')
+          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','warning','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None

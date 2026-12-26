@@ -56,7 +56,7 @@ $(function () {
         $(".asqm-rate-policy-text").text(text);
         $(".asqm-rate-policy-info").attr("title",text);
     }
-    function unknown(){recoveryOffer=null;$("#asqm-last-save").text("Unknown");stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
+    function unknown(){$("#asqm-stop-progress").text("Unknown");recoveryOffer=null;$("#asqm-last-save").text("Unknown");stopPolicy=null;$("#asqm-policy-status").text("Unknown");policyHelp(null);revision=null;running=null;recovery=null;setup=null;reload=null;$("#asqm-setup-state").text("Unknown");$("#asqm-service-state").text("Unknown").removeClass("label-success label-danger");}
     // Never retain a previously valid revision or partially load a malformed reply.
     function validReply(r){
         return r && r.status==="ok" && typeof r.revision==="string" &&
@@ -92,6 +92,27 @@ $(function () {
         fields.forEach(function(k){$("#asqm-setting-"+k).prop("disabled",busy || !revision || (running!==false && !canApply()));});
         $("#asqm-settings select.selectpicker").selectpicker("refresh");
     }
+    function progressText(p,active){
+        if(!active){return "Available during active operation";}
+        if(!p){return "Waiting for fresh status";}
+        if(p.reason==="checkpoint_missing"){return "Waiting for a saved checkpoint";}
+        if(p.reason==="already_attempted"){return "Already attempted in this session";}
+        function pair(v){return Array.isArray(v) && v.length===2 &&
+            v.every(function(x){return Number.isFinite(x) && x>0 && x<=2000;});}
+        if(!pair(p.initial_mbps) || !pair(p.target_mbps) || !Number.isInteger(p.windows) ||
+           p.windows<0 || p.windows>16 || !Number.isInteger(p.span_seconds) || p.span_seconds<0 ||
+           !Number.isInteger(p.cooldown_seconds) || p.cooldown_seconds<0){return "Unavailable";}
+        var messages={pending:"Pending Apply review",unsettled:"Waiting for a settled checkpoint",
+            cooldown:"Daily limit",small:"Below 3% change",stability:"Waiting for stable rates",
+            check_on_stop:"History criteria met. Final checks on Stop"};
+        var parts=["Initial "+p.initial_mbps.join(" / ")+" → saved target "+p.target_mbps.join(" / ")+" Mbit/s",
+            p.windows+"/16 stable windows ("+Math.floor(p.span_seconds/60)+" min)",
+            Object.prototype.hasOwnProperty.call(messages,p.reason)?messages[p.reason]:"Unavailable"];
+        if(p.cooldown_seconds){parts.push("Cooldown "+Math.ceil(p.cooldown_seconds/60)+" min");}
+        if(!stopPolicy || !stopPolicy.active){parts.push("Automatic save inactive");}
+        else {parts.push(stopPolicy.auto_apply?"Automatic Apply on":"Manual Apply");}
+        return parts.join(" · ");
+    }
     function load(){
         if(busy){return;}
         busy=true;buttons();
@@ -110,6 +131,7 @@ $(function () {
             $("#asqm-policy-toggle").text(stopPolicy && stopPolicy.enabled?"Disable":"Enable");
             $("#asqm-policy-status").text(!stopPolicy?"Unavailable":stopPolicy.active?"Enabled":
                 stopPolicy.enabled?"Inactive after settings change. Disable and enable again.":"Disabled");
+            $("#asqm-stop-progress").text(progressText(r.stop_progress,r.running));
             revision=r.revision;running=r.running;
             recovery=typeof r.recovery_pending==="boolean" ? r.recovery_pending : null;
             setup=r.setup_state;
@@ -210,6 +232,8 @@ $(function () {
                     <button id="asqm-policy-toggle" class="btn btn-default btn-sm" disabled>Enable</button>
                     <button id="asqm-auto-apply" class="btn btn-default btn-sm" disabled>Enable automatic Apply</button>
                     <p class="help-block">Explicit Stop only. Requires isolated active mode and disabled autostart. Saves after 15 stable minutes and a 3% change, at most once daily. Automatic Apply also reloads IPFW. If disabled or verification fails, inspect the pending save via CLI before restart. Changing settings can deactivate this option.</p></td></tr>
+                <tr><td>Stop save estimate</td><td><span id="asqm-stop-progress">Unknown</span>
+                    <div class="help-block">At refresh only. Final checks include current binding, checkpoint scope, live limits and a clean Stop.</div></td></tr>
                 <tr><td>Last automatic save attempt</td><td id="asqm-last-save">Unknown</td></tr>
                 <tr><td>Service actions</td><td>
                     <span id="asqm-service-actions" class="btn-group">

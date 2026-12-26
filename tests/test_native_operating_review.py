@@ -17,6 +17,42 @@ from test_setup import config,live
 
 
 class OperatingReviewTests(unittest.TestCase):
+    def test_stop_progress_read_only_and_daily_limit(self):
+        status,_,rows,spec=self.auto_fixture()
+        state=self.path.parent
+        target=rows[-1]['limit_mbps']
+        sqm.atomic_json(state/'status.json',dict(status,phase='running'))
+        journal=dict(initial=[155.,30.],allowed=[target])
+        sqm.atomic_json(state/'recovery.json',journal)
+        sqm.atomic_json(self.path,dict(schema=1,scope='d'*64,entries=[
+            dict(rate_kbit=v,confirmed_at=99900) for v in spec['after_kbit']]))
+        import json
+        for name,part in [('history.previous.jsonl',rows[:7]),('history.jsonl',rows[7:])]:
+            path=state/name
+            path.write_text(''.join(json.dumps(r)+'\n' for r in part))
+            path.chmod(0o600)
+        snapshot=lambda:{f.name:f.read_bytes() for f in state.iterdir()}
+        before=snapshot()
+        result=sqm.stop_progress(state,100000)
+        self.assertEqual(result['reason'],'check_on_stop')
+        self.assertEqual(result['windows'],16)
+        self.assertEqual(before,snapshot())
+        self.assertNotIn(status['runtime_session'],str(result))
+        self.assertIsNone(sqm.stop_progress(state,100031))
+        sqm.atomic_json(state/'last-operating-attempt.json',dict(session='a'*64,attempted_at=99900))
+        self.assertEqual(sqm.stop_progress(state,100000)['cooldown_seconds'],86300)
+        sqm.atomic_json(state/'recovery.json',dict(journal,unconfirmed_increase=True))
+        self.assertEqual(sqm.stop_progress(state,100000)['reason'],'unsettled')
+
+    def test_stop_progress_suffix_breaks_at_changed_window(self):
+        _,_,rows,_=self.auto_fixture()
+        check=lambda:sqm.stop_history_progress(rows,128,[204.1,31.7],100000)
+        rows[6]['aggregate']['limit_max_mbps']=[209.,31.7]
+        self.assertEqual(check()['windows'],9)
+        rows[-1]['probe_quorum']=False
+        self.assertEqual(check()['windows'],0)
+        self.assertFalse(check()['stable'])
+
     def test_promotion_timestamp_and_legacy_receipt(self):
         def stamp(data,value):
             return data.replace(b'<TrafficShaper ',b'<TrafficShaper persisted_at="'+value+b'" ')
@@ -303,7 +339,7 @@ class OperatingReviewTests(unittest.TestCase):
             finish=Mock()
             with patch.object(review.subprocess,'run',side_effect=[ok]*failed+[Mock(returncode=0,stdout='ERR')]) as run:
                 with self.assertRaisesRegex(ValueError,'apply_uncertain'):
-                    review.apply_saved(saved,lambda:saved,Mock(),finish)
+                    review.apply_saved(saved,lambda:saved,Mock(),finish,wait=Mock())
                 self.assertEqual(run.call_count,failed+1)
                 finish.assert_not_called()
         with patch.object(review.subprocess,'run',return_value=ok) as run:
@@ -323,8 +359,29 @@ class OperatingReviewTests(unittest.TestCase):
                 review.apply_saved(saved,lambda:saved,Mock(side_effect=[None,ValueError('settings_changed')]),finish)
             self.assertEqual(run.call_count,1)
             with self.assertRaisesRegex(ValueError,'apply_uncertain'):
-                review.apply_saved(saved,lambda:saved,Mock(),finish)
+                review.apply_saved(saved,lambda:saved,Mock(),finish,wait=Mock())
             self.assertEqual(finish.call_count,2)
+
+    def test_delayed_apply_rechecks_only_unchanged_pending(self):
+        saved=dict(state='saved_apply_required',confirmation_token='old')
+        after=dict(state='promoted_anchor_verified',confirmation_token='new')
+        for observations,delays,success in (
+                ([saved,saved,saved,after],[.25,.5],True),
+                ([saved,dict(saved,confirmation_token='drift')],[],False),
+                ([saved]*5,[.25,.5,1.],False)):
+            finish=Mock()
+            waits=[]
+            read=Mock(side_effect=observations)
+            with patch.object(review.subprocess,'run',return_value=Mock(returncode=0,stdout='OK')) as run:
+                if success:
+                    review.apply_saved(saved,read,Mock(),finish,wait=waits.append)
+                    finish.assert_called_once_with('new')
+                else:
+                    with self.assertRaisesRegex(ValueError,'apply_uncertain'):
+                        review.apply_saved(saved,read,Mock(),finish,wait=waits.append)
+                    finish.assert_not_called()
+                self.assertEqual(waits,delays)
+                self.assertEqual(run.call_count,4)
 
     def test_php_root_preflight(self):
         with patch.object(review.subprocess,"run") as run:

@@ -472,3 +472,28 @@ elapsed milliseconds per invocation for ping, route, ifconfig, netstat and
 ipfw. Concurrent calls may overlap. Elapsed time includes waiting and does
 not measure command CPU. Missing counters or timings show as unavailable.
 No additional probes or shaper calls are issued by the live action.
+
+### Stop progress and recent performance (1.18.0-rc4)
+
+Refresh Settings or use the matching checkout's read-only report:
+```sh
+/usr/local/bin/python3 -B scripts/native_trial_report.py --brief
+```
+
+The Stop estimate uses the journal's initial pair and the stored, age-eligible
+checkpoint (initial value for an absent direction). It does not read live IPFW
+or verify checkpoint scope. A checkpoint may lag the live rate. A pending
+transaction, stale status, tentative change, cooldown or a difference below
+3 percent in both directions can prevent a save. Even with 16 qualifying
+windows spanning at least 900 seconds, Stop must independently revalidate the
+session, binding, policy, checkpoint and shaper. Refresh after changing policy.
+An unavailable estimate never overrides a Stop decision.
+
+Recent performance uses differences between cumulative counters in at most
+16 contiguous minute records, including rotated history. It measures broker
+and reaped child CPU as a percentage of one core. The sample and write counts
+cover only the interval between the oldest and newest accepted records.
+Gaps, process changes and counter resets break the interval. No additional
+traffic, native commands or periodic disk writes are required for these fields.
+A report version mismatch makes health unknown. Run the matching checkout
+with --expect-commit before diagnosing an apparent fault.

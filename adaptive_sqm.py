@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0-rc3"
+VERSION = "1.18.0-rc4"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -52,9 +52,14 @@ def run(*args, timeout=2):
         COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
     started=time.monotonic()
     try:
-        return subprocess.check_output(args, text=True, timeout=timeout,
-                                       stderr=(subprocess.DEVNULL if args[0] in ('/sbin/ping','/usr/bin/netstat')
-                                               else subprocess.PIPE), env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin', 'LC_ALL':'C'})
+        quiet=(args[0] in ('/sbin/ping','/usr/bin/netstat') or
+               (len(args)==5 and args[:4]==('/sbin/route','-n','get','-inet')) or
+               (len(args)==2 and args[0]=='/sbin/ifconfig' and args[1] in (IFACE,'-l')) or
+               args in (('/sbin/ipfw','list'),('/sbin/ipfw','queue','show'),
+                        ('/sbin/ipfw','sched','show')))
+        return subprocess.check_output(args,text=True,timeout=timeout,
+            stderr=subprocess.DEVNULL if quiet else subprocess.PIPE,
+            env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'})
     finally:
         if command in NATIVE_COMMANDS:
             elapsed=max(0.,time.monotonic()-started)
@@ -1005,6 +1010,97 @@ STOP_RESULTS={
     **{'step_'+str(i):'Apply interrupted at '+name+'. Inspect pending state.'
        for i,name in enumerate(('Shaper template','IPFW template','Shaper reload','IPFW reload'))}
 }
+
+
+def stop_history_progress(history,pid,target,stamp):
+    """Count only the newest contiguous suffix of complete stable windows."""
+    newest=previous=None
+    count=0
+    for row in reversed(history[-16:]):
+        at=row.get('updated_at')
+        agg=row.get('aggregate')
+        if (row.get('version')!=VERSION or type(row.get('supervisor_pid')) is not int or
+                row['supervisor_pid']!=pid or row.get('mode')!='apply_service' or
+                row.get('baseline_ready') is not True or row.get('probe_quorum') is not True or
+                row.get('limit_mbps')!=target or type(at) not in (int,float) or
+                not 0<=stamp-at<=1200 or
+                (previous is not None and not 55<=previous-at<=75) or
+                type(agg) is not dict or agg.get('limit_min_mbps')!=target or
+                agg.get('limit_max_mbps')!=target or type(agg.get('samples')) is not int or
+                not 40<=agg['samples']<=80):
+            break
+        if newest is None:
+            if stamp-at>90:
+                break
+            newest=at
+        previous=at
+        count+=1
+    span=newest-previous if count else 0
+    return dict(windows=count,span_seconds=int(span),stable=count==16 and span>=900)
+
+
+def stop_progress(state,now):
+    """Advisory only. Never authorize a write from a history or state file."""
+    state=Path(state)
+    try:
+        status=bounded_private_json(state/'status.json',16384)
+        pid=status.get('supervisor_pid')
+        session=status.get('runtime_session')
+        if (status.get('phase')!='running' or status.get('version')!=VERSION or
+                status.get('runtime')!='isolated' or status.get('mode')!='active' or
+                type(pid) is not int or pid<=1 or not re.fullmatch('[a-f0-9]{64}',session) or
+                type(status.get('updated_at')) not in (int,float) or
+                not 0<=now-status['updated_at']<=30):
+            return None
+        journal=bounded_private_json(state/'recovery.json',65536)
+        initial=journal['initial']
+        if (type(initial) is not list or len(initial)!=2 or
+                any(type(v) not in (int,float) or not 0<v<=TECH_MAX for v in initial)):
+            return None
+        before=[creation_rate(v) for v in initial]
+        after=before.copy()
+        try:
+            checkpoint=bounded_private_json(state/'operating-rates.json',4096)
+        except FileNotFoundError:
+            return dict(reason='checkpoint_missing')
+        if (type(checkpoint['schema']) is not int or checkpoint['schema']!=1 or
+                not re.fullmatch('[a-f0-9]{64}',checkpoint['scope']) or
+                type(checkpoint['entries']) is not list or len(checkpoint['entries'])!=2):
+            return None
+        for i,entry in enumerate(checkpoint['entries']):
+            if entry is None:
+                continue
+            rate=entry['rate_kbit']
+            at=entry['confirmed_at']
+            if (type(rate) is not int or not observable_rate_kbit(rate) or
+                    type(at) not in (int,float) or not 0<=at<=now):
+                return None
+            if now-at<=LEARNED_RATE_MAX_AGE:
+                after[i]=rate
+        target=[v/1000 for v in after]
+        cooldown=0
+        try:
+            last=bounded_private_json(state/'last-operating-attempt.json',1024)
+        except FileNotFoundError:
+            pass
+        else:
+            if (set(last)!={'session','attempted_at'} or
+                    not re.fullmatch('[a-f0-9]{64}',last['session']) or
+                    type(last['attempted_at']) not in (int,float) or not 0<=last['attempted_at']<=now):
+                return None
+            cooldown=max(0,math.ceil(last['attempted_at']+86400-now))
+            if last['session']==session:
+                return dict(reason='already_attempted')
+        progress=stop_history_progress(read_history(state,16),pid,target,now)
+        changed=any(abs(x-y)*100>=3*x for x,y in zip(before,after))
+        reason=('pending' if reload_pending(state) else
+                'unsettled' if 'unconfirmed_increase' in journal or journal.get('allowed')!=[target] else
+                'cooldown' if cooldown else 'small' if not changed else
+                'stability' if not progress['stable'] else 'check_on_stop')
+        return dict(progress,reason=reason,initial_mbps=initial,target_mbps=target,
+                    cooldown_seconds=cooldown,threshold_met=changed)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError,OverflowError):
+        return None
 
 
 def stop_result_projection(state,now):
