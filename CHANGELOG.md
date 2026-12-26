@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.0-rc5 — controlled target candidate (not released)
+- Reduce allocations in the continuous collector for two-direction traffic and three-value RTT medians.
+- Add a stopped counter profile with one indexed netstat endpoint between two native observations. Retain the newest high-water mark across serial sparse trials.
+- Compare counter CPU on adjacent reads in alternating order and report direct reads, CLI reads and discarded mixed intervals in the respective profiles. No change to continuous command sources or write authority.
+
 ## 1.18.0-rc4 — controlled target candidate (not released)
 - Show Stop history progress, checkpoint estimate, threshold and remaining daily cooldown in Settings and trial reports. Reuse the same 16-window continuity checks for the final stopped decision.
 - Distinguish a mismatched report checkout from a recovery fault. Add recent CPU, call rates and write deltas across contiguous recorded windows. Round log display only.

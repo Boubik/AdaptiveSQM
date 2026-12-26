@@ -12,7 +12,6 @@ import hashlib
 import errno
 from dataclasses import dataclass
 import math
-import statistics
 import subprocess
 
 from broker_evidence import fingerprint,snapshot_fields
@@ -251,6 +250,13 @@ class BaselineWindow:
         return self._ordered[int(.2*(len(self._ordered)-1))]
 
 
+def median_three(a,b,c):
+    # Finite RTTs only. Three comparisons without allocating a sorted copy.
+    if a>b:
+        a,b=b,a
+    return b if c>=b else (a if c<a else c)
+
+
 class Collector:
     """Bracket each counter/RTT acquisition with fixed source and native state.
 
@@ -461,13 +467,13 @@ class Collector:
                 raise
             at=self.clock()
             gap=at-old_at
-            light=.5<=gap<=2.5 and all(a>=b for a,b in zip(counters,old))
+            light=.5<=gap<=2.5 and counters[0]>=old[0] and counters[1]>=old[1]
             if light:
-                tentative=tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
+                tentative=((counters[0]-old[0])*8/1e6/gap,(counters[1]-old[1])*8/1e6/gap)
                 tentative_idle=self.idle_traffic(tentative,rates)
                 light=(tentative_idle or
                        (self.lean_demand and self.low_demand_traffic(tentative,rates)))
-            if not light and any(a<b for a,b in zip(counters,old)):
+            if not light and (counters[0]<old[0] or counters[1]<old[1]):
                 self.state(rates)
                 self.previous=None
                 raise ValueError('Counter epoch changed or measurement gap: counter_regressed')
@@ -496,7 +502,7 @@ class Collector:
         reason=None
         if rates!=rates_before:
             reason='rate_epoch'
-        elif any(a<b for a,b in zip(counters,old)):
+        elif (counters[0]<old[0] or counters[1]<old[1]):
             # Never mask a reset with an accompanying timing fault.
             reason='counter_regressed'
         elif not math.isfinite(gap) or gap<0:
@@ -513,8 +519,8 @@ class Collector:
             if reason in ('short_interval','long_interval') and gap<=8:
                 raise CounterTimingFault(message,counters)
             raise ValueError(message)
-        traffic=tentative if light else tuple((a-b)*8/1e6/gap for a,b in zip(counters,old))
-        if any(not math.isfinite(v) or not 0<=v<=100000 for v in traffic):
+        traffic=tentative if light else ((counters[0]-old[0])*8/1e6/gap,(counters[1]-old[1])*8/1e6/gap)
+        if not (0<=traffic[0]<=100000 and 0<=traffic[1]<=100000):
             raise ValueError('Invalid measured traffic')
         try:
             replies=self.probe_replies()
@@ -586,12 +592,12 @@ class Collector:
         ready=sum(len(b)>=15 and v is not None for b,v in zip(self.baseline,replies))>=2
         deltas=[max(0.,v-self.base(b)) for b,v in zip(self.baseline,replies)
                 if v is not None and len(b)>=(15 if ready else 5)]
-        raw=(statistics.median(deltas) if len(deltas)==3 else min(deltas)) if len(deltas)>=2 else None
+        raw=(median_three(*deltas) if len(deltas)==3 else min(deltas)) if len(deltas)>=2 else None
         if raw is None:
             self.recent.clear()
         else:
             self.recent.append(raw)
-        delay=statistics.median(self.recent) if len(self.recent)==3 else None
+        delay=median_three(*self.recent) if len(self.recent)==3 else None
         self.was_idle=idle and ready
         self.was_low_demand=(self.lean_demand and ready and not idle and
                              (light or self.low_demand_traffic(traffic,rates)))

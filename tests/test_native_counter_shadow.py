@@ -593,3 +593,82 @@ class CounterShadowTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             self.assertEqual(result['failed_stage'],'observation')
             self.assertNotIn('native',result)
+
+class ReferenceEndpointTests(unittest.TestCase):
+    def source(self,rows,reference=(15,25),**kw):
+        reader=Mock()
+        reader.collect.side_effect=[dict(schema=1,ifindex=i,counters=[a,b]) for i,a,b in rows]
+        cli=Mock(return_value=reference)
+        return shadow.ReferenceEndpoint(reader,'pppoe0',cli,**kw)
+
+    def test_middle_and_trailing_watermark(self):
+        src=self.source([(7,10,20),(7,20,30),(7,19,30)])
+        self.assertEqual(src.read(),(15,25))
+        self.assertEqual(src.minimum,(20,30))
+        src.cli.check.assert_called_once_with(7)
+        with self.assertRaises(shadow.CounterEpochFault):
+            src.read()
+        self.assertTrue(src.closed)
+        self.assertIsNone(src.reader)
+        self.assertIsNone(src.cli)
+
+    def test_reject_drift_and_malformed_boundaries(self):
+        for reference,last in [((9,25),(7,20,30)),((15,31),(7,20,30)),
+                ((15,25),(8,20,30)),((True,25),(7,20,30)),((15,25),(7,20,2**64))]:
+            src=self.source([(7,10,20),last],reference)
+            with self.assertRaises(shadow.CounterEpochFault):
+                src.read()
+            self.assertFalse(src.last_bracketed)
+            self.assertEqual(src.parity_checks,0)
+        src=self.source([(7,10,20),(7,20,30)])
+        src.cli.check.side_effect=ValueError()
+        with self.assertRaises(shadow.CounterEpochFault):
+            src.read()
+        self.assertTrue(src.closed)
+
+    def test_deadlines_and_forced_refresh(self):
+        src=self.source([(7,15,25)]*8,clock=Mock(side_effect=[0,1,2,3,12,13,14,24]))
+        src.read()
+        src.read(verify=True)
+        src.read()
+        self.assertEqual(src.parity_checks,3)
+        with self.assertRaises(shadow.CounterEpochFault):
+            src.read()
+        self.assertTrue(src.closed)
+
+    def test_epoch_budget(self):
+        from contextlib import nullcontext
+        scope=Mock(interface='pppoe0')
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(shadow.time,'sleep'), patch.object(shadow.sqm,'run') as cli, patch.object(
+                shadow.sqm,'parse_counter_link',return_value=(7,(100,200))):
+            trial=shadow.sparse_trial(reader,scope,20,2,reference_endpoint=True)
+            self.assertEqual((cli.call_count,reader.collect.call_count),(6,26))
+            self.assertEqual(trial['modeled_netstat_calls_saved'],14)
+            self.assertEqual(trial['peak_native_only_run'],4)
+            self.assertEqual(trial['native_reads'],26)
+
+    def test_median_all_orders_and_ties(self):
+        from itertools import product
+        from statistics import median
+        from trusted_measurements import median_three
+        for values in product((0.,0.125,3.,91.),repeat=3):
+            self.assertEqual(median_three(*values),median(values))
+
+    def test_interleaved_cost_and_wrong_link(self):
+        from contextlib import nullcontext
+        scope=Mock(interface='pppoe0')
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(shadow.time,'sleep'), patch.object(shadow.sqm,'run') as cli, patch.object(
+                shadow.sqm,'parse_counter_link',return_value=(7,(100,200))) as parse:
+            trial=shadow.compare_trial(reader,scope,20)
+            self.assertEqual((cli.call_count,reader.collect.call_count),(25,25))
+            self.assertEqual(trial['candidate_netstat_calls'],5)
+            self.assertEqual(trial['control_netstat_calls'],20)
+            parse.side_effect=[(8,(100,200)),(7,(100,200))]
+            with self.assertRaises(ValueError):
+                shadow.compare_trial(reader,scope,20)

@@ -412,7 +412,7 @@ def check_cli_profile_scope(interface,names,route,local):
     return check_cli_scope(interface,names,route,local)
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,paired=False):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,paired=False,reference_endpoint=False):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -435,6 +435,10 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
         raise ValueError('Paired profile requires verified reads')
     if verify_full:
         mode='guarded_counter_paired' if paired else 'guarded_counter_full'
+    if type(reference_endpoint) is not bool or (reference_endpoint and not paired):
+        raise ValueError('Reference endpoints require paired verification')
+    if reference_endpoint:
+        mode='guarded_counter_reference'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -480,7 +484,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     data=shadow.read_source(counters.SOURCE)
                     library=stack.enter_context(native_library.counter_library(data,hashlib.sha256(data).hexdigest(),guard))
                     stage='load'
-                    pinned=counters.PinnedCounter(counters.CounterReader(library),iface,reference,parity_interval=10,max_parity_seconds=10)
+                    adapter=counters.ReferenceEndpoint if reference_endpoint else counters.PinnedCounter
+                    pinned=adapter(counters.CounterReader(library),iface,reference,parity_interval=10,max_parity_seconds=10)
                     stack.callback(pinned.retire)
                 if not echo_native:
                     pool=stack.enter_context(ThreadPoolExecutor(max_workers=3))
@@ -532,11 +537,14 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             with boundary():
                 if counter_native:
                     counter(verify=True)
-                    native_reads=pinned.native_reads
+                    native_reads=pinned.direct_reads if reference_endpoint else pinned.native_reads
+                    if reference.calls!=pinned.parity_checks*(1 if reference_endpoint else 2):
+                        raise ValueError('Reference count mismatch')
                     parity=pinned.parity_checks
                 if acceptance.stopped_observation(lease)!=before:
                     raise ValueError('Stopped state changed')
             result.update(measured,measurement_mode=mode,
+                counter_cli_reads_including_final=reference.calls if counter_native else None,
                 native_counter_reads_including_final=native_reads,counter_cli_parity_checks=parity,
                 probe_rounds=echo_rounds,production_authorization=False,native_backend_active=False)
             result['note']='Stopped guarded laboratory profile; setup and final parity excluded from measurement CPU. Guard commands included during measurement. Sequential load may differ; no write authority or production activation.'
@@ -556,11 +564,13 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-counter-paired-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-counter-paired-poll'],['--native-counter-reference-poll'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode==['--native-counter-paired-poll']:
+    if mode==['--native-counter-reference-poll']:
+        report=native_profile(use_native=False,native_counters=True,verify_full=True,paired=True,reference_endpoint=True)
+    elif mode==['--native-counter-paired-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True,paired=True)
     elif mode==['--native-counter-full-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True)

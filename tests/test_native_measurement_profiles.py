@@ -142,8 +142,11 @@ class MeasurementProfileTests(unittest.TestCase):
         names=('1.1.1.1','8.8.8.8','9.9.9.9')
         output='inet 192.0.2.4'
         route=cli_scope_fingerprint('pppoe0',names,output,(('pppoe0',''),)*3)
-        for counter_native,echo_native,verify_full,paired in ((False,False,False,False),(True,False,False,False),
-                (False,True,False,False),(True,True,False,False),(True,False,True,False),(True,False,True,True)):
+        for counter_native,echo_native,verify_full,paired,inverted in (
+                (False,False,False,False,False),(True,False,False,False,False),
+                (False,True,False,False,False),(True,True,False,False,False),
+                (True,False,True,False,False),(True,False,True,True,False),
+                (True,False,True,True,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -212,15 +215,17 @@ class MeasurementProfileTests(unittest.TestCase):
                     (measurement.subprocess,'run',dict(return_value=Mock())),
                     (measurement,'collect',dict(side_effect=fixture_collect))):
                     stack.enter_context(patch.object(obj,name,**kw))
-                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,paired=paired)
-                self.assertEqual(result['measurement_mode'],'guarded_counter_paired' if paired else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
+                result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,paired=paired,reference_endpoint=inverted)
+                if counter_native:
+                    self.assertEqual(result['counter_cli_reads_including_final'],(1 if inverted else 2)*result['counter_cli_parity_checks'])
+                self.assertEqual(result['measurement_mode'],'guarded_counter_reference' if inverted else 'guarded_counter_paired' if paired else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
                 self.assertFalse(result['production_authorization'])
                 self.assertFalse(result['native_backend_active'])
                 self.assertEqual(result['probe_rounds'],20)
-                self.assertEqual(result['native_counter_reads_including_final'],22 if counter_native else 0)
+                self.assertEqual(result['native_counter_reads_including_final'],44 if inverted else 22 if counter_native else 0)
                 self.assertEqual(result['counter_cli_parity_checks'],22 if verify_full else 4 if counter_native else 0)
                 self.assertEqual(rounds.collect.call_count,20 if echo_native else 0)
                 self.assertEqual(native_echo.freebsd_echo_transport.call_count,int(echo_native))

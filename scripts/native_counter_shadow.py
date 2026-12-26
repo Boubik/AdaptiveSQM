@@ -19,7 +19,7 @@ import native_library
 SOURCE=shadow.ROOT/'contrib/experimental/native_counter_api.c'
 
 
-from native_counter_source import CounterReader,PinnedCounter,CounterEpochFault
+from native_counter_source import CounterReader,PinnedCounter,CounterEpochFault,ReferenceEndpoint
 
 
 def timing(values):
@@ -84,7 +84,7 @@ def combined_cpu():
     return time.process_time()+child.ru_utime+child.ru_stime
 
 
-def sparse_trial(reader,scope,count,epochs=1):
+def sparse_trial(reader,scope,count,epochs=1,*,reference_endpoint=False):
     """Carry only the CLI lower bound and interface identity across epochs."""
     if (type(epochs) is not int or type(count) is not int or
             not 1<=epochs<=10 or not 10*epochs<=count<=100 or count%epochs):
@@ -94,11 +94,15 @@ def sparse_trial(reader,scope,count,epochs=1):
     native=[]
     verified_cpu=[]
     native_cpu=[]
+    if type(reference_endpoint) is not bool:
+        raise ValueError('Invalid counter mode')
+    adapter=ReferenceEndpoint if reference_endpoint else PinnedCounter
+    minimum=None
     gap=peak=parity=total=0
     size=count//epochs
     for epoch in range(epochs):
-        source=PinnedCounter(reader,scope.interface,cli,parity_interval=5,max_parity_seconds=10,
-                             expected_index=cli.index,minimum_counters=cli.minimum)
+        source=adapter(reader,scope.interface,cli,parity_interval=5,max_parity_seconds=10,
+                             expected_index=cli.index,minimum_counters=minimum)
         try:
             for i in range(size):
                 if epoch or i:
@@ -123,13 +127,16 @@ def sparse_trial(reader,scope,count,epochs=1):
                         native_cpu.append(cpu*1000)
                     if gap>4 or (gap and i in (0,size-1)):
                         raise ValueError('Counter parity gap')
+            minimum=source.minimum
             total+=source.native_reads
             parity+=source.parity_checks
         finally:
             source.retire()
-    if total!=count or cli.calls!=2*parity or parity!=len(verified):
+    if total!=count or cli.calls!=(1 if reference_endpoint else 2)*parity or parity!=len(verified):
         raise ValueError('Incomplete sparse counter trial')
-    return dict(samples=count,epochs=epochs,native_reads=total,
+    return dict(samples=count,epochs=epochs,native_reads=total+int(reference_endpoint)*parity,
+                counter_cpu_total_ms=round(sum(verified_cpu)+sum(native_cpu),3),
+                counter_cpu_ms_per_sample=round((sum(verified_cpu)+sum(native_cpu))/count,4),
                 cli_parity_checks=parity,cli_counter_reads=cli.calls,
                 native_only_samples=len(native),peak_native_only_run=peak,
                 modeled_netstat_calls_saved=count-cli.calls,
@@ -138,7 +145,63 @@ def sparse_trial(reader,scope,count,epochs=1):
                 note='Read CPU includes reaped children. Excludes compilation, scope checks and sleeps. No control authority.')
 
 
-def collect(count,*,sparse=False,epochs=1):
+def compare_trial(reader,scope,count):
+    """Time both paths in each stopped observation, alternating order.
+
+    Extra control reads check every direct-only result. Their cost is
+    reported separately and never renews the candidate's parity budget.
+    """
+    if type(count) is not int or not 10<=count<=100:
+        raise ValueError('Invalid comparison budget')
+    baseline=LinkReference(scope.interface)
+    reference=LinkReference(scope.interface)
+    candidate=ReferenceEndpoint(reader,scope.interface,reference)
+    cpu={'cli':[],'candidate':[]}
+    wall={'cli':[],'candidate':[]}
+    minimum=None
+    try:
+        for i in range(count):
+            if i:
+                time.sleep(1)
+            with scope.bracket():
+                for mode in (('cli','candidate') if i%2==0 else ('candidate','cli')):
+                    start=time.monotonic()
+                    before=combined_cpu()
+                    if mode=='cli':
+                        low=high=baseline()
+                    else:
+                        low=candidate.read(verify=i==count-1)
+                        high=candidate.minimum
+                    used=combined_cpu()-before
+                    duration=time.monotonic()-start
+                    if not (0<=used<60 and 0<=duration<10):
+                        raise ValueError('Invalid comparison timing')
+                    if minimum is not None and any(a<b for a,b in zip(low,minimum)):
+                        raise ValueError('Cross-source counter regression')
+                    minimum=high
+                    cpu[mode].append(used*1000)
+                    wall[mode].append(duration*1000)
+                baseline.check(candidate.index)
+        if (baseline.calls!=count or candidate.native_reads!=count or
+                reference.calls!=candidate.parity_checks or not candidate.last_bracketed):
+            raise ValueError('Incomplete comparison')
+        control=sum(cpu['cli'])
+        trial=sum(cpu['candidate'])
+        return dict(samples=count,control_netstat_calls=baseline.calls,
+                    candidate_netstat_calls=reference.calls,direct_reads=candidate.direct_reads,
+                    control_cpu_ms=round(control,3),candidate_cpu_ms=round(trial,3),
+                    cpu_delta_ms_per_sample=round((trial-control)/count,4),
+                    control_wall=timing(wall['cli']),candidate_wall=timing(wall['candidate']),
+                    note='Paired counter reads only. Includes reaped children. Excludes guards, compilation and sleeps. Negative delta means lower candidate CPU.')
+    finally:
+        candidate.retire()
+
+
+def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False):
+    if type(compare) is not bool or (compare and (sparse or type(count) is not int or count<10)):
+        raise ValueError('Invalid comparison mode')
+    if type(reference_endpoint) is not bool or (reference_endpoint and not sparse):
+        raise ValueError('Invalid counter mode')
     if type(sparse) is not bool or type(count) is not int or not (10 if sparse else 1)<=count<=100:
         raise ValueError('Invalid counter shadow sample count')
     if (type(epochs) is not int or not 1<=epochs<=10 or
@@ -161,9 +224,12 @@ def collect(count,*,sparse=False,epochs=1):
             with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),scope.guard) as library:
                 stage='load'
                 reader=CounterReader(library)
-                if sparse:
+                if compare:
+                    stage='comparison'
+                    trial=compare_trial(reader,scope,count)
+                elif sparse:
                     stage='sparse_observation'
-                    trial=sparse_trial(reader,scope,count,epochs)
+                    trial=sparse_trial(reader,scope,count,epochs,reference_endpoint=reference_endpoint)
                 else:
                     reference=LinkReference(interface)
                     index=None
@@ -210,8 +276,10 @@ def collect(count,*,sparse=False,epochs=1):
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
+            if compare:
+                return dict(result,ok=True,mode='paired_comparison',**trial)
             if sparse:
-                return dict(result,ok=True,mode='sparse',**trial)
+                return dict(result,ok=True,mode='reference_endpoint' if reference_endpoint else 'sparse',**trial)
             return dict(result,ok=True,samples=count,native=timing(native_times),
                         cli=timing(cli_times),native_cpu=timing(native_cpu),cli_cpu=timing(cli_cpu),
                         subprocesses_per_native_read=0)
@@ -299,10 +367,14 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--compare',action='store_true',help='Alternate CLI and candidate in each guarded sample')
     modes.add_argument('--sparse',action='store_true',help='lab only, 10–100 samples spaced one second apart')
     modes.add_argument('--owner-epochs',type=int,help='optional serial owner epochs (2–10), samples divisible by epochs')
     parser.add_argument('--sparse-epochs',type=int,default=1,help='independent sparse readers, at least 10 samples each')
+    parser.add_argument('--reference-endpoint',action='store_true',help='Use one indexed netstat between direct reads in sparse trials')
     args=parser.parse_args()
+    if args.reference_endpoint and not args.sparse:
+        parser.error('Reference endpoints require --sparse')
     if (not 1<=args.sparse_epochs<=10 or (args.sparse_epochs!=1 and
             (not args.sparse or args.samples<10*args.sparse_epochs or args.samples%args.sparse_epochs))):
         parser.error('Invalid sparse epoch budget')
@@ -311,12 +383,14 @@ def main():
         parser.error('Invalid serial counter owner budget')
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=100:
         parser.error('Requires root on FreeBSD, stopped service and 1–100 samples')
-    if args.sparse and args.samples<10:
+    if (args.sparse or args.compare) and args.samples<10:
         parser.error('Sparse trial requires at least 10 samples')
     if args.owner_epochs is not None:
         row=collect_owner(args.samples,args.owner_epochs)
+    elif args.compare:
+        row=collect(args.samples,compare=True)
     elif args.sparse:
-        row=collect(args.samples,sparse=True,epochs=args.sparse_epochs)
+        row=collect(args.samples,sparse=True,epochs=args.sparse_epochs,reference_endpoint=args.reference_endpoint)
     else:
         row=collect(args.samples)
     print(json.dumps(row,sort_keys=True,allow_nan=False))

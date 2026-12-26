@@ -497,3 +497,33 @@ Gaps, process changes and counter resets break the interval. No additional
 traffic, native commands or periodic disk writes are required for these fields.
 A report version mismatch makes health unknown. Run the matching checkout
 with --expect-commit before diagnosing an apparent fault.
+
+### RC5 counter trials on FreeBSD
+
+Use a reviewed checkout on a clean stopped target with a compiler. Keep a
+running soak uninterrupted. These commands do not stop the service, resolve
+receipts, apply settings or enable a backend. Run only after resolving any
+pending Stop promotion and verifying that the stopped shaper matches XML.
+
+    /usr/local/bin/python3 -B scripts/native_counter_shadow.py --compare --samples 20
+    /usr/local/bin/python3 -B scripts/native_counter_shadow.py --sparse --reference-endpoint --samples 20 --sparse-epochs 2
+    /usr/local/bin/python3 -B scripts/native_trusted_measurements.py --native-counter-reference-poll
+
+The comparison alternates the order of the normal indexed CLI observation
+and the experimental reader under the same guard. It costs extra netstat
+calls. The control reads never extend the candidate parity deadline.
+Compare total CPU including reaped children. A negative candidate minus
+control delta indicates a saving in the reader only. Repeat under load.
+The sparse trial additionally rotates the reader and carries the final
+direct high-water mark across rotations. At normal cadence the first trial
+uses 5 candidate and 20 control netstats, the second uses 6 candidate
+netstats. Time deadlines can add checks.
+
+The third trial sends probes. Prime, full reads and final verification use
+one CLI endpoint between two same-index direct reads. Only telemetry can
+use direct-only points. A full interval starting on such a point is
+discarded and re-primed. Compare with --native-counter-paired-poll at
+similar load and check counter_endpoint_coverage, counter_transitions_discarded
+and measurement_combined_cpu_ms. Setup and final checks are outside the
+measurement window. Refusal or incomplete coverage precludes adoption.
+The installed continuous service still uses CLI counters.

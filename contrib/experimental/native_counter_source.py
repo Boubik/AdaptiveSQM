@@ -164,3 +164,84 @@ class PinnedCounter:
         return self.read()
 
 
+
+class ReferenceEndpoint(PinnedCounter):
+    """Stopped trial only. Return the independent CLI endpoint on strict reads.
+
+    Sandwich one indexed CLI read between two direct reads. Keep the
+    trailing native high-water mark even though the endpoint is earlier.
+    Native-only telemetry cannot be used to prime a full interval.
+    """
+    def __init__(self,reader,interface,cli,*,parity_interval=5,max_parity_seconds=10,
+                 clock=time.monotonic,expected_index=None,minimum_counters=None):
+        if (parity_interval is None or max_parity_seconds is None or
+                not callable(getattr(cli,'check',None))):
+            raise ValueError('Missing reference guard')
+        super().__init__(reader,interface,cli,parity_interval=parity_interval,
+            max_parity_seconds=max_parity_seconds,clock=clock,
+            expected_index=expected_index,minimum_counters=minimum_counters)
+        self.direct_reads=0
+
+    def _direct(self,index,minimum):
+        row=self.reader.collect(self.interface)
+        if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+                type(row['schema']) is not int or row['schema']!=1 or
+                not integer(row['ifindex'],1,2**32-1) or
+                type(row['counters']) is not list or not pair(row['counters']) or
+                (index is not None and row['ifindex']!=index)):
+            raise ValueError('Invalid native counter identity')
+        values=tuple(row['counters'])
+        if minimum is not None and (values[0]<minimum[0] or values[1]<minimum[1]):
+            raise ValueError('Counter regression')
+        self.direct_reads+=1
+        return row['ifindex'],values
+
+    def _time(self,minimum):
+        now=self.clock()
+        if type(now) not in (int,float) or not math.isfinite(now) or now<minimum:
+            raise ValueError('Counter clock changed')
+        return now
+
+    def read(self,*,verify=False):
+        if self.closed or type(verify) is not bool:
+            raise ValueError('Counter epoch closed or invalid policy')
+        self.last_bracketed=False
+        stage='native_epoch'
+        try:
+            start=self._time(self.last_read_at or 0)
+            strict=(verify or self.index is None or
+                    self.native_reads-self.last_parity_read>=self.parity_interval or
+                    start-self.last_parity_at>=self.max_parity_seconds)
+            stage='native_read'
+            index,low=self._direct(self.index or self.expected_index,self.minimum)
+            result=high=low
+            if strict:
+                stage='cli_parity'
+                result=self.cli()
+                self.cli.check(index)
+                if (type(result) is not tuple or not pair(result) or
+                        result[0]<low[0] or result[1]<low[1]):
+                    raise ValueError('Invalid reference endpoint')
+                stage='native_read'
+                _,high=self._direct(index,result)
+            stage='native_epoch'
+            end=self._time(start)
+            if end-(start if strict else self.last_parity_at)>=self.max_parity_seconds:
+                raise ValueError('Counter parity deadline exceeded')
+            if strict:
+                self.parity_checks+=1
+                self.last_parity_at=start
+                self.last_parity_read=self.native_reads
+            self.last_bracketed=strict
+            self.index,self.minimum,self.previous=index,high,result
+            self.last_read_at=end
+            self.native_reads+=1
+            return result
+        except (ValueError,OSError,RuntimeError,TypeError,KeyError,AttributeError,
+                OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+            self.failure=stage
+            self.retire()
+            raise CounterEpochFault(stage) from exc
+        except BaseException:
+            self.retire()
+            raise
