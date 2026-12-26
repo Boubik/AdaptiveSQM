@@ -55,6 +55,25 @@ class RotationTests(unittest.TestCase):
             self.worker,count=count,stopping=lambda:self.stop,wait=self.wait,
             publish=self.rows.append,progress=lambda:None,worker_budget=kwargs.pop("worker_budget",32),rotate_at=kwargs.pop("rotate_at",20),**kwargs)
 
+    def test_continuous_light_transitions_across_rotations(self):
+        from unittest.mock import Mock
+        c=self.v.collector
+        c.lean_idle=c.lean_demand=c.compact_poll=True
+        c.native_light=Mock(closed=False)
+        c.native_light.read.side_effect=lambda old:self.v.counts
+        c.native_light.probe.return_value=(10.,12.,14.)
+        def wait():
+            self.v.advance((30.,2.) if self.v.now%43==22 else (.5,.5))
+            self.stop=self.v.now>=501
+        self.wait=wait
+        result=self.run_cycle(None,worker_budget=72,rotate_at=60)
+        self.assertTrue(result['restored'])
+        self.assertGreater(len(self.clients),5)
+        self.assertGreater(c.native_light.probe.call_count,300)
+        self.assertLess(len(self.rows),500)
+        self.assertEqual(len(self.rows),sum(self.exits))
+        self.assertFalse(self.v.writes)
+
     def test_idle_startup_resumes_checkpoint_after_fresh_baseline_and_restores_anchor(self):
         self.enable_local_shutdown_fixture()
         notices=[]

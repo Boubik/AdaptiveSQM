@@ -415,3 +415,119 @@ class LeanMeasurementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Projection().project(dict(base,**change),now=1.)
         self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
+
+class LightIntegrationTests(unittest.TestCase):
+    def test_native_telemetry_discard_and_cli_recovery(self):
+        from trusted_measurements import LIGHT_REPRIMED
+        for failure in ('load','counter','echo'):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp:
+                v,client,cycle=LeanMeasurementTests().calibrated(tmp)
+                c=v.collector
+                adapter=Mock(closed=False)
+                c.native_light=adapter
+                adapter.read.side_effect=lambda old:v.counts
+                adapter.probe.return_value=(11.,13.,15.)
+                c.probes=Mock(wraps=c.probes)
+                c.counters=Mock(wraps=c.counters)
+                initial=v.journal()
+                v.advance((.5,.5))
+                self.assertFalse(cycle.step()['full_observation'])
+                c.probes.assert_not_called()
+                c.counters.assert_not_called()
+                sequence=client.sequence
+                if failure=='counter':
+                    adapter.read.side_effect=lambda old:None
+                if failure=='echo':
+                    adapter.probe.return_value=None
+                v.advance((180.,2.) if failure=='load' else (.5,.5))
+                self.assertIs(cycle.step(),LIGHT_REPRIMED)
+                self.assertEqual(client.sequence,sequence)
+                self.assertEqual(v.journal(),initial)
+                self.assertFalse(c.recent)
+                self.assertFalse(c.quality)
+                self.assertTrue(c.calibrated_reference())
+                v.advance((.5,.5))
+                self.assertTrue(cycle.step()['full_observation'])
+                self.assertEqual(client.sequence,sequence+1)
+                self.assertFalse(v.writes)
+
+    def test_native_probe_fault_cannot_hide_route_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=LeanMeasurementTests().calibrated(tmp)
+            adapter=Mock(closed=False)
+            v.collector.native_light=adapter
+            v.advance((.5,.5))
+            adapter.read.return_value=v.counts
+            def change():
+                v.route='d'*64
+            adapter.probe.side_effect=change
+            with self.assertRaises(ValueError):
+                cycle.step()
+            self.assertFalse(v.writes)
+
+    def test_opt_in_and_setup_fallback(self):
+        from types import SimpleNamespace
+        import native_light as light
+        cfg=SimpleNamespace(binding='b'*64,count=None)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(light,'counter_library',side_effect=OSError) as build,patch.object(light,'notice') as notice:
+            state=Path(tmp)
+            path=state/'native-light.json'
+            marker=dict(schema=1,version=light.sqm.VERSION,binding=cfg.binding,mode='light',source=light.digest(b'asset'))
+            for row in (None,dict(marker,version='old'),dict(marker,source='a'*64),dict(marker,schema=True)):
+                if row:
+                    light.sqm.atomic_json(path,row)
+                with light.prepare(b'asset',cfg,state,lambda:None) as reader:
+                    self.assertIsNone(reader)
+            build.assert_not_called()
+            light.sqm.atomic_json(path,marker)
+            with light.prepare(b'asset',cfg,state,lambda:None) as reader:
+                self.assertIsNone(reader)
+            build.assert_called_once()
+            notice.assert_called_once_with('fallback','setup')
+            with self.assertRaises(RuntimeError):
+                with light.prepare(b'asset',cfg,state,Mock(side_effect=RuntimeError)):
+                    self.fail()
+
+    def test_real_adapter_reuses_and_retires_pair(self):
+        import native_light as light
+        from types import SimpleNamespace
+        from contextlib import nullcontext
+        cfg=SimpleNamespace(interface='pppoe0',targets=('1.1.1.1','8.8.8.8','9.9.9.9'))
+        reader=Mock()
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'run'), \
+                patch.object(light.sqm,'parse_counter_link',return_value=(7,(100,200))), \
+                patch.object(light.sqm,'wan_interface_observation',return_value='inet 192.0.2.1') as addr, \
+                patch.object(light.sqm,'route_from_observation',return_value='a'*64),patch.object(light,'notice'), \
+                patch.object(light,'freebsd_echo_transport',return_value=nullcontext(Mock())) as open_echo, \
+                patch.object(light,'EchoSource') as source:
+            source.return_value.return_value=(1.,2.,3.)
+            pair=light.Light(reader,cfg,'a'*64)
+            for _ in range(3):
+                self.assertEqual(pair.read((99,199)),(100,200))
+                self.assertEqual(pair.probe(),(1.,2.,3.))
+            open_echo.assert_called_once()
+            addr.return_value='inet 192.0.2.2'
+            self.assertIsNone(pair.probe())
+            self.assertTrue(pair.closed)
+            self.assertTrue(pair.counter.closed)
+            self.assertIsNone(pair.read((99,199)))
+            source.return_value.retire.assert_called_once()
+
+    def test_stopped_selector_requires_exact_installed_source(self):
+        import native_light_policy as selector
+        from contextlib import nullcontext
+        a=selector.acceptance
+        with tempfile.TemporaryDirectory() as tmp,patch.object(selector.entry,'STATE',Path(tmp)), \
+                patch.object(selector.platform,'system',return_value='FreeBSD'),patch.object(selector,'os',Mock(geteuid=lambda:0)), \
+                patch.object(a,'stopped_lease',return_value=nullcontext(Mock())),patch.object(a.mg,'stopped_clean'), \
+                patch.object(a,'stopped_observation',return_value=dict(ok=True)),patch.object(a.sqm,'BINDING',dict(test=True)), \
+                patch.object(selector.entry,'pinned_sources') as bundle:
+            path=Path('contrib/experimental/native_counter_api.c')
+            bundle.return_value={'native_counter_api':(selector.entry.BASE/path,b'wrong')}
+            with self.assertRaises(ValueError):
+                selector.change(True)
+            self.assertFalse((Path(tmp)/'native-light.json').exists())
+            bundle.return_value={'native_counter_api':(selector.entry.BASE/path,(ROOT/path).read_bytes())}
+            self.assertEqual(selector.change(True)['requested'],'light')
+            self.assertEqual(selector.change(False)['requested'],'cli')

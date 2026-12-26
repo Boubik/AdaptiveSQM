@@ -13,7 +13,7 @@ from worker_runtime import WorkerExited
 import broker_ipc
 from broker_policy import DIRECTIONS,CounterEpochFault,EvidenceFreshnessExpired
 from sqm_controller import NO_GAIN_RETRY_MAX
-from trusted_measurements import (CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
+from trusted_measurements import (LIGHT_REPRIMED,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
                                   IdleObservation,LowDemandObservation,ProbeTransportBoundary)
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
@@ -326,6 +326,12 @@ class Cycle:
                 except (CounterTimingFault,ProbeQuorumFault):
                     local_measurement_fault=True
                     raise
+                if sample is LIGHT_REPRIMED:
+                    if (self.collector.native_light is None or self.backend.prepared is not None or
+                            self.backend.gain.probe is not None or awaiting_operating_resume):
+                        raise ValueError('Unsafe telemetry transition')
+                    self.backend.gain.reset()
+                    return LIGHT_REPRIMED
                 low_only=type(sample.evidence) is LowDemandObservation
                 idle_only=type(sample.evidence) is IdleObservation
                 telemetry_only=idle_only or low_only

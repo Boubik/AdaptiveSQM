@@ -561,3 +561,62 @@ Outer guard commands affect total cost. No setup or final parity cost enters
 the timed source comparison. Profiles acquire independent leases and must
 agree on the stopped fingerprint. This cannot ensure identical traffic.
 No raw socket or compiled counter library is enabled in the continuous service.
+
+### RC7 continuous native light telemetry (explicit trial)
+
+The default remains CLI. This option is for the isolated continuous active
+broker with saved UUIDs. The worker has no source selector, library path,
+compiler arguments or socket descriptors. It receives ordinary measurement
+frames. The CLI remains responsible for calibration, strict state checks,
+pending gains, resume, writes and recovery. Light frames can influence
+controller history but cannot authorize a write. Native RTT never updates
+the CLI reference or requests accelerated calibration.
+
+A running soak can use this offline replay from the checkout. Only a
+temporary virtual journal is written. No service access or real traffic.
+
+    /usr/local/bin/python3 -B scripts/virtual_native_light.py
+
+For a target trial use an independent console. After a clean stop review
+any Stop promotion first. Use the candidate suite and RC6 comparison
+described above at idle and under load. Check the combined cost, coverage,
+replies and transition count. After installing this candidate while stopped,
+use its matching checkout to select the optional mode for the next start.
+
+    /usr/local/bin/python3 -B scripts/native_light_policy.py --enable
+    service adaptive_sqm onestart
+
+The helper holds the stopped lease and checks installed bundle bytes against
+the checkout. It writes only a private policy under the service state
+directory. No automatic start, shaper reload or XML save. Consent is
+scoped to the version, saved binding and counter C source digest. With
+a matching policy the root broker uses the verified in-memory C source,
+a private temporary build directory and /usr/bin/cc (8 second compiler
+timeout). No saved binary is reused. The broker owns three non-inheritable
+connected raw sockets for the configured targets. One local IPv4 is
+required. Index and route checks occur on first use and at reference
+boundaries (10 reads or 10 seconds), with local IP checked each round.
+Direct samples are not a replacement for continuous route validation.
+Regular CLI checks still bound light runs.
+
+Check Log File / lifecycle or use the following read-only command.
+
+    grep '"isolated_native_light"' /var/log/adaptive_sqm/service.jsonl | tail -10
+
+Active is logged on the first successful light round and every 3500
+successful rounds. Check timestamps. Absence of an event does not prove
+activation. Setup failure uses CLI. A native fault, missing native quorum,
+local IP change or index drift retires the pair for this epoch. Independent
+CLI identity, route, journal and counter checks can still stop regulation.
+A fresh verified epoch can allocate new sockets. The CLI thread pool stays
+available. After a native tail the first full sample supplies a new endpoint
+only. A load transition may therefore delay action by one sampling interval.
+Compare recent CPU, ping, netstat, route and ifconfig counts at matched load.
+The benchmark does not establish a production saving.
+
+To return to CLI at the next start, while stopped with no pending handoff:
+
+    /usr/local/bin/python3 -B scripts/native_light_policy.py --disable
+
+The selector does not stop or restart a service. Explicit Stop can trigger
+the separate Stop save and Apply policy. Do not remove locks or receipts.

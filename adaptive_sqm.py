@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0-rc6"
+VERSION = "1.18.0-rc7"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -1667,7 +1667,11 @@ def wan_interface_observation():
 
 def route_identity():
     """Require every probe to use the shaped interface; hash local addressing."""
-    interface = wan_interface_observation()
+    return route_from_observation(wan_interface_observation())
+
+
+def route_from_observation(interface):
+    """Reuse the same fresh interface read when also checking the local IPv4."""
     addresses = sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)', interface))
     if not addresses:
         raise RouteUnavailable('WAN has no IPv4 address','wan_no_ipv4')

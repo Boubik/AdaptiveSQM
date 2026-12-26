@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.0-rc7 — controlled target candidate (not released)
+- Opt in to broker-owned native counters and connected IPv4 echo for continuous isolated light telemetry. CLI remains the default and supplies full observations and calibration.
+- Drop the mixed interval on a return to full sampling. Re-prime without a worker frame, gain or shaper write. Retire the optional pair on local measurement failure.
+- Pin consent to release, UUID binding and source digest. Compile the verified bundle asset once per opted-in broker under lease. Keep sockets out of the worker.
+- Add bounded native activity and fallback events, an offline continuous replay and a stopped policy helper. Reuse the local interface observation for periodic route verification.
+
 ## 1.18.0-rc6 — controlled target candidate (not released)
 - Pair indexed reference counter endpoints with reusable native echo sockets in a guarded stopped profile. Compare with CLI under matching stopped evidence. Report source CPU, coverage and replies.
 - Separate lifecycle contention from other preflight failures. Add offline combined replay with stale replies, link counts above 2^53 and telemetry transitions.

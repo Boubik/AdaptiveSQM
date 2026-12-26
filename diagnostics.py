@@ -23,7 +23,7 @@ EVENTS=frozenset(('startup','preflight_ready','supervisor_started','supervisor_f
     'isolated_runtime_fault','isolated_worker_exit','isolated_reload_recheck','isolated_configured_reset','isolated_wan_rebind','isolated_boot_recovery','isolated_boot_recovery_wait',
     'isolated_measurement_resync','isolated_controller_retry','isolated_worker_ready','isolated_worker_rotation','isolated_baseline',
     'isolated_learned_rates','isolated_rate_bounds','isolated_learned_decision','isolated_probe_rollback','isolated_calibration_recovery','isolated_calibration_checkpoint',
-    'isolated_operating_checkpoint','isolated_operating_resume'))
+    'isolated_operating_checkpoint','isolated_operating_resume','isolated_native_light'))
 LABEL=re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
 STAMP=re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z')
 
@@ -40,6 +40,18 @@ def project_event(row):
     if not isinstance(ts,str) or not STAMP.fullmatch(ts):
         return None
     out=dict(ts=ts,event=row['event'])
+    if row['event']=='isolated_native_light':
+        reason=row.get('reason')
+        outcome=row.get('outcome')
+        if outcome=='active' and reason=='telemetry':
+            fields=('rounds','direct_reads','parity_checks')
+        elif outcome=='fallback' and reason in ('setup','counter','echo','quorum'):
+            fields=() if reason=='setup' else ('rounds',)
+        else:
+            return None
+        if any(type(row.get(k)) is not int or not 0<=row[k]<2**53 for k in fields):
+            return None
+        return dict(out,outcome=outcome,reason=reason,**{k:row[k] for k in fields})
     if row['event']=='supervisor_stop_requested':
         reason=row.get('reason')
         if reason not in ('sigterm','sigint','stop_requested'):

@@ -1,0 +1,48 @@
+"""Explicit, stopped-only selector for continuous isolated light telemetry."""
+import json
+import os
+import platform
+import sys
+import native_rc5_acceptance as acceptance
+import adaptive_sqm as sqm
+import supervised_entry as entry
+import native_light
+
+
+def change(enable):
+    if type(enable) is not bool or platform.system()!='FreeBSD' or os.geteuid()!=0:
+        raise ValueError('FreeBSD root required')
+    state=entry.STATE
+    path=state/'native-light.json'
+    with acceptance.stopped_lease() as lease:
+        lease()
+        acceptance.mg.stopped_clean(state)
+        row=dict(schema=1,mode='cli')
+        if enable:
+            before=acceptance.stopped_observation(lease)
+            installed=entry.pinned_sources(entry.BASE)
+            for name,(installed_path,data) in installed.items():
+                if data!=(acceptance.ROOT/installed_path.relative_to(entry.BASE)).read_bytes():
+                    raise ValueError('Checkout differs from installation')
+            if not before.get('ok') or sqm.BINDING is None:
+                raise ValueError('Explicit binding required')
+            row=dict(schema=1,version=sqm.VERSION,binding=sqm.binding_token(sqm.BINDING),
+                     mode='light',source=native_light.digest(installed['native_counter_api'][1]))
+            if acceptance.stopped_observation(lease)!=before:
+                raise ValueError('Scope changed')
+        lease()
+        sqm.atomic_json(path,row)
+        if sqm.bounded_private_json(path,512)!=row:
+            raise ValueError('Policy readback failed')
+    return dict(ok=True,requested=row['mode'],service_started=False,shaper_written=False)
+
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:] not in (['--enable'],['--disable']):
+            raise ValueError('Invalid policy selection')
+        print(json.dumps(change(sys.argv[1]=='--enable')))
+    except (ValueError,OSError,RuntimeError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+        print(json.dumps(dict(ok=False,reason='lifecycle_lock_busy' if isinstance(exc,BlockingIOError)
+                             else 'check_stopped_state_installation_and_policy')))
+        sys.exit(2)

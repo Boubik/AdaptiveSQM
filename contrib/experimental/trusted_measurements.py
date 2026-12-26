@@ -267,6 +267,10 @@ def median_three(a,b,c):
     return b if c>=b else (a if c<a else c)
 
 
+# Private sentinel for a discarded native-to-CLI transition, never a worker frame.
+LIGHT_REPRIMED=object()
+
+
 class Collector:
     """Bracket each counter/RTT acquisition with fixed source and native state.
 
@@ -303,6 +307,8 @@ class Collector:
         self.on_reference_discard=None
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
+        self.native_light=None
+        self.native_tail=False
 
     def require_open(self):
         if self.retired:
@@ -324,6 +330,7 @@ class Collector:
         """
         self.require_open()
         self.previous=None
+        self.native_tail=False
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -424,7 +431,11 @@ class Collector:
     def prime(self,rates,*,minimum_counters=None):
         """Start a new rate interval after commit; retain RTT calibration."""
         self.require_open()
+        if self.native_tail:
+            self.recent.clear()
+            self.quality.clear()
         self.previous=None
+        self.native_tail=False
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -443,6 +454,7 @@ class Collector:
         if not 0<=at-start<=self.clock()-start<=2:
             raise ValueError('Counter prime deadline exceeded')
         self.previous=(at,counters,rates)
+        self.native_tail=False
 
     def poll(self,rates,*,force_full=False,previous_bracketed=True):
         self.require_open()
@@ -457,14 +469,23 @@ class Collector:
         # The tentative read is never used as an authoritative busy sample.
         refresh=(self.lean_demand and self.was_idle and self.last_full is not None and
                  start-self.last_full>=BASELINE_REFRESH_MIN_SECONDS and
-                 any(n>=2 for n in self.baseline_hints))
+                 2 in self.baseline_hints)
         light=(self.lean_idle and not force_full and not refresh and
                (self.was_idle or self.was_low_demand) and
                self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS and
                rates==rates_before)
+        native=self.native_light if light else None
+        if native is not None and native.closed:
+            native=None
+        if native is not None:
+            counters=native.read(old)
+            if counters is None:
+                # A failed optional read cannot authorize a telemetry interval.
+                light=False
         if light:
             try:
-                counters=self.read_counters()
+                if native is None:
+                    counters=self.read_counters()
             except (CounterEpochFault,ProbeEpochFault):
                 # The owned native pair is already retired. Do not mask
                 # terminal provenance with a second Collector observation.
@@ -492,7 +513,7 @@ class Collector:
         # pending gain, periodic idle validation and calibration stay strict.
         single=(self.lean_idle and not force_full and not light and not self.was_idle and
                 not self.was_low_demand and
-                sum(len(b)>=15 for b in self.baseline)>=2 and
+                ((len(self.baseline[0])>=15)+(len(self.baseline[1])>=15)+(len(self.baseline[2])>=15))>=2 and
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         if not light:
             # Re-read counters inside the route/source bracket on load.
@@ -532,7 +553,16 @@ class Collector:
         if not (0<=traffic[0]<=100000 and 0<=traffic[1]<=100000):
             raise ValueError('Invalid measured traffic')
         try:
-            replies=self.probe_replies()
+            if light and native is not None:
+                replies=native.probe()
+                if replies is None:
+                    # No duplicate ICMP round. Re-prime from strict CLI under
+                    # the original route, identity, live rates and lease.
+                    self.reset_interval()
+                    self.prime(rates,minimum_counters=old)
+                    return LIGHT_REPRIMED
+            else:
+                replies=self.probe_replies()
         except ProbeEpochFault as exc:
             # Only actual OS buffer exhaustion from a retired owned
             # strict source pair is eligible, never generic echo failures,
@@ -563,6 +593,13 @@ class Collector:
             self.recent.clear()
             self.quality.clear()
             raise ProbeQuorumFault(counters)
+        if not light and self.native_tail:
+            # Drop mixed deltas and RTT history before controller dispatch.
+            # The full endpoint has already passed independent state checks.
+            self.reset_interval()
+            self.previous=(at,counters,rates)
+            return LIGHT_REPRIMED
+        self.native_tail=light and native is not None
         if not light and not previous_bracketed:
             # Stopped paired-counter trial only. The previous telemetry point
             # lacked independent CLI parity. Keep the newly verified endpoint
@@ -587,11 +624,13 @@ class Collector:
                     updated=True
             if updated:
                 self.reference_updates+=1
+        # Native echo timing has a distinct acquisition cost. Only CLI
+        # hints may accelerate refresh of the CLI calibration.
         # Light samples can request a stricter subsequent observation,
         # never mutate a baseline themselves. Require two consecutive
         # hints for the same target and at least ten seconds since the
         # last full bracket; higher RTT does not accelerate refresh.
-        if self.lean_demand and idle and light:
+        if self.lean_demand and idle and light and native is None:
             for i,(baseline,v) in enumerate(zip(self.baseline,replies)):
                 hint=(v is not None and (len(baseline)<15 or
                        v<=self.base(baseline)-BASELINE_REFRESH_DROP_MS))

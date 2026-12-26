@@ -13,6 +13,15 @@ import overview
 STAMP='2026-12-13T10:00:00+00:00'
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_native_light_events_are_bounded(self):
+        row=dict(ts=STAMP,event='isolated_native_light',outcome='active',reason='telemetry',
+                 direct_reads=18,parity_checks=2,rounds=15,secret='private')
+        self.assertNotIn('secret',d.project_event(row))
+        self.assertIsNone(d.project_event(dict(row,rounds=True)))
+        self.assertIsNone(d.project_event(dict(row,reason='private')))
+        self.assertEqual(d.project_event(dict(row,outcome='fallback',reason='echo')),
+            dict(ts=STAMP,event='isolated_native_light',outcome='fallback',reason='echo',rounds=15))
+
     def test_projection_redacts_raw_data(self):
         row=dict(ts=STAMP,event='applied',limit_mbps=[200,41],reason='decrease_delay',
                  error='SECRET',probe_targets=['192.168.1.1'],ids=[10000,10001])

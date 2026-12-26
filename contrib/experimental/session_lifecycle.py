@@ -179,7 +179,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     from controller_client import ControllerSampleInterrupted
     from controller_bridge import CommittedAckLost
     controller_reasons=ControllerSampleInterrupted.REASONS+CommittedAckLost.REASONS
-    from trusted_measurements import (Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
+    from trusted_measurements import (LIGHT_REPRIMED,Collector,CounterTimingFault,ProbeQuorumFault,RouteEpochChanged,
                                       ProbeTransportBoundary)
     if ((count is not None and (type(count) is not int or not 1<=count<=86400)) or
             type(worker_budget) is not int or not 13<=worker_budget<=3600 or
@@ -912,6 +912,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         progress()
                         continue
                     else:
+                        if row is LIGHT_REPRIMED:
+                            if count is not None or measurement_epochs is not None:
+                                raise ValueError('Unexpected telemetry transition')
+                            progress()
+                            continue
                         awaiting_sample=False
                         steps+=1
                         commits+=int(row['committed'])

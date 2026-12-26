@@ -23,7 +23,7 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'launch_identity.py','native_backend.py','regulation_cycle.py',
          'session_lifecycle.py','supervised_runtime.py','trusted_measurements.py',
          'worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
-    'migration_coordinator.py','supervised_entry.py','native_counter_source.py','native_library.py')
+    'migration_coordinator.py','supervised_entry.py','native_counter_source.py','native_library.py','native_echo.py','native_light.py')
 ASSETS=('native_counter_api.c',)
 
 
@@ -450,6 +450,7 @@ def main():
                 time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
+            light_source=sources['native_counter_api'][1] if config.count is None else None,
             rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice,
             operating_resume_notice=publisher.operating_resume,
             recovery_rollback_notice=publisher.recovery_rollback)

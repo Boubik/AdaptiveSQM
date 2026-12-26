@@ -2,14 +2,14 @@
 $(function(){
     "use strict";
     var rows=[],busy=false,page=0;
-    var labels={isolated_worker_ready:"Worker ready",isolated_worker_rotation:"Worker rotation",
+    var labels={isolated_native_light:"Native light telemetry",isolated_worker_ready:"Worker ready",isolated_worker_rotation:"Worker rotation",
         isolated_learned_decision:"Learned capacity decision",isolated_baseline:"RTT calibration",isolated_rate_bounds:"Configured rate bounds",isolated_learned_rates:"Learned capacity hints",isolated_measurement_resync:"Measurement recovery",isolated_controller_retry:"Controller restart waiting",isolated_probe_rollback:"Interrupted increase rolled back",isolated_calibration_recovery:"RTT calibration recovery",isolated_calibration_checkpoint:"RTT calibration checkpoint",isolated_operating_checkpoint:"Operating rate checkpoint",isolated_operating_resume:"Operating rates resumed",
         isolated_configured_reset:"Verified configured reset",isolated_wan_rebind:"Verified WAN epoch renewal",isolated_boot_recovery:"Verified reboot recovery",isolated_boot_recovery_wait:"Waiting for reboot recovery",isolated_runtime_fault:"Runtime fault",
         isolated_worker_exit:"Unexpected worker exit",applied:"Verified rate change",
         probe_result:"Probe result",restored:"Original rates restored",preflight_ready:"Preflight ready",
         history_error:"History unavailable",history_recovered:"History recovered",
         supervisor_stop_requested:"Supervisor stop requested",supervisor_finished:"Supervisor finished"};
-    var lifecycle=["startup","preflight_ready","supervisor_started","supervisor_stop_requested","supervisor_finished","active_finished",
+    var lifecycle=["isolated_native_light","startup","preflight_ready","supervisor_started","supervisor_stop_requested","supervisor_finished","active_finished",
         "observe_finished","isolated_worker_ready","isolated_worker_rotation","isolated_baseline","isolated_learned_rates","isolated_rate_bounds"];
     var recovery=["isolated_operating_resume","isolated_operating_checkpoint","isolated_measurement_resync","isolated_controller_retry","isolated_probe_rollback","isolated_calibration_recovery","isolated_calibration_checkpoint","isolated_configured_reset","isolated_wan_rebind","isolated_boot_recovery","isolated_boot_recovery_wait","recovery","restored",
         "restore_failed","wan_suspended","wan_wait_retry","wan_reconnect_wait","wan_readiness_restored",
@@ -30,10 +30,11 @@ $(function(){
             if(type==="learning" && ["isolated_learned_decision","isolated_learned_rates","isolated_operating_checkpoint","isolated_operating_resume","isolated_rate_bounds","isolated_configured_reset"].indexOf(r.event)<0){return;}
             if(type==="writes" && ["applied","probe_result","decrease_result","restored","recovery","isolated_learned_decision","isolated_operating_resume"].indexOf(r.event)<0){return;}
             var supervisorFault=r.event==="supervisor_finished" && r.fault===true;
-            if(type==="important" && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation" && r.event!=="supervisor_stop_requested" && !supervisorFault){return;}
+            var nativeFallback=r.event==="isolated_native_light" && r.outcome==="fallback";
+            if(type==="important" && !nativeFallback && lifecycle.indexOf(r.event)>=0 && r.event!=="isolated_worker_rotation" && r.event!=="supervisor_stop_requested" && !supervisorFault){return;}
             if(type==="lifecycle" && lifecycle.indexOf(r.event)<0){return;}
             if(type==="recovery" && recovery.indexOf(r.event)<0){return;}
-            if(type==="faults" && !supervisorFault && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
+            if(type==="faults" && !nativeFallback && !supervisorFault && !/fault|worker_exit|fatal|error|failed|missing|timeout|suspended|external_change|unavailable/.test(r.event) && r.event!=="history_recovered"){return;}
             var label=supervisorFault?"Supervisor fault":Object.prototype.hasOwnProperty.call(labels,r.event)?labels[r.event]:r.event;
             if(query && [r.ts,r.event,label,rate,details].join(" ").toLowerCase().indexOf(query)<0){return;}
             matched.push([r.ts,label===r.event?label:label+" ("+r.event+")",rate,details||"—"]);

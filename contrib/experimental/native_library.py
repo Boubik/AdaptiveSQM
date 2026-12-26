@@ -1,4 +1,4 @@
-"""Dormant native library build boundary; no installation or runtime selector.
+"""Pinned native library build boundary for explicit trials.
 
 The trusted caller must supply previously verified source bytes and digest,
 and hold the lifecycle lease. A library is built only for this invocation.
@@ -52,7 +52,7 @@ def read_private(path,limit,*,mode=None):
 
 
 @contextmanager
-def _build_counter(source,expected_digest,guard):
+def _build_counter(source,expected_digest,guard,*,timeout=30):
     if (type(source) is not bytes or not 0<len(source)<=SOURCE_LIMIT or
             type(expected_digest) is not str or
             not re.fullmatch(r'[0-9a-f]{64}',expected_digest) or
@@ -78,7 +78,7 @@ def _build_counter(source,expected_digest,guard):
             '-fPIC','-shared','-fvisibility=hidden',str(cfile),'-o',str(library)],
             cwd=directory,env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C',
                                'TMPDIR':str(directory)},
-            stdin=subprocess.DEVNULL,capture_output=True,timeout=30,check=True,close_fds=True)
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=timeout,check=True,close_fds=True)
         check()
         if read_private(cfile,SOURCE_LIMIT,mode=0o600)!=source:
             raise ValueError('Native source changed during build')
@@ -99,10 +99,12 @@ def _build_counter(source,expected_digest,guard):
 
 
 @contextmanager
-def counter_library(source,expected_digest,guard):
+def counter_library(source,expected_digest,guard,*,continuous=False):
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root library build required')
-    with _build_counter(source,expected_digest,guard) as library:
+    build=(_build_counter(source,expected_digest,guard,timeout=8) if continuous else
+           _build_counter(source,expected_digest,guard))
+    with build as library:
         yield library
 
 

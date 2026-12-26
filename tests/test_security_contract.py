@@ -129,21 +129,21 @@ class SecurityContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guard.check(root)
 
-    def test_research_capture_echo_and_cadence_are_not_installed(self):
+    def test_research_capture_and_cadence_are_not_installed(self):
         import upgrade
         installed={Path(v).name for v in upgrade.target_modes()}
-        research={'native_echo.py','native_passive_reader.py','native_passive_bpf.c',
+        research={'native_passive_reader.py','native_passive_bpf.c',
                   'passive_sandbox.py','passive_rtt.py','passive_ipv4.py',
                   'passive_capture_batch.py','passive_stream_merge.py',
                   'hybrid_probe_shadow.py','native_echo_shadow.py','native_passive_shadow.py'}
         self.assertFalse(installed & research)
         self.assertFalse({Path(v).name for v in guard.BUNDLE_PATHS} & research)
 
-    def test_dormant_counter_bundle_has_no_runtime_build_or_load_path(self):
+    def test_pinned_light_bundle_build_and_echo_are_confined_to_adapter(self):
         import ast
         import upgrade
         installed={Path(v).name for v in upgrade.target_modes()}
-        self.assertTrue({'native_library.py','native_counter_api.c','native_counter_source.py'}<=installed)
+        self.assertTrue({'native_library.py','native_counter_api.c','native_counter_source.py','native_light.py','native_echo.py'}<=installed)
         self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c',))
         for relative in ('contrib/experimental/supervised_entry.py',
                          'contrib/experimental/supervised_runtime.py','upgrade.py',

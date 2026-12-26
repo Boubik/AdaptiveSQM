@@ -1442,7 +1442,7 @@ class OperatingCheckpoint:
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
+        light_source=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
         native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
         operating_resume_notice=lambda before,after:None,
@@ -1577,7 +1577,23 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                     except (OSError,ValueError):
                         pass
             publish(dict(row,sequence=sequence))
-        with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify:
+        with native_backend.supervised_lease(supervisor_fd,parent_pid,identity_check) as verify, ExitStack() as lifetime:
+            light_reader=None
+            if light_source is not None and os.path.lexists(STATE/'native-light.json'):
+                if config.count is not None or not rotate_workers or type(light_source) is not bytes:
+                    raise ValueError('Continuous telemetry requires pinned broker source')
+                def build_guard():
+                    verify()
+                    identity_check()
+                    if stopping():
+                        raise ValueError('Stop during telemetry setup')
+                try:
+                    import native_light
+                except ImportError:
+                    sqm.emit(event='isolated_native_light',outcome='fallback',reason='setup')
+                else:
+                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard))
+                build_guard()
             while True:
                 if stopping():
                     if config.count is None and not os.path.lexists(STATE/'recovery.json'):
@@ -1737,6 +1753,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             measurements.collector(reader,policy.identity,policy.route,floors,
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
+                        if light_reader is not None:
+                            collector.native_light=native_light.Light(light_reader,config,policy.route)
+                            source_stack.callback(collector.native_light.close)
                         identity_check()
                         calibration=None
                         if config.count is None:

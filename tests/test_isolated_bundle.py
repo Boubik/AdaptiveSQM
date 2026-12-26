@@ -152,7 +152,8 @@ class BundleTests(unittest.TestCase):
             loader.exec_module(SimpleNamespace(__name__='native_counter_api'))
         for module in ('native_library','native_counter_source'):
             self.assertIsNotNone(loader.find_spec(module))
-        self.assertIsNone(loader.find_spec('native_echo'))
+        self.assertIsNotNone(loader.find_spec('native_echo'))
+        self.assertIsNotNone(loader.find_spec('native_light'))
         path.write_bytes(data+b'\n')
         with self.assertRaises(ValueError):
             self.read()

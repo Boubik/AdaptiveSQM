@@ -1,4 +1,4 @@
-"""Lab-only IPv4 ICMP echo backend; not installed or used by the broker.
+"""IPv4 ICMP backend for bounded trials and opt-in broker light telemetry.
 
 No subprocesses, worker interfaces or packet injection beyond one fixed
 echo request per configured target per explicitly requested round.
@@ -285,15 +285,15 @@ class ConnectedEchoTransport:
 
 @contextmanager
 def freebsd_echo_transport(local,targets):
-    """Explicit lab-only descriptor creation; no CLI or runtime invocation.
+    """Private descriptor creation by the broker or the stopped test harness.
 
-    The caller must independently prove the WAN route before/after every
-    round and control lifecycle/privileges. Connected raw sockets are not
+    The caller owns route checks, descriptor lifetime and privileges.
+    Only telemetry may use the bounded light route cadence. Connected raw sockets are not
     a security sandbox and must not be passed to the isolated controller.
     """
     scope(local,targets)
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
-        raise ValueError('Requires authorized FreeBSD lab root')
+        raise ValueError('Requires FreeBSD root')
     with ExitStack() as stack:
         sockets=[]
         for target in targets:
