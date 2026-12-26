@@ -491,7 +491,8 @@ def interval_delta(first,second):
         first_light,last_light=sqm.project_native_light(a),sqm.project_native_light(b)
         if first_light is None or last_light is None:
             raise ValueError('Missing native telemetry accounting')
-        native={k:delta(first_light[k],last_light[k]) for k in ('rounds','reads','checks','fallbacks')}
+        native={k:delta(first_light.get(k,0),last_light.get(k,0)) for k in
+                ('rounds','reads','checks','fallbacks','load_rounds','route_sets')}
         native.update(start_state=first_light['state'],end_state=last_light['state'])
     publications=None
     if 'publication' in a or 'publication' in b:

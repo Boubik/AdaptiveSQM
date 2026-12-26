@@ -147,6 +147,8 @@ class BundleTests(unittest.TestCase):
         self.assertIn(b'asqm_read_counters',data)
         loader=entry.PinnedLoader(sources)
         self.assertIsNone(loader.find_spec('native_counter_api'))
+        self.assertIsNone(loader.find_spec('native_route_api'))
+        self.assertIn(b'asqm_route_lookup',sources['native_route_api'][1])
         from types import SimpleNamespace
         with self.assertRaises(ValueError):
             loader.exec_module(SimpleNamespace(__name__='native_counter_api'))

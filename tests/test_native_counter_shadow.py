@@ -11,6 +11,34 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_stopped_load_uses_real_brackets_and_refuses_bad_gateway(self):
+        from contextlib import nullcontext
+        import native_light
+        names=('1.1.1.1','8.8.8.8','9.9.9.9')
+        scope=Mock(interface='pppoe0',names=names)
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock(local=bytes([192,0,2,1]))
+        reader.routes=Mock(spec=native_light.RouteReader)
+        reader.routes.collect.return_value=('pppoe0','192.0.2.2',7)
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(shadow.time,'sleep'),patch.object(shadow.sqm,'IFACE',scope.interface), \
+                patch.object(shadow.sqm,'TARGETS',names),patch.object(shadow.sqm,'emit') as emit, \
+                patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2'), \
+                patch.object(shadow.sqm,'parse_counter_link',return_value=(7,(100,200))), \
+                patch.object(shadow.sqm,'wan_interface_observation',return_value='inet 192.0.2.1'), \
+                patch.object(native_light,'freebsd_echo_transport',return_value=nullcontext(Mock())), \
+                patch.object(native_light,'EchoSource') as source:
+            scope.route=shadow.sqm.route_identity()
+            source.return_value.return_value=(1.,2.,3.)
+            stats=shadow.wan_trial(reader,scope,12,load=True)['native_light']
+            self.assertEqual((stats['load_rounds'],stats['route_sets'],stats['checks']),(12,24,12))
+            self.assertEqual(reader.routes.collect.call_count,72)
+            reader.routes.collect.return_value=('pppoe0','192.0.2.3',7)
+            with self.assertRaises(ValueError):
+                shadow.wan_trial(reader,scope,12,load=True)
+            self.assertEqual(source.return_value.call_count,12)
+            emit.assert_not_called()
+
     def test_stopped_wan_trial_no_output_or_write_on_drift(self):
         from contextlib import nullcontext
         import native_light

@@ -205,6 +205,8 @@ def stopped_state():
     try:
         with stopped_lease() as lease:
             return stopped_observation(lease)
+    except BlockingIOError as exc:
+        return dict(ok=False,error='stopped_state_not_verified',**lease_diagnostic(exc))
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
             RecursionError,OverflowError,subprocess.SubprocessError):
         return dict(ok=False,error='stopped_state_not_verified')

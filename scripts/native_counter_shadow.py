@@ -197,7 +197,7 @@ def compare_trial(reader,scope,count):
         candidate.retire()
 
 
-def wan_trial(reader,scope,count):
+def wan_trial(reader,scope,count,*,load=False):
     """Run the actual light adapter under stopped guards, with no controller."""
     from types import SimpleNamespace
     from native_light import Light
@@ -215,10 +215,12 @@ def wan_trial(reader,scope,count):
             with scope.bracket():
                 start=time.monotonic()
                 cpu=combined_cpu()
-                minimum=adapter.read(minimum)
+                minimum=adapter.begin_load(minimum,start) if load else adapter.read(minimum)
                 if minimum is None:
                     raise ValueError('WAN counters refused')
                 row=adapter.probe()
+                if load and (row is None or not adapter.finish_load()):
+                    raise ValueError('Load route refused')
                 costs.append((combined_cpu()-cpu)*1000)
                 times.append((time.monotonic()-start)*1000)
                 if row is None:
@@ -230,7 +232,9 @@ def wan_trial(reader,scope,count):
         adapter.close()
 
 
-def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False,wan=False):
+def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False,wan=False,load=False):
+    if type(load) is not bool or (load and not wan):
+        raise ValueError('Load mode requires WAN')
     if type(wan) is not bool or (wan and (compare or sparse or type(count) is not int or count<12)):
         raise ValueError('WAN trial needs at least 12 samples')
     if type(compare) is not bool or (compare and (sparse or type(count) is not int or count<10)):
@@ -253,6 +257,9 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
                 raise ValueError('Unverified stopped state')
             stage='source'
             data=shadow.read_source(SOURCE)
+            if load:
+                from native_light import combined_source
+                data=combined_source(data,shadow.read_source(SOURCE.with_name('native_route_api.c')))
             scope=CounterScope(lease)
             interface=scope.interface
             stage='compile'
@@ -261,11 +268,14 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
                 if wan:
                     from native_counter_source import WanReader
                     reader=WanReader(library)
+                    if load:
+                        from native_counter_source import RouteReader
+                        reader.routes=RouteReader(library)
                 else:
                     reader=CounterReader(library)
                 if wan:
-                    stage='wan_light'
-                    trial=wan_trial(reader,scope,count)
+                    stage='wan_load' if load else 'wan_light'
+                    trial=wan_trial(reader,scope,count,load=load)
                 elif compare:
                     stage='comparison'
                     trial=compare_trial(reader,scope,count)
@@ -319,7 +329,7 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
             if wan:
-                return dict(result,ok=True,mode='wan_light',**trial)
+                return dict(result,ok=True,mode='wan_load' if load else 'wan_light',**trial)
             if compare:
                 return dict(result,ok=True,mode='paired_comparison',**trial)
             if sparse:
@@ -415,6 +425,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--wan-load',action='store_true',help='Stopped full WAN/RTM_GET and echo trial')
     modes.add_argument('--wan-light',action='store_true',help='Stopped WAN and active echo trial, 12–100 rounds')
     modes.add_argument('--compare',action='store_true',help='Alternate CLI and candidate in each guarded sample')
     modes.add_argument('--sparse',action='store_true',help='lab only, 10–100 samples spaced one second apart')
@@ -436,10 +447,10 @@ def main():
         parser.error('Sparse trial requires at least 10 samples')
     if args.owner_epochs is not None:
         row=collect_owner(args.samples,args.owner_epochs)
-    elif args.wan_light:
+    elif args.wan_light or args.wan_load:
         if args.samples<12:
             parser.error('WAN trial needs at least 12 samples')
-        row=collect(args.samples,wan=True)
+        row=collect(args.samples,wan=True,load=args.wan_load)
     elif args.compare:
         row=collect(args.samples,compare=True)
     elif args.sparse:

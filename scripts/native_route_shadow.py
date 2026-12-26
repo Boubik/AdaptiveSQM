@@ -2,13 +2,11 @@
 """Stopped-service IPv4 route lookup shadow; never authorizes a write."""
 import argparse
 import ctypes
-import ipaddress
 import json
 import os
 from pathlib import Path
 import platform
 import re
-import socket
 import subprocess
 import tempfile
 import time
@@ -21,39 +19,7 @@ import native_rc5_acceptance as acceptance
 SOURCE=shadow.ROOT/'contrib/experimental/native_route_api.c'
 
 
-class RouteReader:
-    def __init__(self,library,ifname=socket.if_indextoname):
-        self.library=library
-        self.ifname=ifname
-        abi=library.asqm_route_abi
-        abi.argtypes=[]
-        abi.restype=ctypes.c_uint32
-        if abi()!=1:
-            raise ValueError('Route ABI mismatch')
-        self.lookup=library.asqm_route_lookup
-        self.lookup.argtypes=[ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint32),
-                             ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint8)]
-        self.lookup.restype=ctypes.c_int
-
-    def collect(self,target):
-        if type(target) is not str:
-            raise ValueError('Invalid route target')
-        address=ipaddress.IPv4Address(target)
-        if str(address)!=target:
-            raise ValueError('Invalid route target')
-        buf=(ctypes.c_uint8*4).from_buffer_copy(address.packed)
-        index=ctypes.c_uint32()
-        has=ctypes.c_uint8()
-        gw=(ctypes.c_uint8*4)()
-        if self.lookup(buf,ctypes.byref(index),ctypes.byref(has),gw)!=0 or not index.value:
-            raise ValueError('Native route lookup failed')
-        if has.value not in (0,1) or (not has.value and any(gw)):
-            raise ValueError('Invalid native gateway evidence')
-        name=self.ifname(index.value)
-        if type(name) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
-            raise ValueError('Invalid native interface name')
-        return name,str(ipaddress.IPv4Address(bytes(gw))) if has.value else '',index.value
-
+from native_counter_source import RouteReader
 
 def cli_route(target):
     output=sqm.run('/sbin/route','-n','get','-inet',target)
@@ -127,7 +93,9 @@ def collect(count):
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_lookup=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        if stage=='lease':
+            result.update(acceptance.lease_diagnostic(exc))
         return dict(result,error='route_shadow_refused_or_incomplete',failed_stage=stage)
 
 

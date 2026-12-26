@@ -456,6 +456,12 @@ class Collector:
         self.previous=(at,counters,rates)
         self.native_tail=False
 
+    def reject_load(self,rates,old):
+        # No worker dispatch or gain history for an incomplete native bracket.
+        self.reset_interval()
+        self.prime(rates,minimum_counters=old)
+        return LIGHT_REPRIMED
+
     def poll(self,rates,*,force_full=False,previous_bracketed=True):
         self.require_open()
         if type(previous_bracketed) is not bool or (not previous_bracketed and
@@ -515,17 +521,25 @@ class Collector:
                 not self.was_low_demand and
                 ((len(self.baseline[0])>=15)+(len(self.baseline[1])>=15)+(len(self.baseline[2])>=15))>=2 and
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
+        load=(single and not self.native_tail and self.native_light is not None and
+              not self.native_light.closed and self.native_light.load_enabled is True)
         if not light:
             # Re-read counters inside the route/source bracket on load.
             if single:
                 if self.reader.sources()!=self.reader.source:
                     raise ValueError('Measurement source changed before observation')
-                self.check_route()
+                if not load:
+                    self.check_route()
             elif self.compact_poll:
                 self._state(rates,route_before=True,route_after=False)
             else:
                 self.state(rates)
-            counters=self.read_counters(verify=True)
+            if load:
+                counters=self.native_light.begin_load(old,start)
+                if counters is None:
+                    return self.reject_load(rates,old)
+            else:
+                counters=self.read_counters(verify=True)
             at=self.clock()
         gap=at-old_at
         # Keep the exact fail-closed bounds; distinguish the trusted cause.
@@ -553,7 +567,11 @@ class Collector:
         if not (0<=traffic[0]<=100000 and 0<=traffic[1]<=100000):
             raise ValueError('Invalid measured traffic')
         try:
-            if light and native is not None:
+            if load:
+                replies=self.native_light.probe()
+                if replies is None:
+                    return self.reject_load(rates,old)
+            elif light and native is not None:
                 replies=native.probe()
                 if replies is None:
                     # No duplicate ICMP round. Re-prime from strict CLI under
@@ -581,6 +599,12 @@ class Collector:
                 self.state(rates)
             elif self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed during idle observation')
+        elif load:
+            self._state(rates,route_before=False,route_after=False)
+            if not self.native_light.finish_load():
+                return self.reject_load(rates,old)
+            if self.reader.sources()!=self.reader.source:
+                raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:
             self._state(rates,route_before=False,route_after=True)
         else:
@@ -616,7 +640,7 @@ class Collector:
         # Conservative idle threshold (five percent of current rate, capped by
         # ten percent of floor); no cache restoration in this initial runtime.
         idle=tentative_idle if light else self.idle_traffic(traffic,rates)
-        if idle and not light:
+        if idle and not light and not load:
             updated=False
             for baseline,v in zip(self.baseline,replies):
                 if v is not None and (len(baseline)<5 or v<=self.base(baseline)+15):

@@ -10,6 +10,13 @@ import native_rc5_acceptance as gate
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_busy_lease_explains_stopped_refusal_without_private_paths(self):
+        with patch.object(gate,'stopped_lease',side_effect=BlockingIOError('/secret')):
+            row=gate.stopped_state()
+        self.assertFalse(row['ok'])
+        self.assertEqual(row['failure_code'],'lifecycle_lock_busy')
+        self.assertNotIn('/secret',str(row))
+
     def test_default_plan_never_installs_or_provisions(self):
         rows=list(gate.commands('nobody',False))
         by_name={row[0]:row[1] for row in rows}

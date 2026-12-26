@@ -386,8 +386,10 @@ class TrialReportTests(unittest.TestCase):
         def interval(start,end):
             return trial.interval_delta((key,dict(a,native_light=start)),(key,dict(b,native_light=end)))
         self.assertEqual(interval(first,last)['native_light'],dict(start_state='waiting',end_state='active',
-            rounds=1,reads=2,checks=1,fallbacks=0))
-        for bad in (dict(last,reads=1),dict(last,rounds=True),dict(last,state='private'),
+            rounds=1,reads=2,checks=1,fallbacks=0,load_rounds=0,route_sets=0))
+        load=dict(last,load_rounds=1,route_sets=2)
+        self.assertEqual(interval(first,load)['native_light']['route_sets'],2)
+        for bad in (dict(load,route_sets=1),dict(load,load_rounds=2),dict(last,reads=1),dict(last,rounds=True),dict(last,state='private'),
                     dict(last,addr='secret'),None):
             with self.assertRaises(ValueError):
                 interval(first,bad)

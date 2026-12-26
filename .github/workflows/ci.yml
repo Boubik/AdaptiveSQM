@@ -19,7 +19,9 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: Replay continuous light telemetry and index drift
         if: matrix.python == '3.13'
-        run: python -B scripts/virtual_native_light.py
+        run: |
+          python -B scripts/virtual_native_light.py
+          python -B scripts/virtual_native_load.py
       - name: Report virtual restart comparison
         if: matrix.python == '3.13'
         run: python -B scripts/virtual_restart_learning.py
@@ -91,7 +93,7 @@ jobs:
 
   candidate-package:
     # Build and verify only; this job cannot publish releases or tags.
-    if: github.ref == 'refs/heads/fix/1.18-rc8-native-wan' || github.ref == 'refs/heads/fix/1.18-rc7-native-light' || github.ref == 'refs/heads/fix/1.18-rc6-native-pair' || github.ref == 'refs/heads/fix/1.18-rc5-native-counters' || github.ref == 'refs/heads/fix/1.18-rc4-stop-progress' || github.ref == 'refs/heads/fix/1.18-rc3-promotion-scope' || github.ref == 'refs/heads/fix/1.18-rc2-php-root' || github.ref == 'refs/heads/fix/1.18-rc1-reload-recovery' || github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime' || github.ref == 'refs/heads/feature/1.17-rc4-quorum-recovery' || github.ref == 'refs/heads/feature/1.17-rc5-calibration' || github.ref == 'refs/heads/feature/1.17-rc6-persistence-budget' || github.ref == 'refs/heads/fix/rc6-vendor-metadata-race' || github.ref == 'refs/heads/fix/rc7-reload-learning-continuity' || github.ref == 'refs/heads/fix/rc8-capacity-continuity' || github.ref == 'refs/heads/fix/rc9-controller-recovery' || github.ref == 'refs/heads/fix/rc10-boot-recovery' || github.ref == 'refs/heads/fix/rc11-evidence-readiness' || github.ref == 'refs/heads/fix/rc12-transaction-reconciliation'
+    if: github.ref == 'refs/heads/fix/1.18-rc9-native-load' || github.ref == 'refs/heads/fix/1.18-rc8-native-wan' || github.ref == 'refs/heads/fix/1.18-rc7-native-light' || github.ref == 'refs/heads/fix/1.18-rc6-native-pair' || github.ref == 'refs/heads/fix/1.18-rc5-native-counters' || github.ref == 'refs/heads/fix/1.18-rc4-stop-progress' || github.ref == 'refs/heads/fix/1.18-rc3-promotion-scope' || github.ref == 'refs/heads/fix/1.18-rc2-php-root' || github.ref == 'refs/heads/fix/1.18-rc1-reload-recovery' || github.ref == 'refs/heads/feature/1.17-account-read-budget' || github.ref == 'refs/heads/feature/1.17-rc3-native-runtime' || github.ref == 'refs/heads/feature/1.17-rc4-quorum-recovery' || github.ref == 'refs/heads/feature/1.17-rc5-calibration' || github.ref == 'refs/heads/feature/1.17-rc6-persistence-budget' || github.ref == 'refs/heads/fix/rc6-vendor-metadata-race' || github.ref == 'refs/heads/fix/rc7-reload-learning-continuity' || github.ref == 'refs/heads/fix/rc8-capacity-continuity' || github.ref == 'refs/heads/fix/rc9-controller-recovery' || github.ref == 'refs/heads/fix/rc10-boot-recovery' || github.ref == 'refs/heads/fix/rc11-evidence-readiness' || github.ref == 'refs/heads/fix/rc12-transaction-reconciliation'
     needs: [test, security]
     runs-on: ubuntu-latest
     permissions:

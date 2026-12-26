@@ -655,3 +655,60 @@ even during intervening full CLI polls. Waiting means the next light
 round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
+
+### RC9 sustained load trial
+
+Default is CLI. The RC8 --enable choice still selects only light telemetry.
+The separate --enable-load choice includes light telemetry and allows native
+measurement on settled busy intervals after CLI calibration. Re-select it
+after a version or UUID binding change. Both C assets are pinned by digest.
+There is no automatic conversion from a previous light policy.
+
+During a running trial use only the offline replay from the new checkout.
+
+    /usr/local/bin/python3 -B scripts/virtual_native_load.py
+
+In a maintenance window use an independent console. An explicit Stop can
+save and apply configured bandwidth. Review any pending handoff before
+testing. Do not remove locks or journals. With the service stopped and the
+candidate checkout pinned, run these checks individually.
+
+    /usr/local/bin/python3 -B scripts/native_route_shadow.py --samples 5
+    /usr/local/bin/python3 -B scripts/native_counter_shadow.py --wan-load --samples 20
+    /usr/local/bin/python3 -B scripts/native_trusted_measurements.py --compare-native-pair
+    /usr/local/bin/python3 -B scripts/native_rc5_acceptance.py --fixture-user nobody --stopped-service --candidate-suite --expect-source-commit `git rev-parse HEAD` --compact
+
+The route check compares all three target paths with CLI before and after.
+The WAN trial uses the combined library, emits real echo requests to the
+three configured targets and takes no controller actions. Run it at idle
+and again during a representative transfer. It does not generate bulk
+traffic. Expect ok true, load_rounds 20, route_sets 40, checks 20 and no
+fallback. Investigate losses and any mismatch before selecting load mode.
+The pair comparison is a separate profile. No stopped test proves a live
+CPU reduction. Only after passing the checks and installing this exact
+candidate while stopped, use the matching checkout.
+
+    /usr/local/bin/python3 -B scripts/native_light_policy.py --enable-load
+    service adaptive_sqm onestart
+
+Watch Overview and the matching brief and interval reports described
+above. Native rounds include light and busy echo quorums. load_rounds counts
+completed busy brackets. route_sets counts verified three-target lookups,
+so a rejected post-echo check can leave an odd total. Compare equal time
+windows at similar traffic, including CLI ping and route invocations, CPU
+per core, probe loss and throughput. Avoid assuming that a zero load count
+at idle indicates a problem.
+
+Each busy bracket checks fresh interface addresses and native IPv4 RTM_GET
+paths before and after measurement. Each lookup has a 75 ms poll budget.
+CLI route parity is checked on entry and every 10 load rounds or 10 seconds
+at the next load round. Each netstat endpoint is bracketed by native WAN
+reads. The live shaper and source are still checked. Native echo can affect
+ordinary rate decisions. Initial calibration, periodic full checks, pending
+gain verification, resume and independent write checks keep their CLI paths.
+The adapter never writes routes. Ambiguous addresses, unsupported gateways,
+index changes, lookup failures or lost quorum retire the optional adapter.
+A rejected busy sample has no controller dispatch. Strict CLI re-priming
+must pass before continuing. Real WAN or ownership changes can still pause
+or stop the service. To revert after a clean stopped review use
+scripts/native_light_policy.py --disable before starting again.

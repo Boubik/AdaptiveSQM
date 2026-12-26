@@ -1,26 +1,38 @@
-"""Opt-in broker-only telemetry. No worker descriptors, proposals or shaper writes."""
+"""Opt-in broker-only WAN observations. No worker descriptors, proposals or shaper writes."""
 from contextlib import contextmanager, ExitStack
 from ipaddress import IPv4Address
 import re
+import hashlib
+import json
 import subprocess
 
 import adaptive_sqm as sqm
-from native_counter_source import WanReader, ReferenceEndpoint
+from native_counter_source import WanReader, ReferenceEndpoint, RouteReader
 from native_echo import EchoRounds, EchoSource, freebsd_echo_transport
 from native_library import counter_library, digest
 
 ERRORS=(ValueError,OSError,RuntimeError,TypeError,OverflowError,subprocess.SubprocessError)
 
 
-def requested(state,config,source):
+def combined_source(source,route_source):
+    return source+b'\n#define ASQM_ROUTE_MS 75\n'+route_source
+
+
+def requested(state,config,source,route_source=None):
     if config.count is not None or not re.fullmatch('[a-f0-9]{64}',config.binding):
         return False
     try:
         row=sqm.bounded_private_json(state/'native-light.json',512)
     except FileNotFoundError:
         return False
-    return (type(row) is dict and type(row.get('schema')) is int and
-            row==dict(schema=1,version=sqm.VERSION,binding=config.binding,mode='light',source=digest(source)))
+    if type(row) is not dict or type(row.get('schema')) is not int:
+        return False
+    expected=dict(schema=1,version=sqm.VERSION,binding=config.binding,mode='light',source=digest(source))
+    if row==expected:
+        return 'light'
+    if type(route_source) is bytes and row==dict(expected,mode='load',route=digest(route_source)):
+        return 'load'
+    return False
 
 
 def notice(outcome,reason,**counts):
@@ -31,15 +43,20 @@ def notice(outcome,reason,**counts):
 
 
 @contextmanager
-def prepare(source,config,state,guard,stats=None):
+def prepare(source,config,state,guard,stats=None,route_source=None):
     """Compile the verified bundle asset once under the broker lease before journaling."""
     with ExitStack() as stack:
         reader=None
         if source is not None:
             try:
-                if requested(state,config,source):
+                mode=requested(state,config,source,route_source)
+                if mode:
+                    if mode=='load':
+                        source=combined_source(source,route_source)
                     library=stack.enter_context(counter_library(source,digest(source),guard,continuous=True))
+                    routes=RouteReader(library) if mode=='load' else None
                     reader=WanReader(library)
+                    reader.routes=routes
             except ERRORS+(AttributeError,):
                 # A guard failure must still be observed by the lifecycle.
                 guard()
@@ -75,7 +92,16 @@ class Light:
         self.route=route
         self.targets=tuple(IPv4Address(v).packed for v in config.targets)
         self.reader=reader
+        self.routes=getattr(reader,'routes',None)
+        self.load_enabled=isinstance(self.routes,RouteReader)
+        self.hosts=tuple(config.targets)
+        self.route_index=None
+        self.load_count=0
+        self.load_at=None
         self.stats=stats
+        if self.load_enabled and stats is not None:
+            stats.setdefault('load_rounds',0)
+            stats.setdefault('route_sets',0)
         if stats is not None:
             stats['state']='waiting'
         self.ip=None
@@ -86,6 +112,63 @@ class Light:
         self.closed=False
         self.local=self.echo=None
         self.rounds=0
+
+    def load_route(self,verify=False):
+        """Check all three target paths against the original complete CLI identity."""
+        if self.closed or not self.load_enabled:
+            return False
+        try:
+            if sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts:
+                raise ValueError('WAN scope changed')
+            observation=sqm.wan_interface_observation()
+            addresses=sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation))
+            if len(addresses)!=1 or not addresses[0].split():
+                raise ValueError('WAN address unavailable')
+            ip=IPv4Address(addresses[0].split()[0]).packed
+            if self.ip is not None and self.ip!=ip:
+                raise ValueError('WAN address changed')
+            self.ip=ip
+            paths=[]
+            for host in self.hosts:
+                name,gateway,index=self.routes.collect(host)
+                if name!=self.interface or (self.route_index is not None and index!=self.route_index):
+                    raise ValueError('WAN path changed')
+                self.route_index=index
+                paths.append((host,gateway))
+            fingerprint=hashlib.sha256(json.dumps([self.interface,addresses,paths]).encode()).hexdigest()
+            if fingerprint!=self.route or (verify and sqm.route_from_observation(observation)!=self.route):
+                raise ValueError('Route parity failed')
+            if self.stats is not None:
+                self.stats['route_sets']+=1
+            return True
+        except ERRORS:
+            self.disable('wan')
+            return False
+
+    def begin_load(self,minimum,now):
+        verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
+        if not self.load_route(verify):
+            return None
+        # Every load endpoint remains independently bracketed by netstat.
+        values=self.read(minimum,verify=True)
+        if values is None:
+            return None
+        if self.counter.index!=self.route_index:
+            self.disable('wan')
+            return None
+        if verify:
+            self.load_at=now
+            self.load_count=0
+        self.validate=False
+        return values
+
+    def finish_load(self):
+        if not self.load_route():
+            return False
+        self.load_count+=1
+        if self.stats is not None:
+            self.stats['load_rounds']+=1
+        return True
 
     def collect(self,interface):
         row=self.reader.collect(interface)
@@ -116,11 +199,11 @@ class Light:
                 self.stats.update(state=reason,fallbacks=self.stats['fallbacks']+1)
             self.log('fallback',reason,rounds=self.rounds)
 
-    def read(self,minimum):
+    def read(self,minimum,*,verify=False):
         if self.closed:
             return None
         try:
-            values=self.counter.read()
+            values=self.counter.read(verify=verify)
             if self.counter.last_bracketed:
                 self.validate=True
                 if self.stats is not None:

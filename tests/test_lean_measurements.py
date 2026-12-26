@@ -417,6 +417,54 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
 
 class LightIntegrationTests(unittest.TestCase):
+    def test_sustained_load_and_rejected_brackets(self):
+        from virtual_native_load import replay
+        normal=replay(count=120)
+        self.assertGreater(normal['load_rounds'],60)
+        self.assertEqual(normal['route_sets'],normal['load_rounds']*2)
+        self.assertEqual(normal['fallbacks'],0)
+        for fault,reason in [('gateway','wan'),('index','counter'),('quorum','quorum')]:
+            with self.subTest(fault=fault):
+                row=replay(fault,120)
+                self.assertEqual(row['state'],reason)
+                self.assertEqual(row['fallbacks'],1)
+                self.assertEqual(row['discarded'],normal['discarded']+1)
+
+    def test_load_skips_pending_and_does_not_update_calibration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v,client,cycle=LeanMeasurementTests().calibrated(tmp)
+            c=v.collector
+            v.advance((150.,3.))
+            c.poll(v.policy.rates)
+            adapter=Mock(closed=False,load_enabled=True)
+            c.native_light=adapter
+            v.advance((150.,3.))
+            c.poll(v.policy.rates,force_full=True)
+            adapter.begin_load.assert_not_called()
+            reference=c.reference_updates
+            v.advance((.5,.5))
+            adapter.begin_load.return_value=v.counts
+            adapter.probe.return_value=(1.,2.,3.)
+            adapter.finish_load.return_value=True
+            c.poll(v.policy.rates)
+            adapter.finish_load.assert_called_once()
+            self.assertEqual(c.reference_updates,reference)
+            cycle.close()
+
+    def test_load_consent_pins_both_sources(self):
+        from types import SimpleNamespace
+        import native_light as light
+        cfg=SimpleNamespace(binding='b'*64,count=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            marker=dict(schema=1,version=light.sqm.VERSION,binding=cfg.binding,mode='load',
+                        source=light.digest(b'c'),route=light.digest(b'r'))
+            light.sqm.atomic_json(state/'native-light.json',marker)
+            self.assertEqual(light.requested(state,cfg,b'c',b'r'),'load')
+            self.assertFalse(light.requested(state,cfg,b'c',b'changed'))
+            self.assertFalse(light.requested(state,cfg,b'changed',b'r'))
+            self.assertFalse(light.requested(state,cfg,b'c'))
+
     def test_native_telemetry_discard_and_cli_recovery(self):
         from trusted_measurements import LIGHT_REPRIMED
         for failure in ('load','counter','echo'):

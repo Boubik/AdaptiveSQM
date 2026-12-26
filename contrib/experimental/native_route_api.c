@@ -1,5 +1,5 @@
 /*
- * Experimental route lookup, not installed or used by the broker.
+ * Read-only route lookup for stopped trials and optional load observations.
  * Only fixed IPv4 RTM_GET requests. Never accepts arbitrary route messages
  * from the caller. Target headers define the ABI; synthetic fixtures do not.
  */
@@ -25,6 +25,9 @@
 
 #define EXPORT __attribute__((visibility("default")))
 #define LIMIT 8192u
+#ifndef ASQM_ROUTE_MS
+#define ASQM_ROUTE_MS 750
+#endif
 
 /* Return 1 for an unrelated notification, -1 for invalid/unsupported
  * matching reply, 0 for validated output. No partial output on failure. */
@@ -165,10 +168,10 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
         goto done;
     for (unsigned attempt=0; attempt<64; ++attempt) {
         int64_t now=millis();
-        if (now < start || now-start >= 750)
+        if (now < start || now-start >= ASQM_ROUTE_MS)
             break;
         struct pollfd p = {.fd=fd,.events=POLLIN};
-        if (poll(&p, 1, (int)(750-(now-start))) <= 0 ||
+        if (poll(&p, 1, (int)(ASQM_ROUTE_MS-(now-start))) <= 0 ||
             !(p.revents & POLLIN) || (p.revents & (POLLERR|POLLHUP|POLLNVAL)))
             break;
         unsigned char response[LIMIT];

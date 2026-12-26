@@ -1442,7 +1442,7 @@ class OperatingCheckpoint:
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        light_source=None,light_stats=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
+        light_source=None,route_source=None,light_stats=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
         native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
         operating_resume_notice=lambda before,after:None,
@@ -1594,7 +1594,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         light_stats.update(state='setup',fallbacks=1)
                     sqm.emit(event='isolated_native_light',outcome='fallback',reason='setup')
                 else:
-                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard,light_stats))
+                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard,light_stats,route_source))
                 build_guard()
             while True:
                 if stopping():

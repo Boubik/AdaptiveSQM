@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.0-rc9 — controlled target candidate (not released)
+- Add explicit --enable-load for calibrated sustained traffic. Pair native echo with bracketed WAN counters and verify all three IPv4 paths using RTM_GET before and after the sample.
+- Preserve independent CLI checks and discard rejected busy samples before controller dispatch. Keep --enable light-only and default to CLI.
+- Add --wan-load for stopped target testing, a sustained offline replay, Overview and interval counters, and lease refusal diagnostics.
+
 ## 1.18.0-rc8 — controlled target candidate (not released)
 - Read WAN IPv4 and byte counters together. Avoid per-round ifconfig on native light telemetry while retaining independent route, address and counter parity checks.
 - Add a stopped --wan-light trial of the live adapter with guarded real echo and per-round cost measurements.

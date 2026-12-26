@@ -143,8 +143,8 @@ class SecurityContractTests(unittest.TestCase):
         import ast
         import upgrade
         installed={Path(v).name for v in upgrade.target_modes()}
-        self.assertTrue({'native_library.py','native_counter_api.c','native_counter_source.py','native_light.py','native_echo.py'}<=installed)
-        self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c',))
+        self.assertTrue({'native_library.py','native_counter_api.c','native_route_api.c','native_counter_source.py','native_light.py','native_echo.py'}<=installed)
+        self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c','native_route_api.c'))
         for relative in ('contrib/experimental/supervised_entry.py',
                          'contrib/experimental/supervised_runtime.py','upgrade.py',
                          'supervise.py'):

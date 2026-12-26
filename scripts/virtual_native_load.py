@@ -1,0 +1,79 @@
+"""Simulate sustained utilization, route drift after echo and loss of probe quorum."""
+from contextlib import nullcontext
+import json
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch, Mock
+
+from virtual_regulation_fixture import Virtual, LocalClient
+from virtual_native_pair import Link, Replies, TARGETS, LOCAL
+from trusted_measurements import LIGHT_REPRIMED
+import native_echo
+import native_light as light
+
+
+def replay(fault=None,count=3500):
+    cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
+    link=Link()
+    link.local=LOCAL
+    wire=Replies()
+    rounds=native_echo.EchoRounds
+    observation='inet 192.0.2.10 --> 192.0.2.1 netmask 0xffffffff'
+    link.routes=Mock(spec=light.RouteReader)
+    stats=dict(rounds=0,reads=0,checks=0,fallbacks=0)
+    def lookup(host):
+        if fault=='gateway' and wire.now>count//2 and wire.now<count//2+1:
+            return cfg.interface,'192.0.2.2',7
+        return cfg.interface,'192.0.2.1',7
+    link.routes.collect.side_effect=lookup
+    def reference(*args):
+        return 'interface: pppoe0\ngateway: 192.0.2.1\n'
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',cfg.targets), \
+            patch.object(light.sqm,'run',side_effect=reference) as cli, \
+            patch.object(light.sqm,'parse_counter_link',side_effect=lambda *_:(7,link.values)), \
+            patch.object(light.sqm,'wan_interface_observation',return_value=observation), \
+            patch.object(light,'notice'), \
+            patch.object(light,'freebsd_echo_transport',return_value=nullcontext(wire)), \
+            patch.object(light,'EchoRounds',side_effect=lambda *a:rounds(*a,clock=lambda:wire.now)):
+        v=Virtual(tmp,route=light.sqm.route_from_observation(observation))
+        cli.reset_mock()
+        c=v.collector
+        c.lean_idle=c.lean_demand=c.compact_poll=True
+        adapter=light.Light(link,cfg,v.route,stats)
+        adapter.counter.clock=lambda:link.now
+        c.native_light=adapter
+        client=LocalClient()
+        cycle=v.cycle(client,lambda:None)
+        discarded=0
+        try:
+            cycle.start()
+            for n in range(1,count+1):
+                v.advance((.5,.5) if n<=30 else (160.,25.))
+                link.values=v.counts
+                link.now=wire.now=n
+                if fault=='index' and n==count//2:
+                    link.index=8
+                if fault=='quorum' and n==count//2:
+                    wire.receive=lambda timeout:None
+                previous=client.sequence
+                row=cycle.step()
+                if row is LIGHT_REPRIMED:
+                    if previous!=client.sequence:
+                        raise ValueError('Dispatched rejected observation')
+                    discarded+=1
+            if (not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
+                    adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
+                    stats['route_sets']<2*stats['load_rounds']):
+                raise ValueError('Load replay invariant failed')
+            return dict(stats,cycles=count,discarded=discarded,controller_frames=client.sequence,
+                simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
+                simulated_echo_requests=wire.sent)
+        finally:
+            adapter.close()
+            cycle.close()
+
+
+if __name__=='__main__':
+    print(json.dumps(dict(mode='offline',normal=replay(),**{k:replay(k,400)
+                     for k in ('index','gateway','quorum')}),sort_keys=True))

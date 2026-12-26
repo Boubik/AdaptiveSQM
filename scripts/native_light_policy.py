@@ -1,4 +1,4 @@
-"""Explicit, stopped-only selector for continuous isolated light telemetry."""
+"""Explicit, stopped-only selector for continuous isolated WAN measurement."""
 import json
 import os
 import platform
@@ -9,7 +9,9 @@ import supervised_entry as entry
 import native_light
 
 
-def change(enable):
+def change(enable,load=False):
+    if type(load) is not bool or (load and not enable):
+        raise ValueError('Invalid load mode')
     if type(enable) is not bool or platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('FreeBSD root required')
     state=entry.STATE
@@ -28,6 +30,8 @@ def change(enable):
                 raise ValueError('Explicit binding required')
             row=dict(schema=1,version=sqm.VERSION,binding=sqm.binding_token(sqm.BINDING),
                      mode='light',source=native_light.digest(installed['native_counter_api'][1]))
+            if load:
+                row.update(mode='load',route=native_light.digest(installed['native_route_api'][1]))
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Scope changed')
         lease()
@@ -39,9 +43,9 @@ def change(enable):
 
 if __name__=='__main__':
     try:
-        if sys.argv[1:] not in (['--enable'],['--disable']):
+        if sys.argv[1:] not in (['--enable'],['--enable-load'],['--disable']):
             raise ValueError('Invalid policy selection')
-        print(json.dumps(change(sys.argv[1]=='--enable')))
+        print(json.dumps(change(sys.argv[1]!='--disable',sys.argv[1]=='--enable-load')))
     except (ValueError,OSError,RuntimeError,TypeError,KeyError,OverflowError,RecursionError) as exc:
         print(json.dumps(dict(ok=False,reason='lifecycle_lock_busy' if isinstance(exc,BlockingIOError)
                              else 'check_stopped_state_installation_and_policy')))
