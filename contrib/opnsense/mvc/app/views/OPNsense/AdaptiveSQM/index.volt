@@ -108,6 +108,7 @@
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
+                    <tr id="asqm-detail-native" hidden><th>Native light telemetry</th><td id="asqm-native-state">—</td><th>Echo rounds / WAN reads / parity checks / fallbacks</th><td id="asqm-native-counts">—</td></tr>
                     <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
                     <tr><th>Mean command time (ms, includes waits)</th><td id="asqm-command-time" colspan="3">—</td></tr>
@@ -406,6 +407,12 @@ $(function () {
         var writeParts=d.rate_writes && [d.rate_writes.sample,d.rate_writes.operating_resume,d.rate_writes.recovery_rollback];
         var partsOk=Array.isArray(writeParts) && writeParts.every(function(n){return Number.isSafeInteger(n) && n>=0;}) &&
             writeParts.reduce(function(a,b){return a+b;},0)===d.writes_total;
+        var light=d.native_light;
+        var validLight=light && ["cli","waiting","active","counter","echo","wan","setup","quorum"].indexOf(light.state)>=0 &&
+            ["rounds","reads","checks","fallbacks"].every(function(k){return Number.isSafeInteger(light[k]) && light[k]>=0;});
+        $("#asqm-detail-native").prop("hidden",!validLight);
+        $("#asqm-native-state").text(validLight?(["cli","waiting","active"].indexOf(light.state)>=0?light.state:"CLI fallback ("+light.state+")"):"—");
+        $("#asqm-native-counts").text(validLight?[light.rounds,light.reads,light.checks,light.fallbacks].join(" / "):"—");
         var publication=d.publication;
         var pubOk=publication && Number.isSafeInteger(publication.metrics_replacements) &&
             publication.metrics_replacements>0 && publication.metrics_replacements<=d.samples_total;

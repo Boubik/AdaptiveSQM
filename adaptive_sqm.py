@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.18.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0-rc7"
+VERSION = "1.18.0-rc8"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2659,6 +2659,19 @@ def project_rate_writes(row):
     return dict(value)
 
 
+def project_native_light(row):
+    value=row.get('native_light')
+    counters=('rounds','reads','checks','fallbacks')
+    if (type(value) is not dict or set(value)!={'state',*counters} or
+            value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
+            any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
+            value['checks']*2>value['reads'] or value['rounds']>value['reads'] or
+            (value['state']=='active' and not value['rounds']) or
+            (value['state']=='cli' and any(value[k] for k in counters))):
+        return None
+    return value.copy()
+
+
 def project_publication(row):
     value=row.get('publication')
     if (type(value) is not dict or set(value)!={'metrics_replacements','minimum_interval_seconds'} or
@@ -2707,7 +2720,7 @@ def isolated_metrics(state,status,now):
     def pair(v,cap):
         return type(v) is list and len(v)==2 and all(number(x,cap) for x in v)
     extra={'probe_replies','probe_stats','worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds'}
-    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','rate_writes','publication'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
+    if (type(row) is not dict or set(row)-{'observation','learned_advice','traffic_sample_sum_milli_mbps','rate_writes','publication','native_light'} not in (keys,keys|extra,keys|extra|{'subprocess_calls_total'},
                 keys|extra|{'subprocess_calls_total','subprocess_wall_seconds_total'}) or
             type(row['schema']) is not int or row['schema']!=1 or
             row['version']!=VERSION or row['mode']!='apply_service' or
@@ -2732,6 +2745,8 @@ def isolated_metrics(state,status,now):
         sample_writes=row['writes_total']
         if sample_writes>row['samples_total']:
             return None
+    if 'native_light' in row and project_native_light(row) is None:
+        return None
     if 'publication' in row and project_publication(row) is None:
         return None
     if 'learned_advice' in row and not valid_learned_advice(row['learned_advice']):

@@ -197,7 +197,42 @@ def compare_trial(reader,scope,count):
         candidate.retire()
 
 
-def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False):
+def wan_trial(reader,scope,count):
+    """Run the actual light adapter under stopped guards, with no controller."""
+    from types import SimpleNamespace
+    from native_light import Light
+    cfg=SimpleNamespace(interface=scope.interface,targets=scope.names)
+    stats=dict(rounds=0,reads=0,checks=0,fallbacks=0)
+    adapter=Light(reader,cfg,scope.route,stats,log=lambda *args,**kwargs:None)
+    minimum=(0,0)
+    times=[]
+    costs=[]
+    replies=0
+    try:
+        for i in range(count):
+            if i:
+                time.sleep(1)
+            with scope.bracket():
+                start=time.monotonic()
+                cpu=combined_cpu()
+                minimum=adapter.read(minimum)
+                if minimum is None:
+                    raise ValueError('WAN counters refused')
+                row=adapter.probe()
+                costs.append((combined_cpu()-cpu)*1000)
+                times.append((time.monotonic()-start)*1000)
+                if row is None:
+                    raise ValueError('WAN probes refused')
+                replies+=sum(v is not None for v in row)
+        return dict(samples=count,requests=3*count,replies=replies,
+                    adapter_cpu=timing(costs),adapter_wall=timing(times),native_light=stats.copy())
+    finally:
+        adapter.close()
+
+
+def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False,wan=False):
+    if type(wan) is not bool or (wan and (compare or sparse or type(count) is not int or count<12)):
+        raise ValueError('WAN trial needs at least 12 samples')
     if type(compare) is not bool or (compare and (sparse or type(count) is not int or count<10)):
         raise ValueError('Invalid comparison mode')
     if type(reference_endpoint) is not bool or (reference_endpoint and not sparse):
@@ -223,8 +258,15 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
             stage='compile'
             with native_library.counter_library(data,hashlib.sha256(data).hexdigest(),scope.guard) as library:
                 stage='load'
-                reader=CounterReader(library)
-                if compare:
+                if wan:
+                    from native_counter_source import WanReader
+                    reader=WanReader(library)
+                else:
+                    reader=CounterReader(library)
+                if wan:
+                    stage='wan_light'
+                    trial=wan_trial(reader,scope,count)
+                elif compare:
                     stage='comparison'
                     trial=compare_trial(reader,scope,count)
                 elif sparse:
@@ -276,6 +318,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
+            if wan:
+                return dict(result,ok=True,mode='wan_light',**trial)
             if compare:
                 return dict(result,ok=True,mode='paired_comparison',**trial)
             if sparse:
@@ -371,6 +415,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=20)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--wan-light',action='store_true',help='Stopped WAN and active echo trial, 12–100 rounds')
     modes.add_argument('--compare',action='store_true',help='Alternate CLI and candidate in each guarded sample')
     modes.add_argument('--sparse',action='store_true',help='lab only, 10–100 samples spaced one second apart')
     modes.add_argument('--owner-epochs',type=int,help='optional serial owner epochs (2–10), samples divisible by epochs')
@@ -391,6 +436,10 @@ def main():
         parser.error('Sparse trial requires at least 10 samples')
     if args.owner_epochs is not None:
         row=collect_owner(args.samples,args.owner_epochs)
+    elif args.wan_light:
+        if args.samples<12:
+            parser.error('WAN trial needs at least 12 samples')
+        row=collect(args.samples,wan=True)
     elif args.compare:
         row=collect(args.samples,compare=True)
     elif args.sparse:

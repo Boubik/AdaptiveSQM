@@ -450,7 +450,7 @@ def main():
                 time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
-            light_source=sources['native_counter_api'][1] if config.count is None else None,
+            light_stats=publisher.light_stats,light_source=sources['native_counter_api'][1] if config.count is None else None,
             rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice,
             operating_resume_notice=publisher.operating_resume,
             recovery_rollback_notice=publisher.recovery_rollback)

@@ -200,6 +200,7 @@ class Publisher:
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
+        self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0)
         self.recovery_noted=False
 
     @staticmethod
@@ -273,6 +274,7 @@ class Publisher:
         # Continue processing every measurement, gain, probe and history
         # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
         if due:
+            metrics['native_light']=self.light_stats.copy()
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,

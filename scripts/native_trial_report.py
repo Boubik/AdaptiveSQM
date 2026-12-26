@@ -111,7 +111,7 @@ def sample_projection(row,now):
     v=row.get('excess_rtt_ms')
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
-    for key,projector in (('rate_writes',sqm.project_rate_writes),('publication',sqm.project_publication)):
+    for key,projector in (('rate_writes',sqm.project_rate_writes),('native_light',sqm.project_native_light),('publication',sqm.project_publication)):
         value=projector(row)
         if value is not None:
             result[key]=value
@@ -409,7 +409,7 @@ def brief_report(row):
     if type(sample) is dict:
         fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
                 'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
-                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication')
+                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light')
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
@@ -486,6 +486,13 @@ def interval_delta(first,second):
         sample_writes=write_counts['sample']
     if sample_writes>samples:
         raise ValueError('Inconsistent interval sample writes')
+    native=None
+    if 'native_light' in a or 'native_light' in b:
+        first_light,last_light=sqm.project_native_light(a),sqm.project_native_light(b)
+        if first_light is None or last_light is None:
+            raise ValueError('Missing native telemetry accounting')
+        native={k:delta(first_light[k],last_light[k]) for k in ('rounds','reads','checks','fallbacks')}
+        native.update(start_state=first_light['state'],end_state=last_light['state'])
     publications=None
     if 'publication' in a or 'publication' in b:
         va,vb=sqm.project_publication(a),sqm.project_publication(b)
@@ -529,6 +536,7 @@ def interval_delta(first,second):
     return dict(schema=1,ok=True,installed_commit=key[3],installed_version=key[4],
         interval_seconds=round(elapsed,3),samples=samples,writes=writes,confirmed_gains=gains,
         **({'rate_writes':write_counts} if write_counts is not None else {}),
+        **({'native_light':native} if native is not None else {}),
         **({'publication':publications} if publications is not None else {}),
         cpu_seconds=round(cpu,6),cpu_percent_of_one_core=round(cpu/elapsed*100,2),
         native_command_counts=calls,native_commands_per_second=round(sum(calls.values())/elapsed,3),

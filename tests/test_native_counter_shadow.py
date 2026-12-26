@@ -11,6 +11,37 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_stopped_wan_trial_no_output_or_write_on_drift(self):
+        from contextlib import nullcontext
+        import native_light
+        scope=Mock(interface='pppoe0',names=('1.1.1.1','8.8.8.8','9.9.9.9'),route='b'*64)
+        scope.bracket.side_effect=lambda:nullcontext()
+        reader=Mock(local=bytes([192,0,2,1]))
+        reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
+        with patch.object(shadow.time,'sleep'),patch.object(shadow.sqm,'IFACE',scope.interface), \
+                patch.object(shadow.sqm,'run'),patch.object(shadow.sqm,'emit') as emit, \
+                patch.object(shadow.sqm,'parse_counter_link',return_value=(7,(100,200))), \
+                patch.object(shadow.sqm,'wan_interface_observation',return_value='inet 192.0.2.1') as addr, \
+                patch.object(shadow.sqm,'route_from_observation',return_value=scope.route), \
+                patch.object(native_light,'freebsd_echo_transport',return_value=nullcontext(Mock())), \
+                patch.object(native_light,'EchoSource') as source:
+            source.return_value.return_value=(1.,2.,None)
+            result=shadow.wan_trial(reader,scope,12)
+            self.assertEqual(result['replies'],24)
+            self.assertEqual(result['native_light'],dict(state='active',rounds=12,reads=14,checks=2,fallbacks=0))
+            self.assertEqual(addr.call_count,2)
+            def drift(interface):
+                reader.local=bytes([192,0,2,2 if reader.collect.call_count%2==0 else 1])
+                return reader.collect.return_value
+            reader.collect.side_effect=drift
+            with self.assertRaises(ValueError):
+                shadow.wan_trial(reader,scope,12)
+            emit.assert_not_called()
+            self.assertEqual(source.return_value.call_count,12)
+        for args in (dict(count=11),dict(count=20,sparse=True),dict(count=20,compare=True)):
+            with self.assertRaises(ValueError):
+                shadow.collect(wan=True,**args)
+
     def test_sparse_counter_budget_and_epoch_failure(self):
         from contextlib import nullcontext
         scope=Mock(interface='pppoe0')
@@ -90,6 +121,17 @@ class CounterShadowTests(unittest.TestCase):
             self.assertEqual(reader.collect('pppoe0'),dict(schema=1,ifindex=7,
                 counters=[2**64-1,2**63]))
             self.assertEqual(handle.fixture_frees(),1)
+            from native_counter_source import WanReader
+            wan=WanReader(handle)
+            handle.fixture_mode(10)
+            self.assertEqual(wan.collect('pppoe0')['counters'],[2**64-1,2**63])
+            self.assertEqual(wan.local,bytes([192,0,2,1]))
+            for mode in (0,11,12,8):
+                handle.fixture_mode(mode)
+                with self.assertRaises(ValueError):
+                    wan.collect('pppoe0')
+                self.assertIsNone(wan.local)
+                self.assertEqual(handle.fixture_frees(),1)
             for mode in range(1,10):
                 with self.subTest(mode=mode):
                     handle.fixture_mode(mode)

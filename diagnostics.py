@@ -45,7 +45,7 @@ def project_event(row):
         outcome=row.get('outcome')
         if outcome=='active' and reason=='telemetry':
             fields=('rounds','direct_reads','parity_checks')
-        elif outcome=='fallback' and reason in ('setup','counter','echo','quorum'):
+        elif outcome=='fallback' and reason in ('setup','counter','echo','quorum','wan'):
             fields=() if reason=='setup' else ('rounds',)
         else:
             return None

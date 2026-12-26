@@ -411,17 +411,21 @@ scopeUI.requests[0].success({status:"ok",overview:{available:true,sample:{
     limit_mbps:[189.3,31],observation:{last_kind:"idle",full_samples:20,idle_samples:70,
         low_demand_samples:10,telemetry_only_percent:80},diagnostics:{samples_total:100,writes_total:4,
         rate_writes:{sample:1,operating_resume:2,recovery_rollback:1},
+        native_light:{state:"active",rounds:70,reads:82,checks:8,fallbacks:0},
         publication:{metrics_replacements:50,minimum_interval_seconds:2}}},history_available:true,history:[]}});
 scopeUI.requests[0].complete();
 assert.match(scopeUI.control("limit-basis").label,/idle telemetry.*last verified rates/);
 assert.equal(scopeUI.control("observation-counts").label,"20 / 70 / 10");
 assert.equal(scopeUI.control("observation-share").label,"80.00%");
 assert.equal(scopeUI.control("write-breakdown").label,"1 / 2 / 1");
+assert.equal(scopeUI.control("native-state").label,"active");
+assert.equal(scopeUI.control("native-counts").label,"70 / 82 / 8 / 0");
 assert.equal(scopeUI.control("publication-count").label,50);
 scopeUI.event("refresh","click");
 scopeUI.finish(1);
 assert.equal(scopeUI.control("limit-basis").props.hidden,true);
 assert.equal(scopeUI.control("detail-observation").props.hidden,true);
+assert.equal(scopeUI.control("detail-native").props.hidden,true);
 assert.equal(scopeUI.control("detail-write-breakdown").props.hidden,true);
 console.log("Overview labels verified limits and lightweight observation share");
 

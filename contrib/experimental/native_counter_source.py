@@ -32,15 +32,35 @@ class CounterReader:
         self.read.restype=ctypes.c_int
 
     def collect(self,interface):
+        return self._collect(interface,self.read)
+
+    def _collect(self,interface,read,*extra):
         if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
             raise ValueError('Invalid native interface')
         index=ctypes.c_uint32()
         rx=ctypes.c_uint64()
         tx=ctypes.c_uint64()
-        if self.read(interface.encode('ascii'),ctypes.byref(index),
-                     ctypes.byref(rx),ctypes.byref(tx))!=0 or index.value==0:
+        if read(interface.encode('ascii'),ctypes.byref(index),
+                     ctypes.byref(rx),ctypes.byref(tx),*extra)!=0 or index.value==0:
             raise ValueError('Native counter observation failed')
         return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
+
+
+class WanReader(CounterReader):
+    """Same-snapshot local address and counters. One broker, one caller."""
+    def __init__(self,library):
+        super().__init__(library)
+        self.wan=library.asqm_read_wan
+        self.wan.argtypes=self.read.argtypes+[ctypes.POINTER(ctypes.c_uint8)]
+        self.wan.restype=ctypes.c_int
+        self.local=None
+
+    def collect(self,interface):
+        self.local=None
+        ip=(ctypes.c_uint8*4)()
+        row=self._collect(interface,self.wan,ip)
+        self.local=bytes(ip)
+        return row
 
 
 class PinnedCounter:

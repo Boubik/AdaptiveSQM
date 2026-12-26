@@ -24,7 +24,10 @@ struct ifaddrs {
 static unsigned mode, calls, frees;
 static struct sockaddr_dl address;
 static struct if_data data;
-static struct ifaddrs rows[2];
+#define AF_INET 2
+struct sockaddr_in { uint8_t len, family; uint16_t port; uint8_t sin_addr[4]; };
+static struct sockaddr_in ip;
+static struct ifaddrs rows[3];
 
 __attribute__((visibility("default"))) void
 fixture_mode(unsigned n)
@@ -66,6 +69,14 @@ getifaddrs(struct ifaddrs **head)
         .ifa_next=mode==7 ? &rows[1] : 0};
     rows[1]=rows[0];
     rows[1].ifa_next=0;
+    if (mode>=10) {
+        ip=(struct sockaddr_in){mode==11 ? 2 : sizeof(ip),AF_INET,0,{192,0,2,1}};
+        rows[0].ifa_next=&rows[1];
+        rows[1].ifa_addr=(struct sockaddr *)&ip;
+        rows[2]=rows[1];
+        if (mode==12)
+            rows[1].ifa_next=&rows[2];
+    }
     *head=rows;
     return 0;
 }

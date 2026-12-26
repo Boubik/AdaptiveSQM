@@ -562,7 +562,7 @@ the timed source comparison. Profiles acquire independent leases and must
 agree on the stopped fingerprint. This cannot ensure identical traffic.
 No raw socket or compiled counter library is enabled in the continuous service.
 
-### RC7 continuous native light telemetry (explicit trial)
+### RC8 continuous native light telemetry (explicit trial)
 
 The default remains CLI. This option is for the isolated continuous active
 broker with saved UUIDs. The worker has no source selector, library path,
@@ -580,7 +580,20 @@ temporary virtual journal is written. No service access or real traffic.
 For a target trial use an independent console. After a clean stop review
 any Stop promotion first. Use the candidate suite and RC6 comparison
 described above at idle and under load. Check the combined cost, coverage,
-replies and transition count. After installing this candidate while stopped,
+replies and transition count. Then exercise the actual combined WAN and
+echo adapter for 20 rounds, spaced at least a second apart. This sends
+three requests per round to configured targets under the stopped lease.
+The CPU and wall times include periodic CLI parity and exclude the outer
+stopped guards, sleep, compilation and setup. No controller or shaper writes.
+
+    /usr/local/bin/python3 -B scripts/native_counter_shadow.py --wan-light --samples 20
+
+Expect ok true, state active, 20 rounds, zero fallbacks, at least two
+checks and 40–60 replies. Investigate losses before a long run. On a
+busy lease, leave the running service alone. A false result means the
+trial was refused or incomplete. Do not select the mode on that evidence.
+
+After installing this candidate while stopped,
 use its matching checkout to select the optional mode for the next start.
 
     /usr/local/bin/python3 -B scripts/native_light_policy.py --enable
@@ -594,8 +607,11 @@ a matching policy the root broker uses the verified in-memory C source,
 a private temporary build directory and /usr/bin/cc (8 second compiler
 timeout). No saved binary is reused. The broker owns three non-inheritable
 connected raw sockets for the configured targets. One local IPv4 is
-required. Index and route checks occur on first use and at reference
-boundaries (10 reads or 10 seconds), with local IP checked each round.
+required. Every direct getifaddrs snapshot supplies AF_LINK counters and exactly
+one local IPv4, bracketed by matching interface indices. A new IPv4
+or inconsistent bracket ends this adapter. On first use and at reference
+boundaries (10 reads or 10 seconds) verify netstat index/counters and
+check the CLI address and target routes before sending the next echo.
 Direct samples are not a replacement for continuous route validation.
 Regular CLI checks still bound light runs.
 
@@ -620,3 +636,22 @@ To return to CLI at the next start, while stopped with no pending handoff:
 
 The selector does not stop or restart a service. Explicit Stop can trigger
 the separate Stop save and Apply policy. Do not remove locks or receipts.
+
+### RC8 long-run comparison
+
+Run the matching checkout while the installed service is healthy.
+
+    /usr/local/bin/python3 -B scripts/native_trial_report.py --brief
+    /usr/local/bin/python3 -B scripts/native_trial_report.py --interval-seconds 120
+
+Compare the same workload with CLI and light mode independently. Keep
+the sample interval and targets fixed. The Overview diagnostics and brief
+report contain session totals. The interval report contains differences
+and start/end states. Reads include both sides of a parity bracket and
+tentative traffic checks. Rounds count completed native echo quorums.
+Checks count successful counter brackets. Fallbacks count retired pairs
+or failed setup attempts. Active means last successful native operation,
+even during intervening full CLI polls. Waiting means the next light
+round has yet to complete. CLI includes absent or nonmatching policy.
+No additional per-sample file or log is created. The older ping command
+count estimates CLI traffic only when native echo is selected.

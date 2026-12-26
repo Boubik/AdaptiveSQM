@@ -1442,7 +1442,7 @@ class OperatingCheckpoint:
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        light_source=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
+        light_source=None,light_stats=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
         native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
         operating_resume_notice=lambda before,after:None,
@@ -1590,9 +1590,11 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                 try:
                     import native_light
                 except ImportError:
+                    if light_stats is not None:
+                        light_stats.update(state='setup',fallbacks=1)
                     sqm.emit(event='isolated_native_light',outcome='fallback',reason='setup')
                 else:
-                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard))
+                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard,light_stats))
                 build_guard()
             while True:
                 if stopping():
@@ -1754,7 +1756,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
                         if light_reader is not None:
-                            collector.native_light=native_light.Light(light_reader,config,policy.route)
+                            collector.native_light=native_light.Light(light_reader,config,policy.route,light_stats)
                             source_stack.callback(collector.native_light.close)
                         identity_check()
                         calibration=None

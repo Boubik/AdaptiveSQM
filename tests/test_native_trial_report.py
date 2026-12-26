@@ -381,6 +381,18 @@ class TrialReportTests(unittest.TestCase):
             rate_writes=dict(sample=1,operating_resume=2,recovery_rollback=1),
             publication=dict(metrics_replacements=51,minimum_interval_seconds=2))
         result=trial.interval_delta((key,a),(key,b))
+        first=dict(state='waiting',rounds=0,reads=0,checks=0,fallbacks=0)
+        last=dict(state='active',rounds=1,reads=2,checks=1,fallbacks=0)
+        def interval(start,end):
+            return trial.interval_delta((key,dict(a,native_light=start)),(key,dict(b,native_light=end)))
+        self.assertEqual(interval(first,last)['native_light'],dict(start_state='waiting',end_state='active',
+            rounds=1,reads=2,checks=1,fallbacks=0))
+        for bad in (dict(last,reads=1),dict(last,rounds=True),dict(last,state='private'),
+                    dict(last,addr='secret'),None):
+            with self.assertRaises(ValueError):
+                interval(first,bad)
+        with self.assertRaises(ValueError):
+            interval(last,first)
         self.assertEqual(result['writes'],3)
         self.assertEqual(result['rate_writes'],dict(sample=0,operating_resume=2,recovery_rollback=1))
         self.assertEqual(result['publication'],dict(metrics_replacements=1,minimum_interval_seconds=2))

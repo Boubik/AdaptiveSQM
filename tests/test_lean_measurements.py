@@ -494,6 +494,7 @@ class LightIntegrationTests(unittest.TestCase):
         from contextlib import nullcontext
         cfg=SimpleNamespace(interface='pppoe0',targets=('1.1.1.1','8.8.8.8','9.9.9.9'))
         reader=Mock()
+        reader.local=bytes([192,0,2,1])
         reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
         with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'run'), \
                 patch.object(light.sqm,'parse_counter_link',return_value=(7,(100,200))), \
@@ -507,6 +508,8 @@ class LightIntegrationTests(unittest.TestCase):
                 self.assertEqual(pair.read((99,199)),(100,200))
                 self.assertEqual(pair.probe(),(1.,2.,3.))
             open_echo.assert_called_once()
+            addr.assert_called_once()
+            pair.validate=True
             addr.return_value='inet 192.0.2.2'
             self.assertIsNone(pair.probe())
             self.assertTrue(pair.closed)

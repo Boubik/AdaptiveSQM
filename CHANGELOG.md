@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.0-rc8 — controlled target candidate (not released)
+- Read WAN IPv4 and byte counters together. Avoid per-round ifconfig on native light telemetry while retaining independent route, address and counter parity checks.
+- Add a stopped --wan-light trial of the live adapter with guarded real echo and per-round cost measurements.
+- Show session activity and fallback counts on Overview and in reports. Add bounded same-session interval deltas without new disk writes.
+- Keep CLI as default. Re-select native light after upgrading and checking the target.
+
 ## 1.18.0-rc7 — controlled target candidate (not released)
 - Opt in to broker-owned native counters and connected IPv4 echo for continuous isolated light telemetry. CLI remains the default and supplies full observations and calibration.
 - Drop the mixed interval on a return to full sampling. Re-prime without a worker frame, gain or shaper write. Retire the optional pair on local measurement failure.

@@ -11,6 +11,7 @@
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <ifaddrs.h>
+#include <netinet/in.h>
 #endif
 #include <stddef.h>
 #include <stdint.h>
@@ -24,9 +25,11 @@ asqm_counter_abi(void)
     return 1;
 }
 
-EXPORT int
-asqm_read_counters(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx)
+static int
+observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigned char *local)
 {
+    unsigned char ip[4] = {0};
+    unsigned int addresses = 0;
     struct ifaddrs *head = NULL, *it;
     uint64_t in = 0, out = 0;
     unsigned int found = 0, index;
@@ -39,7 +42,16 @@ asqm_read_counters(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *
         return -1;
     for (it = head; it != NULL; it = it->ifa_next) {
         if (it->ifa_name == NULL || strcmp(it->ifa_name, name) != 0 ||
-            it->ifa_addr == NULL || it->ifa_addr->sa_family != AF_LINK)
+            it->ifa_addr == NULL)
+            continue;
+        if (local && it->ifa_addr->sa_family == AF_INET) {
+            if (++addresses != 1 ||
+                it->ifa_addr->sa_len < offsetof(struct sockaddr_in, sin_addr) + 4)
+                goto invalid;
+            memcpy(ip, (const unsigned char *)it->ifa_addr +
+                offsetof(struct sockaddr_in, sin_addr), 4);
+        }
+        if (it->ifa_addr->sa_family != AF_LINK)
             continue;
         if (it->ifa_data == NULL ||
             it->ifa_addr->sa_len < offsetof(struct sockaddr_dl, sdl_data)) {
@@ -58,11 +70,29 @@ asqm_read_counters(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *
         out = data->ifi_obytes;
     }
     freeifaddrs(head);
-    if (found != 1 || if_nametoindex(name) != index)
+    if ((local && addresses != 1) || found != 1 || if_nametoindex(name) != index)
         return -1;
     /* Never publish partially verified data on failure. */
     *ifindex = index;
+    if (local)
+        memcpy(local, ip, 4);
     *rx = in;
     *tx = out;
     return 0;
+invalid:
+    freeifaddrs(head);
+    return -1;
+}
+
+EXPORT int
+asqm_read_counters(const char *name, uint32_t *index, uint64_t *rx, uint64_t *tx)
+{
+    return observe(name, index, rx, tx, NULL);
+}
+
+EXPORT int
+asqm_read_wan(const char *name, uint32_t *index, uint64_t *rx, uint64_t *tx,
+    unsigned char *local)
+{
+    return local ? observe(name, index, rx, tx, local) : -1;
 }

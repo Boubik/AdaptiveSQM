@@ -42,6 +42,7 @@ def diagnostics(row):
                 missed_quorum_total=nonnegative(row.get('missed_quorum_total')),
                 writes_total=nonnegative(row.get('writes_total')),
                 rate_writes=sqm.project_rate_writes(row),
+                native_light=sqm.project_native_light(row),
                 publication=sqm.project_publication(row),
                 independently_confirmed_gains=nonnegative(row.get('independently_confirmed_gains')))
 
