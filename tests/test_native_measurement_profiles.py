@@ -146,7 +146,7 @@ class MeasurementProfileTests(unittest.TestCase):
                 (False,False,False,False,False),(True,False,False,False,False),
                 (False,True,False,False,False),(True,True,False,False,False),
                 (True,False,True,False,False),(True,False,True,True,False),
-                (True,False,True,True,True)):
+                (True,False,True,True,True),(True,True,True,True,True)):
             held=[]
             @contextmanager
             def hold(generation=None):
@@ -218,7 +218,9 @@ class MeasurementProfileTests(unittest.TestCase):
                 result=measurement.native_profile(use_native=False,native_counters=counter_native,native_echo=echo_native,verify_full=verify_full,paired=paired,reference_endpoint=inverted)
                 if counter_native:
                     self.assertEqual(result['counter_cli_reads_including_final'],(1 if inverted else 2)*result['counter_cli_parity_checks'])
-                self.assertEqual(result['measurement_mode'],'guarded_counter_reference' if inverted else 'guarded_counter_paired' if paired else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
+                self.assertEqual(result['source_cost']['replies_by_target'],[20]*3)
+                self.assertEqual(result['source_cost']['counter_calls'],21)
+                self.assertEqual(result['measurement_mode'],'guarded_native_pair' if inverted and echo_native else 'guarded_counter_reference' if inverted else 'guarded_counter_paired' if paired else 'guarded_counter_full' if verify_full else {(False,False):'guarded_cli',
                     (True,False):'guarded_counter',(False,True):'guarded_echo',
                     (True,True):'guarded_native'}[counter_native,echo_native])
                 self.assertTrue(result['ok'],result)
@@ -428,3 +430,75 @@ class MeasurementProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     measurement.check_cli_profile_scope('pppoe0',names,reference,local)
                 self.assertEqual(run.call_count,expected_calls)
+
+class NativePairTests(unittest.TestCase):
+    def test_virtual_pair_does_not_open_network_or_run_commands(self):
+        import virtual_native_pair as pair
+        with patch('socket.socket',side_effect=AssertionError), patch('subprocess.Popen',side_effect=AssertionError):
+            result=pair.replay(500)
+        self.assertEqual(result['simulated_echo_requests'],1500)
+        self.assertEqual(result['stale_injected'],13)
+        self.assertEqual(result['full']+result['telemetry']+result['transitions_discarded'],500)
+        self.assertLess(result['reference_reads'],500)
+        self.assertFalse(result['native_backend_active'])
+
+    def test_busy_lease_is_distinct_from_failed_preflight(self):
+        import native_rc5_acceptance as acceptance
+        import native_echo_shadow as echo
+        import native_counter_shadow as counters
+        for error,reason in ((BlockingIOError(),'lifecycle_lock_busy'),(ValueError('secret'),'lease_preflight_failed')):
+            with patch.object(measurement.platform,'system',return_value='FreeBSD'), \
+                    patch.object(measurement.os,'geteuid',return_value=0), \
+                    patch.object(acceptance,'stopped_lease',side_effect=error), \
+                    patch.object(acceptance,'stopped_observation') as observe:
+                for result in (measurement.native_profile(use_native=True,verify_full=True,paired=True,reference_endpoint=True),
+                               echo.collect(10),counters.collect(20,compare=True),counters.collect_owner(10,2)):
+                    self.assertFalse(result['ok'])
+                    self.assertEqual(result['failure_code'],reason)
+                    self.assertNotIn('secret',str(result))
+                observe.assert_not_called()
+
+    def test_cached_percentile_eviction_and_clear(self):
+        window=measurement.trusted_measurements.BaselineWindow(3)
+        window.extend([1.,2.,3.])
+        self.assertEqual(window.percentile(),1.)
+        window.append(4.)
+        self.assertEqual(window.percentile(),2.)
+        window.clear()
+        with self.assertRaises(IndexError):
+            window.percentile()
+        window.append(12.)
+        self.assertEqual(window.percentile(),12.)
+
+    def test_no_partial_native_pair(self):
+        for options in (dict(verify_full=True),dict(reference_endpoint=True),
+                        dict(verify_full=True,paired=True),dict(verify_full=True,reference_endpoint=True)):
+            with self.assertRaises(ValueError):
+                measurement.native_profile(use_native=True,**options)
+
+    def test_compare_rejects_changed_pin_before_probe(self):
+        from contextlib import nullcontext
+        import native_rc5_acceptance as acceptance
+        with patch.object(measurement.platform,'system',return_value='FreeBSD'), \
+                patch.object(measurement.os,'geteuid',return_value=0), \
+                patch.object(acceptance,'stopped_lease',return_value=nullcontext()), \
+                patch.object(acceptance,'stopped_observation',return_value=dict(ok=True,fingerprint='new')), \
+                patch.object(measurement.sqm,'route_identity') as route:
+            result=measurement.native_profile(use_native=False,_pin=[dict(ok=True,fingerprint='old')])
+        self.assertEqual(result['failed_stage'],'comparison_scope')
+        route.assert_not_called()
+
+    def test_compare_uses_bounded_summary(self):
+        def run(**options):
+            pin=options['_pin']
+            if not pin:
+                pin.append('private')
+            cost=20 if options['use_native'] else 40
+            return dict(ok=True,samples=20,measurement_combined_cpu_ms=cost,
+                observations=dict(full=15),counter_endpoint_coverage=dict(full=dict(both=15)),
+                source_cost=dict(counter_cpu_ms=cost,probe_cpu_ms=cost),extra='private')
+        with patch.object(measurement,'native_profile',side_effect=run):
+            report=measurement.compare_profiles()
+        self.assertTrue(report['ok'])
+        self.assertEqual(report['combined_delta_ms_per_sample'],-1)
+        self.assertNotIn('private',str(report))

@@ -527,3 +527,37 @@ similar load and check counter_endpoint_coverage, counter_transitions_discarded
 and measurement_combined_cpu_ms. Setup and final checks are outside the
 measurement window. Refusal or incomplete coverage precludes adoption.
 The installed continuous service still uses CLI counters.
+
+### RC6 combined measurement trials
+
+During a running soak the following offline simulation is available from the
+checkout. It uses synthetic counters and packets, with no native observations
+or real probes. Its counts are not a performance estimate.
+
+    /usr/local/bin/python3 -B scripts/virtual_native_pair.py
+
+For a separate clean stopped FreeBSD test with compiler and independent
+console access, first verify all pending Stop and Apply receipts are
+resolved. Do not remove locks or recovery files. Run one of the following.
+
+    /usr/local/bin/python3 -B scripts/native_trusted_measurements.py --compare-native-pair
+    /usr/local/bin/python3 -B scripts/native_trusted_measurements.py --native-pair-poll
+
+The comparison runs CLI then the combined trial with 20 emitted samples
+each. The second command runs only the combined trial. Both send real ICMP
+to the configured targets. The native round uses three connected sockets
+reused within the profile, with independent address checks. Verified counter
+endpoints retain CLI reference checks. The command neither installs a
+backend nor changes the shaper. Keep a running service undisturbed.
+A lease failure with lifecycle_lock_busy means lock contention, which can
+include maintenance. lease_preflight_failed requires checking preflight and
+lock permissions. No retry or control action follows either refusal.
+
+Compare source_cost and combined_delta_ms_per_sample separately. Negative
+deltas indicate lower CPU in this run. Check traffic, observation mix,
+per-target replies and discarded transitions before comparing. CPU includes
+reaped child processes. Probe source costs include local address checks.
+Outer guard commands affect total cost. No setup or final parity cost enters
+the timed source comparison. Profiles acquire independent leases and must
+agree on the stopped fingerprint. This cannot ensure identical traffic.
+No raw socket or compiled counter library is enabled in the continuous service.

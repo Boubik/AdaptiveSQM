@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.0-rc6 — controlled target candidate (not released)
+- Pair indexed reference counter endpoints with reusable native echo sockets in a guarded stopped profile. Compare with CLI under matching stopped evidence. Report source CPU, coverage and replies.
+- Separate lifecycle contention from other preflight failures. Add offline combined replay with stale replies, link counts above 2^53 and telemetry transitions.
+- Cache the exact RTT percentile until mutation, streamline validation and readiness, and reject unrelated echo frames before computing checksums. Production measurement sources remain unchanged.
+
 ## 1.18.0-rc5 — controlled target candidate (not released)
 - Reduce allocations in the continuous collector for two-direction traffic and three-value RTT medians.
 - Add a stopped counter profile with one indexed netstat endpoint between two native observations. Retain the newest high-water mark across serial sparse trials.

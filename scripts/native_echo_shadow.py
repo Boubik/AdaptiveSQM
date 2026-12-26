@@ -244,7 +244,9 @@ def collect(count,*,idle_cadence=False):
                 raise ValueError('Stopped state changed')
         return dict(result,ok=True,**report)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
-            OverflowError,RecursionError,subprocess.SubprocessError):
+            OverflowError,RecursionError,subprocess.SubprocessError) as exc:
+        if stage=='lease':
+            result.update(acceptance.lease_diagnostic(exc))
         return dict(result,error='echo_shadow_refused_or_incomplete',failed_stage=stage)
 
 

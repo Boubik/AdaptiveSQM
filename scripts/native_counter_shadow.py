@@ -286,6 +286,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
             RecursionError,subprocess.SubprocessError) as exc:
         failure=dict(result,error='counter_shadow_refused_or_incomplete',failed_stage=stage)
+        if stage=='lease':
+            failure.update(acceptance.lease_diagnostic(exc))
         if stage=='compile':
             failure['failure_code']=shadow.compile_failure(exc)
         if isinstance(exc,CounterEpochFault):
@@ -356,6 +358,8 @@ def collect_owner(count,epochs):
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,OverflowError,
             RecursionError,subprocess.SubprocessError) as exc:
         failure=dict(result,error='counter_owner_refused_or_incomplete',failed_stage=stage)
+        if stage=='lease':
+            failure.update(acceptance.lease_diagnostic(exc))
         if stage=='compile':
             failure['failure_code']=shadow.compile_failure(exc)
         if isinstance(exc,CounterEpochFault):

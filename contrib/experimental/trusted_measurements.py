@@ -222,6 +222,7 @@ class BaselineWindow:
         self.maxlen=maxlen
         self._values=deque()
         self._ordered=[]
+        self._percentile=None
 
     def __len__(self):
         return len(self._values)
@@ -237,6 +238,7 @@ class BaselineWindow:
             self._ordered.pop(bisect_left(self._ordered,old))
         self._values.append(value)
         insort(self._ordered,value)
+        self._percentile=None
 
     def extend(self,values):
         for value in values:
@@ -245,9 +247,17 @@ class BaselineWindow:
     def clear(self):
         self._values.clear()
         self._ordered.clear()
+        self._percentile=None
 
     def percentile(self):
-        return self._ordered[int(.2*(len(self._ordered)-1))]
+        if self._percentile is None:
+            self._percentile=self._ordered[int(.2*(len(self._ordered)-1))]
+        return self._percentile
+
+
+def valid_reply(value):
+    # The closed range also rejects infinities and NaN.
+    return value is None or (type(value) in (int,float) and 0<=value<=60000)
 
 
 def median_three(a,b,c):
@@ -383,7 +393,7 @@ class Collector:
             raise ValueError('Invalid counter verification policy')
         values=(self.verified_counters if verify and self.verified_counters is not None else self.counters)()
         if (type(values) is not tuple or len(values)!=2 or
-                not all(integer(v,0,2**64-1) for v in values)):
+                not integer(values[0],0,2**64-1) or not integer(values[1],0,2**64-1)):
             raise ValueError('Invalid interface counters')
         return values
 
@@ -391,8 +401,7 @@ class Collector:
         self.require_open()
         replies=self.probes()
         if (type(replies) is not tuple or len(replies)!=3 or
-                any(v is not None and (type(v) not in (int,float) or not math.isfinite(v)
-                    or not 0<=v<=60000) for v in replies)):
+                not valid_reply(replies[0]) or not valid_reply(replies[1]) or not valid_reply(replies[2])):
             raise ValueError('Invalid trusted probe replies')
         return replies
 
@@ -589,7 +598,10 @@ class Collector:
                 self.baseline_hints[i]=min(2,self.baseline_hints[i]+1) if hint else 0
         else:
             self.baseline_hints=[0,0,0]
-        ready=sum(len(b)>=15 and v is not None for b,v in zip(self.baseline,replies))>=2
+        first,second,third=self.baseline
+        ready=((replies[0] is not None and len(first)>=15)+
+               (replies[1] is not None and len(second)>=15)+
+               (replies[2] is not None and len(third)>=15))>=2
         deltas=[max(0.,v-self.base(b)) for b,v in zip(self.baseline,replies)
                 if v is not None and len(b)>=(15 if ready else 5)]
         raw=(median_three(*deltas) if len(deltas)==3 else min(deltas)) if len(deltas)>=2 else None

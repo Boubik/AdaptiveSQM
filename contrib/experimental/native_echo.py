@@ -70,11 +70,12 @@ def echo_reply(packet,local,target,identifier,sequence,payload):
             packet[12:16]!=target or packet[16:20]!=local):
         return False
     body=packet[ihl:]
-    if body[:2]!=b'\0\0' or checksum(body)!=0:
+    # Reject unrelated traffic before unpacking all checksum words.
+    if body[:2]!=b'\0\0':
         return False
     if struct.unpack_from('!HH',body,4)!=(identifier,sequence):
         return False
-    return hmac.compare_digest(body[8:],payload)
+    return hmac.compare_digest(body[8:],payload) and checksum(body)==0
 
 
 def tick(clock):
@@ -132,13 +133,14 @@ class EchoRounds:
                 sent.append(at)
                 previous=after
             replies=[None,None,None]
+            outstanding=3
             for _ in range(MAX_READS):
                 now=tick(self.clock)
                 if now<previous:
                     raise ValueError('Echo clock regressed')
                 previous=now
                 remaining=DEADLINE-(now-start)
-                if remaining<=0 or all(v is not None for v in replies):
+                if remaining<=0 or not outstanding:
                     break
                 try:
                     received=transport.receive(remaining)
@@ -159,9 +161,10 @@ class EchoRounds:
                 if replies[i] is None and echo_reply(packet,self.local,self.targets[i],
                         identifier,self.sequence,requests[i][1]):
                     replies[i]=(at-sent[i])*1000
+                    outstanding-=1
             else:
                 # A flooded socket must not provide partially credible quorum.
-                if not all(v is not None for v in replies):
+                if outstanding:
                     replies=[None,None,None]
             end=tick(self.clock)
             if end<previous:

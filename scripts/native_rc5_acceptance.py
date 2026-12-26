@@ -153,6 +153,14 @@ def stopped_lease():
         yield verify
 
 
+def lease_diagnostic(exc):
+    """Lease refusal happens before any experimental reader is opened."""
+    busy=isinstance(exc,BlockingIOError)
+    return dict(failure_code='lifecycle_lock_busy' if busy else 'lease_preflight_failed',
+                note=('Stopped lab only. Service or maintenance lock busy. Leave a running soak alone.'
+                      if busy else 'Stopped lab only. Check native preflight, permissions and lock integrity.'))
+
+
 def stopped_observation(lease):
     """Caller holds the stopped-service lifecycle lease."""
     state=native_backend.STATE

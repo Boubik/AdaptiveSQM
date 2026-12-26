@@ -412,7 +412,7 @@ def check_cli_profile_scope(interface,names,route,local):
     return check_cli_scope(interface,names,route,local)
 
 
-def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,paired=False,reference_endpoint=False):
+def native_profile(*,use_native,native_counters=None,native_echo=None,verify_full=False,paired=False,reference_endpoint=False,_pin=None):
     """Stopped-only guarded profile; compare CLI with native counter + echo.
 
     No production installation or write permission. Both profiles hold the
@@ -427,7 +427,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
         raise ValueError('Ambiguous native source selection')
     counter_native=use_native if native_counters is None else native_counters
     echo_native=use_native if native_echo is None else native_echo
-    if type(verify_full) is not bool or (verify_full and (not counter_native or echo_native)):
+    if type(verify_full) is not bool or (verify_full and (not counter_native or (echo_native and reference_endpoint is not True))):
         raise ValueError('Invalid full counter bracket profile')
     mode={ (False,False):'guarded_cli',(True,False):'guarded_counter',
         (False,True):'guarded_echo',(True,True):'guarded_native'}[counter_native,echo_native]
@@ -438,7 +438,7 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     if type(reference_endpoint) is not bool or (reference_endpoint and not paired):
         raise ValueError('Reference endpoints require paired verification')
     if reference_endpoint:
-        mode='guarded_counter_reference'
+        mode='guarded_native_pair' if echo_native else 'guarded_counter_reference'
     from contextlib import ExitStack,contextmanager
     from ipaddress import IPv4Address
     import native_library
@@ -460,6 +460,12 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             before=acceptance.stopped_observation(lease)
             if before.get('ok') is not True:
                 raise ValueError('Unverified stopped state')
+            if _pin is not None:
+                stage='comparison_scope'
+                if not _pin:
+                    _pin.append(before.copy())
+                elif _pin!=[before]:
+                    raise ValueError('Stopped comparison scope changed')
             iface=sqm.IFACE
             route=sqm.route_identity()
             names=tuple(sqm.TARGETS)
@@ -474,6 +480,9 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 return sqm.parse_counters(sqm.run('/usr/bin/netstat','-ibn','-I',iface))
             reference=counters.LinkReference(iface) if counter_native else None
             native_reads=parity=echo_rounds=0
+            replies_by_target=[0,0,0]
+            counter_cost=[]
+            probe_cost=[]
             stage='setup'
             # Pin the same vendor generation before compilation, loading
             # or descriptor creation. Never silently adopt a later stamp.
@@ -505,20 +514,27 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                     yield
                     guard()
             def counter(verify=False):
-                if not counter_native:
-                    return cli_counters()
-                values=pinned.read(verify=verify)
-                reference.check(pinned.index)
+                started=counters.combined_cpu()
+                if counter_native:
+                    values=pinned.read(verify=verify)
+                    reference.check(pinned.index)
+                else:
+                    values=cli_counters()
+                counter_cost.append(counters.combined_cpu()-started)
                 return values
             probe_failure=None
             def probe():
                 nonlocal echo_rounds,probe_failure
+                started=counters.combined_cpu()
                 try:
                     values=echo_probe() if echo_native else tuple(pool.map(sqm.ping,names))
                 except ProbeEpochFault as exc:
                     probe_failure=exc.reason
                     raise
+                probe_cost.append(counters.combined_cpu()-started)
                 echo.valid_replies(values)
+                for i,value in enumerate(values):
+                    replies_by_target[i]+=int(value is not None)
                 echo_rounds+=1
                 return values
             stage='measurement'
@@ -533,6 +549,17 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
                 if probe_failure is not None:
                     refused['probe_failure']=probe_failure
                 return refused
+            stage='accounting'
+            if (echo_rounds!=measured.get('collection_attempts',COUNT) or
+                    len(probe_cost)!=echo_rounds or not counter_cost or
+                    any(not 0<=value<60 for value in counter_cost+probe_cost)):
+                raise ValueError('Measurement accounting incomplete')
+            result['source_cost']=dict(counter_calls=len(counter_cost),probe_rounds=echo_rounds,
+                replies_by_target=replies_by_target,counter_cpu_ms=round(sum(counter_cost)*1000,3),
+                probe_cpu_ms=round(sum(probe_cost)*1000,3),
+                counter_cpu_ms_per_sample=round(sum(counter_cost)*1000/COUNT,4),
+                probe_cpu_ms_per_sample=round(sum(probe_cost)*1000/COUNT,4),
+                note='Process and reaped child CPU inside source calls, including prime and discarded transitions. Excludes outer guards and final checks.')
             stage='final_state'
             with boundary():
                 if counter_native:
@@ -552,6 +579,8 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
             RecursionError,OverflowError,subprocess.SubprocessError) as exc:
         result['ok']=False
         result['failed_stage']=stage
+        if stage=='lease':
+            result.update(acceptance.lease_diagnostic(exc))
         if stage=='compile':
             result['failure_code']=shadow.compile_failure(exc)
         if isinstance(exc,counters.CounterEpochFault):
@@ -561,14 +590,50 @@ def native_profile(*,use_native,native_counters=None,native_echo=None,verify_ful
     return result
 
 
+def compare_profiles():
+    """Sequential stopped CLI and paired profiles. Never expose the local pin."""
+    result=dict(schema=1,ok=False,native_backend_active=False,production_authorization=False,
+                measurement_mode='compare_pair',profiles=[])
+    pin=[]
+    for name,options in (('cli',dict(use_native=False)),
+                         ('pair',dict(use_native=True,verify_full=True,paired=True,reference_endpoint=True))):
+        row=native_profile(**options,_pin=pin)
+        if row.get('ok') is not True:
+            result['failed_profile']=name
+            result['failure']={k:row[k] for k in ('failed_stage','failure_code','measurement_failure',
+                'counter_failure','probe_failure','note') if k in row}
+            return result
+        result['profiles'].append({k:row[k] for k in ('measurement_mode','samples','observations',
+            'collection_timing','measurement_commands','source_cost','measurement_combined_cpu_ms',
+            'traffic_mean_mbps','traffic_peak_mbps','counter_endpoint_coverage',
+            'counter_transitions_discarded','collection_attempts','counter_cli_reads_including_final',
+            'native_counter_reads_including_final') if k in row})
+    cli,pair=result['profiles']
+    if (len(pin)!=1 or cli.get('samples')!=COUNT or pair.get('samples')!=COUNT or
+            pair['counter_endpoint_coverage']['full']['both']!=pair['observations']['full']):
+        result['failed_stage']='comparison_incomplete'
+        return result
+    result.update(ok=True,delta_ms_per_sample={
+        field:round((pair['source_cost'][field]-cli['source_cost'][field])/COUNT,4)
+        for field in ('counter_cpu_ms','probe_cpu_ms')},
+        combined_delta_ms_per_sample=round((pair['measurement_combined_cpu_ms']-
+            cli['measurement_combined_cpu_ms'])/COUNT,4),
+        note='Pair minus CLI. Sequential traffic and calibration may differ. Includes discarded attempts. No service activation.')
+    return result
+
+
 def main():
     import sys
     if (platform.system()!='FreeBSD' or os.geteuid()!=0 or
-            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-counter-paired-poll'],['--native-counter-reference-poll'])):
+            sys.argv[1:] not in ([],['--projection-only'],['--compact-poll'],['--lean-poll'],['--native-poll'],['--guarded-cli-poll'],['--native-counter-poll'],['--native-echo-poll'],['--native-counter-full-poll'],['--native-counter-paired-poll'],['--native-counter-reference-poll'],['--native-pair-poll'],['--compare-native-pair'])):
         print(json.dumps(dict(schema=1,ok=False,error='native_root_fixture_required')))
         return 2
     mode=sys.argv[1:]
-    if mode==['--native-counter-reference-poll']:
+    if mode==['--compare-native-pair']:
+        report=compare_profiles()
+    elif mode==['--native-pair-poll']:
+        report=native_profile(use_native=True,verify_full=True,paired=True,reference_endpoint=True)
+    elif mode==['--native-counter-reference-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True,paired=True,reference_endpoint=True)
     elif mode==['--native-counter-paired-poll']:
         report=native_profile(use_native=False,native_counters=True,verify_full=True,paired=True)
