@@ -688,9 +688,9 @@ def interval_delta(first,second):
             if 'heartbeat_replacements' not in va or 'heartbeat_replacements' not in vb:
                 raise ValueError('Heartbeat accounting changed')
             publications['heartbeat_replacements']=delta(va['heartbeat_replacements'],vb['heartbeat_replacements'])
-        for key in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
-            if key in va and key in vb:
-                publications[key]=delta(va[key],vb[key])
+        for field in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
+            if field in va and field in vb:
+                publications[field]=delta(va[field],vb[field])
         if 'write_bytes' in va or 'write_bytes' in vb:
             publications['write_bytes']={k:delta(va['write_bytes'][k],vb['write_bytes'][k])
                                          for k in sqm.WRITE_BYTES}

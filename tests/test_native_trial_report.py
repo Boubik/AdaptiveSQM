@@ -481,6 +481,11 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(result['writes'],3)
         self.assertEqual(result['rate_writes'],dict(sample=0,operating_resume=2,recovery_rollback=1))
         self.assertEqual(result['publication'],dict(metrics_replacements=1,minimum_interval_seconds=2))
+        tracked=trial.interval_delta((key,dict(a,publication=dict(a["publication"],emit_bytes=10))),
+                                     (key,dict(b,publication=dict(b["publication"],emit_bytes=70))))
+        self.assertEqual(tracked["installed_commit"],key[3])
+        self.assertEqual(tracked["installed_version"],key[4])
+        self.assertEqual(tracked["publication"]["emit_bytes"],60)
         for changed in (dict(b,rate_writes=dict(sample=0,operating_resume=3,recovery_rollback=1)),
                         dict(b,publication=dict(metrics_replacements=52,minimum_interval_seconds=2)),
                         dict(b,rate_writes=None)):
