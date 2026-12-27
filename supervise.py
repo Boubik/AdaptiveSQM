@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
+import resource
 import signal
 import subprocess
 import sys
@@ -423,7 +424,9 @@ def main():
             nonlocal availability_minute
             if isolated:
                 fields.setdefault('runtime','isolated')
-                fields['supervisor_io']=[sum(sqm.WRITE_BYTES.values()),sqm.EMITTED_BYTES]
+                usage=resource.getrusage(resource.RUSAGE_SELF)
+                fields['supervisor_io']=[sum(sqm.WRITE_BYTES.values()),sqm.EMITTED_BYTES,
+                                         usage.ru_inblock,usage.ru_oublock]
             if phase=='waiting_wan': fields['wait_reason']=getattr(args,'wait_reason','wan_unverified')
             status_writer.publish(dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,

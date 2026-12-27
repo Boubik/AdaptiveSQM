@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc4 — development candidate
+- Recheck unchanged XML under a fresh shared lock using the current observation stamp.
+- Space load counter references on stable native paths and coalesce quiet GUI snapshots.
+- Report broker, child and supervisor block I/O counters and compare complete watches by commit.
+- Chart block I/O and native fallback/recovery counts without additional history files.
+
 ## 1.20.0-rc3 — development candidate
 - Use fresh bounded native IPFW entry reads on discarded mixed transitions with a current topology anchor.
 - Batch continuous daily archive updates in groups of 15 and retain minute history.

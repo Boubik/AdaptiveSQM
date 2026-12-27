@@ -171,8 +171,12 @@ class HistoryTests(unittest.TestCase):
             a.add([1.,2.],[200.,41.])
             rows=[dict(sample(i*60),aggregate=a.summary(),resource_window=[
                 60000,3000000,1048576,1024*i,600000,0,0]) for i in range(1,16)]
+            for row in rows:
+                row['activity_window']=[60000,1,2,1,0]
             sqm.append_archive_batch(state,rows)
             r=sqm.archive_document(sqm.archive_path(state,0),0)['tiers']['3600'][0]
+            self.assertEqual(overview.activity_rates(r),dict(seconds=900,inputs=1,outputs=2,fallbacks=15,recoveries=0))
+            self.assertIsNone(overview.activity_rates(dict(activity_window=[60000,0,False,0,0])))
             self.assertEqual(overview.resource_rates(r),dict(seconds=900,cpu=5,payload=60,
                 peak=15,route=1,shaper=0,echo=0))
             for bad in ([True]*7,[0]*7,[],None):

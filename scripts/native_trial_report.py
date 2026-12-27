@@ -688,7 +688,7 @@ def interval_delta(first,second):
             if 'heartbeat_replacements' not in va or 'heartbeat_replacements' not in vb:
                 raise ValueError('Heartbeat accounting changed')
             publications['heartbeat_replacements']=delta(va['heartbeat_replacements'],vb['heartbeat_replacements'])
-        for field in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
+        for field in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
             if field in va and field in vb:
                 publications[field]=delta(va[field],vb[field])
         if 'write_bytes' in va or 'write_bytes' in vb:
@@ -916,7 +916,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         pub=sqm.project_publication(m) or {}
         commands=m.get('subprocess_calls_total') or {}
         current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
-        current.update({k:pub.get(k) for k in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
+        current.update({k:pub.get(k) for k in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
         current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
         current.update({k:commands.get(k) for k in COMMANDS})
@@ -967,6 +967,11 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs.update(broker_payload_bytes=payload,broker_payload_mib_per_hour=round(
             payload*3600/elapsed/1048576,3),
             byte_scope='Completed broker atomic JSON and recent history. Excludes logs, supervisor and physical storage overhead.')
+    for field in sqm.IO_FIELDS+('fallbacks','recoveries'):
+        if field in totals:
+            costs[field+'_per_hour']=round(3600*totals[field]/elapsed,3)
+    if any(field in totals for field in sqm.IO_FIELDS):
+        costs['io_scope']='getrusage block counters per process group. OS units, no physical byte conversion.'
     extra=('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')
     if 'broker_payload_bytes' in costs and all(k in totals for k in extra):
         costs['tracked_mib_per_hour']=round((payload+sum(totals[k] for k in extra))*3600/elapsed/1048576,3)
@@ -1114,7 +1119,8 @@ def compare_watches(first,second):
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
         for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour',
-                  'broker_payload_mib_per_hour'):
+                  'broker_payload_mib_per_hour','tracked_mib_per_hour')+tuple(
+                      field+'_per_hour' for field in sqm.IO_FIELDS+('fallbacks','recoveries')):
             if k in costs:
                 values[k]=costs[k]
         if any(type(n) not in (int,float) or not 0<=n<2**53 for n in values.values()):
@@ -1126,6 +1132,8 @@ def compare_watches(first,second):
     return dict(schema=1,ok=True,hours=first['hours'],
         versions=[r['installed_version'] for r in (first,second)],
         review_required=any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
+        commits=[r['installed_commit'] for r in (first,second)],
+        relative_percent={k:round((b[k]-a[k])*100/a[k],3) for k in a if k in b and a[k]>0},
         before=a,after=b,delta={k:round(b[k]-a[k],4) for k in a if k in b},
         note='After minus before. Traffic mixes may differ. Only shared metrics have deltas.')
 

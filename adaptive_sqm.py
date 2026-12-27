@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc3"
+VERSION = "1.20.0-rc4"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2262,6 +2262,14 @@ def history_file(path, flags):
         raise
 
 
+def activity_window(row):
+    # Measured milliseconds, broker+reaped block input/output, falls, returns.
+    v=row.get('activity_window')
+    if (type(v) is list and len(v)==5 and all(type(n) is int and 0<=n<2**53 for n in v)
+            and 0<v[0]<=3700000):
+        return v.copy()
+
+
 def resource_window(row):
     # Duration ms, broker+reaped CPU us, broker file payload bytes,
     # broker peak RSS KiB and selected thread CPU us (route, shaper, echo).
@@ -2273,6 +2281,12 @@ def resource_window(row):
 
 
 def merge_resources(previous,item):
+    old,new=activity_window(previous),activity_window(item)
+    if old:
+        total=[a+b for a,b in zip(old,new)] if new else old
+        item.pop('activity_window',None)
+        if activity_window({'activity_window':total}):
+            item['activity_window']=total
     a,b=resource_window(previous),resource_window(item)
     if a is None:
         return
@@ -2297,6 +2311,9 @@ def history_record(sample):
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
     row['probe_stats']=sample.get('probe_stats',{})
+    activity=activity_window(sample)
+    if activity:
+        row['activity_window']=activity
     window=resource_window(sample)
     if window:
         row['resource_window']=window
@@ -2824,9 +2841,13 @@ def project_native_light(row):
     return value.copy()
 
 
+IO_FIELDS=('broker_inblock','broker_oublock','children_inblock','children_oublock',
+           'supervisor_inblock','supervisor_oublock')
+
+
 def project_publication(row):
     value=row.get('publication')
-    if (type(value) is not dict or set(value)-{'heartbeat_replacements','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
+    if (type(value) is not dict or set(value)-set(IO_FIELDS)-{'heartbeat_replacements','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
             type(value.get('heartbeat_replacements',0)) is not int or
             not 0<=value.get('heartbeat_replacements',0)<2**53 or
             type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or
@@ -2835,7 +2856,7 @@ def project_publication(row):
             not 0<=value['minimum_interval_seconds']<=2):
         return None
     result=dict(value)
-    for key in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
+    for key in IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
         if key in value and (type(value[key]) is not int or not 0<=value[key]<2**53):
             return None
     if 'write_bytes' in value:

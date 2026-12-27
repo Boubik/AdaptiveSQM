@@ -309,12 +309,12 @@ class PublicationTests(unittest.TestCase):
             self.publish(sample(sequence=seq,traffic_mbps=[1.,.1],full_observation=False,
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,10)
+        self.assertEqual(self.publisher.metrics_replacements,8)
         self.assertEqual(self.publisher.heartbeat_replacements,8)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,11)
+        self.assertEqual(self.publisher.metrics_replacements,9)
         self.assertEqual(self.publisher.light_samples,0)
 
     def test_native_fallback_and_recovery_publish_even_without_state_change(self):
@@ -349,6 +349,25 @@ class PublicationTests(unittest.TestCase):
         for bad in (dict(expected,metrics=True),dict(expected,archive=-1),{},dict(expected,extra=0)):
             self.assertIsNone(sqm.project_publication(dict(row,publication=dict(row['publication'],write_bytes=bad))))
 
+    def test_activity_delta_and_supervisor_io(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        sqm.atomic_json(self.state/'status.json',dict(self.status,supervisor_io=[500,40,3,7]))
+        from types import SimpleNamespace
+        def usage(role):
+            return SimpleNamespace(ru_inblock=int(self.clock),ru_oublock=int(self.clock*2),ru_maxrss=100)
+        with patch.object(telemetry.resource,'getrusage',side_effect=usage):
+            self.publish()
+            self.clock=60.
+            self.publisher.light_stats.update(fallbacks=1)
+            self.publish(sample(sequence=2))
+        rows=sqm.read_history(self.state,10)
+        self.assertNotIn('activity_window',rows[0])
+        self.assertEqual(rows[-1]['activity_window'],[60000,120,240,1,0])
+        pub=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)['metrics']['publication']
+        self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
+        self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
+
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
             row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,
@@ -365,12 +384,12 @@ class PublicationTests(unittest.TestCase):
             with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
                 for seq in range(1,61):
                     idle(seq)
-                self.assertEqual(self.publisher.metrics_replacements,6)
+                self.assertEqual(self.publisher.metrics_replacements,5)
                 self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),8)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)
-                self.assertEqual(self.publisher.metrics_replacements,8)
+                self.assertEqual(self.publisher.metrics_replacements,7)
                 self.assertIsNotNone(sqm.load_metrics(self.state,time.time()+1),changes)
                 self.assertEqual(sqm.load_metrics(self.state,time.time()+1)["samples_total"],62)
 

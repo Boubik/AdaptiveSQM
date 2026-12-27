@@ -185,6 +185,7 @@ class Publisher:
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.resource_point=None
+        self.activity_point=None
         self.probes=PublicationProbeWindow()
         self.started=self.clock()
         self.byte_start=sqm.WRITE_BYTES.copy()
@@ -241,7 +242,7 @@ class Publisher:
                 not 0<=now-status['updated_at']<=30):
             raise ValueError('Broker session not selected')
         io=status.get('supervisor_io')
-        self.supervisor_io=io if (type(io) is list and len(io)==2 and
+        self.supervisor_io=io if (type(io) is list and len(io) in (2,4) and
             all(type(n) is int and 0<=n<2**53 for n in io)) else None
         return True
 
@@ -271,7 +272,7 @@ class Publisher:
         wake=(self.quiet_samples>=3 and not calm) or (self.light_samples>=3 and not low)
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
-        interval=10 if self.quiet_samples==3 else 6 if self.light_samples==3 else self.metrics_interval
+        interval=12 if self.quiet_samples==3 else 8 if self.light_samples==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -301,8 +302,15 @@ class Publisher:
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             if self.metrics_interval==2:
+                own=resource.getrusage(resource.RUSAGE_SELF)
+                child=resource.getrusage(resource.RUSAGE_CHILDREN)
+                metrics['publication'].update(broker_inblock=own.ru_inblock,broker_oublock=own.ru_oublock,
+                    children_inblock=child.ru_inblock,children_oublock=child.ru_oublock)
                 metrics['publication']['emit_bytes']=sqm.EMITTED_BYTES
                 if getattr(self,'supervisor_io',None) is not None:
+                    if len(self.supervisor_io)==4:
+                        metrics['publication'].update(supervisor_inblock=self.supervisor_io[2],
+                                                      supervisor_oublock=self.supervisor_io[3])
                     metrics['publication'].update(supervisor_atomic_bytes=self.supervisor_io[0],
                                                   supervisor_emit_bytes=self.supervisor_io[1])
                 metrics['publication']['heartbeat_replacements']=self.heartbeat_replacements
@@ -358,8 +366,16 @@ class Publisher:
             if self.resource_point is not None:
                 delta=[b-a for a,b in zip(self.resource_point,point)]
                 if 0<delta[0]<=90000 and min(delta)>=0:
-                    delta.insert(3,resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+                    delta.insert(3,(own if self.metrics_interval==2 else resource.getrusage(resource.RUSAGE_SELF)).ru_maxrss)
                     history['resource_window']=delta
+            if self.metrics_interval==2:
+                activity=[point[0],own.ru_inblock+child.ru_inblock,own.ru_oublock+child.ru_oublock,
+                          self.light_stats.get('fallbacks',0),self.light_stats.get('recoveries',0)]
+                if self.activity_point is not None:
+                    diff=[b-a for a,b in zip(self.activity_point,activity)]
+                    if 0<diff[0]<=90000 and min(diff)>=0:
+                        history['activity_window']=diff
+                self.activity_point=activity
             self.resource_point=point
             self.last_history=at
             try:
@@ -469,6 +485,7 @@ class Publisher:
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.resource_point=None
+        self.activity_point=None
         self.last_heartbeat=-math.inf
         self.progress()
 

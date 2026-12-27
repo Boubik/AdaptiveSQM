@@ -480,8 +480,14 @@ class Light:
             return None
         try:
             start=time.monotonic_ns() if self.window else 0
-            reference=(not self.sparse or (verify and not shared) or self.since_reference>=3 or
-                       self.reference_at is None or now-self.reference_at>=4)
+            # Gradually reduce netstat calls only after consecutive, fused
+            # load observations with a live route reference. Independent
+            # ReferenceEndpoint limits and forced parity remain authoritative.
+            stable=(shared and self.load_count>=3 and not route_check and
+                    self.route_reference is not None and 0<=now-self.route_reference<10)
+            budget=6 if stable else 4
+            reference=(not self.sparse or (verify and not shared) or self.since_reference>=budget-1 or
+                       self.reference_at is None or not 0<=now-self.reference_at<budget)
             values=self.read(minimum,verify=reference)
             if values is not None and self.counter.last_bracketed:
                 self.reference_at=now

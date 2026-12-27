@@ -502,7 +502,7 @@ class SystemIdentityTests(unittest.TestCase):
                 system.records()
                 system.records()
                 self.assertEqual([c.args[1] for c in observed.call_args_list],
-                                 [None,None,(stamp,data),(stamp,data)])
+                                 [None,(stamp,data),(stamp,data),(stamp,data)])
                 with self.assertRaisesRegex(ValueError,'Invalid configuration observation scope'):
                     with system.observation():
                         pass
@@ -511,7 +511,7 @@ class SystemIdentityTests(unittest.TestCase):
             self.assertEqual(strict.call_count,4)
             with system.observation():
                 system.records()
-            self.assertEqual([c.args[1] for c in observed.call_args_list[-2:]],[None,None])
+            self.assertEqual([c.args[1] for c in observed.call_args_list[-2:]],[None,(stamp,data)])
             self.assertEqual(nss.call_count,4)
             self.assertIsNone(system._account_observation)
             self.assertFalse(system._observing)
@@ -537,6 +537,7 @@ class SystemIdentityTests(unittest.TestCase):
                 self.assertEqual(nss.call_count,2)
                 config.return_value=((2,),changed)
                 system.records()
+                self.assertIsNone(config.call_args.args[1])  # changed document needs full recheck
                 self.assertEqual(nss.call_count,3)
                 system.records()
                 self.assertEqual(nss.call_count,3)

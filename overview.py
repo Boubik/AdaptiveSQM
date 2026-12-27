@@ -28,6 +28,14 @@ def ratio(a,b):
     return nonnegative(a/b) if a is not None and b is not None and b>0 else None
 
 
+def activity_rates(row):
+    v=sqm.activity_window(row)
+    if v:
+        ms,reads,writes,falls,returns=v
+        return dict(seconds=ms/1000,inputs=reads*60000/ms,outputs=writes*60000/ms,
+                    fallbacks=falls,recoveries=returns)
+
+
 def resource_rates(row):
     values=sqm.resource_window(row)
     if not values:
@@ -43,7 +51,7 @@ def diagnostics(row):
     calls=calls if isinstance(calls,dict) else {}
     names=('route','ifconfig','netstat','ping','ipfw')
     measured=(all(type(calls.get(k)) is int and 0<=calls[k]<=2**53-1 for k in names))
-    return dict(resources=resource_rates(row),native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
+    return dict(activity=activity_rates(row),resources=resource_rates(row),native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
                 worker_elapsed_seconds=elapsed,
                 cpu_core_fraction=ratio(row.get('worker_cpu_seconds'),elapsed),
                 ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),

@@ -656,6 +656,38 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc4 I/O and observation trial
+
+Leave the existing soak checkout untouched until its report has completed.
+Run python3 -B scripts/virtual_xml_cost.py on the candidate for a synthetic
+paired CPU benchmark. It uses a temporary fixture and checks same-size inode
+replacement. Real observations still read the entire XML at entry. The second
+locked check can reuse bytes only after a match against the validated document
+and an unchanged complete file stamp. Changed XML, launch and writes retain
+full rechecks. Sparse load counter references can move from four to six reads
+or seconds after three load rounds with a recent route reference. Independent
+endpoint deadlines and parity on recovery remain in force.
+
+Idle GUI publication targets 12 seconds and quiet low demand targets 8 seconds.
+Changes in health, fallback, recovery or committed rates still wake publication.
+No change to the control period or heartbeat. Open advanced history for block
+input and output per measured minute and fallback/recovery counts per bucket.
+Missing observations are unknown. Gaps over 90 seconds and rebases reset deltas.
+
+The six getrusage counters use the broker, its reaped children and supervisor
+separately. Supervisor samples lag by a status refresh. Only the broker and
+reaped children contribute to the history graph. These are OS block accounting
+units, not bytes, physical requests, or host SSD wear. Compare on the same OS.
+Cached or deferred writes may not be charged to the process. Logical JSON and
+event byte accounting remains separate.
+
+After both watches finish, concatenate the two JSON reports in baseline then
+candidate order and pipe to python3 -B scripts/native_trial_report.py --compare-watches.
+Compare only complete equal-duration sessions and inspect review_required.
+Positive relative_percent means an increase. Missing fields and zero baselines
+have no relative change. Compare traffic mix separately. Run stopped acceptance,
+native comparison and a real OPNsense soak before considering deployment.
+
 ### 1.20.0-rc3 resource history
 
 In Overview select Last 24 hours and open advanced graphs. The interval CPU
