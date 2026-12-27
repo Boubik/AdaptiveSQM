@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.20.0-rc10 — development candidate
+
+* Fix intermittent missing live metrics after the collector resets its probe guard. Keep the rolling loss and variation history independent of that decision.
+* Reuse broker and child resource snapshots across CPU, block and history accounting. Space disposable GUI updates by eight seconds after 30 settled full samples.
+
 ## 1.20.0-rc9 — development candidate
 
 * Read queued native route replies directly and check the deadline again after receipt. Reuse packed inputs only.

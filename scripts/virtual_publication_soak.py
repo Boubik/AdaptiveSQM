@@ -18,6 +18,9 @@ def replay(hours,stress=False):
     peak_pending=0
     payload={'heartbeat':0,'isolated-metrics.json':0}
     def sink(state,name,value):
+        if name=='isolated-metrics.json':
+            if value['metrics']['probe_stats']['increase_allowed'] is not value['probe_quality']:
+                raise ValueError('Inconsistent published probe guard')
         payload[name]+=len(json.dumps(value,separators=(',',':'),allow_nan=False).encode())
     def history(kind,writer,row,at):
         nonlocal minutes,archived

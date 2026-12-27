@@ -656,6 +656,21 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc10 live metrics trial
+
+A collector reset can inhibit increases even when the last 360 probe attempts
+show no loss. The isolated publisher now copies the collector's boolean into
+both representations of the guard. The reader still rejects conflicting
+records, stale sessions and invalid process identities. A blocked guard alone
+should leave live limits visible. This change does not authorize any increase.
+
+Compare matched intervals after startup. CPU now uses the same self and reaped
+child resource snapshots as block accounting. After 30 stable full observations
+the live file cadence changes from six to eight seconds. Changes in guard state,
+loss of a reply, rate commits and exits from stable full mode wake publication.
+The controller still processes every sample. Compare simulated JSON bytes
+separately from filesystem and device writes.
+
 ### 1.20.0-rc9 route and echo trial
 
 Keep the installed reporter and checkout unchanged throughout an existing watch.

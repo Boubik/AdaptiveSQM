@@ -74,6 +74,35 @@ class PublicationTests(unittest.TestCase):
         self.publisher.publish(row or sample(),now=self.now)
         self.publisher.progress()
 
+    def test_collector_guard_reset_preserves_live_gui_and_health(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        for i in range(120):
+            self.publish(sample(sequence=i+1,probe_replies_ms=[10.,11.,12.],
+                                probe_quality=True,full_observation=True))
+        self.assertTrue(self.publisher.probes.increase_allowed())
+        for seq,quality in ((121,False),(122,True)):
+            self.publish(sample(sequence=seq,probe_replies_ms=[10.,11.,12.],
+                                probe_quality=quality,full_observation=True))
+            row=sqm.load_metrics(self.state,self.now+1)
+            self.assertEqual(row['samples_total'],seq)
+            self.assertEqual(row['probe_stats']['probe_attempts'],360)
+            self.assertIs(row['probe_stats']['increase_allowed'],quality)
+            self.assertTrue(sqm.runtime_health(self.state,self.now+1)['ready'])
+            self.assertTrue(overview.overview(self.state,'live')['available'])
+        # Keep rejecting inconsistent envelopes received from disk.
+        path=self.state/'isolated-metrics.json'
+        data=sqm.bounded_private_json(path,65536)
+        data['probe_quality']=False
+        sqm.atomic_json(path,data)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+    def test_guard_true_with_new_publication_window(self):
+        self.publish(sample(probe_replies_ms=[10.,11.,12.],probe_quality=True))
+        self.assertFalse(self.publisher.probes.increase_allowed())
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertIs(row['probe_stats']['increase_allowed'],True)
+
     def test_health_overview_and_exports_use_selected_session(self):
         self.publish()
         row=sqm.load_metrics(self.state,self.now+1)
@@ -355,7 +384,7 @@ class PublicationTests(unittest.TestCase):
         sqm.atomic_json(self.state/'status.json',dict(self.status,supervisor_io=[500,40,3,7]))
         from types import SimpleNamespace
         def usage(role):
-            return SimpleNamespace(ru_inblock=int(self.clock),ru_oublock=int(self.clock*2),ru_maxrss=100)
+            return SimpleNamespace(ru_utime=self.clock/100,ru_stime=0.,ru_inblock=int(self.clock),ru_oublock=int(self.clock*2),ru_maxrss=100)
         with patch.object(telemetry.resource,'getrusage',side_effect=usage):
             self.publish()
             self.clock=60.
@@ -364,6 +393,7 @@ class PublicationTests(unittest.TestCase):
         rows=sqm.read_history(self.state,10)
         self.assertNotIn('activity_window',rows[0])
         self.assertEqual(rows[-1]['activity_window'],[60000,120,240,1,0])
+        self.assertEqual(rows[-1]['resource_window'][1],1200000)
         pub=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)['metrics']['publication']
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
@@ -381,13 +411,13 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_heartbeat,10)
-                self.assertLessEqual(self.clock-p.last_metrics,6)
+                self.assertLessEqual(self.clock-p.last_metrics,8)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,14)
+            self.assertEqual(p.metrics_replacements,13)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,15)
+            self.assertEqual(p.metrics_replacements,14)
             self.assertEqual(p.steady_samples,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):

@@ -73,7 +73,11 @@ class PublicationProbeWindow:
             missing|=mask
         return missing.bit_count()<=1
 
-    def summary(self):
+    def summary(self,*,quality=None):
+        # The collector can reset its five-cycle guard independently of
+        # this rolling diagnostic window. Never infer live eligibility here.
+        if quality is not None and type(quality) is not bool:
+            raise ValueError('Invalid collector quality')
         total=len(self._rows)*3
         ordered=self._ordered
         n=len(ordered)
@@ -81,7 +85,7 @@ class PublicationProbeWindow:
             ordered[n//2-1]+ordered[n//2])/2
         return dict(probe_attempts=total,
                     probe_no_reply_pct=100*self._missing/total if total else None,
-                    rtt_variation_ms=variation,increase_allowed=self.increase_allowed())
+                    rtt_variation_ms=variation,increase_allowed=self.increase_allowed() if quality is None else quality)
 
 
 class Projection:
@@ -227,9 +231,11 @@ class Publisher:
         return Publisher.command_snapshot()[1]
 
     @staticmethod
-    def cpu_time():
-        t=os.times()
-        return t.user+t.system+t.children_user+t.children_system
+    def cpu_time(own=None,child=None):
+        if own is None:
+            own=resource.getrusage(resource.RUSAGE_SELF)
+            child=resource.getrusage(resource.RUSAGE_CHILDREN)
+        return own.ru_utime+own.ru_stime+child.ru_utime+child.ru_stime
 
     def selected(self,now=None):
         now=time.time() if now is None else now
@@ -287,22 +293,27 @@ class Publisher:
         wake=wake or (self.steady_samples>=8 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=8:
-            interval=6 if self.steady_samples==30 else 4
+            interval=8 if self.steady_samples==30 else 4
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
                 view_state!=self.last_metrics_state)
         sampled_cpu=None
+        # CPU and block counts come from the same two snapshots.
+        own=child=None
+        if due and self.metrics_interval==2:
+            own=resource.getrusage(resource.RUSAGE_SELF)
+            child=resource.getrusage(resource.RUSAGE_CHILDREN)
         if due and replies is not None:
             elapsed=at-self.started
-            sampled_cpu=self.cpu_time()
+            sampled_cpu=self.cpu_time(own,child)
             cpu=sampled_cpu-self.cpu_start
             commands,wall=self.command_snapshot()
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
                            probe_replies=sum(v is not None for v in replies),
-                           probe_stats=self.probes.summary(),
+                           probe_stats=self.probes.summary(quality=row['probe_quality']),
                            worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
                            worker_cpu_seconds=cpu if number(cpu,10**10) else None,
                            snapshot_interval_seconds=1)
@@ -316,8 +327,6 @@ class Publisher:
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             if self.metrics_interval==2:
-                own=resource.getrusage(resource.RUSAGE_SELF)
-                child=resource.getrusage(resource.RUSAGE_CHILDREN)
                 metrics['publication'].update(broker_inblock=own.ru_inblock,broker_oublock=own.ru_oublock,
                     children_inblock=child.ru_inblock,children_oublock=child.ru_oublock)
                 metrics['publication']['emit_bytes']=sqm.EMITTED_BYTES
@@ -378,7 +387,7 @@ class Publisher:
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             # Reuse publication counters. Never bridge a reset or long gap.
-            point=[round(at*1000),round((sampled_cpu if sampled_cpu is not None else self.cpu_time())*1000000),sum(sqm.WRITE_BYTES.values())]
+            point=[round(at*1000),round((sampled_cpu if sampled_cpu is not None else self.cpu_time(own,child))*1000000),sum(sqm.WRITE_BYTES.values())]
             point.extend(self.light_stats.get(k+'_cpu_us',0) for k in ('route','shaper','echo'))
             if self.resource_point is not None:
                 delta=[b-a for a,b in zip(self.resource_point,point)]
