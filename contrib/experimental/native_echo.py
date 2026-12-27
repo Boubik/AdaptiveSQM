@@ -42,10 +42,14 @@ def u16(value):
     return type(value) is int and 0<=value<=65535
 
 
+_WORDS=struct.Struct('!32H')
+_REQUEST=struct.Struct('!BBHHH56s')
+
+
 def checksum(data):
     if len(data)%2:
         data+=b'\0'
-    total=sum(struct.unpack('!%dH'%(len(data)//2),data))
+    total=sum(_WORDS.unpack(data) if len(data)==64 else struct.unpack('!%dH'%(len(data)//2),data))
     while total>>16:
         total=(total&65535)+(total>>16)
     return (~total)&65535
@@ -54,7 +58,7 @@ def checksum(data):
 def echo_request(identifier,sequence,payload):
     if not u16(identifier) or not u16(sequence) or type(payload) is not bytes or len(payload)!=PAYLOAD_BYTES:
         raise ValueError('Invalid echo request')
-    body=struct.pack('!BBHHH',8,0,0,identifier,sequence)+payload
+    body=_REQUEST.pack(8,0,0,identifier,sequence,payload)
     return body[:2]+struct.pack('!H',checksum(body))+body[4:]
 
 
@@ -87,7 +91,7 @@ def tick(clock):
 
 class EchoRounds:
     """Trusted synchronous round state; no result or nonce reused across calls."""
-    def __init__(self,local,targets,*,clock=time.monotonic,random_bytes=secrets.token_bytes):
+    def __init__(self,local,targets,*,clock=time.monotonic,random_bytes=None):
         scope(local,targets)
         self.local,self.targets=local,targets
         self.clock,self.random_bytes=clock,random_bytes
@@ -105,13 +109,24 @@ class EchoRounds:
                 raise ValueError('Echo round timing violation')
             self.last_start=start
             self.sequence=(self.sequence+1)&65535
-            identifier_bytes=self.random_bytes(2)
+            # One OS draw, disjoint identifier and three independent challenges.
+            entropy=None
+            if self.random_bytes is None:
+                size=2+3*PAYLOAD_BYTES
+                entropy=secrets.token_bytes(size)
+                if type(entropy) is not bytes or len(entropy)!=size:
+                    raise ValueError('Invalid echo randomness')
+                identifier_bytes=entropy[:2]
+            else:
+                identifier_bytes=self.random_bytes(2)
             if type(identifier_bytes) is not bytes or len(identifier_bytes)!=2:
                 raise ValueError('Invalid echo randomness')
             identifier=int.from_bytes(identifier_bytes,'big')
             requests=[]
-            for _ in self.targets:
-                payload=self.random_bytes(PAYLOAD_BYTES)
+            for i in range(3):
+                offset=2+i*PAYLOAD_BYTES
+                payload=(entropy[offset:offset+PAYLOAD_BYTES] if entropy is not None
+                         else self.random_bytes(PAYLOAD_BYTES))
                 request=echo_request(identifier,self.sequence,payload)
                 requests.append((request,payload))
             if len({payload for _,payload in requests})!=3:
@@ -234,6 +249,7 @@ class ConnectedEchoTransport:
             raise ValueError('Invalid echo sockets')
         self.sockets=sockets
         self.next_read=0
+        self.pending=[]
         self.closed=False
 
     def retire(self):
@@ -241,6 +257,7 @@ class ConnectedEchoTransport:
         # transport references must never invoke them again.
         self.closed=True
         self.sockets=()
+        self.pending.clear()
 
     def require_open(self):
         if self.closed:
@@ -250,6 +267,7 @@ class ConnectedEchoTransport:
         self.require_open()
         if type(index) is not int or not 0<=index<3 or type(data) is not bytes or len(data)!=ECHO_BYTES:
             raise ValueError('Invalid echo transport request')
+        self.pending.clear()
         if self.sockets[index].send(data)!=len(data):
             raise ValueError('Incomplete echo request')
 
@@ -271,15 +289,18 @@ class ConnectedEchoTransport:
             remaining=timeout-(now-started)
             if remaining<=0:
                 return None
-            ready,_,_=select.select(self.sockets,(),(),remaining)
-            if not ready:
-                return None
-            start=self.next_read
-            for offset in range(3):
-                i=(start+offset)%3
+            # Reuse readiness only within this burst. Reads remain nonblocking.
+            if not self.pending:
+                ready,_,_=select.select(self.sockets,(),(),remaining)
+                if not ready:
+                    return None
+                for offset in range(3):
+                    i=(self.next_read+offset)%3
+                    if self.sockets[i] in ready:
+                        self.pending.append(i)
+            while self.pending:
+                i=self.pending.pop(0)
                 sock=self.sockets[i]
-                if sock not in ready:
-                    continue
                 self.next_read=(i+1)%3
                 try:
                     return i,sock.recv(256)

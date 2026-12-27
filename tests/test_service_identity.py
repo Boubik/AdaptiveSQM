@@ -16,6 +16,20 @@ class IdentityTests(unittest.TestCase):
         g=[('wheel',0,['root']),(i.NAME,988,[])]
         return u,g
 
+    def test_identity_cache_cannot_mask_replacement_or_mode_change(self):
+        with tempfile.TemporaryDirectory() as tmp, i.IdentityStore(Path(tmp)) as store:
+            path=Path(tmp)/i.RECEIPT
+            row=dict(schema=1,uid=987,gid=988,nonce='1'*32,phase='owned')
+            store._write_new(i.RECEIPT,row)
+            store.load()['uid']=111
+            self.assertEqual(store.load(),row)
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                store.load()
+            path.chmod(0o600)
+            path.write_bytes(path.read_bytes().replace(b'987',b'989'))
+            self.assertEqual(store.load()['uid'],989)
+
     def test_absent_and_refuse_adopting_existing_name(self):
         u,g=self.records()
         receipt=dict(schema=1,uid=987,gid=988)

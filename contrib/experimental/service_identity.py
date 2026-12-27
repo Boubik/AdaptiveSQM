@@ -5,6 +5,7 @@ ownership records are experimental; live installer lifecycle is separate.
 """
 import fcntl
 import json
+from functools import lru_cache
 import os
 import re
 import secrets
@@ -309,7 +310,13 @@ def read_record(directory_fd):
         data=stream.read(LIMIT+1)
     if not 1<=len(data)<=LIMIT:
         raise ValueError('Invalid identity record size')
-    return valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique))
+    return dict(_parsed_record(data))
+
+
+@lru_cache(maxsize=1)
+def _parsed_record(data):
+    # Only immutable scalars. Always reopen, check permissions and read all bytes.
+    return tuple(valid_record(json.loads(data.decode('ascii'),object_pairs_hook=_unique)).items())
 
 
 def preview(directory,records,validate=None):

@@ -55,3 +55,33 @@ static int lookup_fd(int fd, const unsigned char *target, uint32_t *index,
         gw[j] = target[j];
     return 0;
 }
+
+/* Exercise the same deadline and nonblocking receive code as the live reader. */
+#include <unistd.h>
+#include <poll.h>
+#include <errno.h>
+static int rx_mode, rx_calls, rx_polls;
+static int64_t millis(void) { return rx_mode==4 ? 9999 : 1; }
+struct fixture_iovec { void *iov_base; size_t iov_len; };
+struct fixture_msghdr { struct fixture_iovec *msg_iov; int msg_iovlen, msg_flags; };
+static ssize_t fixture_recv(int fd, struct fixture_msghdr *msg, int flags) {
+    ++rx_calls;
+    if (fd!=42 || flags || msg->msg_iovlen!=1 || msg->msg_iov->iov_len!=8192)
+        return 0;
+    if (rx_mode==3) msg->msg_flags=8;
+    if ((rx_mode==1 || rx_mode==2 || rx_mode==5) && rx_calls==1) {
+        errno=EAGAIN;
+        return -1;
+    }
+    return 32;
+}
+static int fixture_poll(struct pollfd *p, unsigned n, int timeout) {
+    ++rx_polls;
+    p->revents=POLLIN | (rx_mode==2 ? POLLERR : 0);
+    return n==1 && timeout==749 && rx_mode!=5;
+}
+#define iovec fixture_iovec
+#define msghdr fixture_msghdr
+#define recvmsg fixture_recv
+#define poll(p,n,t) fixture_poll(p,n,t)
+#define MSG_TRUNC 8

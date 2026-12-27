@@ -516,7 +516,7 @@ class Publisher:
         now=self.clock()
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=8 if self.steady_samples==30 or max(self.quiet_samples,self.light_samples)==3 else 5
+        spacing=10 if self.steady_samples==30 or max(self.quiet_samples,self.light_samples)==3 else 5
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

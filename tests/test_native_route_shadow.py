@@ -120,6 +120,9 @@ class RouteShadowTests(unittest.TestCase):
                 '-fPIC','-shared','-DASQM_ROUTE_FIXTURE','-I',str(ROOT/'tests/fixtures'),
                 str(shadow.SOURCE),'-o',str(lib)],capture_output=True,check=True,timeout=30)
             handle=ctypes.CDLL(str(lib))
+            # Immediate, delayed, POLLERR, truncated, expired and timed out.
+            self.assertEqual([handle.fixture_receive(i) for i in range(6)],
+                             [101,112,11,1,1,11])
             batch=handle.asqm_route_batch
             batch.argtypes=[ctypes.c_void_p]*4
             targets=bytes(range(12))

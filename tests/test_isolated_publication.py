@@ -310,7 +310,7 @@ class PublicationTests(unittest.TestCase):
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
         self.assertEqual(self.publisher.metrics_replacements,8)
-        self.assertEqual(self.publisher.heartbeat_replacements,8)
+        self.assertEqual(self.publisher.heartbeat_replacements,6)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
@@ -380,7 +380,7 @@ class PublicationTests(unittest.TestCase):
                 row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_heartbeat,8)
+                self.assertLessEqual(self.clock-p.last_heartbeat,10)
                 self.assertLessEqual(self.clock-p.last_metrics,6)
             self.assertEqual(p.steady_samples,30)
             self.assertEqual(p.metrics_replacements,14)
@@ -407,7 +407,7 @@ class PublicationTests(unittest.TestCase):
                 for seq in range(1,61):
                     idle(seq)
                 self.assertEqual(self.publisher.metrics_replacements,5)
-                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),8)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),6)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)

@@ -322,7 +322,8 @@ class RouteReader:
         return name,str(ipaddress.IPv4Address(bytes(gw))) if has.value else '',index.value
 
     def collect_set(self,targets):
-        if (type(targets) is not tuple or len(targets)!=3 or
+        if (targets is not self._targets or targets is None) and (
+                type(targets) is not tuple or len(targets)!=3 or
                 any(type(v) is not str for v in targets) or len(set(targets))!=3):
             raise ValueError('Invalid route set')
         # Reuse only canonical input bytes. Kernel outputs are always new.
@@ -330,9 +331,9 @@ class RouteReader:
             addresses=tuple(ipaddress.IPv4Address(t) for t in targets)
             if tuple(map(str,addresses))!=targets:
                 raise ValueError('Noncanonical route set')
-            self._packed=b''.join(v.packed for v in addresses)
+            self._packed=(ctypes.c_uint8*12).from_buffer_copy(b''.join(v.packed for v in addresses))
             self._targets=targets
-        buf=(ctypes.c_uint8*12).from_buffer_copy(self._packed)
+        buf=self._packed
         index=ctypes.c_uint32()
         flags=(ctypes.c_uint8*3)()
         gateways=(ctypes.c_uint8*12)()

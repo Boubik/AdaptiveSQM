@@ -182,7 +182,7 @@ def project(row):
                 traffic_mbps=pair(row.get('traffic_mbps')),
                 excess_rtt_ms=number(row.get('excess_rtt_ms')),
                 raw_excess_rtt_ms=nonnegative(row.get('raw_excess_rtt_ms')),
-                latency_p90_ms=[nonnegative(windows.get('rtt_p90_'+str(sec)+'s')) for sec in (10,30,120)],
+                latency_p90_ms=[nonnegative(windows.get(key)) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s')],
                 observed_capacity_mbps=pair(windows.get('observed_capacity_p90_15m')),
                 sustained_latest_mbps=pair(windows.get('sustained_latest_mbps')),
                 sustained_peak_15m_mbps=pair(windows.get('sustained_peak_15m_mbps')),
@@ -232,8 +232,8 @@ def overview(state=STATE,range_name='recent'):
         rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
         # Preserve raw records in storage/diagnostics; only chart projection
         # selects the latest physical row for each exact timestamp.
-        projected={row['updated_at']:project(row) for row in rows}
-        result['history']=[projected[stamp] for stamp in sorted(projected)]
+        latest={row['updated_at']:row for row in rows}
+        result['history']=[project(latest[stamp]) for stamp in sorted(latest)]
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
     return result

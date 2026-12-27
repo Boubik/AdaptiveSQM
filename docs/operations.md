@@ -656,6 +656,28 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc9 route and echo trial
+
+Keep the installed reporter and checkout unchanged throughout an existing watch.
+Run `python3 -B scripts/virtual_publication_soak.py --hours 72 --stress` offline to
+exercise six WAN pauses and six reload pauses per simulated hour. The replay
+drives publication and archive handling with synthetic samples and memory sinks.
+It does not reload IPFW, invoke the WAN or measure physical disk writes.
+Settled heartbeat spacing is now ten seconds. Other states retain five seconds
+and the existing supervisor timeout still applies.
+
+Check fresh routes on every requested boundary. Only immutable destination
+inputs are reused. The nonblocking reader waits on an empty queue within the
+original deadline. Echo readiness expires on send or retirement. Reply checks
+still require the current challenge, address, identifier, sequence and checksum.
+
+For matched workloads compare fallback counts, sample cadence and CPU before
+interpreting the selected adapter sections. Their percentages use observed
+broker and reaped child CPU as denominator. Sections exclude command children
+and waits. Complete watches of at least 24 hours also show hourly RSS median
+changes after the first hour. Growth alone does not establish a leak.
+Verify on FreeBSD with the stopped route and combined shadows before live trials.
+
 ### 1.20.0-rc8 IPFW and archive trial
 
 Leave the running RC12 watch and checkout alone until it completes. In the next stopped maintenance window run

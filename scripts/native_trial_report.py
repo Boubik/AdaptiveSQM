@@ -970,6 +970,14 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             trends[role]['rss_recent']=trend
             if trend['sustained']:
                 alerts.append(role+'_rss_sustained')
+        if not missed and len(points)>=97:
+            # Drop startup and compare complete, non-overlapping hourly windows.
+            rss=[r[role]['rss_kib'] for _,r in points[5:]]
+            hourly=[sum(sorted(rss[j:j+4])[1:3])/2 for j in range(0,len(rss),4)]
+            growth=hourly[-1]-hourly[0]
+            trends[role]['rss_after_warmup']=dict(hours=len(hourly),change_kib=growth,
+                kib_per_hour=round(growth/(len(hourly)-1),2),
+                rising_hours=sum(a<b for a,b in zip(hourly,hourly[1:])))
         for field in ('rss_kib','vsz_kib','open_descriptors'):
             series=[r[role][field] for _,r in points]
             trends[role][field]=dict(first=series[0],last=series[-1],peak=max(series),
@@ -996,6 +1004,11 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     if all(k+'_cpu_us' in totals for k in ('route','shaper','echo')):
         costs['adapter_cpu_us_per_sample']={k:round(totals[k+'_cpu_us']/samples,3)
                                            for k in ('route','shaper','echo')}
+        costs['adapter_cpu_ms_per_hour']={k:round(totals[k+'_cpu_us']*3.6/elapsed,3)
+                                           for k in ('route','shaper','echo')}
+        if cpu>0:
+            costs['adapter_cpu_share_percent']={k:round(totals[k+'_cpu_us']/(cpu*10000),4)
+                                                for k in ('route','shaper','echo')}
         costs['adapter_scope']='Timed broker thread sections only. Excludes command children and waits.'
     if 'rounds' in totals and 'load_rounds' in totals and totals['rounds']>0:
         if totals['load_rounds']<=totals['rounds']:

@@ -12,7 +12,7 @@ import adaptive_sqm as sqm
 import isolated_telemetry as telemetry
 
 
-def replay(hours):
+def replay(hours,stress=False):
     now=sequence=minutes=archived=interruptions=0
     batches=[]
     peak_pending=0
@@ -36,11 +36,13 @@ def replay(hours):
         pub.light_stats['state']='active'
         for now in range(hours*3600):
             t=now%3600
-            if t in (1200,3000):
+            phase=t%600 if stress else t
+            wan,reload_at=(120,300) if stress else (1200,3000)
+            if phase in (wan,reload_at):
                 interruptions+=1
-                pub.pause_notice('started','wan_route_unavailable' if t==1200 else 'firewall_reload_pending')
+                pub.pause_notice('started','wan_route_unavailable' if phase==wan else 'firewall_reload_pending')
             if pub.paused:
-                if t not in (1230,3060):
+                if phase not in (wan+30,reload_at+60):
                     continue
                 pub.rebase()
             full=600<=t<2400
@@ -55,10 +57,10 @@ def replay(hours):
             peak_pending=max(peak_pending,len(pub.archive_pending))
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
-            if now-pub.last_metrics>12 or now-pub.last_heartbeat>8:
+            if now-pub.last_metrics>12 or now-pub.last_heartbeat>10:
                 raise ValueError('Publication deadline missed')
         pub.finish()
-        if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*3510:
+        if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):
             raise ValueError('Incomplete publication replay')
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
                     simulated_json_bytes=payload,archive_batches=len(batches),
@@ -69,4 +71,6 @@ def replay(hours):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--hours',type=int,choices=(1,24,72),default=1)
-    print(json.dumps(replay(parser.parse_args().hours),sort_keys=True))
+    parser.add_argument('--stress',action='store_true')
+    args=parser.parse_args()
+    print(json.dumps(replay(args.hours,args.stress),sort_keys=True))

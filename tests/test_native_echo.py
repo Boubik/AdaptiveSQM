@@ -45,6 +45,20 @@ class EchoTests(unittest.TestCase):
             random_bytes=lambda n:bytes([next(random)])*n)
         return io,rounds
 
+    def test_system_draw_and_challenge_separation(self):
+        for raw in (bytes(range(170)),bytes(170),bytes(169)):
+            io=Fake()
+            rounds=echo.EchoRounds(LOCAL,TARGETS,clock=lambda:io.now)
+            with patch.object(echo.secrets,'token_bytes',return_value=raw) as draw:
+                if raw==bytes(range(170)):
+                    self.assertTrue(all(x is not None for x in rounds.collect(io)))
+                    self.assertEqual(b''.join(packet[8:] for _,packet in io.sent),raw[2:])
+                else:
+                    with self.assertRaises(ValueError):
+                        rounds.collect(io)
+                    self.assertEqual(io.sent,[])
+                draw.assert_called_once_with(170)
+
     def test_checksum_and_exact_reply(self):
         self.assertEqual(echo.checksum(bytes.fromhex('0001f203f4f5f6f7')),0x220d)
         payload=b'x'*56
@@ -170,8 +184,9 @@ class EchoTests(unittest.TestCase):
         for i,sock in enumerate(sockets):
             sock.recv.return_value=bytes([i])
         transport=echo.ConnectedEchoTransport(sockets)
-        with patch.object(echo.select,'select',return_value=(list(sockets),[],[])):
+        with patch.object(echo.select,'select',return_value=(list(sockets),[],[])) as wait:
             self.assertEqual([transport.receive(.1)[0] for _ in range(6)],[0,1,2,0,1,2])
+            self.assertEqual(wait.call_count,2)
             sockets[0].recv.side_effect=BlockingIOError()
             self.assertEqual(transport.receive(.1),(1,bytes([1])))
             self.assertEqual(transport.receive(.1),(2,bytes([2])))

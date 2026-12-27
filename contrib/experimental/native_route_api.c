@@ -15,6 +15,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #endif
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -27,6 +28,48 @@
 #define LIMIT 8192u
 #ifndef ASQM_ROUTE_MS
 #define ASQM_ROUTE_MS 750
+#endif
+
+static int64_t millis(void);
+
+static ssize_t
+receive_route(int fd, unsigned char response[LIMIT], int64_t start)
+{
+    int64_t now;
+    struct iovec io = {.iov_base=response,.iov_len=LIMIT};
+    struct msghdr msg = {.msg_iov=&io,.msg_iovlen=1};
+    ssize_t n=recvmsg(fd,&msg,0);
+    /* PF_ROUTE is nonblocking. Only wait if the reply isn't queued. */
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        now=millis();
+        if (now < start || now-start >= ASQM_ROUTE_MS)
+            return -1;
+        struct pollfd p = {.fd=fd,.events=POLLIN};
+        if (poll(&p, 1, (int)(ASQM_ROUTE_MS-(now-start))) <= 0 ||
+            !(p.revents & POLLIN) || (p.revents & (POLLERR|POLLHUP|POLLNVAL)))
+            return -1;
+        msg.msg_flags=0;
+        io.iov_len=LIMIT;
+        n=recvmsg(fd,&msg,0);
+    }
+    now=millis();
+    if (now < start || now-start >= ASQM_ROUTE_MS)
+        return -1;
+    if (n <= 0 || (msg.msg_flags & MSG_TRUNC))
+        return -1;
+    return n;
+}
+
+#ifdef ASQM_ROUTE_FIXTURE
+EXPORT int
+fixture_receive(int mode)
+{
+    unsigned char response[LIMIT];
+    rx_mode=mode;
+    rx_calls=rx_polls=0;
+    int success=receive_route(42,response,0)>0;
+    return success*100+10*rx_polls+rx_calls;
+}
 #endif
 
 /* Return 1 for an unrelated notification, -1 for invalid/unsupported
@@ -167,15 +210,9 @@ lookup_fd(int fd, const unsigned char target[4], uint32_t *index,
         int64_t now=millis();
         if (now < start || now-start >= ASQM_ROUTE_MS)
             break;
-        struct pollfd p = {.fd=fd,.events=POLLIN};
-        if (poll(&p, 1, (int)(ASQM_ROUTE_MS-(now-start))) <= 0 ||
-            !(p.revents & POLLIN) || (p.revents & (POLLERR|POLLHUP|POLLNVAL)))
-            break;
         unsigned char response[LIMIT];
-        struct iovec io = {.iov_base=response,.iov_len=sizeof(response)};
-        struct msghdr msg = {.msg_iov=&io,.msg_iovlen=1};
-        ssize_t n=recvmsg(fd,&msg,0);
-        if (n <= 0 || (msg.msg_flags & MSG_TRUNC))
+        ssize_t n=receive_route(fd,response,start);
+        if (n <= 0)
             break;
         int parsed=decode(response,(size_t)n,request.h.rtm_pid,request.h.rtm_seq,index,has_gateway,gateway);
         if (parsed==0) {

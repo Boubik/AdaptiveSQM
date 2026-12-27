@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.0-rc9 — development candidate
+
+* Read queued native route replies directly and check the deadline again after receipt. Reuse packed inputs only.
+* Batch ICMP entropy, reuse simultaneous readiness within a burst and precompile fixed packet layouts.
+* Space settled heartbeat replacements by ten seconds. Add a repeated WAN and firewall pause simulation.
+* Reuse validated identity parsing for byte-identical receipts and project only the final chart row per timestamp.
+* Report hourly adapter CPU costs, CPU shares and post-warmup RSS trends in resource watches.
+
 ## 1.20.0-rc8 — development candidate
 
 * IPFW ABI 2 uses one private demand-paged mapping per serial rule reader. Clear the reply on every return and discard incomplete inventories. Increase burst capacity after a second matching reference within the existing ten-second deadline.

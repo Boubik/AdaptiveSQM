@@ -838,6 +838,7 @@ class TrialReportTests(unittest.TestCase):
         clock=[0.]
         long=trial.resource_watch(72,'c'*40,capture=Mock(side_effect=[point(i) for i in range(289)]),
             sleep=lambda s:clock.__setitem__(0,clock[0]+s),clock=lambda:clock[0])
+        self.assertEqual(long['resources']['broker']['rss_after_warmup']['hours'],71)
         self.assertEqual([x['hours'] for x in long['milestones']],[24,48,72])
         out=run([point(i) for i in range(5)])
         self.assertEqual(out['alerts'],['broker_open_descriptors_growth'])
@@ -865,6 +866,8 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(costs['output_blocks_per_hour'],60)
         self.assertEqual(out['resources']['broker']['rss_kib']['p95_kib'],10000)
         self.assertEqual(costs['mean_mbps'],[10.,1.])
+        self.assertEqual(costs['adapter_cpu_ms_per_hour'],dict(route=7.2,shaper=3.6,echo=10.8))
+        self.assertEqual(costs['adapter_cpu_share_percent']['route'],.01)
         self.assertEqual(costs['adapter_cpu_us_per_sample'],dict(route=2,shaper=1,echo=3))
         self.assertEqual(costs['native_load_share_percent'],25)
         self.assertEqual(costs['tracked_mib_per_hour'],32)
