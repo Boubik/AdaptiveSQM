@@ -113,6 +113,7 @@ class RuleWindow:
         self.shaper=ShaperGuard(*inventory) if type(inventory) is tuple else None
         self.reference=None
         self.left=0
+        self.primed=False
         self.until=0.
 
     def observe(self,persistent):
@@ -147,7 +148,11 @@ class RuleWindow:
         if check:
             # Store only selected CLI lines. No unrelated firewall text.
             self.anchor=(live,refs,rows,'\n'.join(shaping))
-            self.left,self.until=9,now+10
+            # After a second matching native + CLI reference allow burst
+            # reads inside the SAME ten-second bound. No time extension.
+            self.left=19 if self.shaper is not None and self.reference is not None and self.primed else 9
+            self.primed=True
+            self.until=now+10
         else:
             if self.shaper is None:
                 queues=sqm.run('/sbin/ipfw','queue','show')

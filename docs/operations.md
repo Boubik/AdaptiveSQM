@@ -656,6 +656,17 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc8 IPFW and archive trial
+
+Leave the running RC12 watch and checkout alone until it completes. In the next stopped maintenance window run
+`python3 -B scripts/native_rule_shadow.py --samples 5`
+and repeat the combined shadow and acceptance checks described below. Renew fast opt-in after installation. Compare process RSS separately from virtual size. The private rule reader mapping reserves 4 MiB of address space and touches pages on demand. A failed system call can touch the whole mapping during cleanup.
+Every observation checks native rules. A complete matching Dummynet reference can cover up to 19 intermediate reads after warm-up, always within ten seconds. Rule-only mode keeps nine. Control and write verification remain separate.
+
+Continuous service checkpoints the long archive every 30 observed minutes and on verified clean stop. A crash may leave up to 29 pending minute records out of the long archive between successful checkpoints. The separate recent history still receives every minute. Archive tiers, retention and journal sync are unchanged. Simulated batch counts exclude extra file replacements when crossing UTC midnight.
+
+Watch reports add median and nearest-rank p95 RSS, peak above starting RSS and combined output blocks per hour. Blocks are OS accounting units. Savings percentages use positive values for reductions and require similar measured mean traffic and a nonzero reference cost. Always inspect the review flags and traffic bursts before attributing a change to the release.
+
 ### 1.20.0-rc7 Dummynet workspace and load comparison
 
 Keep existing watches on their original checkout. Repeat the RC6 stopped checks below before installing RC7. Re-enable fast mode only after verification. The new ABI keeps 1 MiB per active batch reader thread until release. Expect a possible one-time RSS step. No descriptor or kernel observation is cached. A reader must supply a private zero-initialized buffer of the exact size. Successful reads clear the returned regions and failed queries clear the full workspace.

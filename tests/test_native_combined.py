@@ -103,6 +103,17 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(window.observe(None),LIVE)
             self.assertEqual((ref.call_count,verify.call_count,shaper.collect.call_count,fq.collect.call_count),(2,9,11,11))
             self.assertEqual(stats['shaper_fast_reads'],9)
+            for _ in range(19):
+                self.assertEqual(window.observe(None),LIVE)
+            self.assertEqual((ref.call_count,verify.call_count,rules.collect.call_count),(2,28,30))
+            window.observe(None)
+            self.assertEqual(ref.call_count,3)
+            window.clock=lambda:10.
+            window.observe(None)
+            self.assertEqual(ref.call_count,4)
+            window.clock=lambda:0.
+            window.observe(None)
+            self.assertEqual(ref.call_count,5)
             cli_run.assert_not_called()
             for field in ('rate','weight','flags','fq'):
                 bad=native(0,0)
@@ -118,7 +129,7 @@ class CombinedTests(unittest.TestCase):
                 fq.collect.return_value=bad['fq']
                 with self.assertRaises(ValueError):
                     window.observe(None)
-            self.assertEqual(verify.call_count,9)
+            self.assertEqual(verify.call_count,28)
             adapter=Mock(window=window)
             self.assertTrue(light.Light.anchored_shaper(adapter))
             for t in (10.,-1.):

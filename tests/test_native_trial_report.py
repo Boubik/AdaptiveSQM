@@ -444,6 +444,10 @@ class TrialReportTests(unittest.TestCase):
         new=dict(observed,route_sets=6,address_reads=9,route_entries=1,route_exits=1,route_entry_checks=0,
                  route_cpu_us=1200,shaper_cpu_us=800,echo_cpu_us=300)
         self.assertEqual(interval(old,new)['native_light']['boundary_route_commands_avoided'],6)
+        burst=dict(new,rule_reads=30,rule_checks=2,shaper_fast_reads=28)
+        self.assertIsNotNone(sqm.project_native_light(dict(native_light=burst)))
+        for bad in (dict(burst,rule_reads=31),dict(burst,rule_checks=1),dict(burst,shaper_fast_reads=0)):
+            self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         costs=trial.sample_projection(dict(native_light=new),0)['load_costs']
         self.assertEqual(costs['broker_thread_cpu_ms'],dict(route=1.2,shaper=.8,echo=.3))
         for bad in (dict(new,route_entries=3),dict(new,route_cpu_us=True),dict(new,route_entry_checks=2)):
@@ -800,6 +804,8 @@ class TrialReportTests(unittest.TestCase):
                                          dict(b,watch_costs=dict(mean_mbps=pair)))
         self.assertEqual(compare([52,2])['workload'],'similar')
         self.assertTrue(compare([12,2])['review_required'])
+        self.assertEqual(compare([12,2])['savings_percent'],{})
+        self.assertEqual(compare([52,2])['savings_percent']['cpu_percent_one_core'],25)
         with self.assertRaises(ValueError):
             compare([True,2])
         worse=trial.compare_watches(a,dict(b,cpu_percent_one_core=5,samples_per_minute=49))
@@ -856,6 +862,8 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['output_blocks_per_hour'],60)
+        self.assertEqual(out['resources']['broker']['rss_kib']['p95_kib'],10000)
         self.assertEqual(costs['mean_mbps'],[10.,1.])
         self.assertEqual(costs['adapter_cpu_us_per_sample'],dict(route=2,shaper=1,echo=3))
         self.assertEqual(costs['native_load_share_percent'],25)

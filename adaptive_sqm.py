@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc7"
+VERSION = "1.20.0-rc8"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2472,6 +2472,7 @@ class HistoryAggregate:
 
 # One bounded daily document, with 15-minute and hourly summaries.
 # Separate from the existing short history: no migration or extra probe I/O.
+ARCHIVE_BATCH = 30
 ARCHIVE_DAYS = 31
 ARCHIVE_BYTES = 256 * 1024
 ARCHIVE_STEPS = (900,3600)
@@ -2557,8 +2558,8 @@ def append_archive(state,row):
 
 
 def append_archive_batch(state,observations):
-    """Commit at most fifteen minute records with one replacement per UTC day run."""
-    if type(observations) not in (list,tuple) or not 1<=len(observations)<=15:
+    """Commit at most thirty minute records with one replacement per UTC day run."""
+    if type(observations) not in (list,tuple) or not 1<=len(observations)<=ARCHIVE_BATCH:
         raise ValueError('Invalid archive batch')
     groups=[]
     for row in observations:
@@ -2830,7 +2831,8 @@ def project_native_light(row):
             value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
             value.get('transition_exits',0)>value.get('transition_rounds',0) or
             value.get('rule_checks',0)>value.get('rule_reads',0) or
-            value.get('rule_reads',0)>10*value.get('rule_checks',0) or
+            value.get('rule_reads',0)>10*value.get('rule_checks',0)+min(
+                value.get('shaper_fast_reads',0),10*max(0,value.get('rule_checks',0)-1)) or
             value.get('load_references',0)>value['checks'] or
             value.get('fused_reads',0)>min(value.get('address_reads',0),value['reads']) or
             value.get('address_references',0)>value.get('address_reads',0) or

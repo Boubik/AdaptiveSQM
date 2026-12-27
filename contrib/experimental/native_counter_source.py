@@ -4,6 +4,7 @@ Only a caller-pinned, preloaded library is accepted. No fallback or write author
 """
 from decimal import Decimal
 import ctypes
+import mmap
 import threading
 import socket
 import ipaddress
@@ -476,11 +477,16 @@ class RuleReader:
         abi=library.asqm_rule_abi
         abi.argtypes=[]
         abi.restype=ctypes.c_uint32
-        if abi()!=1:
+        if abi()!=2:
             raise ValueError('Rule ABI mismatch')
+        # Private demand-paged mapping. The decoder clears kernel output
+        # on return. No live rule data or descriptor crosses observations.
+        size=4*1024*1024
+        self.scratch=(ctypes.c_ubyte*size).from_buffer(
+            mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
         self.read=library.asqm_read_rules
         self.read.argtypes=[ctypes.POINTER(ctypes.c_uint32),ctypes.c_uint32,
-                            ctypes.POINTER(ctypes.c_uint32)]
+                            ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_ubyte),ctypes.c_size_t]
         self.read.restype=ctypes.c_int
         # Single caller. Only the validated prefix is copied into tuples.
         self.checked=None
@@ -491,11 +497,11 @@ class RuleReader:
         buf=self.buffer
         count=ctypes.c_uint32()
         if live is None:
-            code=self.read(buf,CAPACITY_RULES,ctypes.byref(count))
+            code=self.read(buf,CAPACITY_RULES,ctypes.byref(count),self.scratch,len(self.scratch))
         else:
             if self.checked is None:
                 checked=self.library.asqm_read_selected_pair
-                checked.argtypes=self.read.argtypes+[ctypes.POINTER(ExpectedRule)]
+                checked.argtypes=self.read.argtypes[:3]+[ctypes.POINTER(ExpectedRule)]+self.read.argtypes[3:]
                 checked.restype=ctypes.c_int
                 self.checked=checked
             # Reuse only the input template, never a kernel result. A new
@@ -510,7 +516,7 @@ class RuleReader:
             else:
                 pair=selected_rules(live,iface)
                 self.expected=(ids,sigs,iface,pair) if cacheable else None
-            code=self.checked(buf,CAPACITY_RULES,ctypes.byref(count),pair)
+            code=self.checked(buf,CAPACITY_RULES,ctypes.byref(count),pair,self.scratch,len(self.scratch))
         if code!=0 or count.value>CAPACITY_RULES:
             raise ValueError('Native rule inventory refused')
         rows=tuple(tuple(buf[i*RULE_WIDTH:(i+1)*RULE_WIDTH]) for i in range(count.value))

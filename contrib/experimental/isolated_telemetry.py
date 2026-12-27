@@ -194,7 +194,7 @@ class Publisher:
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
-        if type(archive_batch) is not int or not 1<=archive_batch<=15:
+        if type(archive_batch) is not int or not 1<=archive_batch<=sqm.ARCHIVE_BATCH:
             raise ValueError('Invalid archive checkpoint batch')
         self.archive_batch=archive_batch
         self.archive_pending=[]
@@ -372,6 +372,9 @@ class Publisher:
             history.pop('learned_advice',None)
             history.pop('traffic_sample_sum_milli_mbps',None)
             history.pop('publication',None)
+            # Do not keep full live diagnostics in the 30-minute backlog.
+            for field in ('native_light','observation','rate_writes','subprocess_wall_seconds_total'):
+                history.pop(field,None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             # Reuse publication counters. Never bridge a reset or long gap.

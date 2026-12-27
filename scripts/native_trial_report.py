@@ -974,6 +974,10 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             series=[r[role][field] for _,r in points]
             trends[role][field]=dict(first=series[0],last=series[-1],peak=max(series),
                                     change=series[-1]-series[0])
+            if field=='rss_kib':
+                ordered=sorted(series)
+                trends[role][field].update(median_kib=(ordered[(len(series)-1)//2]+ordered[len(series)//2])/2,
+                    p95_kib=ordered[math.ceil(.95*len(series))-1],peak_above_start_kib=max(series)-series[0])
             threshold={'rss_kib':8192,'open_descriptors':4}.get(field)
             if threshold and min(series[-3:])-series[0]>=threshold:
                 alerts.append(role+'_'+field+'_growth')
@@ -1017,6 +1021,9 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
         costs['command_calls_per_minute']={k:round(totals[k]*60/elapsed,3) for k in COMMANDS}
         costs['most_frequent_command']=max(COMMANDS,key=totals.get) if any(totals[k] for k in COMMANDS) else None
+    outputs=[k for k in sqm.IO_FIELDS if k.endswith('_oublock')]
+    if outputs and all(k in totals for k in outputs):
+        costs['output_blocks_per_hour']=round(sum(totals[k] for k in outputs)*3600/elapsed,3)
     if elapsed<hours*3600-60:
         alerts.append('short_span')
     if cpu*100/elapsed>5:
@@ -1157,7 +1164,7 @@ def compare_watches(first,second):
         costs=row.get('watch_costs',{})
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
-        for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour',
+        for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour','output_blocks_per_hour',
                   'broker_payload_mib_per_hour','tracked_mib_per_hour')+tuple(
                       field+'_per_hour' for field in sqm.IO_FIELDS+('fallbacks','recoveries')):
             if k in costs:
@@ -1182,7 +1189,12 @@ def compare_watches(first,second):
             regressions.append(key)
     if b['samples_per_minute']<.9*a['samples_per_minute']:
         regressions.append('samples_per_minute')
+    savings={k:round((a[k]-b[k])*100/a[k],3) for k in
+             ('cpu_ms_per_sample','cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
+              'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour')
+             if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
+        savings_percent=savings,
         workload=workload,mean_mbps=workloads,
         versions=[r['installed_version'] for r in (first,second)],
         review_required=workload=='different' or bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),

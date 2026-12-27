@@ -9,6 +9,7 @@ import errno
 import fcntl
 import time
 import hashlib
+import io
 import os
 import re
 import stat
@@ -150,6 +151,11 @@ def parse_config(data):
             b'<!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise IdentitySourceError('xml_unsupported')
     try:
+        # Feed large documents in bounded chunks through ElementTree.
+        # Parse to EOF, retaining the full tree for external UUID references.
+        if len(data)>=1024*1024:
+            with io.BytesIO(data) as stream:
+                return ET.parse(stream).getroot()
         return ET.fromstring(data)
     except ET.ParseError as exc:
         raise IdentitySourceError('xml_parse') from exc

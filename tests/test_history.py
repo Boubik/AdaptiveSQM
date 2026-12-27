@@ -209,7 +209,20 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(sqm.archive_document(sqm.archive_path(batched,0),0),
                              sqm.archive_document(sqm.archive_path(individual,0),0))
             with self.assertRaises(ValueError):
-                sqm.append_archive_batch(batched,observations*2)
+                sqm.append_archive_batch(batched,observations*4)
+
+    def test_full_batch_crosses_midnight_and_keeps_each_minute(self):
+        with tempfile.TemporaryDirectory() as state:
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            rows=[dict(sample(86400+i*60),aggregate=a.summary()) for i in range(-15,15)]
+            with patch.object(sqm.os,'fsync') as sync:
+                sqm.append_archive_batch(state,rows)
+                self.assertEqual(sync.call_count,4)
+            for day in (0,1):
+                tiers=sqm.archive_document(sqm.archive_path(state,day),day)['tiers']
+                for items in tiers.values():
+                    self.assertEqual(sum(r['aggregate']['samples'] for r in items),15)
 
     def test_archive_invalid_schema_and_deep_json_do_not_crash_overview(self):
         import overview

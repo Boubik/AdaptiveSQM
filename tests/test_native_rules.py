@@ -115,9 +115,12 @@ class RuleTests(unittest.TestCase):
 
     def test_template_reuse_always_reads_live_rules(self):
         lib=Mock()
-        lib.asqm_rule_abi.return_value=1
+        lib.asqm_rule_abi.return_value=2
         templates=[]
-        def read(buf,capacity,count,pair):
+        work=[]
+        def read(buf,capacity,count,pair,scratch,size):
+            work.append(scratch)
+            self.assertEqual(size,4*1024*1024)
             templates.append(pair)
             buf[:10]=sum(ROWS,())
             ctypes.cast(count,ctypes.POINTER(ctypes.c_uint32))[0]=2
@@ -127,6 +130,7 @@ class RuleTests(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(reader.collect(LIVE,'pppoe0'),ROWS)
         self.assertIs(templates[0],templates[1])
+        self.assertIs(work[0],work[1])
         changed=(*LIVE[:2],(LIVE[2][0],(*LIVE[2][1][:2],UP+' changed','q')))
         reader.collect(changed,'pppoe0')
         self.assertIsNot(templates[1],templates[2])
@@ -139,15 +143,15 @@ class RuleTests(unittest.TestCase):
 
     def test_wrapper_validates_capacity_and_numeric_fields(self):
         lib=Mock()
-        lib.asqm_rule_abi.return_value=1
-        def read(buf,capacity,count):
+        lib.asqm_rule_abi.return_value=2
+        def read(buf,capacity,count,scratch,size):
             self.assertEqual(capacity,4096)
             buf[:10]=sum(ROWS,())
             ctypes.cast(count,ctypes.POINTER(ctypes.c_uint32))[0]=2
             return 0
         lib.asqm_read_rules.side_effect=read
         self.assertEqual(rules.RuleReader(lib).collect(),ROWS)
-        lib.asqm_rule_abi.return_value=2
+        lib.asqm_rule_abi.return_value=9
         with self.assertRaises(ValueError):
             rules.RuleReader(lib)
 
@@ -237,3 +241,58 @@ class RuleTests(unittest.TestCase):
                 else:
                     self.assertLessEqual(n,4)
                     self.assertTrue(all(1<=out[i*5+4]<=65534 for i in range(n)))
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_native_io_refuses_partial_and_clears_reused_mapping(self):
+        import re
+        cc=shutil.which('cc')
+        if not cc:
+            self.skipTest('requires compiler')
+        data=dump([rule(100,ins(50,arg=1000)),rule(200,ins(50,arg=2000)),rule(65535,ins(60))])
+        source=re.sub(r'^#include <(?:sys|net|netinet)/.*$','',rules.SOURCE.read_text(),flags=re.M)
+        prefix="""
+#include "native_rule_fixture.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <string.h>
+int failed,opens,closes;
+#define socket(a,b,c) (opens++,42)
+#define close(fd) do { if ((fd)==42) closes++; } while(0)
+#define getsockopt(a,b,c,d,e) query(a,d,e)
+static int query(int fd,void *data,socklen_t *len) {
+    const unsigned char result[]={BYTES};
+    ipfw_cfg_lheader req;
+    memcpy(&req,data,sizeof(req));
+    if(fd!=42 || req.size!=*len || req.opheader.opcode!=IP_FW_XGET ||
+       req.flags!=IPFW_CFG_GET_STATIC) return -1;
+    memcpy(data,result,sizeof(result));
+    *len=sizeof(result);
+    if(failed) {
+        ((unsigned char *)data)[4194303]=77;
+        *len=3;
+        return -1;
+    }
+    return 0;
+}
+""".replace('BYTES',','.join(map(str,data)))
+        with tempfile.TemporaryDirectory() as tmp:
+            lib=Path(tmp)/'rules.so'
+            subprocess.run([cc,'-std=gnu11','-Wall','-Wextra','-Werror','-shared','-fPIC',
+                            '-I',str(ROOT/'tests/fixtures'),'-x','c','-','-o',str(lib)],
+                           input=prefix+source,text=True,check=True)
+            dll=ctypes.CDLL(str(lib))
+            reader=rules.RuleReader(dll)
+            for failure in (0,1,0):
+                ctypes.c_int.in_dll(dll,'failed').value=failure
+                if failure:
+                    with self.assertRaises(ValueError):
+                        reader.collect()
+                else:
+                    self.assertEqual(reader.collect(),ROWS)
+                self.assertEqual(bytes(reader.scratch),bytes(4*1024*1024))
+            with self.assertRaises(ValueError):
+                reader.collect(LIVE,'pppoe0')  # no selected match instructions
+            self.assertEqual(bytes(reader.scratch),bytes(4*1024*1024))
+            self.assertEqual([ctypes.c_int.in_dll(dll,k).value for k in ('opens','closes')],[4,4])

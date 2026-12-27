@@ -191,7 +191,7 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
     return 0;
 }
 
-EXPORT uint32_t asqm_rule_abi(void) { return 1; }
+EXPORT uint32_t asqm_rule_abi(void) { return 2; }
 #ifdef ASQM_RULE_FIXTURE
 EXPORT int fixture_rules(const unsigned char *buf,size_t len,uint32_t *out,
     uint32_t capacity,uint32_t *count)
@@ -204,12 +204,10 @@ EXPORT int fixture_selected(const unsigned char *buf,size_t len,uint32_t *out,
     return decode(buf,len,out,capacity,count,want);
 }
 #else
-static int read_inventory(uint32_t *out,uint32_t capacity,uint32_t *count,const struct expected_rule *want)
+static int read_inventory(uint32_t *out,uint32_t capacity,uint32_t *count,const struct expected_rule *want,
+    unsigned char *buf,size_t size)
 {
-    if (!out || !count || !capacity || capacity>ROWS)
-        return -1;
-    unsigned char *buf=calloc(1,LIMIT);
-    if (!buf)
+    if (!out || !count || !capacity || capacity>ROWS || !buf || size!=LIMIT)
         return -1;
     ipfw_cfg_lheader req={0};
     req.opheader.opcode=IP_FW_XGET;
@@ -218,26 +216,29 @@ static int read_inventory(uint32_t *out,uint32_t capacity,uint32_t *count,const 
     req.size=LIMIT;
     memcpy(buf,&req,sizeof(req));
     int result=-1;
+    socklen_t len=LIMIT;
     int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
     if (fd>=0) {
-        socklen_t len=LIMIT;
         if (getsockopt(fd,IPPROTO_IP,IP_FW3,buf,&len)==0 &&
             len<=LIMIT)
             result=decode(buf,len,out,capacity,count,want);
         close(fd);
     }
-    free(buf);
+    /* Zero all possibly returned data before reusing the workspace.
+     * Failure length is untrusted, including on partial kernel replies. */
+    memset(buf,0,result==0 ? len : LIMIT);
     return result;
 }
-EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count)
+EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count,
+    unsigned char *buf,size_t size)
 {
-    return read_inventory(out,capacity,count,NULL);
+    return read_inventory(out,capacity,count,NULL,buf,size);
 }
 EXPORT int asqm_read_selected_pair(uint32_t *out,uint32_t capacity,uint32_t *count,
-    const struct expected_rule *want)
+    const struct expected_rule *want,unsigned char *buf,size_t size)
 {
     if (!want || want[0].queue==want[1].queue || want[0].pipe==want[1].pipe)
         return -1;
-    return read_inventory(out,capacity,count,want);
+    return read_inventory(out,capacity,count,want,buf,size);
 }
 #endif

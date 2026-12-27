@@ -69,6 +69,16 @@ class SystemIdentityTests(unittest.TestCase):
                 system.records()
             self.assertEqual(system.config,changed)
 
+    def test_large_document_checks_the_last_element_and_eof(self):
+        blob=b'<opnsense><blob>'+b'x'*(1024*1024)+b'</blob>'
+        doc=blob+b'<system><user><name>other</name><uid>42</uid></user></system></opnsense>'
+        self.assertEqual(s.configured_ids(doc),{42})
+        for bad in (doc+b'<trailing/>',doc[:-1],blob+b'<!DOCTYPE x></opnsense>',doc+b'\0'):
+            with self.assertRaises(s.IdentitySourceError):
+                s.parse_config(bad)
+        with self.assertRaises(s.IdentitySourceError):
+            s.configured_ids(blob+b'<system/><system/></opnsense>')
+
     def test_shared_tree_parser_rejects_unsupported_documents(self):
         for data in (b'',b'<!DOCTYPE x><opnsense><system/></opnsense>',
                      b'<! ENTITY x><opnsense><system/></opnsense>',

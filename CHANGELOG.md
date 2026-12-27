@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc8 — development candidate
+
+* IPFW ABI 2 uses one private demand-paged mapping per serial rule reader. Clear the reply on every return and discard incomplete inventories. Increase burst capacity after a second matching reference within the existing ten-second deadline.
+* Feed large identity XML through ElementTree in chunks while retaining complete validation. Bound continuous archive batches to 30 minutes and trim queued diagnostics.
+* Add RSS distribution statistics, output block rates and workload-qualified savings to watch comparisons. Exercise short IPFW replies and archive day rollover.
+
 ## 1.20.0-rc7 — development candidate
 
 * Batch ABI 2 reuses one bounded workspace per Dummynet reader thread. Clear response storage, reject mismatched capacity and preserve independent FQ-CoDel checks.
