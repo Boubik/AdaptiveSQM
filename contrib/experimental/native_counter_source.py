@@ -492,12 +492,15 @@ class RuleReader:
         # Single caller. Only the validated prefix is copied into tuples.
         self.checked=None
         self.expected=None
-        self.buffer=(ctypes.c_uint32*(CAPACITY_RULES*RULE_WIDTH))()
+        self.buffer=None
+        self.pair_buffer=(ctypes.c_uint32*(2*RULE_WIDTH))()
 
     def collect(self,live=None,iface=None):
-        buf=self.buffer
         count=ctypes.c_uint32()
         if live is None:
+            if self.buffer is None:
+                self.buffer=(ctypes.c_uint32*(CAPACITY_RULES*RULE_WIDTH))()
+            buf=self.buffer
             code=self.read(buf,CAPACITY_RULES,ctypes.byref(count),self.scratch,len(self.scratch))
         else:
             if self.checked is None:
@@ -517,8 +520,9 @@ class RuleReader:
             else:
                 pair=selected_rules(live,iface)
                 self.expected=(ids,sigs,iface,pair) if cacheable else None
-            code=self.checked(buf,CAPACITY_RULES,ctypes.byref(count),pair,self.scratch,len(self.scratch))
-        if code!=0 or count.value>CAPACITY_RULES:
+            buf=self.pair_buffer
+            code=self.checked(buf,2,ctypes.byref(count),pair,self.scratch,len(self.scratch))
+        if code!=0 or count.value>CAPACITY_RULES or (live is not None and count.value!=2):
             raise ValueError('Native rule inventory refused')
         rows=tuple(tuple(buf[i*RULE_WIDTH:(i+1)*RULE_WIDTH]) for i in range(count.value))
         if any(not (0<=n<=65535 and 0<=s<32 and e in (0,1) and

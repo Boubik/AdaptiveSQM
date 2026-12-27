@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc11 — development candidate
+
+* Stage two selected IPFW records on the live path. Retain the full instruction walk, refusal on extra shaping references and separate diagnostic inventory.
+* Add bounded ICMP transport failure phase and category to native fallback events. Retain the most recent transport fallback in compact reports.
+* Coalesce low-demand and settled full GUI metrics at ten seconds. Omit an invalid optional RTT variation only in the overview.
+* Compare per-adapter CPU in compatible watch reports and simulate overlapping WAN, config lock and reload pauses.
+
 ## 1.20.0-rc10 — development candidate
 
 * Fix intermittent missing live metrics after the collector resets its probe guard. Keep the rolling loss and variation history independent of that decision.

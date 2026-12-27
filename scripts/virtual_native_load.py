@@ -105,6 +105,12 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                     adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
+            if fault=='transport' and recover:
+                details=[call.kwargs for call in light.notice.call_args_list
+                         if call.args[:2]==('fallback','transport')]
+                if (len(details)!=1 or details[0].get('transport_kind')!='socket' or
+                        details[0].get('transport_phase') not in ('transition','probe')):
+                    raise ValueError('Missing bounded transport diagnosis')
             if recover and light.sqm.project_native_light(dict(native_light=stats)) is None:
                 raise ValueError('Recovery accounting rejected')
             if exit_fixture:

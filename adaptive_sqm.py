@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc10"
+VERSION = "1.20.0-rc11"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2879,7 +2879,7 @@ def project_publication(row):
     return result
 
 
-def isolated_metrics(state,status,now,*,trace=None):
+def isolated_metrics(state,status,now,*,trace=None,display_only=False):
     """Select only a matching broker session, never fall back to stale legacy data."""
     if trace is not None: trace.append('status')
     if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
@@ -2996,6 +2996,12 @@ def isolated_metrics(state,status,now,*,trace=None):
     if trace is not None: trace.append('probes')
     if extra<=set(row):
         stats=row['probe_stats']
+        # Only the read-only chart may omit a broken optional variation.
+        # All other consumers, including health, keep strict validation.
+        if (display_only and type(stats) is dict and stats.get('rtt_variation_ms') is not None
+                and not number(stats['rtt_variation_ms'],60000)):
+            stats=dict(stats,rtt_variation_ms=None)
+            row=dict(row,probe_stats=stats)
         if (type(row['probe_replies']) is not int or not 2<=row['probe_replies']<=3 or
                 type(row['snapshot_interval_seconds']) is not int or row['snapshot_interval_seconds']!=1 or
                 any(row[k] is not None and not number(row[k],10**10)
@@ -3017,7 +3023,7 @@ def isolated_metrics(state,status,now,*,trace=None):
                 profile=status.get('profile') if status.get('profile') in PROFILES else None)
 
 
-def load_metrics(state_dir, now=None):
+def load_metrics(state_dir, now=None, *, display_only=False):
     """Only return a fresh snapshot from the currently reported live worker."""
     state=Path(state_dir)
     now=time.time() if now is None else now
@@ -3025,7 +3031,7 @@ def load_metrics(state_dir, now=None):
         status=bounded_private_json(state/'status.json',16384)
         runtime=status.get('runtime','legacy')
         if runtime=='isolated':
-            return isolated_metrics(state,status,now)
+            return isolated_metrics(state,status,now,display_only=display_only)
         if runtime!='legacy':
             return None
         sample=bounded_private_json(state/'metrics.json',65536)

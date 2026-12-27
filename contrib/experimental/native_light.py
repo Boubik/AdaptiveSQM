@@ -2,6 +2,8 @@
 from contextlib import contextmanager, ExitStack
 from ipaddress import IPv4Address
 import re
+import errno
+from broker_policy import ProbeBufferFault
 import time
 import hashlib
 from native_counter_source import RuleReader, cli_rules, parity, BatchReader, batch_source, ShaperGuard
@@ -43,6 +45,32 @@ def requested(state,config,source,route_source=None,rule_source=None):
             row==dict(expected,mode='fast',route=digest(route_source),rules=shaper_digest(rule_source))):
         return 'fast'
     return False
+
+
+def transport_kind(exc):
+    # EchoSource wraps socket errors. Only return bounded public categories.
+    for _ in range(3):
+        if isinstance(exc,ProbeBufferFault):
+            return 'buffer'
+        if isinstance(exc,TimeoutError):
+            return 'timeout'
+        if isinstance(exc,OSError):
+            if exc.errno==errno.ENOBUFS:
+                return 'buffer'
+            if exc.errno in (errno.ENETDOWN,errno.ENETUNREACH,errno.EHOSTUNREACH,errno.EADDRNOTAVAIL):
+                return 'network'
+            if exc.errno in (errno.EAGAIN,errno.EWOULDBLOCK):
+                return 'busy'
+            return 'socket'
+        if isinstance(exc,ValueError) and exc.args and type(exc.args[0]) is str and exc.args[0] in (
+                'Echo round timing violation','Echo send deadline or clock violation',
+                'Echo send completion deadline or clock violation','Echo clock regressed',
+                'Echo receive clock regressed','Invalid echo receive deadline'):
+            return 'timing'
+        if exc.__cause__ is None:
+            break
+        exc=exc.__cause__
+    return 'validation'
 
 
 def notice(outcome,reason,**counts):
@@ -630,7 +658,7 @@ class Light:
             self.disable('counter',stage if stage in ('native_epoch','native_read','cli_parity') else 'counter')
             return None
 
-    def transport_failure(self):
+    def transport_failure(self,exc,phase):
         manager=self.recovery
         if (manager is None or manager.stage is not None or
                 manager.collector.native_light is not self or self.closed):
@@ -642,7 +670,7 @@ class Light:
         self.stack.close()
         self.stack=ExitStack()
         self.stats['fallbacks']+=1
-        self.log('fallback','transport',rounds=self.rounds)
+        self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=transport_kind(exc))
         manager.failed(self,'transport')
 
     def transition_probe(self):
@@ -654,8 +682,8 @@ class Light:
             return None
         try:
             replies=self.measured_echo()
-        except ERRORS:
-            self.transport_failure()
+        except ERRORS as exc:
+            self.transport_failure(exc,'transition')
             return None
         if sum(v is not None for v in replies)<2:
             self.disable('quorum')
@@ -724,11 +752,11 @@ class Light:
                 self.log('active','telemetry',rounds=self.rounds,direct_reads=self.counter.direct_reads,
                        parity_checks=self.counter.parity_checks)
             return replies
-        except ERRORS:
+        except ERRORS as exc:
             if delegated:
                 raise
             if not opening:
                 self.disable('wan','address')
                 return None
-            self.transport_failure()
+            self.transport_failure(exc,'open' if self.echo is None else 'probe')
             return None

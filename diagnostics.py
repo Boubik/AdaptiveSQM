@@ -55,6 +55,10 @@ def project_event(row):
             return None
         if any(type(row.get(k)) is not int or not 0<=row[k]<2**53 for k in fields):
             return None
+        if outcome=='fallback' and reason=='transport' and (
+                row.get('transport_phase') in ('open','probe','transition') and
+                row.get('transport_kind') in ('buffer','network','timeout','busy','socket','timing','validation')):
+            out.update(transport_phase=row['transport_phase'],transport_kind=row['transport_kind'])
         return dict(out,outcome=outcome,reason=reason,**{k:row[k] for k in fields})
     if row['event']=='supervisor_stop_requested':
         reason=row.get('reason')

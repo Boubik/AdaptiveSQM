@@ -205,7 +205,9 @@ def compact_events(events):
     learned=[row for direction in ('down','up') for row in [next((v for v in reversed(events)
              if v['event']=='isolated_learned_decision' and v.get('direction')==direction),None)] if row is not None]
     runtime=[row for row in fault if row['event']=='isolated_runtime_fault']
-    keep={id(row) for row in significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+runtime[-1:]+learned}
+    transport=[r for r in events if r['event']=='isolated_native_light' and
+               r.get('outcome')=='fallback' and r.get('reason')=='transport']
+    keep={id(row) for row in transport[-1:]+significant[-6:]+routine[-2:]+startup[-1:]+bounds[-1:]+fault[-1:]+runtime[-1:]+learned}
     return [row for row in events if id(row) in keep]
 
 
@@ -1177,6 +1179,12 @@ def compare_watches(first,second):
         costs=row.get('watch_costs',{})
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
+        if 'adapter_cpu_us_per_sample' in costs:
+            adapters=costs['adapter_cpu_us_per_sample']
+            if type(adapters) is not dict or set(adapters)!={'echo','route','shaper'}:
+                raise ValueError('Invalid adapter costs')
+            for name in ('echo','route','shaper'):
+                values[name+'_cpu_us_per_sample']=adapters[name]
         for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour','output_blocks_per_hour',
                   'broker_payload_mib_per_hour','tracked_mib_per_hour')+tuple(
                       field+'_per_hour' for field in sqm.IO_FIELDS+('fallbacks','recoveries')):
@@ -1204,7 +1212,8 @@ def compare_watches(first,second):
         regressions.append('samples_per_minute')
     savings={k:round((a[k]-b[k])*100/a[k],3) for k in
              ('cpu_ms_per_sample','cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
-              'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour')
+              'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour',
+              'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')
              if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         savings_percent=savings,

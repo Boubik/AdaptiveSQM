@@ -12,7 +12,7 @@ import adaptive_sqm as sqm
 import isolated_telemetry as telemetry
 
 
-def replay(hours,stress=False):
+def replay(hours,stress=False,compound=False):
     now=sequence=minutes=archived=interruptions=0
     batches=[]
     peak_pending=0
@@ -41,6 +41,10 @@ def replay(hours,stress=False):
             t=now%3600
             phase=t%600 if stress else t
             wan,reload_at=(120,300) if stress else (1200,3000)
+            if compound and phase in (wan+10,wan+20):
+                # WAN still unavailable while configuration and reload overlap.
+                pub.pause_notice('started','config_lock_busy' if phase==wan+10 else 'firewall_reload_pending')
+                interruptions+=1
             if phase in (wan,reload_at):
                 interruptions+=1
                 pub.pause_notice('started','wan_route_unavailable' if phase==wan else 'firewall_reload_pending')
@@ -52,11 +56,13 @@ def replay(hours,stress=False):
             sequence+=1
             row=dict(sequence=sequence,observed_rates_kbit=[206600,35300],
                      verified_rates_kbit=[206600,35300],traffic_mbps=[190.,5.] if full else [.1,.1],
-                     raw_excess_ms=4.,excess_ms=2.,baseline_ready=True,probe_quality=True,
+                     raw_excess_ms=4.,excess_ms=2.,baseline_ready=True,probe_quality=not (compound and wan+30<=phase<wan+34),
                      full_observation=full,low_demand_observation=t>=3100,
                      probe_replies_ms=[10.,11.,12.],committed=False,gain_confirmed=False)
             pub.publish(row,now=1700000000+now)
             pub.progress()
+            if compound and phase in (wan+30,wan+34,reload_at+60) and pub.last_metrics!=now:
+                raise ValueError('Stale publication after recovery')
             peak_pending=max(peak_pending,len(pub.archive_pending))
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
@@ -75,5 +81,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--hours',type=int,choices=(1,24,72),default=1)
     parser.add_argument('--stress',action='store_true')
+    parser.add_argument('--compound',action='store_true')
     args=parser.parse_args()
-    print(json.dumps(replay(args.hours,args.stress),sort_keys=True))
+    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound),sort_keys=True))

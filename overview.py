@@ -204,7 +204,7 @@ def project(row):
 def overview(state=STATE,range_name='recent'):
     if range_name not in ('recent','live') and range_name not in sqm.ARCHIVE_RANGES:
         raise ValueError('Unknown overview range')
-    sample=sqm.load_metrics(state)
+    sample=sqm.load_metrics(state,display_only=True)
     result=dict(schema=1,version=sqm.VERSION,available=sample is not None,
                 sample=project(sample) if sample is not None else None,
                 supervisor=supervisor_status(state),

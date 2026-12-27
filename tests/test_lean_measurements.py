@@ -491,6 +491,16 @@ class LightIntegrationTests(unittest.TestCase):
             self.assertEqual(light.requested(state,cfg,b'c',b'r',(b'ipfw',b'topo',b'fq')),'fast')
             self.assertFalse(light.requested(state,cfg,b'c',b'r',b'other'))
 
+    def test_wrapped_transport_error_labels(self):
+        import errno,native_light
+        for error,kind in ((OSError(errno.ENOBUFS,'private'),'buffer'),
+                (OSError(errno.ENETDOWN,'private'),'network'),(BlockingIOError(errno.EAGAIN,'private'),'busy'),
+                (TimeoutError(),'timeout'),(ValueError('Echo round timing violation'),'timing'),
+                (ValueError('private'),'validation')):
+            wrapped=ValueError('wrapper')
+            wrapped.__cause__=error
+            self.assertEqual(native_light.transport_kind(wrapped),kind)
+
     def test_native_recovery_rechecks_without_dispatching_failed_frames(self):
         from virtual_native_load import replay
         for fault in ('gateway','index','quorum','transport'):

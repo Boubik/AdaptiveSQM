@@ -656,6 +656,36 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc11 observation trial
+
+After the existing watch finishes, verify the selected native pair on the
+target FreeBSD version with the service stopped. Recheck the version-bound
+native policy after upgrading. The selected reader now requests capacity two.
+Additional shaping references invalidate this path even when disabled. The
+kernel dump size, instruction checks, Dummynet checks, CLI parity deadline
+and write authorization are unchanged.
+
+For transport fallbacks inspect transport_phase (open, probe, transition)
+and transport_kind (buffer, network, busy, timeout, socket, timing, validation).
+These categories describe the observed failure, not the underlying cause.
+Compact reports can include older sessions. Compare timestamps first.
+The overview alone can omit malformed optional RTT variation. The health
+reader and probe guard consistency checks remain strict.
+
+Low-demand metrics after three calm samples and full metrics after thirty
+settled samples target ten seconds. Idle remains twelve seconds. Changes in
+guard, load state, loss and verified commits retain early publication.
+Run `python3 -B scripts/virtual_publication_soak.py --hours 72 --compound`
+for synthetic overlapping pause reasons. The count includes reason changes
+during the same outage. No PPPoE, firewall or configuration changes occur.
+The replay uses a temporary state directory and simulated metrics sinks.
+
+Pipe two complete chronological watch JSON documents to
+`python3 -B scripts/native_trial_report.py --compare-watches`. Adapter
+costs are microseconds per sample and only shared fields receive deltas.
+Savings require similar reported mean traffic. Match load patterns and
+fallback exposure separately before attributing CPU changes to a release.
+
 ### 1.20.0-rc10 live metrics trial
 
 A collector reset can inhibit increases even when the last 360 probe attempts

@@ -22,6 +22,13 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(dict(row,outcome='fallback',reason='echo')),
             dict(ts=STAMP,event='isolated_native_light',outcome='fallback',reason='echo',rounds=15))
 
+    def test_bounded_transport_projection(self):
+        row=dict(ts=STAMP,event='isolated_native_light',outcome='fallback',reason='transport',
+                 rounds=77,transport_kind='network',transport_phase='probe',error='private')
+        self.assertEqual(d.project_event(row)['transport_kind'],'network')
+        self.assertNotIn('private',str(d.project_event(row)))
+        self.assertNotIn('transport_phase',d.project_event(dict(row,transport_phase='private')))
+
     def test_native_retry_has_only_bounded_public_details(self):
         row=dict(ts=STAMP,event='isolated_native_light',outcome='scheduled',
                  reason='route_cli',seconds=30,raw='private')

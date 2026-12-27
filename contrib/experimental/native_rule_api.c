@@ -72,8 +72,8 @@ plain_queue(const unsigned char *cmd, const struct ip_fw_rule *r,
 }
 
 static int
-decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
-    uint32_t *count,const struct expected_rule *want)
+decode_into(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
+    uint32_t *count,const struct expected_rule *want,uint32_t rows[][WIDTH])
 {
     unsigned verified=0;
     ipfw_cfg_lheader cfg;
@@ -85,7 +85,6 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
         cfg.flags!=IPFW_CFG_GET_STATIC || cfg.size!=len ||
         cfg.start_rule || cfg.end_rule)
         return -1;
-    uint32_t rows[ROWS][WIDTH];
     uint32_t used=0,last_rule=0;
     int have_rules=0,have_names=0;
     for (size_t off=sizeof(cfg);off<len;) {
@@ -189,6 +188,27 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
     memcpy(out,rows,used*WIDTH*sizeof(uint32_t));
     *count=used;
     return 0;
+}
+
+/* Keep the large diagnostic staging area off the selected-pair stack.
+ * Both paths walk the complete inventory before publishing any output. */
+static __attribute__((noinline)) int
+decode_inventory(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
+    uint32_t *count,const struct expected_rule *want)
+{
+    uint32_t rows[ROWS][WIDTH];
+    return decode_into(buf,len,out,capacity,count,want,rows);
+}
+
+static int
+decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
+    uint32_t *count,const struct expected_rule *want)
+{
+    if (want && capacity==2) {
+        uint32_t pair[2][WIDTH];
+        return decode_into(buf,len,out,capacity,count,want,pair);
+    }
+    return decode_inventory(buf,len,out,capacity,count,want);
 }
 
 EXPORT uint32_t asqm_rule_abi(void) { return 2; }

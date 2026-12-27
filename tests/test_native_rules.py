@@ -119,6 +119,7 @@ class RuleTests(unittest.TestCase):
         templates=[]
         work=[]
         def read(buf,capacity,count,pair,scratch,size):
+            self.assertEqual((capacity,len(buf)),(2,10))
             work.append(scratch)
             self.assertEqual(size,4*1024*1024)
             templates.append(pair)
@@ -180,15 +181,18 @@ class RuleTests(unittest.TestCase):
                 match=(ins(15,(129 if i else 1) if direction is None else direction)+
                        ins(19,6)+struct.pack('=I16s',glob,name)+ins(0,1+len(msg)//4)+msg+extra)
                 return rule(100*(i+1),match+ins(50,arg=1000*(i+1)),len(match)//4)
-            def verify(data,ok=False):
+            def verify(data,ok=False,capacity=2):
                 out=(ctypes.c_uint32*20)(*([99]*20))
                 count=ctypes.c_uint32(99)
-                code=checked(data,len(data),out,4,ctypes.byref(count),wanted)
+                code=checked(data,len(data),out,capacity,ctypes.byref(count),wanted)
                 self.assertEqual(code,0 if ok else -1)
                 self.assertEqual(count.value,2 if ok else 99)
                 if not ok:
                     self.assertEqual(list(out),[99]*20)
             verify(dump([selected(0),selected(1),end]),True)
+            verify(dump([selected(0),selected(1),end]),True,4)
+            verify(dump([selected(0),selected(1),rule(300,ins(50,arg=3000)),end]))
+            verify(dump([selected(0),selected(1),rule(300,ins(60,0)),end]))
             for pipe in (10,20):
                 for group in (0,1):
                     bypass=rule(150,ins(51,arg=pipe),setnum=group)

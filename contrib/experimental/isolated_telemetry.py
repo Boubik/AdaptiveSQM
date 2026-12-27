@@ -278,7 +278,7 @@ class Publisher:
         wake=(self.quiet_samples>=3 and not calm) or (self.light_samples>=3 and not low)
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
-        interval=12 if self.quiet_samples==3 else 8 if self.light_samples==3 else self.metrics_interval
+        interval=12 if self.quiet_samples==3 else 10 if self.light_samples==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -293,7 +293,7 @@ class Publisher:
         wake=wake or (self.steady_samples>=8 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=8:
-            interval=8 if self.steady_samples==30 else 4
+            interval=10 if self.steady_samples==30 else 4
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or

@@ -97,6 +97,21 @@ class PublicationTests(unittest.TestCase):
         sqm.atomic_json(path,data)
         self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
+    def test_display_can_omit_variation_but_not_guard_conflict(self):
+        self.publish(sample(probe_replies_ms=[10.,11.,12.],probe_quality=False))
+        path=self.state/'isolated-metrics.json'
+        data=sqm.bounded_private_json(path,65536)
+        data['metrics']['probe_stats']['rtt_variation_ms']='private'
+        sqm.atomic_json(path,data)
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        out=overview.overview(self.state,'live')
+        self.assertTrue(out['available'])
+        self.assertIsNone(out['sample']['rtt_variation_ms'])
+        self.assertNotIn('private',str(out))
+        data['probe_quality']=True
+        sqm.atomic_json(path,data)
+        self.assertFalse(overview.overview(self.state,'live')['available'])
+
     def test_guard_true_with_new_publication_window(self):
         self.publish(sample(probe_replies_ms=[10.,11.,12.],probe_quality=True))
         self.assertFalse(self.publisher.probes.increase_allowed())
@@ -338,12 +353,12 @@ class PublicationTests(unittest.TestCase):
             self.publish(sample(sequence=seq,traffic_mbps=[1.,.1],full_observation=False,
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,8)
+        self.assertEqual(self.publisher.metrics_replacements,6)
         self.assertEqual(self.publisher.heartbeat_replacements,6)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,9)
+        self.assertEqual(self.publisher.metrics_replacements,7)
         self.assertEqual(self.publisher.light_samples,0)
 
     def test_native_fallback_and_recovery_publish_even_without_state_change(self):
@@ -411,13 +426,13 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_heartbeat,10)
-                self.assertLessEqual(self.clock-p.last_metrics,8)
+                self.assertLessEqual(self.clock-p.last_metrics,10)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,13)
+            self.assertEqual(p.metrics_replacements,12)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,14)
+            self.assertEqual(p.metrics_replacements,13)
             self.assertEqual(p.steady_samples,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):

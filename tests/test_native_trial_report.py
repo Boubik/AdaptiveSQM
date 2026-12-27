@@ -802,6 +802,13 @@ class TrialReportTests(unittest.TestCase):
         def compare(pair):
             return trial.compare_watches(dict(a,watch_costs=dict(mean_mbps=[50,2])),
                                          dict(b,watch_costs=dict(mean_mbps=pair)))
+        def measured(cost):
+            return dict(a,watch_costs=dict(mean_mbps=[50,2],
+                        adapter_cpu_us_per_sample=dict(route=1,echo=2,shaper=cost)))
+        comparison=trial.compare_watches(measured(10),measured(7))
+        self.assertEqual(comparison['savings_percent']['shaper_cpu_us_per_sample'],30)
+        with self.assertRaises(ValueError):
+            trial.compare_watches(measured(True),measured(7))
         self.assertEqual(compare([52,2])['workload'],'similar')
         self.assertTrue(compare([12,2])['review_required'])
         self.assertEqual(compare([12,2])['savings_percent'],{})
