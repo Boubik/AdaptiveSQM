@@ -11,6 +11,26 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_transition_loss_and_transport_error_retire_source(self):
+        import native_light as light
+        hosts=('1.1.1.1','8.8.8.8','9.9.9.9')
+        cfg=Mock(interface='pppoe0',targets=hosts)
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',hosts):
+            for reason in ('wan','quorum','echo'):
+                reader=Mock(routes=Mock(spec=light.RouteReader))
+                stats=dict(echo_sent=0,fallbacks=0)
+                adapter=light.Light(reader,cfg,'a'*64,stats,log=Mock())
+                adapter.local=adapter.ip=bytes([192,0,2,1])
+                adapter.validate=reason=='wan'
+                adapter.echo=Mock(return_value=(None,None,1.))
+                if reason=='echo':
+                    adapter.echo.side_effect=OSError()
+                result=adapter.transition_probe()
+                self.assertEqual(result,(None,None,1.) if reason=='quorum' else None)
+                self.assertEqual(stats['state'],reason)
+                self.assertEqual(stats['transition_rounds'],0)
+                self.assertTrue(adapter.closed)
+
     def test_stopped_load_uses_real_brackets_and_refuses_bad_gateway(self):
         from contextlib import nullcontext
         import native_light

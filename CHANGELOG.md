@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0-rc1 — development candidate
+- In load mode, reuse an open native echo source for quorum on discarded mixed intervals. Preserve strict CLI route and shaper checks and separate transition counts.
+- Parse scheduler blocks once per inventory and filter non-shaping lines before matching child ownership. Never cache across snapshots.
+- Show transition rounds in Overview. Report recent CPU milliseconds per sample, command mix and cadence. Explain scope changes in learned advice.
+- Compare mixed traffic replays with and without transition reuse, including controller, route and snapshot counts.
+
 ## 1.18.0-rc10 — controlled target candidate (not released)
 - Share one routing socket across three independent GET requests per load boundary. Reject incomplete batches and interface changes.
 - Count native requests and validated replies in Overview and reports, including interrupted rounds. Include native sends in nominal IPv4 estimates when recorded.

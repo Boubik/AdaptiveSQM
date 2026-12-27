@@ -108,6 +108,7 @@
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
+                    <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
                     <tr id="asqm-load-detail" hidden><th>Native load rounds</th><td id="asqm-load-rounds">—</td><th>Verified native route sets</th><td id="asqm-route-sets">—</td></tr>
                     <tr id="asqm-detail-native" hidden><th>Native WAN measurement</th><td id="asqm-native-state">—</td><th>Echo rounds / WAN reads / parity checks / fallbacks</th><td id="asqm-native-counts">—</td></tr>
@@ -417,6 +418,10 @@ $(function () {
         var echoOk=validLight && light.state!=="cli" && Number.isSafeInteger(light.echo_sent) &&
             Number.isSafeInteger(light.echo_matched) && light.echo_sent>=3*light.rounds &&
             light.echo_matched>=0 && light.echo_matched<=light.echo_sent;
+        var transitionOk=echoOk && loadOk && Number.isSafeInteger(light.transition_rounds) &&
+            light.transition_rounds>=0 && light.echo_sent>=3*(light.rounds+light.transition_rounds);
+        $("#asqm-transition-detail").prop("hidden",!transitionOk);
+        $("#asqm-transition-count").text(transitionOk?light.transition_rounds:"—");
         $("#asqm-echo-detail").prop("hidden",!echoOk);
         $("#asqm-echo-sent").text(echoOk?light.echo_sent:"—");
         $("#asqm-echo-matched").text(echoOk?light.echo_matched:"—");

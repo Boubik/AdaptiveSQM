@@ -417,6 +417,11 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
 
 class LightIntegrationTests(unittest.TestCase):
+    def test_transition_equivalence(self):
+        from virtual_native_load import compare_transitions
+        row=compare_transitions(300)
+        self.assertGreater(row['transitions'],2)
+
     def test_sustained_load_and_rejected_brackets(self):
         from virtual_native_load import replay
         normal=replay(count=120)

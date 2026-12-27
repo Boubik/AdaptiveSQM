@@ -100,7 +100,7 @@ class BindingTests(unittest.TestCase):
         persistent=sqm.persistent_shaper(config())
         expected=sqm.snapshot_from_text(CUSTOM,QUEUES,SCHED,'igc0',SELECTED)
         with patch.object(sqm,'run',side_effect=[CUSTOM,QUEUES,SCHED]*2) as run, \
-                patch.object(sqm,'snapshot_from_text',wraps=sqm.snapshot_from_text) as parse, \
+                patch.object(sqm,'_snapshot_parts',wraps=sqm._snapshot_parts) as parse, \
                 patch.object(sqm,'read_persistent',return_value=persistent) as read:
             first=sqm.snapshot()
             second=sqm.snapshot()

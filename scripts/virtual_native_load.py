@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500):
+def replay(fault=None,count=3500,*,mixed=False,reference=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     link=Link()
     link.local=LOCAL
@@ -26,11 +26,11 @@ def replay(fault=None,count=3500):
             return cfg.interface,'192.0.2.2',7
         return cfg.interface,'192.0.2.1',7
     link.routes.collect_set.side_effect=lambda hosts:tuple(lookup(h) for h in hosts)
-    def reference(*args):
+    def cli_reference(*args):
         return 'interface: pppoe0\ngateway: 192.0.2.1\n'
     with tempfile.TemporaryDirectory() as tmp, \
             patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',cfg.targets), \
-            patch.object(light.sqm,'run',side_effect=reference) as cli, \
+            patch.object(light.sqm,'run',side_effect=cli_reference) as cli, \
             patch.object(light.sqm,'parse_counter_link',side_effect=lambda *_:(7,link.values)), \
             patch.object(light.sqm,'wan_interface_observation',return_value=observation), \
             patch.object(light,'notice'), \
@@ -43,13 +43,18 @@ def replay(fault=None,count=3500):
         adapter=light.Light(link,cfg,v.route,stats)
         adapter.counter.clock=lambda:link.now
         c.native_light=adapter
+        if reference:
+            c.transition_ready=lambda:False
+        c.probes=Mock(wraps=c.probes)
+        c.reader.route=Mock(wraps=c.reader.route)
+        c.reader.snapshot=Mock(wraps=c.reader.snapshot)
         client=LocalClient()
         cycle=v.cycle(client,lambda:None)
         discarded=0
         try:
             cycle.start()
             for n in range(1,count+1):
-                v.advance((.5,.5) if n<=30 else (160.,25.))
+                v.advance((.5,.5) if n<=30 or (mixed and n%100<65) else (160.,25.))
                 link.values=v.counts
                 link.now=wire.now=n
                 if fault=='index' and n==count//2:
@@ -68,7 +73,8 @@ def replay(fault=None,count=3500):
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
-            return dict(stats,cycles=count,discarded=discarded,controller_frames=client.sequence,
+            return dict(stats,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
+                snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)
         finally:
@@ -76,6 +82,21 @@ def replay(fault=None,count=3500):
             cycle.close()
 
 
+def compare_transitions(count=1000):
+    before=replay(count=count,mixed=True,reference=True)
+    after=replay(count=count,mixed=True)
+    for k in ('controller_frames','discarded','load_rounds','route_sets','strict_routes','snapshots','checks','fallbacks'):
+        if before[k]!=after[k]:
+            raise ValueError('Changed measurement coverage')
+    saved=before['cli_ping_calls']-after['cli_ping_calls']
+    if (saved<=0 or saved!=3*after['transition_rounds'] or
+            saved!=after['echo_sent']-before['echo_sent']):
+        raise ValueError('Invalid probe replacement')
+    return dict(cycles=count,cli_ping_before=before['cli_ping_calls'],cli_ping_after=after['cli_ping_calls'],
+                transitions=after['transition_rounds'],strict_routes=after['strict_routes'],
+                snapshots=after['snapshots'],controller_frames=after['controller_frames'])
+
+
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

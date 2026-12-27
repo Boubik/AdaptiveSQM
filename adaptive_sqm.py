@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.18.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.18.0-rc10"
+VERSION = "1.19.0-rc1"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -131,6 +131,10 @@ def parse_counters(text, iface=None):
 
 
 def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
+    return _parse_shaper(rules,queues,re.split(r'(?m)(?=^\d+:\s)',schedulers),iface,selected)
+
+
+def _parse_shaper(rules,queues,blocks,iface,selected):
     iface = iface or IFACE
     # Resolve the actual active queue -> scheduler mapping, not a fixed ID.
     ids = []
@@ -146,7 +150,6 @@ def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
         ids.append(int(m[1]))
     if ids[0] == ids[1]:
         raise ValueError('Shared scheduler; refusing to estimate')
-    blocks = re.split(r'(?m)(?=^\d+:\s)', schedulers)
     rates = []
     for sid in ids:
         block = next((b for b in blocks if b.startswith(str(sid)+':')), '')
@@ -261,10 +264,20 @@ def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
 
 
 def snapshot_from_text(rules, queues, sched, iface, selected=None):
-    ids, rates = parse_shaper(rules, queues, sched, iface, selected)
+    blocks=re.split(r'(?m)(?=^\d+:\s)',sched)
+    return _snapshot_parts(rules,queues,blocks,iface,selected,_shaping_lines(rules))
+
+
+def _shaping_lines(rules):
+    # Both exclusive-child patterns require one of these literal keywords.
+    return [line for line in rules.splitlines() if 'queue' in line or 'pipe' in line]
+
+
+def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
+    ids, rates = _parse_shaper(rules,queues,blocks,iface,selected)
     signatures = []
     for i, sid in enumerate(ids):
-        block = next(b for b in re.split(r'(?m)(?=^\d+:\s)', sched)
+        block = next(b for b in blocks
                      if b.startswith(str(sid)+':'))
         param = re.search(r'(?m)^\s*FQ_CODEL (.+)$', block)
         children = re.search(r'(?m)^\s*Children flowsets:\s*(.+)$', block)
@@ -273,7 +286,7 @@ def snapshot_from_text(rules, queues, sched, iface, selected=None):
             raise ValueError('Cannot verify exclusive FQ-CoDel scheduler')
         q = children[1].strip()
         queue_line = re.search(r'(?m)^q'+q+r'\s+.*$', queues)
-        matching = [line.strip() for line in rules.splitlines()
+        matching = [line.strip() for line in lines
                     if re.match(r'^\d+\s+(?:queue\s+'+q+r'|pipe\s+'+str(sid)+r')\b', line)]
         if not queue_line or len(matching) != 1 or 'queue '+q+' ' not in matching[0]:
             raise ValueError('Shared or unexpected shaper rule')
@@ -434,7 +447,8 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
     Public inventory output remains unchanged and never contains signatures.
     """
     all_rules = []
-    for line in rules.splitlines():
+    lines=_shaping_lines(rules)
+    for line in lines:
         m = re.match(r'^\s*(\d+)\s+(queue|pipe)\s+(\d+)\b', line)
         if not m:
             continue
@@ -452,7 +466,8 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
     for m in re.finditer(r'(?m)^q(\d+)\s+[^\n]*\bsched\s+(\d+)\b', queues):
         queue_rows.append(dict(queue_id=int(m[1]), scheduler_id=int(m[2])))
     sched_rows = []
-    for block in re.split(r'(?m)(?=^\d+:\s)', sched):
+    blocks=re.split(r'(?m)(?=^\d+:\s)',sched)
+    for block in blocks:
         m = re.match(r'(\d+):\s+([\d.]+)\s+([KMG])bit/s', block)
         if not m:
             continue
@@ -481,7 +496,7 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
             result['reason']='Other live shaping rules may overlap the selected WAN'
             return result, None
     try:
-        ids, rates, signatures = snapshot_from_text(rules, queues, sched, iface, selected)
+        ids, rates, signatures = _snapshot_parts(rules,queues,blocks,iface,selected,lines)
     except (ValueError, IndexError, StopIteration) as exc:
         result['reason']=str(exc)
         return result, None
@@ -2664,13 +2679,17 @@ def project_native_light(row):
     counters=('rounds','reads','checks','fallbacks')
     if type(value) is dict and 'load_rounds' in value:
         counters+=('load_rounds','route_sets')
+    if type(value) is dict and 'transition_rounds' in value:
+        if 'echo_sent' not in value or 'load_rounds' not in value:
+            return None
+        counters+=('transition_rounds',)
     if type(value) is dict and 'echo_sent' in value:
         counters+=('echo_sent','echo_matched')
     if (type(value) is not dict or set(value)!={'state',*counters} or
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
-                value['echo_sent']<3*value['rounds'])) or
+                value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
             value.get('load_rounds',0)>value['rounds'] or
             value.get('load_rounds',0)*2>value.get('route_sets',0) or
             value['checks']*2>value['reads'] or value['rounds']>value['reads'] or

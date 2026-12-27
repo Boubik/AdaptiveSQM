@@ -102,6 +102,8 @@ class Light:
         if self.load_enabled and stats is not None:
             stats.setdefault('load_rounds',0)
             stats.setdefault('route_sets',0)
+            if 'echo_sent' in stats:
+                stats.setdefault('transition_rounds',0)
         if stats is not None:
             stats['state']='waiting'
         self.ip=None
@@ -216,6 +218,24 @@ class Light:
         except ERRORS:
             self.disable('counter')
             return None
+
+    def transition_probe(self):
+        # Quorum only. The caller still checks both CLI route boundaries
+        # and discards this entire interval, including RTT and gain history.
+        if (self.closed or not self.load_enabled or self.validate or self.echo is None or
+                self.local!=self.ip or sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts):
+            self.disable('wan')
+            return None
+        try:
+            replies=self.echo()
+        except ERRORS:
+            self.disable('echo')
+            return None
+        if sum(v is not None for v in replies)<2:
+            self.disable('quorum')
+        elif self.stats is not None and 'transition_rounds' in self.stats:
+            self.stats['transition_rounds']+=1
+        return replies
 
     def probe(self):
         if self.closed:

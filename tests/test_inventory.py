@@ -26,6 +26,13 @@ class InventoryTests(unittest.TestCase):
     def inspect(self, rules=RULES, queues=QUEUES, sched=SCHED, requested='auto', routes=('igc0',)*3):
         return sqm.inventory_from_text(rules,queues,sched,requested,routes)
 
+    def test_large_ruleset_preserves_exclusivity_and_fresh_reads(self):
+        rules='100 allow ip from any to any\n'*5000+RULES
+        self.assertEqual(self.inspect(rules),self.inspect())
+        for conflict in ('pipe 10000','queue 10011'):
+            self.assertFalse(self.inspect(rules+'60100 '+conflict+' ip from any to any\n')['ready'])
+        self.assertTrue(self.inspect(rules)['ready'])
+
     def test_distinct_queue_and_scheduler_ids(self):
         r=self.inspect()
         self.assertTrue(r['ready'])

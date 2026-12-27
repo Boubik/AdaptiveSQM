@@ -456,6 +456,12 @@ class Collector:
         self.previous=(at,counters,rates)
         self.native_tail=False
 
+    def transition_ready(self):
+        adapter=self.native_light
+        return (self.native_tail and self.compact_poll and adapter is not None and
+                adapter.load_enabled is True and not adapter.closed and
+                adapter.validate is False and adapter.echo is not None)
+
     def reject_load(self,rates,old):
         # No worker dispatch or gain history for an incomplete native bracket.
         self.reset_interval()
@@ -569,6 +575,10 @@ class Collector:
         try:
             if load:
                 replies=self.native_light.probe()
+                if replies is None:
+                    return self.reject_load(rates,old)
+            elif not light and self.transition_ready():
+                replies=self.native_light.transition_probe()
                 if replies is None:
                     return self.reject_load(rates,old)
             elif light and native is not None:

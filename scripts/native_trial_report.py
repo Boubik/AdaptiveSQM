@@ -121,6 +121,8 @@ def sample_projection(row,now):
     if advice is not None:
         result['active_learned_advice']=dict(advice,
             note='Current broker memory; advisory target only, not live limit or proof of worker use.')
+        if advice.get('reason')=='scope_changed':
+            result['active_learned_advice']['note']='Stored advice belongs to a different scope. Current shaper limits are reported separately.'
     obs=row.get('observation')
     basic={'full_samples','idle_samples','last_full'}
     extended=basic|{'low_demand_samples','last_low_demand'}
@@ -316,7 +318,13 @@ def recent_performance(state,status,now):
         if len(rows)<2:
             return None
         elapsed,cpu,samples,writes,*counts=[a-b for a,b in zip(newest,previous)]
-        return dict(windows=len(rows),elapsed_seconds=round(elapsed,2),
+        total=sum(counts)
+        return dict(cpu_ms_per_sample=round(cpu*1000/samples,3),
+                    samples_per_minute=round(samples*60/elapsed,2),
+                    commands_per_sample=round(total/samples,3),
+                    command_share_percent={k:round(v*100/total,2) if total else 0
+                                           for k,v in zip(sqm.NATIVE_COMMANDS,counts)},
+                    windows=len(rows),elapsed_seconds=round(elapsed,2),
                     cpu_percent_one_core=round(100*cpu/elapsed,2),samples=samples,writes=writes,
                     commands_per_second=round(sum(counts)/elapsed,3),
                     calls_per_second={k:round(v/elapsed,3) for k,v in zip(sqm.NATIVE_COMMANDS,counts)})
@@ -500,7 +508,12 @@ def interval_delta(first,second):
                 raise ValueError('Echo accounting changed')
             for k in ('echo_sent','echo_matched'):
                 native[k]=delta(first_light[k],last_light[k])
-            if native['echo_matched']>native['echo_sent'] or native['echo_sent']<3*native['rounds']:
+            if 'transition_rounds' in first_light or 'transition_rounds' in last_light:
+                if 'transition_rounds' not in first_light or 'transition_rounds' not in last_light:
+                    raise ValueError('Transition accounting changed')
+                native['transition_rounds']=delta(first_light['transition_rounds'],last_light['transition_rounds'])
+            total=native['rounds']+native.get('transition_rounds',0)
+            if native['echo_matched']>native['echo_sent'] or native['echo_sent']<3*total:
                 raise ValueError('Inconsistent echo accounting')
         native.update(start_state=first_light['state'],end_state=last_light['state'])
     publications=None

@@ -34,6 +34,9 @@ class TrialReportTests(unittest.TestCase):
             recent=trial.recent_performance(None,status,285)
             self.assertEqual(recent['cpu_percent_one_core'],5)
             self.assertEqual(recent['samples'],174)
+            self.assertEqual(recent['samples_per_minute'],58)
+            self.assertEqual(recent['cpu_ms_per_sample'],51.724)
+            self.assertEqual(recent['command_share_percent']['route'],20)
             self.assertEqual(recent['commands_per_second'],5)
             rows[1]['worker_pid']=222
             self.assertEqual(trial.recent_performance(None,status,285)['windows'],2)
@@ -391,6 +394,12 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(interval(first,load)['native_light']['route_sets'],2)
         start=dict(first,echo_sent=0,echo_matched=0)
         end=dict(load,echo_sent=4,echo_matched=2)
+        extra=dict(end,transition_rounds=1,echo_sent=6)
+        zero=dict(start,load_rounds=0,route_sets=0,transition_rounds=0)
+        self.assertEqual(interval(zero,extra)['native_light']['transition_rounds'],1)
+        for bad in (dict(extra,echo_sent=5),dict(extra,transition_rounds=-1),end):
+            with self.assertRaises(ValueError):
+                interval(zero,bad)
         measured=interval(start,end)
         self.assertEqual(measured['native_light']['echo_matched'],2)
         self.assertGreater(measured['nominal_icmp_request_kbit_per_second'],result['nominal_icmp_request_kbit_per_second'])

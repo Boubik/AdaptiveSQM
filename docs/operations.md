@@ -656,6 +656,31 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc1 development trial
+
+Leave any running soak alone. Use the RC9 maintenance procedure below with
+the 1.19 checkout, matching commit and installed version. Check policy again
+after upgrading. The optimization requires explicit load mode.
+Run python3 -B scripts/virtual_native_load.py offline first. The mixed case
+compares identical virtual traffic with and without native transition probes.
+CLI ping counts assume three processes per reference round. Strict route
+counts are collector calls, not individual destination queries.
+
+A transition is a full check after native telemetry. Its mixed counter
+delta and RTT never enter calibration, controller or gain history. Where
+the transport is already open and parity is current, use native echo for
+quorum only. On transport error retire the adapter and re-prime. On loss
+of quorum retain the full state checks and enter normal quorum recovery.
+Ordinary native rounds exclude transition_rounds. Echo packet totals include
+both, even partial sends. No additional periodic file writes are needed.
+
+For comparisons use the matching brief report after at least 16 contiguous
+minute records in each trial. Compare similar traffic, writes and sample
+cadence. Recent CPU milliseconds per sample include reaped child processes.
+Command share counts invocations and does not attribute CPU time. Stored
+learned rates can survive a configuration change while advice is unavailable.
+A scope mismatch alone never authorizes reuse of older rates.
+
 ### RC10 route batches and echo accounting
 
 Use the RC9 trial procedure below with a matching RC10 checkout and installed helper.
