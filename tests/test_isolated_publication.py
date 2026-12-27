@@ -379,11 +379,15 @@ class PublicationTests(unittest.TestCase):
                 self.clock=float(i)
                 row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
                 self.publish(row)
-            self.assertEqual(p.metrics_replacements,17)
+                p.progress()
+                self.assertLessEqual(self.clock-p.last_heartbeat,8)
+                self.assertLessEqual(self.clock-p.last_metrics,6)
+            self.assertEqual(p.steady_samples,30)
+            self.assertEqual(p.metrics_replacements,14)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,18)
+            self.assertEqual(p.metrics_replacements,15)
             self.assertEqual(p.steady_samples,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):

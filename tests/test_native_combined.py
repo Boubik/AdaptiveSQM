@@ -352,10 +352,12 @@ static int query(int fd,void *data,socklen_t *len) {
             reader=combined.BatchReader(dll)
             def value(key):
                 return c.c_int.in_dll(dll,key)
+            scratch=(c.c_ubyte*(1<<20))()
             for i in range(1,5):
                 value('fail_at').value=i
                 buffers=[(t*n)(*([91]*n)) for t,n in ((c.c_uint64,2),(c.c_int64,14),(c.c_uint64,12))]
-                self.assertEqual(reader.read(10,20,100,200,*buffers),-1)
+                self.assertEqual(reader.read(10,20,100,200,*buffers,scratch,len(scratch)),-1)
+                self.assertEqual(bytes(scratch),bytes(len(scratch)))
                 self.assertTrue(all(set(buf)=={91} for buf in buffers))
                 self.assertEqual(value('reads').value,i)
             value('fail_at').value=0
@@ -364,3 +366,9 @@ static int query(int fd,void *data,socklen_t *len) {
             self.assertEqual(len(queues),2)
             self.assertEqual(params,((5000,100000,1,1492,1024,1024),)*2)
             self.assertEqual([value(k).value for k in ('opens','closes','reads')],[5,5,4])
+            self.assertEqual(reader.read(10,20,100,200,*buffers,scratch,len(scratch)-1),-1)
+            saved=reader.local.scratch
+            self.assertEqual(reader.collect((10,20),(100,200)),(rates,queues,params))
+            self.assertIs(saved,reader.local.scratch)
+            self.assertEqual(bytes(saved),bytes(len(saved)))
+            self.assertEqual([value(k).value for k in ('opens','closes','reads')],[6,6,4])

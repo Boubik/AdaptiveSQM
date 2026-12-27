@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc7 — development candidate
+
+* Batch ABI 2 reuses one bounded workspace per Dummynet reader thread. Clear response storage, reject mismatched capacity and preserve independent FQ-CoDel checks.
+* Prepare the XML projection copier once per verified replacement. Keep source validation and independent mutable results.
+* Coalesce disposable metrics and heartbeats under sustained healthy native load. Count simulated JSON bytes separately and preserve durable writes.
+* Wait for fresh full measurements within the selected session. Track mean traffic, native load share and adapter CPU per sample in resource watches.
+
 ## 1.20.0-rc6 — development candidate
 
 * Fast mode and combined shadow share a single short-lived Dummynet socket and ABI call across scheduler, queue and both FQ-CoDel parameter reads. Suppress partial output on any failure.

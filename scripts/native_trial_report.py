@@ -542,7 +542,7 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
         return (selected[0],status['worker_pid'],selected[1],commit,selected[2])
     key=identity()
     metrics=sqm.load_metrics(state,now)
-    # Keep the three-second freshness requirement. Only a live telemetry
+    # Keep the three-second freshness requirement. Only a live
     # endpoint may wait for publication. Never cross a session boundary.
     if live_clock:
         for _ in range(18):
@@ -551,7 +551,9 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
             obs=metrics.get('observation')
             seconds=age(metrics.get('updated_at'),now)
             if (seconds is None or not 3<seconds<=13 or type(obs) is not dict or
-                    obs.get('last_full') is not False or type(obs.get('last_low_demand',False)) is not bool):
+                    type(obs.get('last_full')) is not bool or type(obs.get('last_low_demand',False)) is not bool or
+                    (obs['last_full'] and (seconds>7 or obs.get('last_low_demand') or
+                     metrics.get('probe_quorum') is not True))):
                 break
             time.sleep(.5)
             if identity()!=key:
@@ -930,6 +932,13 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         current.update({k:pub.get(k) for k in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
         current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
+        current.update({k:native.get(k) for k in ('route_cpu_us','shaper_cpu_us','echo_cpu_us',
+                                                  'rule_reads','shaper_fast_reads')})
+        sums=m.get('traffic_sample_sum_milli_mbps')
+        if sums is not None and (type(sums) is not list or len(sums)!=2 or
+                any(type(x) is not int or not 0<=x<=values[2]*100000000 for x in sums)):
+            raise ValueError('Invalid watch traffic')
+        current.update(traffic_down=sums[0] if sums else None,traffic_up=sums[1] if sums else None)
         current.update({k:commands.get(k) for k in COMMANDS})
         for name,value in current.items():
             previous=counters[-1][name] if counters else None
@@ -975,6 +984,18 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     costs=dict(deltas=totals,prior_fallbacks=counters[0]['fallbacks'],
                cpu_ms_per_sample=round(cpu*1000/samples,3),
                note='Observed interval only. Replacements count metrics and heartbeat files, not physical disk writes.')
+    if 'traffic_down' in totals and 'traffic_up' in totals:
+        traffic=[totals[k] for k in ('traffic_down','traffic_up')]
+        if max(traffic)>samples*100000000:
+            raise ValueError('Invalid watch traffic delta')
+        costs['mean_mbps']=[round(n/samples/1000,3) for n in traffic]
+    if all(k+'_cpu_us' in totals for k in ('route','shaper','echo')):
+        costs['adapter_cpu_us_per_sample']={k:round(totals[k+'_cpu_us']/samples,3)
+                                           for k in ('route','shaper','echo')}
+        costs['adapter_scope']='Timed broker thread sections only. Excludes command children and waits.'
+    if 'rounds' in totals and 'load_rounds' in totals and totals['rounds']>0:
+        if totals['load_rounds']<=totals['rounds']:
+            costs['native_load_share_percent']=round(totals['load_rounds']*100/totals['rounds'],2)
     if {'metrics_replacements','heartbeat_replacements'}<=totals.keys():
         costs['combined_replacements_per_hour']=round(3600*(
             totals['metrics_replacements']+totals['heartbeat_replacements'])/elapsed,2)
@@ -1147,6 +1168,13 @@ def compare_watches(first,second):
     a,b=summary(first),summary(second)
     if first['hours']!=second['hours']:
         raise ValueError('Watch durations differ')
+    workloads=[r.get('watch_costs',{}).get('mean_mbps') for r in (first,second)]
+    for pair in workloads:
+        if pair is not None and (type(pair) is not list or len(pair)!=2 or
+                any(type(v) not in (int,float) or not 0<=v<=100000 for v in pair)):
+            raise ValueError('Invalid watch workload')
+    workload='unknown' if None in workloads else ('different' if any(
+        abs(x-y)>max(1,.15*max(x,y)) for x,y in zip(*workloads)) else 'similar')
     regressions=[]
     for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
                 'broker_payload_mib_per_hour','tracked_mib_per_hour'):
@@ -1155,8 +1183,9 @@ def compare_watches(first,second):
     if b['samples_per_minute']<.9*a['samples_per_minute']:
         regressions.append('samples_per_minute')
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
+        workload=workload,mean_mbps=workloads,
         versions=[r['installed_version'] for r in (first,second)],
-        review_required=bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
+        review_required=workload=='different' or bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
         commits=[r['installed_commit'] for r in (first,second)],
         relative_percent={k:round((b[k]-a[k])*100/a[k],3) for k in a if k in b and a[k]>0},
         before=a,after=b,delta={k:round(b[k]-a[k],4) for k in a if k in b},

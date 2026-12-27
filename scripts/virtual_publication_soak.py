@@ -14,6 +14,9 @@ import isolated_telemetry as telemetry
 
 def replay(hours):
     now=sequence=minutes=archived=interruptions=0
+    payload={'heartbeat':0,'isolated-metrics.json':0}
+    def sink(state,name,value):
+        payload[name]+=len(json.dumps(value,separators=(',',':'),allow_nan=False).encode())
     def history(kind,writer,row,at):
         nonlocal minutes,archived
         if kind=='recent':
@@ -22,7 +25,7 @@ def replay(hours):
             archived+=len(row)
     with tempfile.TemporaryDirectory() as state, \
             patch.object(sqm,'emit',lambda **kw:None), \
-            patch.object(sqm,'publish_ephemeral_json',lambda *args:None):
+            patch.object(sqm,'publish_ephemeral_json',sink):
         pub=telemetry.Publisher(state,'f'*64,101,100,'performance',
             clock=lambda:now,metrics_interval=2,archive_batch=15)
         pub.selected=lambda *args:True
@@ -52,6 +55,7 @@ def replay(hours):
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*3510:
             raise ValueError('Incomplete publication replay')
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
+                    simulated_json_bytes=payload,
                     archived_minutes=archived,metrics=pub.metrics_replacements,heartbeats=pub.heartbeat_replacements)
 
 

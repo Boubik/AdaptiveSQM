@@ -20,6 +20,18 @@ import native_trusted_measurements as diagnostic
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_prepared_projection_does_not_share_mutable_output(self):
+        from launch_identity import projection_factory
+        for extra in ('v',[1]):
+            data=dict(model_version='1',pipes=[dict(extra=extra)],queues=[],rules=[],
+                      external_target_references=['x'])
+            clone=projection_factory(data)
+            first=clone()
+            first['external_target_references'].clear()
+            first['pipes'][0].clear()
+            self.assertEqual(clone(),data)
+            self.assertNotEqual(first,data)
+
     def test_scoped_projection_owns_all_containers(self):
         from launch_identity import copy_projection
         data=dict(model_version='1',pipes=[dict(enabled=True)],queues=[],rules=[],

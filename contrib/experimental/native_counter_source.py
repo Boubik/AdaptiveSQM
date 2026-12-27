@@ -4,6 +4,7 @@ Only a caller-pinned, preloaded library is accepted. No fallback or write author
 """
 from decimal import Decimal
 import ctypes
+import threading
 import socket
 import ipaddress
 import math
@@ -641,13 +642,15 @@ class ShaperReader:
         abi=library.asqm_batch_abi if self.batch else library.asqm_shaper_abi
         abi.argtypes=[]
         abi.restype=ctypes.c_uint32
-        if abi()!=1:
+        if abi()!=(2 if self.batch else 1):
             raise ValueError('Combined shaper ABI mismatch')
         self.read=library.asqm_read_batch if self.batch else library.asqm_read_shaper
         self.read.argtypes=[ctypes.c_uint32]*4+[
             ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_int64)]
         if self.batch:
-            self.read.argtypes=self.read.argtypes+[ctypes.POINTER(ctypes.c_uint64)]
+            self.local=threading.local()
+            self.read.argtypes=self.read.argtypes+[ctypes.POINTER(ctypes.c_uint64),
+                                                   ctypes.POINTER(ctypes.c_ubyte),ctypes.c_size_t]
         self.read.restype=ctypes.c_int
 
     def collect(self,ids,queues):
@@ -655,7 +658,13 @@ class ShaperReader:
             raise ValueError('Invalid selected shaper')
         rates=(ctypes.c_uint64*2)()
         parameters=(ctypes.c_int64*14)()
-        extra=((ctypes.c_uint64*12)(),) if self.batch else ()
+        extra=()
+        if self.batch:
+            # ctypes releases the GIL during kernel reads. Never share scratch.
+            scratch=getattr(self.local,'scratch',None)
+            if scratch is None:
+                scratch=self.local.scratch=(ctypes.c_ubyte*(1<<20))()
+            extra=((ctypes.c_uint64*12)(),scratch,len(scratch))
         if self.read(*ids,*queues,rates,parameters,*extra)!=0 or not all(0<v<2**32 for v in rates):
             raise ValueError('Combined shaper observation refused')
         result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),

@@ -147,7 +147,7 @@ def parse_config(data):
     # Shared bounded parser for trusted local configuration. No DTD or entity
     # expansion, and no config contents in diagnostics.
     if (type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data or
-            re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
+            b'<!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise IdentitySourceError('xml_unsupported')
     try:
         return ET.fromstring(data)
@@ -160,9 +160,10 @@ def configured_ids(data):
 
 
 def configured_ids_tree(root):
-    system=root.find('system')
-    if root.tag!='opnsense' or system is None or len(root.findall('system'))!=1:
+    systems=root.findall('system')
+    if root.tag!='opnsense' or len(systems)!=1:
         raise IdentitySourceError('xml_system_missing')
+    system=systems[0]
     used=set()
     for tag,key in (('user','uid'),('group','gid')):
         for item in system.findall(tag):

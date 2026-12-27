@@ -254,7 +254,8 @@ get_dump(int fd,uint8_t subtype,unsigned char *buf,socklen_t *len)
 }
 
 static int
-read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],int64_t *parameters,uint64_t *fq)
+read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],int64_t *parameters,uint64_t *fq,
+    unsigned char *scratch)
 {
 #ifndef ASQM_BATCH
     if (fq)
@@ -264,13 +265,13 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
     if (!out || !valid_ids(ids) || !valid_ids(queues))
         return -1;
     /* Keep one bounded scratch buffer. Never publish partial rates. */
-    unsigned char *buf=calloc(1,LIMIT);
+    unsigned char *buf=scratch ? scratch : calloc(1,LIMIT);
     if (!buf)
         return -1;
     int result=-1;
     int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
     if (fd>=0) {
-        socklen_t len;
+        socklen_t len=0;
         uint64_t rates[2];
         if (get_dump(fd,DN_SCH,buf,&len)==0 &&
             scheduler_dump(buf,len,ids,queues,rates)==0) {
@@ -283,28 +284,34 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
             result=read_fq_fd(fd,down,up,fq);
 #endif
         close(fd);
+        /* Reusable storage starts zeroed. Clear all possible output on
+         * error, including short reads and a failed second dump. */
+        if (scratch)
+            memset(buf,0,result==0 ? len : LIMIT);
     }
-    free(buf);
+    if (!scratch)
+        free(buf);
     return result;
 }
 
 EXPORT int
 asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2])
 {
-    return read_shaper(down,up,dq,uq,out,NULL,NULL);
+    return read_shaper(down,up,dq,uq,out,NULL,NULL,NULL);
 }
 
 #ifdef ASQM_BATCH
-EXPORT uint32_t asqm_batch_abi(void) { return 1; }
+EXPORT uint32_t asqm_batch_abi(void) { return 2; }
 
 /* Four sequential reads on one descriptor. Publish only a complete pair. */
 EXPORT int asqm_read_batch(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,
-    uint64_t out[2],int64_t parameters[2*QUEUE_WIDTH],uint64_t fq[12])
+    uint64_t out[2],int64_t parameters[2*QUEUE_WIDTH],uint64_t fq[12],
+    unsigned char *scratch,size_t capacity)
 {
     uint64_t rates[2],params[12];
     int64_t queues[2*QUEUE_WIDTH];
-    if (!out || !parameters || !fq ||
-        read_shaper(down,up,dq,uq,rates,queues,params)!=0)
+    if (!out || !parameters || !fq || !scratch || capacity!=LIMIT ||
+        read_shaper(down,up,dq,uq,rates,queues,params,scratch)!=0)
         return -1;
     memcpy(out,rates,sizeof(rates));
     memcpy(parameters,queues,sizeof(queues));
@@ -321,6 +328,6 @@ asqm_read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,
 {
     if (!parameters)
         return -1;
-    return read_shaper(down,up,dq,uq,out,parameters,NULL);
+    return read_shaper(down,up,dq,uq,out,parameters,NULL,NULL);
 }
 #endif

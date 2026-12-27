@@ -656,6 +656,15 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc7 Dummynet workspace and load comparison
+
+Keep existing watches on their original checkout. Repeat the RC6 stopped checks below before installing RC7. Re-enable fast mode only after verification. The new ABI keeps 1 MiB per active batch reader thread until release. Expect a possible one-time RSS step. No descriptor or kernel observation is cached. A reader must supply a private zero-initialized buffer of the exact size. Successful reads clear the returned regions and failed queries clear the full workspace.
+
+After 30 consecutive stable full native samples the GUI publication interval becomes six seconds and heartbeat spacing becomes eight seconds. Leaving steady mode wakes metrics immediately. This does not change sampling, the supervisor timeout, journal sync or archive cadence. Live interval endpoints may wait for a fresh full sample, with session checks and the original three-second final age limit.
+
+Run `python3 -B scripts/virtual_publication_soak.py --hours 72` offline to measure simulated JSON bytes for the two disposable files. Counts exclude history, logs and filesystem overhead. Synthetic process and probe data differ from a router.
+Watch comparisons report sample-weighted mean traffic in both directions. A difference exceeding both 1 Mbit/s and 15% of the larger mean triggers review. Missing traffic yields unknown. Similar means do not establish equal bursts or VM contention. Adapter CPU is timed thread work per controller sample. Native load share uses native rounds as its denominator.
+
 ### 1.20.0-rc6 Dummynet trial
 
 Leave an existing watch running against its original checkout. In a later stopped maintenance window run

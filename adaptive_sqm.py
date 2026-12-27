@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc6"
+VERSION = "1.20.0-rc7"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -1778,8 +1778,11 @@ def private_dir(path):
 WRITE_BYTES=dict(metrics=0,heartbeat=0,recent=0,archive=0,other_atomic=0)
 
 
+_history_encode=json.JSONEncoder(separators=(',',':'),allow_nan=False).encode
+
+
 def _atomic_json(path, value, *, durable):
-    _atomic_json_bytes(path,json.dumps(value,allow_nan=False,separators=(',', ':')).encode('utf-8'),
+    _atomic_json_bytes(path,_history_encode(value).encode('utf-8'),
                        durable=durable)
 
 
@@ -2301,9 +2304,6 @@ def merge_resources(previous,item):
         item['resource_window']=merged
 
 
-_history_encode=json.JSONEncoder(separators=(',',':'),allow_nan=False).encode
-
-
 def history_record(sample):
     # Only selected numerical measurements; no config XML, route or journal.
     row={key:sample[key] for key in (
@@ -2312,6 +2312,8 @@ def history_record(sample):
         'probe_replies','probe_quorum','baseline_ready','samples_total',
         'missed_quorum_total','writes_total','worker_cpu_seconds','worker_elapsed_seconds',
         'subprocess_calls_total')}
+    if row['missed_quorum_total'] is None:
+        del row['missed_quorum_total']
     windows=sample.get('latency_windows',{})
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
     if not any(v is not None for v in row['latency_windows'].values()):

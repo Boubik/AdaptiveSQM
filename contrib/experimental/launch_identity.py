@@ -32,7 +32,7 @@ def verify_store(store,directory):
     store._check(store.lock)
 
 
-def copy_projection(data):
+def projection_factory(data):
     """Own all mutable containers. Unknown future models use general copying."""
     from copy import deepcopy
     groups=('pipes','queues','rules')
@@ -43,10 +43,14 @@ def copy_projection(data):
             and all(type(data[k]) is list and all(type(row) is dict and
                 all(type(v) in (str,int,bool) for v in row.values()) for row in data[k])
                 for k in groups)):
-        return dict(model_version=data['model_version'],
+        return lambda:dict(model_version=data['model_version'],
             external_target_references=data['external_target_references'].copy(),
             **{k:[row.copy() for row in data[k]] for k in groups})
-    return deepcopy(data)
+    return lambda:deepcopy(data)
+
+
+def copy_projection(data):
+    return projection_factory(data)()
 
 
 @contextmanager
@@ -67,13 +71,20 @@ def authorized_identity(*,configuration_scope=None,scope_from_tree=False):
             owned_record(store,system,row)
             verify_store(store,STATE)
             return stable_digest
+        previous=factory=None
         def persistent():
+            nonlocal previous,factory
             # Never return a projection until its exact source, reserved IDs,
             # local/NSS records and ownership receipt have been checked again.
             verify()
             if configuration_scope is None or system.projection is None:
                 raise ValueError('Missing verified runtime projection')
-            return copy_projection(system.projection)
+            # System replaces its privately owned projection after XML changes.
+            # Only reuse the copy strategy, never a caller-visible container.
+            if system.projection is not previous:
+                factory=projection_factory(system.projection)
+                previous=system.projection
+            return factory()
         verify.persistent=persistent
         verify.observation=system.observation
         verify()

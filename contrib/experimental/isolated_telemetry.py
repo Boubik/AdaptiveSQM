@@ -284,17 +284,19 @@ class Publisher:
                 not row['gain_confirmed'] and view_state==self.last_metrics_state and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
-        wake=wake or (self.steady_samples==8 and not steady)
-        self.steady_samples=min(8,self.steady_samples+1) if steady else 0
-        if self.steady_samples==8:
-            interval=4
+        wake=wake or (self.steady_samples>=8 and not steady)
+        self.steady_samples=min(30,self.steady_samples+1) if steady else 0
+        if self.steady_samples>=8:
+            interval=6 if self.steady_samples==30 else 4
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
                 view_state!=self.last_metrics_state)
+        sampled_cpu=None
         if due and replies is not None:
             elapsed=at-self.started
-            cpu=self.cpu_time()-self.cpu_start
+            sampled_cpu=self.cpu_time()
+            cpu=sampled_cpu-self.cpu_start
             commands,wall=self.command_snapshot()
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
@@ -373,7 +375,7 @@ class Publisher:
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
             # Reuse publication counters. Never bridge a reset or long gap.
-            point=[round(at*1000),round(self.cpu_time()*1000000),sum(sqm.WRITE_BYTES.values())]
+            point=[round(at*1000),round((sampled_cpu if sampled_cpu is not None else self.cpu_time())*1000000),sum(sqm.WRITE_BYTES.values())]
             point.extend(self.light_stats.get(k+'_cpu_us',0) for k in ('route','shaper','echo'))
             if self.resource_point is not None:
                 delta=[b-a for a,b in zip(self.resource_point,point)]
@@ -509,9 +511,9 @@ class Publisher:
     def progress(self):
         self.selected()
         now=self.clock()
-        # Settled idle and low demand can space heartbeat writes further.
+        # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=8 if max(self.quiet_samples,self.light_samples)==3 else 5
+        spacing=8 if self.steady_samples==30 or max(self.quiet_samples,self.light_samples)==3 else 5
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

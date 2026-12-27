@@ -652,6 +652,11 @@ class TrialReportTests(unittest.TestCase):
                     self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
                     sleep.assert_called_once_with(.5)
                 sleep.reset_mock()
+                full=dict(old,observation=dict(last_full=True))
+                with patch.object(sqm,'load_metrics',side_effect=[full,fresh]):
+                    self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
+                    sleep.assert_called_once_with(.5)
+                sleep.reset_mock()
                 with patch.object(sqm,'load_metrics',side_effect=[old]*17+[fresh]):
                     self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
                     self.assertEqual(sleep.call_count,17)
@@ -789,6 +794,14 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(result['relative_percent']['cpu_percent_one_core'],-25)
         self.assertEqual(result['commits'],['a'*40,'b'*40])
         self.assertEqual(result['regressions'],[])
+        self.assertEqual(result['workload'],'unknown')
+        def compare(pair):
+            return trial.compare_watches(dict(a,watch_costs=dict(mean_mbps=[50,2])),
+                                         dict(b,watch_costs=dict(mean_mbps=pair)))
+        self.assertEqual(compare([52,2])['workload'],'similar')
+        self.assertTrue(compare([12,2])['review_required'])
+        with self.assertRaises(ValueError):
+            compare([True,2])
         worse=trial.compare_watches(a,dict(b,cpu_percent_one_core=5,samples_per_minute=49))
         self.assertEqual(worse['regressions'],['cpu_percent_one_core','samples_per_minute'])
         self.assertTrue(worse['review_required'])
@@ -829,7 +842,9 @@ class TrialReportTests(unittest.TestCase):
         rows=[point(i) for i in range(1,6)]
         for i,entry in enumerate(rows,1):
             m=entry[0][1]
-            m['native_light'].update(fallbacks=3,recoveries=3)
+            m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,
+                                     route_cpu_us=i*1800,shaper_cpu_us=i*900,echo_cpu_us=i*2700)
+            m['traffic_sample_sum_milli_mbps']=[9000000*i,900000*i]
             m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
                                   minimum_interval_seconds=2)
             m['publication'].update(dict.fromkeys(sqm.IO_FIELDS,i*5))
@@ -841,6 +856,9 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['mean_mbps'],[10.,1.])
+        self.assertEqual(costs['adapter_cpu_us_per_sample'],dict(route=2,shaper=1,echo=3))
+        self.assertEqual(costs['native_load_share_percent'],25)
         self.assertEqual(costs['tracked_mib_per_hour'],32)
         for field in sqm.IO_FIELDS:
             self.assertEqual(costs[field+'_per_hour'],20)
