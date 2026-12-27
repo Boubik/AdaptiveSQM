@@ -656,6 +656,23 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc2 idle publication
+
+Continuous isolated service uses a five-second target between replaceable
+GUI snapshots after three consecutive idle-only observations with all
+three replies, good probe quality, a ready baseline and both raw and
+filtered excess RTT below 3 ms. Scheduling follows sample boundaries.
+The normal two-second interval resumes immediately on leaving this state.
+History deadlines, verified writes, gain confirmation, native state and
+advice changes can force earlier publication. Sampling, heartbeat, journal
+and control cadence are unchanged. The reported minimum interval is the
+base setting. Grouped samples count observations without a separate GUI
+replacement. This does not measure physical disk writes or missing probes.
+
+An interval report may wait up to seven half-second sleeps per endpoint
+for a fresh idle sample. Each retry checks the installed session. A stale
+or changed endpoint still fails. Use reported elapsed time for comparison.
+
 ### 1.19.0-rc1 development trial
 
 Leave any running soak alone. Use the RC9 maintenance procedure below with

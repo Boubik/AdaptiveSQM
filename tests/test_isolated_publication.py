@@ -281,6 +281,31 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(row['probe_stats']['probe_attempts'],27)
             self.assertEqual(row['publication']['metrics_replacements'],5)
 
+    def test_idle_gui_budget_and_immediate_wakeup(self):
+        def idle(seq,**changes):
+            row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,
+                probe_replies_ms=[10.,11.,12.],raw_excess_ms=1.,excess_ms=1.)
+            row.update(changes)
+            self.clock=seq-1.
+            self.publish(row)
+        for changes in (dict(full_observation=True),dict(low_demand_observation=True),
+                        dict(probe_replies_ms=[10.,None,12.]),dict(raw_excess_ms=3.),
+                        dict(excess_ms=4.),dict(baseline_ready=False)):
+            self.clock=0.
+            self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
+                for seq in range(1,61):
+                    idle(seq)
+                self.assertEqual(self.publisher.metrics_replacements,12)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),60)
+                self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
+                idle(61)
+                idle(62,**changes)
+                self.assertEqual(self.publisher.metrics_replacements,14)
+                self.assertIsNotNone(sqm.load_metrics(self.state,time.time()+1),changes)
+                self.assertEqual(sqm.load_metrics(self.state,time.time()+1)["samples_total"],62)
+
     def test_coalescing_does_not_hide_baseline_or_advice_change(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)

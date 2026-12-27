@@ -117,6 +117,10 @@ def sample_projection(row,now):
         value=projector(row)
         if value is not None:
             result[key]=value
+    if 'publication' in result:
+        pub=result['publication']
+        pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
+        pub['coalesced_percent']=round(100*pub['coalesced_samples']/result['samples_total'],2)
     advice=sqm.project_learned_advice(row.get('learned_advice'))
     if advice is not None:
         result['active_learned_advice']=dict(advice,
@@ -434,7 +438,8 @@ def brief_report(row):
 
 def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     """Private in-memory identity plus a fresh, validated metrics snapshot."""
-    now=time.time() if now is None else now
+    live_clock=now is None
+    now=time.time() if live_clock else now
     state=Path(state)
     info=state.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
@@ -452,6 +457,22 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
         return (selected[0],status['worker_pid'],selected[1],commit,selected[2])
     key=identity()
     metrics=sqm.load_metrics(state,now)
+    # Keep the three-second freshness requirement. Only a live, idle
+    # endpoint may wait for publication. Never cross a session boundary.
+    if live_clock:
+        for _ in range(7):
+            if type(metrics) is not dict:
+                break
+            obs=metrics.get('observation')
+            seconds=age(metrics.get('updated_at'),now)
+            if (seconds is None or not 3<seconds<=7 or type(obs) is not dict or
+                    obs.get('last_full') is not False or obs.get('last_low_demand',False) is not False):
+                break
+            time.sleep(.5)
+            if identity()!=key:
+                raise ValueError('Session changed during publication wait')
+            now=time.time()
+            metrics=sqm.load_metrics(state,now)
     if (type(metrics) is not dict or identity()!=key or
             type(metrics.get('worker_pid')) is not int or metrics['worker_pid']!=key[1] or
             type(metrics.get('supervisor_pid')) is not int or metrics['supervisor_pid']!=key[2] or

@@ -565,6 +565,36 @@ class TrialReportTests(unittest.TestCase):
                     row=trial.report(state,state/'installed.json',1000.)
                     self.assertEqual(row['last_sample'] is not None,expected)
 
+    def test_quiet_metrics_wait_and_session_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            meta=state/'installed.json'
+            status=dict(runtime='isolated',runtime_session='a'*64,supervisor_pid=12,
+                        worker_pid=13,phase='running',version=sqm.VERSION)
+            sqm.atomic_json(state/'status.json',status)
+            sqm.atomic_json(meta,dict(version=sqm.VERSION,source_commit='c'*40))
+            old=dict(worker_pid=13,supervisor_pid=12,version=sqm.VERSION,
+                     probe_quorum=True,updated_at=996.,observation=dict(last_full=False))
+            fresh=dict(old,updated_at=1000.)
+            with patch.object(trial.time,'time',return_value=1000.),patch.object(trial.time,'sleep') as sleep:
+                with patch.object(sqm,'load_metrics',side_effect=[old,fresh]):
+                    self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
+                    sleep.assert_called_once_with(.5)
+                sleep.reset_mock()
+                with patch.object(sqm,'load_metrics',return_value=old):
+                    with self.assertRaises(ValueError):
+                        trial.interval_snapshot(state,meta)
+                    self.assertEqual(sleep.call_count,7)
+                    sleep.side_effect=lambda _:sqm.atomic_json(state/'status.json',dict(status,runtime_session='b'*64))
+                    with self.assertRaisesRegex(ValueError,'Session changed'):
+                        trial.interval_snapshot(state,meta)
+
+    def test_coalesced_publication_projection(self):
+        row=dict(samples_total=60,publication=dict(metrics_replacements=12,minimum_interval_seconds=2))
+        pub=trial.sample_projection(row,0)['publication']
+        self.assertEqual((pub['coalesced_samples'],pub['coalesced_percent']),(48,80.))
+        self.assertNotIn('coalesced_samples',row['publication'])
+
     def test_interval_snapshot_rejects_missing_version_and_float_pid(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

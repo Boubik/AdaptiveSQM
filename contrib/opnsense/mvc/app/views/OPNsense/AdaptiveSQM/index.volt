@@ -112,6 +112,7 @@
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
                     <tr id="asqm-load-detail" hidden><th>Native load rounds</th><td id="asqm-load-rounds">—</td><th>Verified native route sets</th><td id="asqm-route-sets">—</td></tr>
                     <tr id="asqm-detail-native" hidden><th>Native WAN measurement</th><td id="asqm-native-state">—</td><th>Echo rounds / WAN reads / parity checks / fallbacks</th><td id="asqm-native-counts">—</td></tr>
+                    <tr id="asqm-publication-detail" hidden><th>Samples without a separate GUI update</th><td id="asqm-coalesced">—</td><th>Share of samples</th><td id="asqm-coalesced-pct">—</td></tr>
                     <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
                     <tr id="asqm-detail-missed"><th>Missed quorum samples</th><td id="asqm-missed">—</td><td colspan="2"></td></tr>
                     <tr><th>Mean command time (ms, includes waits)</th><td id="asqm-command-time" colspan="3">—</td></tr>
@@ -436,6 +437,11 @@ $(function () {
             publication.metrics_replacements>0 && publication.metrics_replacements<=d.samples_total;
         $("#asqm-detail-write-breakdown").prop("hidden",!partsOk && !pubOk);
         $("#asqm-write-breakdown").text(partsOk?writeParts.join(" / "):"—");
+        var grouped=pubOk && Number.isSafeInteger(d.samples_total);
+        var skipped=grouped ? d.samples_total-publication.metrics_replacements : 0;
+        $("#asqm-publication-detail").prop("hidden",!grouped);
+        $("#asqm-coalesced").text(grouped?skipped:"—");
+        $("#asqm-coalesced-pct").text(grouped?fmt(100*skipped/d.samples_total)+"%":"—");
         $("#asqm-publication-count").text(pubOk?publication.metrics_replacements:"—");
         $("#asqm-snapshot").text(sample ? fmt(sample.snapshot_interval_seconds) : "—");
         $("#asqm-capacity").text(sample && Array.isArray(sample.observed_capacity_mbps) ? sample.observed_capacity_mbps.map(fmt).join(" / ") : "—");

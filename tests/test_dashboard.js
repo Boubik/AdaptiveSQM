@@ -426,6 +426,8 @@ assert.equal(scopeUI.control("route-sets").label,60);
 assert.equal(scopeUI.control("native-state").label,"active");
 assert.equal(scopeUI.control("native-counts").label,"70 / 82 / 8 / 0");
 assert.equal(scopeUI.control("publication-count").label,50);
+assert.equal(scopeUI.control("coalesced").label,50);
+assert.equal(scopeUI.control("coalesced-pct").label,"50.00%");
 scopeUI.event("refresh","click");
 scopeUI.finish(1);
 assert.equal(scopeUI.control("limit-basis").props.hidden,true);

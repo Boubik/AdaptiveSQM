@@ -200,6 +200,7 @@ class Publisher:
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
+        self.quiet_samples=0
         self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
         self.recovery_noted=False
 
@@ -250,9 +251,20 @@ class Publisher:
         if replies is not None:
             self.probes.add(replies)
         at=self.clock()
+        # Slow only the disposable GUI snapshot. A full sample, a lost
+        # reply or a latency spike ends quiet mode on that very sample.
+        healthy=replies is not None and None not in replies
+        calm=(self.metrics_interval==2 and healthy and row['probe_quality'] and
+              row['baseline_ready'] and row.get('full_observation') is False and
+              not row.get('low_demand_observation',False) and
+              row['raw_excess_ms'] is not None and row['raw_excess_ms']<3 and
+              row['excess_ms'] is not None and row['excess_ms']<3)
+        wake=self.quiet_samples>=3 and not calm
+        self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
+        interval=5 if self.quiet_samples==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
-                    row['probe_quality'],metrics['limit_mbps'])
-        due=(at-self.last_metrics>=self.metrics_interval or
+                    row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'])
+        due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
                 view_state!=self.last_metrics_state)
@@ -374,6 +386,8 @@ class Publisher:
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
+            self.quiet_samples=0
+            self.last_metrics=-math.inf
         else:
             raise ValueError('Invalid pause outcome')
 
@@ -417,6 +431,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        self.quiet_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         if self.paused:

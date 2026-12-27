@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc2 — development candidate
+- Coalesce replaceable GUI updates during healthy idle telemetry. Keep individual probes, heartbeats, controller decisions and history aggregation.
+- Wake immediately on demand, degraded probes, latency spikes or native state changes. Expose grouped sample counts and share in Overview and trial reports.
+- Allow bounded waits for fresh idle interval endpoints with repeated session checks.
+
 ## 1.19.0-rc1 — development candidate
 - In load mode, reuse an open native echo source for quorum on discarded mixed intervals. Preserve strict CLI route and shaper checks and separate transition counts.
 - Parse scheduler blocks once per inventory and filter non-shaping lines before matching child ownership. Never cache across snapshots.
