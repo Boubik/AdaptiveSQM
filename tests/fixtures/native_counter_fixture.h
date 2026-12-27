@@ -20,6 +20,10 @@ struct ifaddrs {
     char *ifa_name;
     struct sockaddr *ifa_addr;
     void *ifa_data;
+    unsigned ifa_flags;
+    struct sockaddr *ifa_netmask,*ifa_dstaddr,*ifa_broadaddr;
+#define IFF_POINTOPOINT 16
+#define IFF_BROADCAST 2
 };
 static unsigned mode, calls, frees;
 static struct sockaddr_dl address;
@@ -73,6 +77,12 @@ getifaddrs(struct ifaddrs **head)
         ip=(struct sockaddr_in){mode==11 ? 2 : sizeof(ip),AF_INET,0,{192,0,2,1}};
         rows[0].ifa_next=&rows[1];
         rows[1].ifa_addr=(struct sockaddr *)&ip;
+        static struct sockaddr_in mask={8,AF_INET,0,{255,255,255,255}};
+        static struct sockaddr_in peer={8,AF_INET,0,{192,0,2,2}};
+        rows[1].ifa_flags=mode==14 ? 18 : mode==15 ? 2 : 16;
+        rows[1].ifa_netmask=mode==13 ? NULL : (struct sockaddr *)&mask;
+        rows[1].ifa_dstaddr=mode==16 ? NULL : (struct sockaddr *)&peer;
+        rows[1].ifa_broadaddr=(struct sockaddr *)&peer;
         rows[2]=rows[1];
         if (mode==12)
             rows[1].ifa_next=&rows[2];

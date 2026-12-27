@@ -40,13 +40,16 @@ def cli_rules(text):
 
 
 class ExpectedRule(ctypes.Structure):
-    _fields_=[('number',ctypes.c_uint32),('queue',ctypes.c_uint32),
+    _fields_=[('number',ctypes.c_uint32),('queue',ctypes.c_uint32),('pipe',ctypes.c_uint32),
               ('name',ctypes.c_char*16),('comment',ctypes.c_char*84)]
 
 
 def selected_rules(live,iface):
     if type(iface) is not str or not re.fullmatch('[A-Za-z0-9_]{1,15}',iface) or len(live[2])!=2:
         raise ValueError('Invalid selected interface')
+    if (len(live[0])!=2 or any(type(v) is not int or not 1<=v<=65534 for v in live[0])
+            or live[0][0]==live[0][1]):
+        raise ValueError('Invalid pipe pair')
     pair=(ExpectedRule*2)()
     for i,direction in enumerate(('in','out')):
         sig=live[2][i]
@@ -54,7 +57,7 @@ def selected_rules(live,iface):
             r' via '+re.escape(iface)+r'\s+//\s*([ -~]{1,83})',sig[2])
         if not m or not 1<=int(m[1])<65535 or not 1<=int(m[2])<65535 or int(m[2])!=int(sig[1]):
             raise ValueError('Unsupported selected rule form')
-        pair[i]=ExpectedRule(int(m[1]),int(m[2]),iface.encode('ascii'),m[3].encode('ascii'))
+        pair[i]=ExpectedRule(int(m[1]),int(m[2]),live[0][i],iface.encode('ascii'),m[3].encode('ascii'))
     if pair[0].queue==pair[1].queue:
         raise ValueError('Duplicate selected queue')
     return pair
@@ -72,14 +75,16 @@ class RuleReader:
         self.read.argtypes=[ctypes.POINTER(ctypes.c_uint32),ctypes.c_uint32,
                             ctypes.POINTER(ctypes.c_uint32)]
         self.read.restype=ctypes.c_int
+        # Single caller. Only the validated prefix is copied into tuples.
+        self.buffer=(ctypes.c_uint32*(CAPACITY*WIDTH))()
 
     def collect(self,live=None,iface=None):
-        buf=(ctypes.c_uint32*(CAPACITY*WIDTH))()
+        buf=self.buffer
         count=ctypes.c_uint32()
         if live is None:
             code=self.read(buf,CAPACITY,ctypes.byref(count))
         else:
-            checked=self.library.asqm_read_selected
+            checked=self.library.asqm_read_selected_pair
             checked.argtypes=self.read.argtypes+[ctypes.POINTER(ExpectedRule)]
             checked.restype=ctypes.c_int
             code=checked(buf,CAPACITY,ctypes.byref(count),selected_rules(live,iface))
@@ -140,25 +145,29 @@ def collect(count):
                 for _ in range(count):
                     stage='observation'
                     lease()
-                    if sqm.route_identity()!=route or sqm.snapshot()!=live:
+                    if sqm.route_identity()!=route:
                         raise ValueError('Native epoch changed')
                     start=time.monotonic()
-                    first=cli_rules(sqm.run('/sbin/ipfw','list'))
+                    before,text=sqm.snapshot_with_rules()
+                    if before!=live:
+                        raise ValueError('Initial snapshot changed')
+                    first=cli_rules(text)
                     cli_times.append((time.monotonic()-start)*1000)
                     start=time.monotonic()
                     rows=reader.collect(live,sqm.IFACE)
                     native_times.append((time.monotonic()-start)*1000)
-                    last=cli_rules(sqm.run('/sbin/ipfw','list'))
+                    after,text=sqm.snapshot_with_rules()
+                    last=cli_rules(text)
                     parity(rows,first,last,live)
                     if (previous is not None and previous!=rows or
-                            sqm.route_identity()!=route or sqm.snapshot()!=live):
+                            sqm.route_identity()!=route or after!=live):
                         raise ValueError('Native reference epoch changed')
                     previous=rows
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,selected_queue_semantics=True,samples=count,native=counter.timing(native_times),
-                        cli=counter.timing(cli_times),subprocesses_per_native_read=0)
+                        full_cli_snapshot=counter.timing(cli_times),subprocesses_per_native_read=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError):
         return dict(result,error='rule_shadow_refused_or_incomplete',failed_stage=stage)

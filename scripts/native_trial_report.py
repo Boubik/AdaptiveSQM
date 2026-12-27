@@ -537,6 +537,13 @@ def interval_delta(first,second):
                 raise ValueError('Address accounting changed')
             for k in ('address_reads','address_references'):
                 native[k]=delta(first_light[k],last_light[k])
+            if 'fused_reads' in first_light or 'fused_reads' in last_light:
+                if 'fused_reads' not in first_light or 'fused_reads' not in last_light:
+                    raise ValueError('Fused accounting changed')
+                fused=delta(first_light['fused_reads'],last_light['fused_reads'])
+                if fused>min(native['address_reads'],native['reads']):
+                    raise ValueError('Inconsistent fused reads')
+                native['fused_reads']=fused
             native['ifconfig_calls_avoided']=delta(native['address_references'],native['address_reads'])
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:

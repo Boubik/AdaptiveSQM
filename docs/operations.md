@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc5 single checkout and fused WAN reads
+
+Keep one clean checkout in `~/AdaptiveSQM`. Fetch a candidate there, verify the expected commit and switch with `git switch --detach` only when finished using the old checkout for reports. No extra worktree is needed. A fetch alone does not install code. Use the matching report version for each running service.
+
+Run `python3 -B scripts/virtual_native_load.py` offline. In load mode, fused_reads counts successful lower guards that also supplied the local IPv4, mask and peer or broadcast from the same getifaddrs list. A fresh route check precedes netstat and the upper guard. The post-probe address is always read again. Use the RC4 stopped checks below and renew the explicit load policy after installing matching sources.
+
+For a clean stopped FreeBSD lab only, use
+`python3 -B scripts/native_combined_shadow.py --samples 5 --burst 5`.
+Each pair of CLI snapshots brackets five independent native observations. The complete series must agree on static identity and have monotonic counters. Native CPU is process time per observation in milliseconds, excluding lease checks and compilation. CLI timing includes child waits. Rule shadow reports full_cli_snapshot for the entire CLI snapshot. IPFW remains comparison-only pending target parity. No native rule result authorizes a write.
+
+After three calm samples the continuous isolated GUI metrics target is now six seconds. Wake conditions, history, heartbeat and durable receipts are unchanged. This reduces file replacements, not necessarily physical device writes.
+
 ### 1.19.0-rc4 WAN and queue verification
 
 Keep existing trials running. Offline replay uses `python3 -B scripts/virtual_native_load.py`.

@@ -22,7 +22,7 @@
 #define WIDTH 5u
 
 struct expected_rule {
-    uint32_t number, queue;
+    uint32_t number, queue, pipe;
     char name[16], comment[84];
 };
 
@@ -149,6 +149,11 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
                             ins.len&(F_NOT|F_OR) || !ins.arg1 ||
                             ins.arg1==65535 || shaping++ || used>=capacity)
                             return -1;
+                        /* A bypass via either selected pipe is a conflict
+                         * even if its rule set is currently disabled. */
+                        if (want && ins.opcode==O_PIPE &&
+                            (ins.arg1==want[0].pipe || ins.arg1==want[1].pipe))
+                            return -1;
                         if (want && ins.opcode==O_QUEUE) {
                             for (unsigned i=0;i<2;++i) {
                                 if (ins.arg1!=want[i].queue)
@@ -228,10 +233,10 @@ EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count)
 {
     return read_inventory(out,capacity,count,NULL);
 }
-EXPORT int asqm_read_selected(uint32_t *out,uint32_t capacity,uint32_t *count,
+EXPORT int asqm_read_selected_pair(uint32_t *out,uint32_t capacity,uint32_t *count,
     const struct expected_rule *want)
 {
-    if (!want || want[0].queue==want[1].queue)
+    if (!want || want[0].queue==want[1].queue || want[0].pipe==want[1].pipe)
         return -1;
     return read_inventory(out,capacity,count,want);
 }

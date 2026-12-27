@@ -104,6 +104,10 @@ class RuleTests(unittest.TestCase):
                 if not ok:
                     self.assertEqual(list(out),[99]*20)
             verify(dump([selected(0),selected(1),end]),True)
+            for pipe in (10,20):
+                for group in (0,1):
+                    bypass=rule(150,ins(51,arg=pipe),setnum=group)
+                    verify(dump([selected(0),bypass,selected(1),end],mask=1))
             for opts in (dict(direction=1),dict(direction=193),dict(name=b'igc0'),dict(glob=1),
                          dict(comment=b'selected other'),dict(extra=ins(15)),dict(extra=ins(20))):
                 verify(dump([selected(0),selected(1,**opts),end]))

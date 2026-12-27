@@ -404,6 +404,11 @@ class TrialReportTests(unittest.TestCase):
         addr_start=dict(route_start,address_reads=0,address_references=0)
         addr_end=dict(route_end,address_reads=5,address_references=2)
         self.assertEqual(interval(addr_start,addr_end)['native_light']['ifconfig_calls_avoided'],3)
+        fused=dict(addr_start,fused_reads=0)
+        self.assertEqual(interval(fused,dict(addr_end,fused_reads=1))['native_light']['fused_reads'],1)
+        for bad in (addr_end,dict(addr_end,fused_reads=6),dict(addr_end,fused_reads=True)):
+            with self.assertRaises(ValueError):
+                interval(fused,bad)
         for bad in (route_end,dict(addr_end,address_reads=4),dict(addr_end,address_references=6)):
             with self.assertRaises(ValueError):
                 interval(addr_start,bad)

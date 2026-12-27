@@ -55,7 +55,18 @@ class WanReader(CounterReader):
         self.wan=library.asqm_read_wan
         self.wan.argtypes=self.read.argtypes+[ctypes.POINTER(ctypes.c_uint8)]
         self.wan.restype=ctypes.c_int
+        self.link=library.asqm_read_link
+        self.link.argtypes=self.wan.argtypes
+        self.link.restype=ctypes.c_int
         self.local=None
+
+    def collect_link(self,interface):
+        self.local=None
+        buf=(ctypes.c_uint8*WIDTH)()
+        row=self._collect(interface,self.link,buf)
+        rows=checked_rows([bytes(buf)])
+        self.local=rows[0][:4]
+        return row,(row['ifindex'],rows)
 
     def collect(self,interface):
         self.local=None

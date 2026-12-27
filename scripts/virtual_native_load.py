@@ -14,7 +14,12 @@ import native_light as light
 
 def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
-    link=Link()
+    class FusedLink(Link):
+        fused=0
+        def collect_link(self,interface):
+            self.fused+=1
+            return self.collect(interface),(self.index,light.cli_addresses(observation))
+    link=FusedLink()
     link.local=LOCAL
     wire=Replies()
     rounds=native_echo.EchoRounds
@@ -72,14 +77,15 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                         raise ValueError('Dispatched rejected observation')
                     discarded+=1
             if (stats['address_references']!=ifconfig.call_count or
-                    stats['address_reads']!=link.addresses.collect.call_count or
+                    link.fused<stats['load_rounds'] or
+                    (not fault and stats['address_reads']!=link.addresses.collect.call_count+link.fused) or
                     stats['echo_sent']!=wire.sent or
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
                     not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
-            return dict(stats,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
+            return dict(stats,fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)

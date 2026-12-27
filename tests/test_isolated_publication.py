@@ -297,12 +297,12 @@ class PublicationTests(unittest.TestCase):
             with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
                 for seq in range(1,61):
                     idle(seq)
-                self.assertEqual(self.publisher.metrics_replacements,12)
+                self.assertEqual(self.publisher.metrics_replacements,10)
                 self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),60)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)
-                self.assertEqual(self.publisher.metrics_replacements,14)
+                self.assertEqual(self.publisher.metrics_replacements,12)
                 self.assertIsNotNone(sqm.load_metrics(self.state,time.time()+1),changes)
                 self.assertEqual(sqm.load_metrics(self.state,time.time()+1)["samples_total"],62)
 

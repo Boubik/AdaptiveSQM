@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -2683,6 +2683,8 @@ def project_native_light(row):
         if 'light_route_sets' not in value:
             return None
         counters+=('address_reads','address_references')
+        if 'fused_reads' in value:
+            counters+=('fused_reads',)
     if type(value) is dict and 'light_route_sets' in value:
         if 'load_rounds' not in value:
             return None
@@ -2698,6 +2700,7 @@ def project_native_light(row):
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
+            value.get('fused_reads',0)>min(value.get('address_reads',0),value['reads']) or
             value.get('address_references',0)>value.get('address_reads',0) or
             ('address_reads' in value and value['address_reads']<value['light_route_sets']+value['route_sets']) or
             value.get('light_route_sets',0)>value['checks'] or

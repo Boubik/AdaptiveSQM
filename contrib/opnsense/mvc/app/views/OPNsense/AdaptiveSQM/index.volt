@@ -110,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr id="asqm-fused-detail" hidden><th>Combined WAN reads</th><td id="asqm-fused-reads">—</td><th>Separate address reads</th><td id="asqm-separate-reads">—</td></tr>
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
                     <tr id="asqm-light-path-detail" hidden><th>Native telemetry route sets</th><td id="asqm-light-paths">—</td><th>CLI cross-checks (sets)</th><td id="asqm-light-cli">—</td></tr>
                     <tr id="asqm-load-detail" hidden><th>Native load rounds</th><td id="asqm-load-rounds">—</td><th>Verified native route sets</th><td id="asqm-route-sets">—</td></tr>
@@ -433,6 +434,11 @@ $(function () {
             light.light_route_sets<=light.checks && light.light_route_sets<=3*light.light_cli_sets;
         var addressOk=pathOk && Number.isSafeInteger(light.address_reads) && Number.isSafeInteger(light.address_references) &&
             light.address_references>=0 && light.address_references<=light.address_reads;
+        var fusedOk=addressOk && Number.isSafeInteger(light.fused_reads) && light.fused_reads>=0 &&
+            light.fused_reads<=Math.min(light.address_reads,light.reads);
+        $("#asqm-fused-detail").prop("hidden",!fusedOk);
+        $("#asqm-fused-reads").text(fusedOk?light.fused_reads:"—");
+        $("#asqm-separate-reads").text(fusedOk?light.address_reads-light.fused_reads:"—");
         $("#asqm-address-detail").prop("hidden",!addressOk);
         $("#asqm-address-reads").text(addressOk?light.address_reads:"—");
         $("#asqm-address-refs").text(addressOk?light.address_references:"—");

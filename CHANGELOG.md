@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc5 — development candidate
+- Fuse WAN IPv4 and lower counter guard in load mode. Keep netstat and the second counter read, independent end-of-probe address and route checks.
+- Detect direct pipe conflicts inside the selected IPFW decoder. Reuse snapshot listings and add bounded native bursts in the stopped comparison.
+- Count fused reads in Overview and interval reports. Reduce quiet GUI publication to a six-second target.
+
 ## 1.19.0-rc4 — development candidate
 - Use native WAN address observations between CLI comparisons in explicit load mode. Show address reads and references in Overview.
 - Verify selected queue rules in one stopped IPFW dump and batch the three route lookups in the combined comparison.

@@ -78,6 +78,7 @@ class CombinedTests(unittest.TestCase):
         readers['route'].collect_set.return_value=native(110,210)['routes']
         for name,field in (('address','addresses'),('counter','counters'),('fq','fq'),('rules','rules')):
             readers[name].collect.return_value=native(110,210)[field]
+        readers['counter'].collect_link.return_value=(native(110,210)['counters'],(7,ADDRESSES))
         self.assertEqual(combined.native(readers,IFACE,TARGETS,LIVE),native(110,210))
         readers['rules'].collect.assert_called_once_with(LIVE,IFACE)
         lib.asqm_read_shaper.assert_called_once()
@@ -86,8 +87,19 @@ class CombinedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             combined.native(readers,IFACE,TARGETS,LIVE)
         self.assertEqual(lib.asqm_read_shaper.call_count,2)
-        self.assertEqual(readers['counter'].collect.call_count,1)
+        self.assertEqual(readers['counter'].collect_link.call_count,1)
         self.assertNotIn('queues',dict((name,wrapper) for name,_,wrapper in combined.READERS))
+
+    def test_burst_rejects_transient_drift_and_regression(self):
+        def run(rows):
+            return combined.verified_burst(rows,cli(100,200),cli(150,250),LIVE,IFACE)
+        self.assertEqual(run([native(110,210),native(130,230)])[0][0],7)
+        for middle in (native(109,220),native(120,209),
+                       dict(native(120,220),rules=((100,1,1,1,1000),RULE_ROWS[1]))):
+            with self.assertRaises(ValueError):
+                run([native(110,210),middle,native(130,230)])
+        with self.assertRaises(ValueError):
+            run([])
 
     def test_all_readers_agree_on_one_interface(self):
         first,last=cli(100,200),cli(120,220)

@@ -5,6 +5,7 @@ Experimental only: no replacement for rule ownership, no live activation.
 """
 import argparse
 import ctypes
+from time import process_time_ns
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import native_topology_shadow as topology
 import native_fq_shadow as fq
 import native_rule_shadow as rules
 import native_queue_shadow as queue
+from native_counter_source import WanReader
 
 class ShaperReader:
     """One scheduler dump and one queue dump, with no partial publication."""
@@ -49,9 +51,8 @@ class ShaperReader:
                 (queue.checked(parameters[:7]),queue.checked(parameters[7:])))
 
 
-READERS=(('counter',counter.SOURCE,counter.CounterReader),
+READERS=(('counter',counter.SOURCE,WanReader),
          ('route',route.SOURCE,route.RouteReader),
-         ('address',address.SOURCE,address.AddressReader),
          ('shaper',topology.SOURCE,ShaperReader),
          ('fq',fq.SOURCE,fq.FqReader),
          ('rules',rules.SOURCE,rules.RuleReader))
@@ -83,9 +84,9 @@ def cli(iface,targets):
 
 def native(readers,iface,targets,live):
     rates,parameters=readers['shaper'].collect(live[0],topology.selected_queues(live))
+    counters,addresses=readers['counter'].collect_link(iface)
     return dict(routes=readers['route'].collect_set(tuple(targets)),
-                addresses=readers['address'].collect(iface),
-                counters=readers['counter'].collect(iface),
+                addresses=addresses,counters=counters,
                 rates=rates,
                 fq=readers['fq'].collect(live[0]),
                 rules=readers['rules'].collect(live,iface),
@@ -117,8 +118,23 @@ def compare(first,observed,last,live,iface):
     return (index,observed['routes'],rows,tuple(observed['rates']['bps']),observed['fq'],rule_rows,queue_rows),rates
 
 
-def collect(count):
-    if type(count) is not int or not 1<=count<=20:
+def verified_burst(batch,first,last,live,iface):
+    """Reject intermediate drift, including a reset hidden by the final sample."""
+    prior=first['counters']
+    anchor=None
+    for observed in batch:
+        key,check=compare(first,observed,last,live,iface)
+        current=observed['counters']['counters']
+        if (anchor is not None and anchor!=key) or any(a<b for a,b in zip(current,prior)):
+            raise ValueError('Native burst changed')
+        anchor,prior=key,current
+    if anchor is None:
+        raise ValueError('Empty native burst')
+    return anchor,check
+
+
+def collect(count,burst=1):
+    if type(count) is not int or not 1<=count<=20 or type(burst) is not int or not 1<=burst<=10:
         raise ValueError('Invalid combined sample count')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='lease'
@@ -138,6 +154,7 @@ def collect(count):
             fq.cli_parameters(live)
             queue.cli_parameters(live)
             native_times=[]
+            cpu_times=[]
             cli_times=[]
             epoch=None
             previous=None
@@ -153,11 +170,16 @@ def collect(count):
                     start=time.monotonic()
                     first=cli(iface,targets)
                     cli_times.append((time.monotonic()-start)*1000)
-                    start=time.monotonic()
-                    observed=native(readers,iface,targets,live)
-                    native_times.append((time.monotonic()-start)*1000)
+                    batch=[]
+                    for _ in range(burst):
+                        lease()
+                        start=time.monotonic()
+                        cpu=process_time_ns()
+                        batch.append(native(readers,iface,targets,live))
+                        cpu_times.append((process_time_ns()-cpu)/1e6)
+                        native_times.append((time.monotonic()-start)*1000)
                     last=cli(iface,targets)
-                    key,check=compare(first,observed,last,live,iface)
+                    key,check=verified_burst(batch,first,last,live,iface)
                     if ((epoch is not None and epoch!=key) or
                             (previous is not None and any(a<b for a,b in zip(first['counters'],previous))) or
                             sqm.route_identity()!=route_token):
@@ -169,6 +191,7 @@ def collect(count):
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,samples=count,maximum_rounding_bps=rounding,
+                        native_samples=count*burst,native_cpu_ms=counter.timing(cpu_times),
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
                         selected_queue_semantics=True,note='Only selected plain queue rules are checked semantically. No write authority.')
@@ -183,10 +206,11 @@ def collect(count):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--samples',type=int,default=5)
+    parser.add_argument('--burst',type=int,choices=range(1,11),default=1)
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0 or not 1<=args.samples<=20:
         parser.error('Requires root on FreeBSD, clean stopped service and 1–20 samples')
-    row=collect(args.samples)
+    row=collect(args.samples,args.burst)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

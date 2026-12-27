@@ -101,7 +101,9 @@ class Light:
         self.address_reader=getattr(reader,'addresses',None)
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
+        self.fuse_next=None
         if self.native_address and stats is not None:
+            stats.setdefault('fused_reads',0)
             stats.setdefault('address_reads',0)
             stats.setdefault('address_references',0)
         self.load_count=0
@@ -127,12 +129,12 @@ class Light:
         self.local=self.echo=None
         self.rounds=0
 
-    def address_observation(self,verify):
+    def address_observation(self,verify,link=None):
         # Pin the complete CLI spelling only after exact binary parity.
         # Every reuse requires a fresh index, local, mask, peer and broadcast.
         if not self.native_address:
             return sqm.wan_interface_observation()
-        index,rows=self.address_reader.collect(self.interface)
+        index,rows=self.address_reader.collect(self.interface) if link is None else link
         if len(rows)!=1 or (self.route_index is not None and index!=self.route_index):
             raise ValueError('Address index or multiplicity changed')
         if self.address_anchor is not None and (index,rows)!=self.address_anchor[:2]:
@@ -149,14 +151,14 @@ class Light:
             self.stats['address_references']+=int(reference)
         return self.address_anchor[2]
 
-    def load_route(self,verify=False,*,telemetry=False):
+    def load_route(self,verify=False,*,telemetry=False,link=None):
         """Check all three target paths against the original complete CLI identity."""
         if self.closed or not self.load_enabled:
             return False
         try:
             if sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts:
                 raise ValueError('WAN scope changed')
-            observation=self.address_observation(verify)
+            observation=self.address_observation(verify,link)
             addresses=sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation))
             if len(addresses)!=1 or not addresses[0].split():
                 raise ValueError('WAN address unavailable')
@@ -209,10 +211,16 @@ class Light:
 
     def begin_load(self,minimum,now):
         verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
-        if not self.load_route(verify):
+        # Fuse only the lower guard. The CLI endpoint still follows
+        # route verification and the upper guard is always a new read.
+        if self.native_address and callable(getattr(type(self.reader),'collect_link',None)):
+            self.fuse_next=verify
+        elif not self.load_route(verify):
             return None
-        # Every load endpoint remains independently bracketed by netstat.
-        values=self.read(minimum,verify=True)
+        try:
+            values=self.read(minimum,verify=True)
+        finally:
+            self.fuse_next=None
         if values is None:
             return None
         if self.counter.index!=self.route_index:
@@ -233,7 +241,16 @@ class Light:
         return True
 
     def collect(self,interface):
-        row=self.reader.collect(interface)
+        fused=self.fuse_next is not None
+        if fused:
+            verify,self.fuse_next=self.fuse_next,None
+            row,link=self.reader.collect_link(interface)
+            if (self.counter.index is not None and row['ifindex']!=self.counter.index):
+                raise ValueError('Counter interface index changed')
+            if not self.load_route(verify,link=link):
+                raise ValueError('Fused route mismatch')
+        else:
+            row=self.reader.collect(interface)
         ip=self.reader.local
         if (type(ip) is not bytes or len(ip)!=4 or ip[0] in (0,127) or ip[0]>=224
                 or (self.ip is not None and ip!=self.ip)):
@@ -241,6 +258,8 @@ class Light:
         self.ip=ip
         if self.stats is not None:
             self.stats['reads']+=1
+            if fused:
+                self.stats['fused_reads']+=1
         return row
 
     def close(self):

@@ -430,6 +430,8 @@ class LightIntegrationTests(unittest.TestCase):
         from virtual_native_load import replay
         normal=replay(count=120)
         self.assertGreater(normal['load_rounds'],60)
+        self.assertEqual(normal['fused_reads'],normal['load_rounds'])
+        self.assertEqual(normal['fused_attempts'],normal['fused_reads'])
         self.assertEqual(normal['route_sets'],normal['load_rounds']*2)
         self.assertEqual(normal['fallbacks'],0)
         for fault,reason in [('gateway','wan'),('index','counter'),('quorum','quorum')]:

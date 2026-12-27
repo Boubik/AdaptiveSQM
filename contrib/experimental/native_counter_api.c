@@ -26,9 +26,19 @@ asqm_counter_abi(void)
 }
 
 static int
-observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigned char *local)
+copy4(const struct sockaddr *sa, unsigned char *dst)
 {
-    unsigned char ip[4] = {0};
+    if (!sa || sa->sa_family!=AF_INET ||
+        sa->sa_len<offsetof(struct sockaddr_in,sin_addr)+4)
+        return -1;
+    memcpy(dst,(const unsigned char *)sa+offsetof(struct sockaddr_in,sin_addr),4);
+    return 0;
+}
+
+static int
+observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigned char *local, int full)
+{
+    unsigned char ip[17] = {0};
     unsigned int addresses = 0;
     struct ifaddrs *head = NULL, *it;
     uint64_t in = 0, out = 0;
@@ -45,11 +55,22 @@ observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigne
             it->ifa_addr == NULL)
             continue;
         if (local && it->ifa_addr->sa_family == AF_INET) {
-            if (++addresses != 1 ||
-                it->ifa_addr->sa_len < offsetof(struct sockaddr_in, sin_addr) + 4)
+            if (++addresses != 1 || copy4(it->ifa_addr,ip))
                 goto invalid;
-            memcpy(ip, (const unsigned char *)it->ifa_addr +
-                offsetof(struct sockaddr_in, sin_addr), 4);
+            if (full) {
+                if (copy4(it->ifa_netmask,ip+4))
+                    goto invalid;
+                if (it->ifa_flags & IFF_POINTOPOINT) {
+                    if ((it->ifa_flags & IFF_BROADCAST) || copy4(it->ifa_dstaddr,ip+8))
+                        goto invalid;
+                    ip[16]=1;
+                } else if (it->ifa_flags & IFF_BROADCAST) {
+                    if (copy4(it->ifa_broadaddr,ip+12))
+                        goto invalid;
+                    if (ip[12] || ip[13] || ip[14] || ip[15])
+                        ip[16]=2;
+                }
+            }
         }
         if (it->ifa_addr->sa_family != AF_LINK)
             continue;
@@ -75,7 +96,7 @@ observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigne
     /* Never publish partially verified data on failure. */
     *ifindex = index;
     if (local)
-        memcpy(local, ip, 4);
+        memcpy(local, ip, full ? 17 : 4);
     *rx = in;
     *tx = out;
     return 0;
@@ -87,12 +108,20 @@ invalid:
 EXPORT int
 asqm_read_counters(const char *name, uint32_t *index, uint64_t *rx, uint64_t *tx)
 {
-    return observe(name, index, rx, tx, NULL);
+    return observe(name, index, rx, tx, NULL, 0);
 }
 
 EXPORT int
 asqm_read_wan(const char *name, uint32_t *index, uint64_t *rx, uint64_t *tx,
     unsigned char *local)
 {
-    return local ? observe(name, index, rx, tx, local) : -1;
+    return local ? observe(name, index, rx, tx, local, 0) : -1;
+}
+
+/* Same row layout as asqm_read_addresses, single IPv4 only. */
+EXPORT int
+asqm_read_link(const char *name, uint32_t *index, uint64_t *rx, uint64_t *tx,
+    unsigned char *row)
+{
+    return row ? observe(name, index, rx, tx, row, 1) : -1;
 }
