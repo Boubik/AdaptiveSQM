@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc3 — development candidate
+- In explicit load mode, check all three paths via native RTM_GET at light telemetry reference boundaries. Compare against CLI on entry and every third boundary or after 30 seconds, whichever comes first at a boundary.
+- Keep interface observations, full checks, busy parity and transaction verification unchanged. Retire on gateway, interface or counter index drift.
+- Add separate telemetry route counters to Overview and reports, and a mixed replay comparing command counts and observation coverage.
+
 ## 1.19.0-rc2 — development candidate
 - Coalesce replaceable GUI updates during healthy idle telemetry. Keep individual probes, heartbeats, controller decisions and history aggregation.
 - Wake immediately on demand, degraded probes, latency spikes or native state changes. Expose grouped sample counts and share in Overview and trial reports.

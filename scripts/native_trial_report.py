@@ -524,6 +524,14 @@ def interval_delta(first,second):
             raise ValueError('Missing native telemetry accounting')
         native={k:delta(first_light.get(k,0),last_light.get(k,0)) for k in
                 ('rounds','reads','checks','fallbacks','load_rounds','route_sets')}
+        if 'light_route_sets' in first_light or 'light_route_sets' in last_light:
+            if 'light_route_sets' not in first_light or 'light_route_sets' not in last_light:
+                raise ValueError('Light route accounting changed')
+            for k in ('light_route_sets','light_cli_sets'):
+                native[k]=delta(first_light[k],last_light[k])
+            if native['light_cli_sets']>native['light_route_sets'] or native['light_route_sets']>native['checks']:
+                raise ValueError('Inconsistent light route counts')
+            native['light_route_commands_avoided']=3*(native['light_route_sets']-native['light_cli_sets'])
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
                 raise ValueError('Echo accounting changed')

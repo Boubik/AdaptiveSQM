@@ -656,6 +656,28 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc3 telemetry route checks
+
+Only the explicit load policy changes. At each light parity boundary the
+broker still reads ifconfig and verifies the entire route fingerprint.
+It issues three native GET requests and compares the interface index
+with the counter observation. On entry, after two native-only checks or
+at the first boundary at least 30 seconds after the last CLI comparison,
+it also checks all three paths through route. A CLI-only discrepancy can
+therefore take longer to surface. Any detected mismatch retires the adapter
+and the rejected observation cannot reach the controller. Full CLI
+observations, busy checks and write guards retain their own schedules.
+Light-only policy continues using CLI route validation at every checkpoint.
+
+Use scripts/virtual_native_load.py to compare the same mixed traffic with
+every checkpoint cross-checked and with spaced references. In Overview and
+the matching brief report, light_route_sets includes light_cli_sets. A set
+covers three destinations. The interval field light_route_commands_avoided
+is relative to checking every light set through CLI. It does not estimate
+CPU savings. The load route_sets field excludes all light sets.
+For the next maintenance trial, check that native state stays active,
+light counts advance at idle, and load counts advance during sustained traffic.
+
 ### 1.19.0-rc2 idle publication
 
 Continuous isolated service uses a five-second target between replaceable

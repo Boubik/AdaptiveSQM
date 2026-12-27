@@ -417,6 +417,10 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
 
 class LightIntegrationTests(unittest.TestCase):
+    def test_mixed_light_route_cost_and_coverage(self):
+        from virtual_native_load import compare_light_routes
+        self.assertGreater(compare_light_routes(300)['saved_commands'],0)
+
     def test_transition_equivalence(self):
         from virtual_native_load import compare_transitions
         row=compare_transitions(300)

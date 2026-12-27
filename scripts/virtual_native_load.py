@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,mixed=False,reference=False):
+def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     link=Link()
     link.local=LOCAL
@@ -61,6 +61,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False):
                     link.index=8
                 if fault=='quorum' and n==count//2:
                     wire.receive=lambda timeout:None
+                if all_cli_checks:
+                    adapter.light_reference_at=None
                 previous=client.sequence
                 row=cycle.step()
                 if row is LIGHT_REPRIMED:
@@ -97,6 +99,21 @@ def compare_transitions(count=1000):
                 snapshots=after['snapshots'],controller_frames=after['controller_frames'])
 
 
+def compare_light_routes(count=1000):
+    before=replay(count=count,mixed=True,all_cli_checks=True)
+    after=replay(count=count,mixed=True)
+    for k in ('controller_frames','discarded','load_rounds','route_sets','strict_routes','snapshots',
+              'checks','fallbacks','light_route_sets','echo_sent','echo_matched','cli_ping_calls'):
+        if before[k]!=after[k]:
+            raise ValueError('Light route coverage changed')
+    commands=before['simulated_cli_route_calls']-after['simulated_cli_route_calls']
+    if (commands<=0 or before['light_cli_sets']!=after['light_route_sets'] or
+            commands!=3*(after['light_route_sets']-after['light_cli_sets'])):
+        raise ValueError('Light route accounting mismatch')
+    return dict(cycles=count,light_route_sets=after['light_route_sets'],cli_sets=after['light_cli_sets'],
+                saved_commands=commands,strict_routes=after['strict_routes'],snapshots=after['snapshots'])
+
+
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

@@ -98,10 +98,14 @@ class Light:
         self.route_index=None
         self.load_count=0
         self.load_at=None
+        self.light_reference_at=None
+        self.light_since_reference=0
         self.stats=stats
         if self.load_enabled and stats is not None:
             stats.setdefault('load_rounds',0)
             stats.setdefault('route_sets',0)
+            stats.setdefault('light_route_sets',0)
+            stats.setdefault('light_cli_sets',0)
             if 'echo_sent' in stats:
                 stats.setdefault('transition_rounds',0)
         if stats is not None:
@@ -115,7 +119,7 @@ class Light:
         self.local=self.echo=None
         self.rounds=0
 
-    def load_route(self,verify=False):
+    def load_route(self,verify=False,*,telemetry=False):
         """Check all three target paths against the original complete CLI identity."""
         if self.closed or not self.load_enabled:
             return False
@@ -142,12 +146,36 @@ class Light:
             fingerprint=hashlib.sha256(json.dumps([self.interface,addresses,paths]).encode()).hexdigest()
             if fingerprint!=self.route or (verify and sqm.route_from_observation(observation)!=self.route):
                 raise ValueError('Route parity failed')
+            if telemetry and self.counter.index!=self.route_index:
+                raise ValueError('Telemetry path index changed')
             if self.stats is not None:
-                self.stats['route_sets']+=1
+                if telemetry:
+                    self.stats['light_route_sets']+=1
+                    self.stats['light_cli_sets']+=int(verify)
+                else:
+                    self.stats['route_sets']+=1
             return True
         except ERRORS:
             self.disable('wan')
             return False
+
+    def verify_light_path(self):
+        # Only telemetry from a bracketed counter read reaches this path.
+        # Always query every destination. Only the CLI cross-check is spaced.
+        now=self.counter.last_read_at
+        if not self.counter.last_bracketed or now is None:
+            self.disable('wan')
+            return False
+        reference=(self.light_reference_at is None or self.light_since_reference>=2 or
+                   now-self.light_reference_at>=30)
+        if not self.load_route(reference,telemetry=True):
+            return False
+        if reference:
+            self.light_reference_at=now
+            self.light_since_reference=0
+        else:
+            self.light_since_reference+=1
+        return True
 
     def begin_load(self,minimum,now):
         verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
@@ -246,6 +274,10 @@ class Light:
             local=self.ip
             if local is None:
                 raise ValueError('Missing source')
+            if self.validate and self.load_enabled:
+                if not self.verify_light_path():
+                    return None
+                self.validate=False
             if self.validate:
                 observation=sqm.wan_interface_observation()
                 rows=re.findall(r'(?m)^\s*inet\s+(\S+)',observation)

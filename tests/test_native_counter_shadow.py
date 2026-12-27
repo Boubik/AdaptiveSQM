@@ -11,6 +11,35 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_light_routes_recheck_and_refuse_drift_between_references(self):
+        import native_light as light
+        hosts=('1.1.1.1','8.8.8.8','9.9.9.9')
+        cfg=Mock(interface='pppoe0',targets=hosts)
+        good=('pppoe0','192.0.2.2',7)
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',hosts), \
+                patch.object(light.sqm,'wan_interface_observation',return_value='inet 192.0.2.1'), \
+                patch.object(light.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2') as cli:
+            route=light.sqm.route_identity()
+            for bad in [('pppoe0','192.0.2.3',7),('pppoe0','192.0.2.2',8),('igc0','192.0.2.2',7)]:
+                reader=Mock(routes=Mock(spec=light.RouteReader))
+                reader.routes.collect_set.return_value=(good,)*3
+                stats=dict(fallbacks=0)
+                adapter=light.Light(reader,cfg,route,stats,log=Mock())
+                adapter.counter.index=7
+                adapter.counter.last_bracketed=True
+                cli.reset_mock()
+                for at,expected in [(1,3),(10,3),(20,3),(29,6),(59,9)]:
+                    adapter.counter.last_read_at=at
+                    self.assertTrue(adapter.verify_light_path())
+                    self.assertEqual(cli.call_count,expected)
+                reader.routes.collect_set.return_value=(good,good,bad)
+                adapter.counter.last_read_at=60
+                self.assertFalse(adapter.verify_light_path())
+                self.assertTrue(adapter.closed)
+                self.assertEqual(stats['state'],'wan')
+                self.assertEqual((stats['light_route_sets'],stats['light_cli_sets']),(5,3))
+                self.assertEqual(cli.call_count,9)
+
     def test_transition_loss_and_transport_error_retire_source(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

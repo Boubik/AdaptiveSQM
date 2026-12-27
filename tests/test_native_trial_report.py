@@ -394,6 +394,13 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(interval(first,load)['native_light']['route_sets'],2)
         start=dict(first,echo_sent=0,echo_matched=0)
         end=dict(load,echo_sent=4,echo_matched=2)
+        route_start=dict(first,load_rounds=0,route_sets=0,light_route_sets=0,light_cli_sets=0)
+        route_end=dict(load,light_route_sets=3,light_cli_sets=1,checks=4,reads=8)
+        self.assertEqual(interval(route_start,route_end)['native_light']['light_route_commands_avoided'],6)
+        for bad in (load,dict(route_end,light_cli_sets=0),dict(route_end,light_cli_sets=4),
+                    dict(route_end,light_route_sets=True)):
+            with self.assertRaises(ValueError):
+                interval(route_start,bad)
         extra=dict(end,transition_rounds=1,echo_sent=6)
         zero=dict(start,load_rounds=0,route_sets=0,transition_rounds=0)
         self.assertEqual(interval(zero,extra)['native_light']['transition_rounds'],1)
