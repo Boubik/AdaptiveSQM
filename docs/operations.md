@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc6 verified load trial
+
+Use one checkout in `~/AdaptiveSQM`. Leave a running soak alone. Only fetch during it. Once stopped and all receipts are resolved, select the reviewed commit and run the stopped candidate suite before installing. Use an independent console for service changes. After install-only, while still stopped, run
+
+```sh
+python3 -B scripts/native_light_policy.py --enable-fast
+```
+
+This opt-in checks the installed bundle against the checkout and runs 25 combined native observations in five CLI brackets under the same stopped lease. Only a single selected in/out shaping pair qualifies. Failure of the comparison leaves the policy unchanged. For details run `python3 -B scripts/native_combined_shadow.py --samples 5 --burst 5` while stopped. Use `--enable-load` for the previous CLI rule and netstat behavior or `--disable` for CLI-only operation via the policy script. A new version needs new consent.
+
+The first eligible loaded sample compares native rules to a fresh CLI listing. Recheck after nine intervening reads or ten seconds at the next eligible read. Between checks require exact native queue actions, directions, interface, comments, enabled sets and exclusive references. Only the two validated CLI lines are reused. Queue and scheduler observations, transaction evidence and recovery remain on the original path. A rejected rule sample retires the adapter and primes through the original checks. Native counters still check the link and monotonicity on every round. Load reference rounds retain both native guards around netstat at entry and at most four load rounds or four seconds apart while sampling. The CLI cross-check of all three paths can force an extra reference.
+
+Use `python3 -B scripts/native_trial_report.py --brief` with the matching checkout. Load costs are cumulative wall times including waits, not CPU attribution. The soak summary is advisory. It requires a fresh ready session, at least 24 hours, ten contiguous recent history points, 50 samples/minute and at most 5% of one core averaged over both session and recent history. These are trial budgets, not proof of continuous WAN availability. Verify load coverage separately via rule_reads, rule_checks and load_rounds.
+
+Recent history stays at one minute. Continuous daily archive batches now hold up to eight records. A crash can lose up to seven queued archive records between flushes. Orderly closure flushes the batch. Calm GUI publication targets eight seconds. Heartbeat and recovery durability are unchanged.
+
 ### 1.19.0-rc5 single checkout and fused WAN reads
 
 Keep one clean checkout in `~/AdaptiveSQM`. Fetch a candidate there, verify the expected commit and switch with `git switch --detach` only when finished using the old checkout for reports. No extra worktree is needed. A fetch alone does not install code. Use the matching report version for each running service.

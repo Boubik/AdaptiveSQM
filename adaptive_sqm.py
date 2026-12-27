@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.19.0-rc5"
+VERSION = "1.19.0-rc6"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -597,11 +597,15 @@ def _persistent_shaper_tree(root):
                 raise ValueError('Unexpected or duplicate shaper object identity')
             seen.add(uid)
             row={'uuid':uid}
+            # One scan per XML object, preserving duplicate and nested field refusal.
+            known=dict.fromkeys(keys,'')
+            for child in node:
+                if child.tag in known:
+                    if child.tag in row or len(child):
+                        raise ValueError('Unexpected shaper field structure')
+                    row[child.tag]=(child.text or '').strip()
             for key in keys:
-                matches=node.findall(key)
-                if len(matches)>1 or (matches and len(matches[0])):
-                    raise ValueError('Unexpected shaper field structure')
-                row[key]=(matches[0].text or '').strip() if matches else ''
+                row.setdefault(key,'')
             if row['enabled'] not in ('0','1'):
                 raise ValueError('Unknown shaper enabled state')
             row['enabled']=row['enabled']=='1'
@@ -618,6 +622,9 @@ def _persistent_shaper_tree(root):
     targets={p['uuid'] for p in result['pipes']+result['queues']}
     # Detect other model references (e.g. PF shaping assignments); do not
     # expose the contents or path of unrelated configuration nodes.
+    if not targets:
+        result['external_target_references']=[]
+        return result
     internal={id(n) for n in model.iter()}
     external=set()
     for node in root.iter():
@@ -2453,8 +2460,8 @@ def append_archive(state,row):
 
 
 def append_archive_batch(state,observations):
-    """Commit at most five minute records with one replacement per UTC day run."""
-    if type(observations) not in (list,tuple) or not 1<=len(observations)<=5:
+    """Commit at most eight minute records with one replacement per UTC day run."""
+    if type(observations) not in (list,tuple) or not 1<=len(observations)<=8:
         raise ValueError('Invalid archive batch')
     groups=[]
     for row in observations:
@@ -2685,6 +2692,8 @@ def project_native_light(row):
         counters+=('address_reads','address_references')
         if 'fused_reads' in value:
             counters+=('fused_reads',)
+            if 'rule_reads' in value:
+                counters+=('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us')
     if type(value) is dict and 'light_route_sets' in value:
         if 'load_rounds' not in value:
             return None
@@ -2700,6 +2709,9 @@ def project_native_light(row):
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
+            value.get('rule_checks',0)>value.get('rule_reads',0) or
+            value.get('rule_reads',0)>10*value.get('rule_checks',0) or
+            value.get('load_references',0)>value['checks'] or
             value.get('fused_reads',0)>min(value.get('address_reads',0),value['reads']) or
             value.get('address_references',0)>value.get('address_reads',0) or
             ('address_reads' in value and value['address_reads']<value['light_route_sets']+value['route_sets']) or

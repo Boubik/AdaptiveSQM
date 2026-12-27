@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False):
+def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -49,6 +49,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
         c.lean_idle=c.lean_demand=c.compact_poll=True
         adapter=light.Light(link,cfg,v.route,stats)
         adapter.counter.clock=lambda:link.now
+        # Isolate counter cadence from rule parsing (covered by compiled fixtures).
+        adapter.sparse=sparse
         c.native_light=adapter
         if reference:
             c.transition_ready=lambda:False
@@ -85,7 +87,7 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
-            return dict(stats,fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
+            return dict(stats,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)
@@ -124,6 +126,18 @@ def compare_light_routes(count=1000):
                 saved_commands=commands,strict_routes=after['strict_routes'],snapshots=after['snapshots'])
 
 
+def compare_cadence(count=400):
+    base=replay(count=count)
+    fast=replay(count=count,sparse=True)
+    for k in ('controller_frames','load_rounds','discarded','echo_sent','fallbacks','route_sets'):
+        if base[k]!=fast[k]:
+            raise ValueError('Changed measurement coverage')
+    if not 0<fast['netstat_calls']<base['netstat_calls']:
+        raise ValueError('No command saving')
+    return dict(cycles=count,reference_calls=base['netstat_calls'],fast_calls=fast['netstat_calls'],
+                frames=fast['controller_frames'])
+
+
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

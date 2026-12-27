@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0-rc6 — development candidate
+- Add --enable-fast, an opt-in stopped compatibility check and load-only native IPFW rule reader. Keep queue/scheduler and transaction verification on CLI.
+- Space load netstat checks in this mode, count CLI references and measure counter/route and rule snapshot wall time.
+- Scan model fields once, collect eight archive rows per batch and target eight seconds for calm GUI updates.
+- Report current session soak budget and diagnostics. No automatic release or installation.
+
 ## 1.19.0-rc5 — development candidate
 - Fuse WAN IPv4 and lower counter guard in load mode. Keep netstat and the second counter read, independent end-of-probe address and route checks.
 - Detect direct pipe conflicts inside the selected IPFW decoder. Reuse snapshot listings and add bounded native bursts in the stopped comparison.

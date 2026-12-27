@@ -167,7 +167,7 @@ class HistoryTests(unittest.TestCase):
     def test_archive_batch_matches_individual_observations_and_reduces_syncs(self):
         with tempfile.TemporaryDirectory() as batched, tempfile.TemporaryDirectory() as individual:
             observations=[]
-            for i,ts in enumerate((700,760,820,880,940)):
+            for i,ts in enumerate((700,760,820,880,940,1000,1060,1120)):
                 a=sqm.HistoryAggregate()
                 a.add([float(i+1),2.],[200.,41.])
                 observations.append(dict(sample(ts),aggregate=a.summary()))

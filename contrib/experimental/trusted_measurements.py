@@ -371,14 +371,17 @@ class Collector:
         self.require_open()
         return self._state(rates,route_before=True,route_after=True)
 
-    def _state(self,rates,*,route_before,route_after):
+    def _state(self,rates,*,route_before,route_after,load_adapter=None):
         self.require_open()
         r=self.reader
         if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed')
         if route_before:
             self.check_route()
-        signature,observed=snapshot_fields(r.snapshot())
+        live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r)
+        if load_adapter is not None and live is None:
+            return False
+        signature,observed=snapshot_fields(live)
         if observed!=rates or fingerprint([r.source,signature])!=self.identity:
             raise ValueError('Measurement shaper epoch changed')
         if route_after:
@@ -610,7 +613,8 @@ class Collector:
             elif self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed during idle observation')
         elif load:
-            self._state(rates,route_before=False,route_after=False)
+            if self._state(rates,route_before=False,route_after=False,load_adapter=self.native_light) is False:
+                return self.reject_load(rates,old)
             if not self.native_light.finish_load():
                 return self.reject_load(rates,old)
             if self.reader.sources()!=self.reader.source:

@@ -110,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
                     <tr id="asqm-fused-detail" hidden><th>Combined WAN reads</th><td id="asqm-fused-reads">—</td><th>Separate address reads</th><td id="asqm-separate-reads">—</td></tr>
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
                     <tr id="asqm-light-path-detail" hidden><th>Native telemetry route sets</th><td id="asqm-light-paths">—</td><th>CLI cross-checks (sets)</th><td id="asqm-light-cli">—</td></tr>
@@ -436,6 +437,12 @@ $(function () {
             light.address_references>=0 && light.address_references<=light.address_reads;
         var fusedOk=addressOk && Number.isSafeInteger(light.fused_reads) && light.fused_reads>=0 &&
             light.fused_reads<=Math.min(light.address_reads,light.reads);
+        var fastOk=fusedOk && Number.isSafeInteger(light.rule_reads) && Number.isSafeInteger(light.rule_checks) &&
+            light.rule_checks>=0 && light.rule_checks<=light.rule_reads && light.rule_reads<=10*light.rule_checks &&
+            Number.isSafeInteger(light.load_references) && light.load_references>=0 && light.load_references<=light.checks;
+        $("#asqm-fast-detail").prop("hidden",!fastOk);
+        $("#asqm-fast-rules").text(fastOk?light.rule_reads+" / "+light.rule_checks:"—");
+        $("#asqm-fast-refs").text(fastOk?light.load_references:"—");
         $("#asqm-fused-detail").prop("hidden",!fusedOk);
         $("#asqm-fused-reads").text(fusedOk?light.fused_reads:"—");
         $("#asqm-separate-reads").text(fusedOk?light.address_reads-light.fused_reads:"—");

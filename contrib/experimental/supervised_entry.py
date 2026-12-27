@@ -24,7 +24,7 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'session_lifecycle.py','supervised_runtime.py','trusted_measurements.py',
          'worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
     'migration_coordinator.py','supervised_entry.py','native_counter_source.py','native_library.py','native_echo.py','native_light.py')
-ASSETS=('native_counter_api.c','native_route_api.c','native_address_api.c')
+ASSETS=('native_counter_api.c','native_route_api.c','native_address_api.c','native_rule_api.c')
 
 
 def protected(path,directory):
@@ -428,7 +428,7 @@ def main():
         session=os.environ.get('ADAPTIVE_SQM_ISOLATED_SESSION','')
         profile=os.environ.get('ADAPTIVE_SQM_ISOLATED_PROFILE','')
         publisher=isolated_telemetry.Publisher(STATE,session,os.getpid(),parent_pid,profile,
-            archive_batch=5 if config.count is None else 1,
+            archive_batch=8 if config.count is None else 1,
             metrics_interval=2 if config.count is None else 0)
         def stop(_signal,_frame):
             nonlocal stopping
@@ -450,6 +450,7 @@ def main():
                 time.sleep(.05)
         result=supervised_runtime.run(config,fd,parent_pid,stopping=lambda:stopping,
             publish=publisher.publish,progress=publisher.progress,selection_check=publisher.selected,
+            rule_source=sources['native_rule_api'][1] if config.count is None else None,
             route_source=(sources['native_route_api'][1]+b'\n'+sources['native_address_api'][1]) if config.count is None else None,
             light_stats=publisher.light_stats,light_source=sources['native_counter_api'][1] if config.count is None else None,
             rotate_workers=True,rebase=publisher.rebase,pause_notice=publisher.pause_notice,

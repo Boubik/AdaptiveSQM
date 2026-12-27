@@ -190,7 +190,7 @@ class Publisher:
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
-        if type(archive_batch) is not int or not 1<=archive_batch<=5:
+        if type(archive_batch) is not int or not 1<=archive_batch<=8:
             raise ValueError('Invalid archive checkpoint batch')
         self.archive_batch=archive_batch
         self.archive_pending=[]
@@ -261,7 +261,7 @@ class Publisher:
               row['excess_ms'] is not None and row['excess_ms']<3)
         wake=self.quiet_samples>=3 and not calm
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
-        interval=6 if self.quiet_samples==3 else self.metrics_interval
+        interval=8 if self.quiet_samples==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'])
         due=(wake or at-self.last_metrics>=interval or

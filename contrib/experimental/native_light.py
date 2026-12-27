@@ -2,7 +2,9 @@
 from contextlib import contextmanager, ExitStack
 from ipaddress import IPv4Address
 import re
+import time
 import hashlib
+from native_counter_source import RuleReader, cli_rules, parity
 import json
 import subprocess
 
@@ -18,7 +20,7 @@ def combined_source(source,route_source):
     return source+b'\n#define ASQM_ROUTE_MS 75\n'+route_source
 
 
-def requested(state,config,source,route_source=None):
+def requested(state,config,source,route_source=None,rule_source=None):
     if config.count is not None or not re.fullmatch('[a-f0-9]{64}',config.binding):
         return False
     try:
@@ -32,6 +34,9 @@ def requested(state,config,source,route_source=None):
         return 'light'
     if type(route_source) is bytes and row==dict(expected,mode='load',route=digest(route_source)):
         return 'load'
+    if (type(route_source) is bytes and type(rule_source) is bytes and
+            row==dict(expected,mode='fast',route=digest(route_source),rules=digest(rule_source))):
+        return 'fast'
     return False
 
 
@@ -43,20 +48,26 @@ def notice(outcome,reason,**counts):
 
 
 @contextmanager
-def prepare(source,config,state,guard,stats=None,route_source=None):
+def prepare(source,config,state,guard,stats=None,route_source=None,rule_source=None):
     """Compile the verified bundle asset once under the broker lease before journaling."""
     with ExitStack() as stack:
         reader=None
         if source is not None:
             try:
-                mode=requested(state,config,source,route_source)
+                mode=requested(state,config,source,route_source,rule_source)
                 if mode:
+                    rules=None
+                    if mode=='fast':
+                        lib=stack.enter_context(counter_library(rule_source,digest(rule_source),guard,continuous=True))
+                        rules=RuleReader(lib)
+                        mode='load'
                     if mode=='load':
                         source=combined_source(source,route_source)
                     library=stack.enter_context(counter_library(source,digest(source),guard,continuous=True))
                     routes=RouteReader(library) if mode=='load' else None
                     addresses=AddressReader(library) if mode=='load' else None
                     reader=WanReader(library)
+                    reader.rules=rules
                     reader.addresses=addresses
                     reader.routes=routes
             except ERRORS+(AttributeError,):
@@ -86,6 +97,47 @@ class Reference:
             raise ValueError('Native index changed')
 
 
+class RuleWindow:
+    """One epoch. Only substitute a verified, exclusive two-rule inventory."""
+    def __init__(self,reader,interface,stats,clock=time.monotonic):
+        self.reader,self.interface,self.stats,self.clock=reader,interface,stats,clock
+        self.anchor=None
+        self.left=0
+        self.until=0.
+
+    def observe(self,persistent):
+        now=self.clock()
+        check=not self.left or now>=self.until
+        if sqm.IFACE!=self.interface or sqm.BINDING is None:
+            raise ValueError('IPFW scope changed')
+        if check:
+            live,text=sqm.snapshot_with_rules(persistent_reader=persistent)
+            refs=cli_rules(text)
+            if len(refs)!=2 or len(sqm._shaping_lines(text))!=2:
+                raise ValueError('Additional shaping rules')
+        else:
+            live,refs,_,text=self.anchor
+        rows=self.reader.collect(live,self.interface)
+        if len(rows)!=2:
+            raise ValueError('Ambiguous native inventory')
+        parity(rows,refs,refs,live)
+        if self.anchor and (rows!=self.anchor[2] or refs!=self.anchor[1] or live[2]!=self.anchor[0][2]):
+            raise ValueError('Rule epoch changed')
+        if check:
+            # Store only selected CLI lines. No unrelated firewall text.
+            self.anchor=(live,refs,rows,'\n'.join(sqm._shaping_lines(text)))
+            self.left,self.until=9,now+10
+        else:
+            queues=sqm.run('/sbin/ipfw','queue','show')
+            sched=sqm.run('/sbin/ipfw','sched','show')
+            live=sqm._verify_snapshot_text(text,queues,sched,None,persistent)
+            self.left-=1
+        if self.stats is not None:
+            self.stats['rule_reads']+=1
+            self.stats['rule_checks']+=int(check)
+        return live
+
+
 class Light:
     """One route epoch. Any native failure retires both adapters until restart/rebind."""
     def __init__(self,reader,config,route,stats=None,*,log=None):
@@ -102,6 +154,13 @@ class Light:
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
         self.fuse_next=None
+        rules=getattr(reader,'rules',None)
+        self.window=RuleWindow(rules,self.interface,stats) if isinstance(rules,RuleReader) and self.native_address else None
+        self.sparse=bool(self.window)
+        self.reference_at=None
+        if self.window and stats is not None:
+            for field in ('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us'):
+                stats.setdefault(field,0)
         if self.native_address and stats is not None:
             stats.setdefault('fused_reads',0)
             stats.setdefault('address_reads',0)
@@ -211,14 +270,23 @@ class Light:
 
     def begin_load(self,minimum,now):
         verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
-        # Fuse only the lower guard. The CLI endpoint still follows
-        # route verification and the upper guard is always a new read.
+        # On reference rounds CLI follows route verification and the
+        # upper guard is a new read. Fast intermediate rounds use the
+        # fused counter directly, with both route boundaries still required.
         if self.native_address and callable(getattr(type(self.reader),'collect_link',None)):
             self.fuse_next=verify
         elif not self.load_route(verify):
             return None
         try:
-            values=self.read(minimum,verify=True)
+            start=time.monotonic_ns() if self.window else 0
+            reference=(not self.sparse or verify or self.load_count%4==0 or
+                       self.reference_at is None or now-self.reference_at>=4)
+            values=self.read(minimum,verify=reference)
+            if values is not None and self.counter.last_bracketed:
+                self.reference_at=now
+            if self.window and self.stats is not None:
+                self.stats['counter_wall_us']+=(time.monotonic_ns()-start)//1000
+                self.stats['load_references']+=int(values is not None and self.counter.last_bracketed)
         finally:
             self.fuse_next=None
         if values is None:
@@ -231,6 +299,19 @@ class Light:
             self.load_count=0
         self.validate=False
         return values
+
+    def measurement_snapshot(self,reader):
+        if not self.window:
+            return reader.snapshot()
+        start=time.monotonic_ns()
+        try:
+            return self.window.observe(reader.measurement_persistent)
+        except ERRORS+(AttributeError,KeyError,IndexError):
+            self.disable('wan')
+            return None
+        finally:
+            if self.stats is not None:
+                self.stats['rule_wall_us']+=(time.monotonic_ns()-start)//1000
 
     def finish_load(self):
         if not self.load_route():

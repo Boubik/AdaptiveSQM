@@ -41,6 +41,44 @@ def dump(rows,mask=0xffffffff,prefix=b''):
 
 
 class RuleTests(unittest.TestCase):
+    def test_measurement_window_requires_cli_parity_and_rechecks(self):
+        from unittest.mock import patch
+        import native_light as light
+        reader=Mock()
+        reader.collect.return_value=ROWS
+        stats=dict(rule_checks=0,rule_reads=0)
+        clock=Mock(return_value=0)
+        window=light.RuleWindow(reader,'pppoe0',stats,clock)
+        with patch.object(light.sqm,'BINDING',{}), patch.object(light.sqm,'IFACE','pppoe0'), \
+                patch.object(light.sqm,'snapshot_with_rules',return_value=(LIVE,DOWN+'\n'+UP)) as full, \
+                patch.object(light.sqm,'_verify_snapshot_text',return_value=LIVE) as verify, \
+                patch.object(light.sqm,'run',return_value='data') as run:
+            for i in range(11):
+                self.assertEqual(window.observe(None),LIVE)
+            self.assertEqual((full.call_count,verify.call_count,run.call_count),(2,9,18))
+            self.assertEqual(stats,dict(rule_checks=2,rule_reads=11))
+            clock.return_value=11
+            window.observe(None)
+            self.assertEqual(full.call_count,3)
+            reader.collect.return_value=((100,1,1,1,1000),ROWS[1])
+            with self.assertRaises(ValueError):
+                window.observe(None)
+            self.assertEqual(verify.call_count,9)
+            reader.collect.return_value=ROWS
+            full.return_value=(LIVE,DOWN+'\n'+UP+'\n300 pipe 10 ip from any to any')
+            clock.return_value=22
+            with self.assertRaises(ValueError):
+                window.observe(None)
+
+    def test_failed_runtime_inventory_retires_adapter_without_cli_substitution(self):
+        import native_light as light
+        adapter=Mock(window=Mock(),stats=dict(rule_wall_us=0))
+        adapter.window.observe.side_effect=ValueError('drift')
+        reader=Mock()
+        self.assertIsNone(light.Light.measurement_snapshot(adapter,reader))
+        adapter.disable.assert_called_once_with('wan')
+        reader.snapshot.assert_not_called()
+
     def test_cli_and_exclusive_selected_reference_parity(self):
         first=rules.cli_rules(DOWN+'\n'+UP+'\n65535 deny ip from any to any')
         self.assertEqual(first,((100,1,1000),(200,1,2000)))

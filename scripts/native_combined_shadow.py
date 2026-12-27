@@ -4,6 +4,7 @@
 Experimental only: no replacement for rule ownership, no live activation.
 """
 import argparse
+from contextlib import nullcontext
 import ctypes
 from time import process_time_ns
 import json
@@ -133,13 +134,14 @@ def verified_burst(batch,first,last,live,iface):
     return anchor,check
 
 
-def collect(count,burst=1):
+def collect(count,burst=1,*,held_lease=None):
     if type(count) is not int or not 1<=count<=20 or type(burst) is not int or not 1<=burst<=10:
         raise ValueError('Invalid combined sample count')
     result=dict(schema=1,ok=False,production_authorization=False,native_backend_active=False)
     stage='lease'
     try:
-        with acceptance.stopped_lease() as lease:
+        context=acceptance.stopped_lease() if held_lease is None else nullcontext(held_lease)
+        with context as lease:
             stage='initial_state'
             before=acceptance.stopped_observation(lease)
             if not before['ok']:
@@ -191,7 +193,7 @@ def collect(count,burst=1):
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,samples=count,maximum_rounding_bps=rounding,
-                        native_samples=count*burst,native_cpu_ms=counter.timing(cpu_times),
+                        fast_pair_only=len(epoch[5])==2,native_samples=count*burst,native_cpu_ms=counter.timing(cpu_times),
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
                         selected_queue_semantics=True,note='Only selected plain queue rules are checked semantically. No write authority.')

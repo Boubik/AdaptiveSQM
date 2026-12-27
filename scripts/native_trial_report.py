@@ -117,6 +117,12 @@ def sample_projection(row,now):
         value=projector(row)
         if value is not None:
             result[key]=value
+    fast=result.get('native_light',{})
+    if 'rule_reads' in fast:
+        result['load_costs']=dict(ipfw_list_avoided=fast['rule_reads']-fast['rule_checks'],
+            rule_snapshot_wall_ms=round(fast['rule_wall_us']/1000,3),
+            counter_and_route_wall_ms=round(fast['counter_wall_us']/1000,3),
+            note='Cumulative load-path wall time, including failed attempts and command waits.')
     if 'publication' in result:
         pub=result['publication']
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
@@ -407,6 +413,43 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
+def soak_summary(row):
+    """Evaluate the current broker session only. Never authorize installation."""
+    sample=row.get('last_sample') or {}
+    perf=sample.get('performance') or {}
+    native=sample.get('native_light') or {}
+    recent=row.get('recent_performance') or {}
+    elapsed=perf.get('elapsed_seconds')
+    rate=perf.get('average_samples_per_minute')
+    cpu=perf.get('average_cpu_percent_of_one_core')
+    alerts=[]
+    def valid(n):
+        return type(n) in (float,int) and math.isfinite(n) and n>=0
+    if row.get('report_version_matches') is not True or row.get('expected_commit_matches') is False:
+        alerts.append('version')
+    if (row.get('health') or {}).get('ready') is not True:
+        alerts.append('not_ready')
+    if not valid(sample.get('age_seconds')) or sample['age_seconds']>15:
+        alerts.append('stale_sample')
+    if native.get('fallbacks',0):
+        alerts.append('native_fallback')
+    if row.get('promotion_handoff') or (row.get('last_stop') or {}).get('matches_last_reported_session'):
+        alerts.append('session_review')
+    if valid(rate) and rate<50:
+        alerts.append('low_cadence')
+    if valid(cpu) and cpu>5:
+        alerts.append('cpu_budget')
+    complete=(all(valid(n) for n in (elapsed,cpu,rate)) and elapsed>=86400 and
+              recent.get('windows',0)>=10 and valid(recent.get('cpu_percent_one_core')))
+    if complete and recent['cpu_percent_one_core']>5:
+        alerts.append('recent_cpu_budget')
+    return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
+                alerts=alerts,session_hours=round(elapsed/3600,2) if valid(elapsed) else None,
+                recent_cpu_percent=recent.get('cpu_percent_one_core'),
+                session_cpu_percent=cpu,minimum_hours=24,cpu_budget_percent=5,
+                scope='Current session averages and recent history only. No uptime or release guarantee.')
+
+
 def brief_report(row):
     """Smaller human support projection; same health, recovery and commit verdict.
 
@@ -416,14 +459,14 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','warning','error')
+          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','soak','warning','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None
     if type(sample) is dict:
         fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
                 'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
-                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light')
+                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light','load_costs')
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
@@ -545,6 +588,12 @@ def interval_delta(first,second):
                     raise ValueError('Inconsistent fused reads')
                 native['fused_reads']=fused
             native['ifconfig_calls_avoided']=delta(native['address_references'],native['address_reads'])
+        if 'rule_reads' in first_light or 'rule_reads' in last_light:
+            if 'rule_reads' not in first_light or 'rule_reads' not in last_light:
+                raise ValueError('Fast profile changed')
+            for k in ('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us'):
+                native[k]=delta(first_light[k],last_light[k])
+            native['ipfw_list_avoided']=delta(native['rule_checks'],native['rule_reads'])
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
                 raise ValueError('Echo accounting changed')
@@ -827,6 +876,7 @@ def main():
         return 2
     if args.expect_commit is not None:
         row['expected_commit_matches']=row['installed_commit']==args.expect_commit
+    row['soak']=soak_summary(row)
     if args.brief:
         row=brief_report(row)
         print(json.dumps(row,separators=(',',':'),sort_keys=True,allow_nan=False))

@@ -175,6 +175,7 @@ class CombinedTests(unittest.TestCase):
                     build.assert_called_once()
                 if kind=='ok':
                     self.assertEqual(result['subprocesses_per_native_read'],0)
+                    self.assertTrue(result['fast_pair_only'])
                     self.assertEqual(result['samples'],2)
                     self.assertNotIn('192.0.2.',str(result))
 

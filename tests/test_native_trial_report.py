@@ -25,6 +25,22 @@ class TrialReportTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 sqm.run('/sbin/route','-n','get','-inet','1.1.1.1')
 
+    def test_soak_session_budget(self):
+        perf=dict(elapsed_seconds=86400,average_samples_per_minute=56,average_cpu_percent_of_one_core=3)
+        sample=dict(age_seconds=2,performance=perf)
+        row=dict(last_sample=sample,health=dict(ready=True),report_version_matches=True,
+                 recent_performance=dict(windows=16,cpu_percent_one_core=2))
+        self.assertEqual(trial.soak_summary(row)['state'],'within_budget')
+        self.assertEqual(trial.soak_summary(dict(row,recent_performance=None))['state'],'collecting')
+        for change in (dict(expected_commit_matches=False),dict(health=None),dict(last_sample=None),
+                       dict(last_sample=dict(sample,native_light=dict(fallbacks=1))),
+                       dict(last_sample=dict(sample,age_seconds=16))):
+            self.assertEqual(trial.soak_summary(dict(row,**change))['state'],'review')
+        perf['elapsed_seconds']=3600
+        self.assertEqual(trial.soak_summary(row)['state'],'collecting')
+        perf['average_cpu_percent_of_one_core']=6
+        self.assertIn('cpu_budget',trial.soak_summary(row)['alerts'])
+
     def test_recent_cpu_resets_and_gap(self):
         status=dict(version=sqm.VERSION,worker_pid=123,supervisor_pid=456,phase='running')
         rows=[dict(status,mode='apply_service',updated_at=100+i*60,worker_elapsed_seconds=50+i*60,
@@ -406,6 +422,13 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(interval(addr_start,addr_end)['native_light']['ifconfig_calls_avoided'],3)
         fused=dict(addr_start,fused_reads=0)
         self.assertEqual(interval(fused,dict(addr_end,fused_reads=1))['native_light']['fused_reads'],1)
+        fast=dict(fused,rule_reads=0,rule_checks=0,load_references=0,rule_wall_us=0,counter_wall_us=0)
+        final=dict(addr_end,fused_reads=1,rule_reads=1,rule_checks=1,load_references=1,
+                   rule_wall_us=30,counter_wall_us=45)
+        self.assertEqual(interval(fast,final)['native_light']['counter_wall_us'],45)
+        for invalid in (dict(final,rule_checks=2),dict(final,rule_wall_us=-1),dict(final,rule_checks=0)):
+            with self.assertRaises(ValueError):
+                interval(fast,invalid)
         for bad in (addr_end,dict(addr_end,fused_reads=6),dict(addr_end,fused_reads=True)):
             with self.assertRaises(ValueError):
                 interval(fused,bad)

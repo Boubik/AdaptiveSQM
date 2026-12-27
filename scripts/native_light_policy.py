@@ -9,7 +9,9 @@ import supervised_entry as entry
 import native_light
 
 
-def change(enable,load=False):
+def change(enable,load=False,fast=False):
+    if type(fast) is not bool or (fast and not load):
+        raise ValueError('Invalid fast policy')
     if type(load) is not bool or (load and not enable):
         raise ValueError('Invalid load mode')
     if type(enable) is not bool or platform.system()!='FreeBSD' or os.geteuid()!=0:
@@ -32,6 +34,13 @@ def change(enable,load=False):
                      mode='light',source=native_light.digest(installed['native_counter_api'][1]))
             if load:
                 row.update(mode='load',route=native_light.digest(installed['native_route_api'][1]+b'\n'+installed['native_address_api'][1]))
+            if fast:
+                import native_combined_shadow
+                result=native_combined_shadow.collect(5,5,held_lease=lease)
+                if (result.get('ok') is not True or result.get('native_samples')!=25 or
+                        result.get('fast_pair_only') is not True or result.get('selected_queue_semantics') is not True):
+                    raise ValueError('Native parity failed')
+                row.update(mode='fast',rules=native_light.digest(installed['native_rule_api'][1]))
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Scope changed')
         lease()
@@ -43,9 +52,9 @@ def change(enable,load=False):
 
 if __name__=='__main__':
     try:
-        if sys.argv[1:] not in (['--enable'],['--enable-load'],['--disable']):
+        if sys.argv[1:] not in (['--enable'],['--enable-load'],['--enable-fast'],['--disable']):
             raise ValueError('Invalid policy selection')
-        print(json.dumps(change(sys.argv[1]!='--disable',sys.argv[1]=='--enable-load')))
+        print(json.dumps(change(sys.argv[1]!='--disable',sys.argv[1] in ('--enable-load','--enable-fast'),sys.argv[1]=='--enable-fast')))
     except (ValueError,OSError,RuntimeError,TypeError,KeyError,OverflowError,RecursionError) as exc:
         print(json.dumps(dict(ok=False,reason='lifecycle_lock_busy' if isinstance(exc,BlockingIOError)
                              else 'check_stopped_state_installation_and_policy')))

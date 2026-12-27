@@ -1442,7 +1442,7 @@ class OperatingCheckpoint:
 
 
 def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_check=lambda:None,
-        light_source=None,route_source=None,light_stats=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
+        light_source=None,route_source=None,rule_source=None,light_stats=None,counter_source_factory=None,counter_fault_fallback=False,probe_source_factory=None,
         rotate_workers=False,rebase=lambda:None,pause_notice=lambda outcome,reason='probe_quorum_lost':None,
         native_rotation_budget=None,renew_measurements=False,recover_probe_transport=False,
         operating_resume_notice=lambda before,after:None,
@@ -1516,6 +1516,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
         def observed_snapshot():
             return sqm.snapshot(persistent_reader=persistent)
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
+        reader.measurement_persistent=persistent
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
         gate=native_backend.FirewallEpoch() if (rotate_workers or counter_source_factory is not None
@@ -1594,7 +1595,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                         light_stats.update(state='setup',fallbacks=1)
                     sqm.emit(event='isolated_native_light',outcome='fallback',reason='setup')
                 else:
-                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard,light_stats,route_source))
+                    light_reader=lifetime.enter_context(native_light.prepare(light_source,config,STATE,build_guard,light_stats,route_source,rule_source))
                 build_guard()
             while True:
                 if stopping():
