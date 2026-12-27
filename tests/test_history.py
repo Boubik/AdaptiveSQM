@@ -177,7 +177,7 @@ class HistoryTests(unittest.TestCase):
             r=sqm.archive_document(sqm.archive_path(state,0),0)['tiers']['3600'][0]
             self.assertEqual(overview.activity_rates(r),dict(seconds=900,inputs=1,outputs=2,fallbacks=15,recoveries=0))
             self.assertIsNone(overview.activity_rates(dict(activity_window=[60000,0,False,0,0])))
-            self.assertEqual(overview.resource_rates(r),dict(seconds=900,cpu=5,payload=60,
+            self.assertEqual(overview.resource_rates(r),dict(seconds=900,payload_bytes=15*1048576,cpu=5,payload=60,
                 peak=15,route=1,shaper=0,echo=0))
             for bad in ([True]*7,[0]*7,[],None):
                 self.assertIsNone(overview.resource_rates(dict(resource_window=bad)))

@@ -482,6 +482,8 @@ class RuleReader:
                             ctypes.POINTER(ctypes.c_uint32)]
         self.read.restype=ctypes.c_int
         # Single caller. Only the validated prefix is copied into tuples.
+        self.checked=None
+        self.expected=None
         self.buffer=(ctypes.c_uint32*(CAPACITY_RULES*RULE_WIDTH))()
 
     def collect(self,live=None,iface=None):
@@ -490,10 +492,24 @@ class RuleReader:
         if live is None:
             code=self.read(buf,CAPACITY_RULES,ctypes.byref(count))
         else:
-            checked=self.library.asqm_read_selected_pair
-            checked.argtypes=self.read.argtypes+[ctypes.POINTER(ExpectedRule)]
-            checked.restype=ctypes.c_int
-            code=checked(buf,CAPACITY_RULES,ctypes.byref(count),selected_rules(live,iface))
+            if self.checked is None:
+                checked=self.library.asqm_read_selected_pair
+                checked.argtypes=self.read.argtypes+[ctypes.POINTER(ExpectedRule)]
+                checked.restype=ctypes.c_int
+                self.checked=checked
+            # Reuse only the input template, never a kernel result. A new
+            # immutable signature object always goes through full parsing.
+            ids,_,sigs=live
+            cacheable=(type(ids) is tuple and type(sigs) is tuple and type(iface) is str
+                and all(type(s) is tuple and type(s[1]) is str and type(s[2]) is str for s in sigs))
+            cached=self.expected
+            if (cacheable and cached is not None and ids is cached[0] and
+                    sigs is cached[1] and iface==cached[2]):
+                pair=cached[3]
+            else:
+                pair=selected_rules(live,iface)
+                self.expected=(ids,sigs,iface,pair) if cacheable else None
+            code=self.checked(buf,CAPACITY_RULES,ctypes.byref(count),pair)
         if code!=0 or count.value>CAPACITY_RULES:
             raise ValueError('Native rule inventory refused')
         rows=tuple(tuple(buf[i*RULE_WIDTH:(i+1)*RULE_WIDTH]) for i in range(count.value))
@@ -504,8 +520,8 @@ class RuleReader:
 
 
 def parity(rows,first,last,live):
-    if first!=last or tuple((n,k,t) for n,s,e,k,t in rows if e)==() or (
-            tuple((n,k,t) for n,s,e,k,t in rows if e)!=first):
+    active=tuple((n,k,t) for n,s,e,k,t in rows if e)
+    if first!=last or not active or active!=first:
         raise ValueError('Native rule reference parity failed')
     for sid,signature in zip(live[0],live[2]):
         q=int(signature[1])

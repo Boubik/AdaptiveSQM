@@ -206,7 +206,7 @@ class Publisher:
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
-        self.quiet_samples=self.light_samples=0
+        self.steady_samples=self.quiet_samples=self.light_samples=0
         self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
         self.recovery_noted=False
 
@@ -276,6 +276,18 @@ class Publisher:
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
+        # Stable full measurements remain at control cadence. Coalesce only
+        # disposable GUI output, and wake immediately on leaving this state.
+        steady=(self.metrics_interval==2 and healthy and row['probe_quality'] and
+                row['baseline_ready'] and row.get('full_observation') is True and
+                self.light_stats['state']=='active' and not row['committed'] and
+                not row['gain_confirmed'] and view_state==self.last_metrics_state and
+                row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
+                row['excess_ms'] is not None and row['excess_ms']<5)
+        wake=wake or (self.steady_samples==8 and not steady)
+        self.steady_samples=min(8,self.steady_samples+1) if steady else 0
+        if self.steady_samples==8:
+            interval=4
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
@@ -430,7 +442,7 @@ class Publisher:
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
-            self.quiet_samples=self.light_samples=0
+            self.steady_samples=self.quiet_samples=self.light_samples=0
             self.last_metrics=-math.inf
         else:
             raise ValueError('Invalid pause outcome')
@@ -475,7 +487,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
-        self.quiet_samples=self.light_samples=0
+        self.steady_samples=self.quiet_samples=self.light_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         if self.paused:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc5 — development candidate
+- Reuse fixed IPFW input templates and validate fresh native rows against the bounded reference.
+- Avoid redundant account copies within an observation and index larger NSS inventories.
+- Reduce GUI replacements during sustained healthy full observations.
+- Report measured daily broker bytes, hourly RSS trends and command frequencies.
+- Exercise idle, load, WAN and reload publication boundaries with an accelerated replay.
+
 ## 1.20.0-rc4 — development candidate
 - Recheck unchanged XML under a fresh shared lock using the current observation stamp.
 - Space load counter references on stable native paths and coalesce quiet GUI snapshots.

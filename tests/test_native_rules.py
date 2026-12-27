@@ -113,6 +113,30 @@ class RuleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rules.parity(bad,first,first,LIVE)
 
+    def test_template_reuse_always_reads_live_rules(self):
+        lib=Mock()
+        lib.asqm_rule_abi.return_value=1
+        templates=[]
+        def read(buf,capacity,count,pair):
+            templates.append(pair)
+            buf[:10]=sum(ROWS,())
+            ctypes.cast(count,ctypes.POINTER(ctypes.c_uint32))[0]=2
+            return 0
+        lib.asqm_read_selected_pair.side_effect=read
+        reader=rules.RuleReader(lib)
+        for _ in range(2):
+            self.assertEqual(reader.collect(LIVE,'pppoe0'),ROWS)
+        self.assertIs(templates[0],templates[1])
+        changed=(*LIVE[:2],(LIVE[2][0],(*LIVE[2][1][:2],UP+' changed','q')))
+        reader.collect(changed,'pppoe0')
+        self.assertIsNot(templates[1],templates[2])
+        with self.assertRaises(ValueError):
+            reader.collect(changed,'pppoe1')
+        lib.asqm_read_selected_pair.side_effect=None
+        lib.asqm_read_selected_pair.return_value=-1
+        with self.assertRaises(ValueError):
+            reader.collect(changed,'pppoe0')
+
     def test_wrapper_validates_capacity_and_numeric_fields(self):
         lib=Mock()
         lib.asqm_rule_abi.return_value=1

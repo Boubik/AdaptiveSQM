@@ -656,6 +656,32 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc5 steady load trial
+
+Keep the existing trial checkout unchanged until the running watch has finished.
+Use python3 -B scripts/virtual_publication_soak.py --hours 72 for a synthetic
+publisher replay. Each virtual hour has a WAN pause of 30 seconds and a reload
+pause of 60 seconds. Selection, event and history sinks and replaceable writes
+are simulated. The test exercises pause markers in a temporary directory.
+It cannot validate the real firewall, actual recovery, device writes or uptime.
+
+Continuous mode coalesces disposable metrics to four seconds after eight stable
+full observations with native state active, all replies, baseline, quality and
+low delay. Leaving the steady state wakes publication. Heartbeat timing, history,
+write decisions and transaction durability are unchanged. During rule windows
+each kernel result must still exactly match the last validated rule inventory.
+Template reuse never skips native decoding. CLI parity count and time bounds
+remain unchanged. Strict launch and write checks retain fresh account reads.
+
+Select Last 24 hours and open advanced graphs for total measured broker bytes
+and coverage in returned archive buckets. Bucket edges can straddle the day
+boundary. A queued or incomplete bucket can leave gaps. No extrapolation,
+physical SSD attribution or supervisor or log bytes are included.
+The watch flags recent sustained RSS growth when four hourly groups of four
+quarter-hour samples show median increases of at least 512 KiB per step and
+4096 KiB overall. Missed observations disable this check. Command rates identify
+frequent invocations, not their CPU shares. Confirm growth and CPU on target.
+
 ### 1.20.0-rc4 I/O and observation trial
 
 Leave the existing soak checkout untouched until its report has completed.

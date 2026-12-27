@@ -793,6 +793,11 @@ class TrialReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trial.compare_watches(a,dict(b,**change))
 
+    def test_rss_ramp_ignores_single_spikes_and_short_windows(self):
+        self.assertIsNone(trial.rss_trend([1]*15))
+        self.assertFalse(trial.rss_trend([100]*15+[30000])['sustained'])
+        self.assertTrue(trial.rss_trend([10000+i*400 for i in range(16)])['sustained'])
+
     def test_watch_growth_gap_and_session(self):
         from unittest.mock import Mock
         def point(i,session='private'):

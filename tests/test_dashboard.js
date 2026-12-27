@@ -154,6 +154,14 @@ assert.ok(view.indexOf("Connection history") < view.indexOf('id="asqm-runtime"')
     "primary charts precede technical runtime diagnostics");
 console.log("Native disclosure affordance and no-extra-request tests passed");
 
+const dayCosts=harness({"adaptivesqm.range":"1440"});
+dayCosts.nodes.set("asqm-advanced",{open:true});
+const stamp=Date.now()/1000-60;
+const windowRow={updated_at:stamp,diagnostics:{resources:{seconds:900,payload_bytes:1048576}}};
+dayCosts.requests[0].success({status:"ok",overview:{available:false,history_available:true,history_range:"day",
+    history:[windowRow,windowRow,{updated_at:stamp-900,diagnostics:{}}]}});
+dayCosts.requests[0].complete();
+assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.25 measured hours/);
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;

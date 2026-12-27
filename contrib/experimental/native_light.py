@@ -134,7 +134,10 @@ class RuleWindow:
         rows=self.reader.collect(live,self.interface)
         if len(rows)!=2:
             raise ValueError('Ambiguous native inventory')
-        parity(rows,refs,refs,live)
+        # On intermediate reads the native decoder still validates both
+        # rules. Exact row equality below pins the full validated reference.
+        if check:
+            parity(rows,refs,refs,live)
         if self.anchor and (rows!=self.anchor[2] or refs!=self.anchor[1] or live[2]!=self.anchor[0][2]):
             raise ValueError('Rule epoch changed')
         if self.shaper is not None:

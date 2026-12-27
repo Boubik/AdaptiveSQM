@@ -11,6 +11,13 @@ import service_identity as i
 
 
 class SystemIdentityTests(unittest.TestCase):
+    def test_large_reconciliation_keeps_aliases_and_membership_order(self):
+        users=[('u'+str(i),i) for i in range(70)]
+        groups=[('staff',1,['a','b'])]
+        local=(users+users[:1],groups+[('staff',1,['b','a'])])
+        nss=(users[1:],groups,None)
+        self.assertEqual(s.reconcile(local,nss),(users[1:]+users[:1]*2,local[1],None))
+
     def test_cached_accounts_have_no_shared_mutable_rows(self):
         accounts=([('name',1,2,'shell','home','locked','')],[('group',2,['name'])],[2])
         result=s.copy_records(accounts)

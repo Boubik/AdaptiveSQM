@@ -368,6 +368,24 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
 
+    def test_stable_full_wakes_on_latency_and_loss(self):
+        for change in (dict(raw_excess_ms=15.),dict(probe_replies_ms=[None,11.,12.]),
+                       dict(full_observation=False),dict(baseline_ready=False)):
+            self.clock=0.
+            p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            p.light_stats['state']='active'
+            for i in range(60):
+                self.clock=float(i)
+                row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
+                self.publish(row)
+            self.assertEqual(p.metrics_replacements,17)
+            self.assertEqual(p.projector.sequence,60)
+            self.clock=59.1
+            self.publish(dict(row,sequence=61,**change))
+            self.assertEqual(p.metrics_replacements,18)
+            self.assertEqual(p.steady_samples,0)
+
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
             row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,

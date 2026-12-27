@@ -879,6 +879,17 @@ def resource_snapshot(*,capture=interval_snapshot,observe=process_resources,expe
     return last,identity,resources
 
 
+def rss_trend(series):
+    """Compare four consecutive hourly medians, ignoring isolated spikes."""
+    if len(series)<16:
+        return None
+    tail=series[-16:]
+    medians=[sum(sorted(tail[i:i+4])[1:3])/2 for i in range(0,16,4)]
+    steps=[b-a for a,b in zip(medians,medians[1:])]
+    return dict(hourly_medians_kib=medians,change_kib=sum(steps),
+                sustained=min(steps)>=512 and sum(steps)>=4096)
+
+
 def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monotonic,sleep=time.sleep):
     """Fixed quarter-hour observations. Hold only bounded numeric data in RAM."""
     if type(hours) is not int or hours not in (1,24,48,72) or not re.fullmatch('[a-f0-9]{40}',expected or ''):
@@ -945,6 +956,11 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     trends={}
     for role in ('broker','supervisor'):
         trends[role]={}
+        trend=None if missed else rss_trend([r[role]['rss_kib'] for _,r in points])
+        if trend:
+            trends[role]['rss_recent']=trend
+            if trend['sustained']:
+                alerts.append(role+'_rss_sustained')
         for field in ('rss_kib','vsz_kib','open_descriptors'):
             series=[r[role][field] for _,r in points]
             trends[role][field]=dict(first=series[0],last=series[-1],peak=max(series),
@@ -978,6 +994,8 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs['tracked_scope']='Broker payload plus supervisor atomic JSON and both emit streams. Logical bytes only.'
     if all(k in totals for k in COMMANDS):
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
+        costs['command_calls_per_minute']={k:round(totals[k]*60/elapsed,3) for k in COMMANDS}
+        costs['most_frequent_command']=max(COMMANDS,key=totals.get) if any(totals[k] for k in COMMANDS) else None
     if elapsed<hours*3600-60:
         alerts.append('short_span')
     if cpu*100/elapsed>5:

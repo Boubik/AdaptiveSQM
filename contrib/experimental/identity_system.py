@@ -300,8 +300,15 @@ def reconcile(local,nss):
             raise IdentitySourceError('local_nss_mismatch')
     # Use NSS records for the normal lifecycle, but reject hidden local
     # aliases and memberships by including every distinct local record.
-    return (nu+[x for x in lu if x not in nu],
-            ng+[x for x in lg if x not in ng],extra)
+    # Preserve ordered NSS output and local duplicates. Membership order
+    # matters. Keep list equality for the small account sets common on routers.
+    if len(lu)+len(lg)<64:
+        return (nu+[x for x in lu if x not in nu],
+                ng+[x for x in lg if x not in ng],extra)
+    users=set(nu)
+    groups={(name,gid,tuple(members)) for name,gid,members in ng}
+    return (nu+[x for x in lu if x not in users],
+            ng+[x for x in lg if (x[0],x[1],tuple(x[2])) not in groups],extra)
 
 
 def used_ids(users,groups,configured):
@@ -429,7 +436,9 @@ class System:
         # Scope mode is read-only and never mutates the cached records.
         source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
         if self.configuration_scope is not None and self._local_digest==source:
-            local=copy_records(self._local_records)
+            # Config ownership reads only. Copy before reconcile when its
+            # result could expose a mutable local membership to the caller.
+            local=self._local_records
         else:
             local=source_step('local_parse',local_records,master,group)
         if self._observing:
@@ -467,6 +476,8 @@ class System:
             result=copy_records(cached[1])
         else:
             nss=source_step('nss_lookup',identity.system_records)
+            if local is self._local_records:
+                local=copy_records(local)
             result=source_step('local_nss_reconcile',reconcile,local,nss)
         if self._observing:
             if (source_step('master_recheck',read_fixed,MASTER,private=True,

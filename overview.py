@@ -41,7 +41,7 @@ def resource_rates(row):
     if not values:
         return None
     ms,cpu,payload,rss,route,shaper,echo=values
-    return dict(seconds=ms/1000,cpu=cpu/(10*ms),payload=payload*3600000/(ms*1048576),
+    return dict(seconds=ms/1000,payload_bytes=payload,cpu=cpu/(10*ms),payload=payload*3600000/(ms*1048576),
                 peak=rss/1024,route=route/(10*ms),shaper=shaper/(10*ms),echo=echo/(10*ms))
 
 

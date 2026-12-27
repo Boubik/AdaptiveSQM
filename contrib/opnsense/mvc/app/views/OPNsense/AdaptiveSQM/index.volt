@@ -192,6 +192,7 @@
             <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history" tabindex="0" aria-describedby="asqm-chart-help asqm-loss-chart-inspect"></svg><div id="asqm-loss-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
             <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history" tabindex="0" aria-describedby="asqm-chart-help asqm-variation-chart-inspect"></svg><div id="asqm-variation-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
         </div>
+        <p id="asqm-day-bytes" class="text-muted" hidden></p>
         <p id="asqm-advanced-empty" class="text-muted" hidden>No advanced measurements in this range. Earlier samples may not include these metrics.</p>
         <div class="table-responsive asqm-scroll">
             <table class="table table-condensed table-striped">
@@ -638,6 +639,22 @@ $(function () {
         }
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
+        // Sum measured bytes once per distinct archived bucket. No extrapolation.
+        var totalBytes=0, measuredSeconds=0;
+        if(rangeName()==="day"){
+            rows.forEach(function(r){
+                var v=r.diagnostics && r.diagnostics.resources;
+                if(v && Number.isSafeInteger(v.payload_bytes) && v.payload_bytes>=0 &&
+                   numeric(v.seconds) && v.seconds>0 && v.seconds<=3700){
+                    totalBytes+=v.payload_bytes;
+                    measuredSeconds+=v.seconds;
+                }
+            });
+        }
+        var showDay=measuredSeconds>0 && Number.isSafeInteger(totalBytes);
+        $("#asqm-day-bytes").prop("hidden",!showDay).text(showDay?
+            "Broker JSON + history in selected buckets: "+fmt(totalBytes/1048576)+" MiB over "+
+            fmt(measuredSeconds/3600)+" measured hours. Excludes logs, supervisor and storage overhead.":"");
         function activityChart(name,keys,labels,unit){
             var id="asqm-"+name+"-chart";
             var series=keys.map(function(key,i){
