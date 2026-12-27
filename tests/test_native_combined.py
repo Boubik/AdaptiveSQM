@@ -84,6 +84,14 @@ class CombinedTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     window.observe(None)
             self.assertEqual(verify.call_count,9)
+            adapter=Mock(window=window)
+            self.assertTrue(light.Light.anchored_shaper(adapter))
+            for t in (10.,-1.):
+                window.clock=lambda:t
+                self.assertFalse(light.Light.anchored_shaper(adapter))
+            window.clock=lambda:0.
+            window.left=0
+            self.assertFalse(light.Light.anchored_shaper(adapter))
 
 
     def test_core_snapshot_with_rules_preserves_verification_and_single_triplet(self):

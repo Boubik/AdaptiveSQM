@@ -450,7 +450,10 @@ class Publisher:
     def progress(self):
         self.selected()
         now=self.clock()
-        if self.metrics_interval==2 and 0<=now-self.last_heartbeat<3:
+        # Only settled healthy idle telemetry can extend the gap.
+        # The supervisor still checks the same 30-second deadline.
+        spacing=6 if self.quiet_samples==3 else 3
+        if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,
                                                     broker_pid=self.broker_pid))

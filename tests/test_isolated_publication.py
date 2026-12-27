@@ -318,7 +318,7 @@ class PublicationTests(unittest.TestCase):
                 for seq in range(1,61):
                     idle(seq)
                 self.assertEqual(self.publisher.metrics_replacements,8)
-                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),20)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),10)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)

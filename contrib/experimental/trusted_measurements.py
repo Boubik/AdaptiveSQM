@@ -634,7 +634,12 @@ class Collector:
             if self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:
-            self._state(rates,route_before=False,route_after=not native_boundary)
+            # Keep the independent CLI entry. On a healthy exit read
+            # rules, queues and schedulers again via the checked window.
+            fast_exit=native_boundary and quorum and adapter.anchored_shaper()
+            if self._state(rates,route_before=False,route_after=not native_boundary,
+                           load_adapter=adapter if fast_exit else None) is False:
+                return self.reject_load(rates,old)
             if native_boundary:
                 if not adapter.boundary_route(False):
                     return self.reject_load(rates,old)

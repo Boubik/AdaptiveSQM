@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False):
+def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -59,6 +59,10 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
         c.probes=Mock(wraps=c.probes)
         c.reader.route=Mock(wraps=c.reader.route)
         c.reader.snapshot=Mock(wraps=c.reader.snapshot)
+        # Exercise collector dispatch independently from compiled topology fixtures.
+        if exit_fixture:
+            adapter.anchored_shaper=lambda:True
+            adapter.measurement_snapshot=Mock(side_effect=lambda reader,rates:reader.snapshot())
         client=LocalClient()
         cycle=v.cycle(client,lambda:None)
         discarded=0
@@ -89,6 +93,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
+            if exit_fixture:
+                stats['adapter_snapshots']=adapter.measurement_snapshot.call_count
             return dict(stats,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
@@ -144,6 +150,14 @@ def compare_exits(count=1000):
                 entries=after['route_entries'],exits=after['route_exits'],cli_rechecks=after['route_entry_checks'])
 
 
+def compare_shaper_exits(count=1000):
+    row=replay(count=count,mixed=True,sparse=True,exit_fixture=True)
+    exits=row['adapter_snapshots']-row['load_rounds']
+    if exits<=0 or exits!=row['route_exits'] or row['fallbacks']:
+        raise ValueError('Fast shaper dispatch mismatch')
+    return dict(cycles=count,eligible_exits=exits,frames=row['controller_frames'])
+
+
 def compare_cadence(count=400):
     base=replay(count=count)
     fast=replay(count=count,sparse=True)
@@ -159,5 +173,5 @@ def compare_cadence(count=400):
 
 
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',shaper=compare_shaper_exits(),exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

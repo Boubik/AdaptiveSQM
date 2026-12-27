@@ -659,6 +659,13 @@ class TrialReportTests(unittest.TestCase):
         raw=(json.dumps(before)+chr(10)+json.dumps(after)+chr(10)).encode()
         result=trial.compare_stream(io.BytesIO(raw))
         self.assertEqual(result['cpu_change_percent'],-25.)
+        self.assertNotIn('heartbeat_per_minute',result['delta'])
+        a=dict(before,publication=dict(metrics_replacements=30,heartbeat_replacements=40))
+        b=dict(after,publication=dict(metrics_replacements=30,heartbeat_replacements=20),cpu_seconds=7)
+        pair=trial.compare_intervals(a,b)
+        self.assertEqual(pair['delta']['heartbeat_per_minute'],-10)
+        self.assertEqual(pair['increases_over_10_percent'],['cpu_ms_per_sample'])
+        self.assertIsNone(trial.compare_intervals(a,dict(b,writes=1))['increases_over_10_percent'])
         for change in (dict(writes=2),dict(interval_seconds=30),dict(traffic_sample_mean_mbps=[180.,5.])):
             self.assertIsNone(trial.compare_intervals(before,dict(after,**change))['cpu_change_percent'])
         for bad in (raw+raw,raw[:10],b'x'*70000):

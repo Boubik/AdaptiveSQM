@@ -117,7 +117,7 @@ class RuleWindow:
 
     def observe(self,persistent):
         now=self.clock()
-        check=not self.left or now>=self.until
+        check=not self.left or not 0<self.until-now<=10
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
         if check:
@@ -256,12 +256,15 @@ class Light:
         finally:
             self.account_cpu('echo_cpu_us',start)
 
+    def route_due(self):
+        now=self.counter.clock()
+        return (self.route_reference is None or self.entry_count>=9 or
+                not 0<=now-self.route_reference<10)
+
     def boundary_route(self,entry):
         # Only non-forced, compact, read-only polls. Bound both elapsed
         # time and observation count between independent CLI comparisons.
-        now=self.counter.clock()
-        verify=entry and (self.route_reference is None or self.entry_count>=9 or
-                         not 0<=now-self.route_reference<10)
+        verify=entry and self.route_due()
         if not self.load_route(verify):
             return False
         if entry:
@@ -346,12 +349,16 @@ class Light:
 
     def begin_load(self,minimum,now):
         verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
+        # A recent CLI comparison of the same paths in another mode
+        # can cover this entry. Counter cadence remains independent.
+        shared=self.sparse and self.native_address
+        route_check=self.route_due() if shared else verify
         # On reference rounds CLI follows route verification and the
         # upper guard is a new read. Fast intermediate rounds use the
         # fused counter directly, with both route boundaries still required.
         if self.native_address and callable(getattr(type(self.reader),'collect_link',None)):
-            self.fuse_next=verify
-        elif not self.load_route(verify):
+            self.fuse_next=route_check
+        elif not self.load_route(route_check):
             return None
         try:
             start=time.monotonic_ns() if self.window else 0
@@ -370,11 +377,19 @@ class Light:
         if self.counter.index!=self.route_index:
             self.disable('wan')
             return None
+        if shared and not route_check:
+            self.entry_count+=1
         if verify:
             self.load_at=now
             self.load_count=0
         self.validate=False
         return values
+
+    def anchored_shaper(self):
+        # Only a complete, still current topology reference is eligible.
+        w=self.window
+        return (w is not None and w.shaper is not None and w.anchor is not None
+                and w.left>0 and 0<w.until-w.clock()<=10)
 
     def measurement_snapshot(self,reader,rates=None):
         if not self.window:

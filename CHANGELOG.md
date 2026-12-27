@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc9 — development candidate
+- Share recent route comparisons across fast load and compact boundaries. Keep fresh kernel reads and independent counter verification.
+- Recheck eligible full observation exits with the anchored native IPFW window after a strict CLI shaper entry.
+- Space settled idle heartbeats six seconds apart and flag cost increases in comparable offline reports.
+
 ## 1.19.0-rc8 — development candidate
 - Use fresh native routes at eligible compact measurement boundaries with periodic CLI comparisons. Retain strict write and recovery checks.
 - Reduce repeated address parsing, identity copying and topology scratch allocation.

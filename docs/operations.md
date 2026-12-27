@@ -656,6 +656,28 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc9 shared route checks
+
+Use the single checkout and stopped acceptance procedure below with the RC9 commit.
+Repeat fast opt-in after installation. Keep the existing checkout on the installed version
+while collecting the baseline. Compare compact idle, mixed and sustained reports separately.
+
+Fast load entries can use a successful CLI route comparison from a recent boundary or
+telemetry observation. Each entry still looks up all targets in the kernel. A ten-second
+deadline, nine counted entries or a backwards clock force another comparison. Counter
+reference scheduling remains independent. Healthy eligible boundaries keep the CLI
+shaper entry and can use a fresh native exit within an established topology window.
+Stale or absent windows use CLI. A mismatch retires the adapter and drops the sample.
+The offline shaper replay counts eligible dispatches using a fixture, not actual savings.
+
+Continuous mode spaces routine heartbeats six seconds apart after three healthy idle
+samples and returns to three seconds on activity. Session selection, rebase, metrics
+wakeup, history, supervisor timeout and recovery writes retain their existing rules.
+Compare heartbeat replacements only when both reports supply them. The offline
+increases_over_10_percent list flags higher CPU per sample, commands per sample and
+publication rates for investigation. Null means the workloads did not qualify.
+This heuristic does not establish a regression or approve deployment.
+
 ### 1.19.0-rc8 route and publication trial
 
 Follow the RC7 stopped checks below with the RC8 commit and renew fast consent after installation.

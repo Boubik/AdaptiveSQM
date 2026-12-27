@@ -895,7 +895,12 @@ def compare_intervals(first,second):
         metrics=scalar(row['publication']['metrics_replacements'])
         if metrics>samples:
             raise ValueError('Invalid publication')
-        return dict(version=row['installed_version'],commit=row['installed_commit'],seconds=seconds,
+        heartbeat=row['publication'].get('heartbeat_replacements')
+        return dict(heartbeat_per_minute=None if heartbeat is None else round(scalar(heartbeat)*60/seconds,2),
+            netstat_per_sample=round(counts['netstat']/samples,4),
+            ifconfig_per_sample=round(counts['ifconfig']/samples,4),
+            ping_per_sample=round(counts['ping']/samples,4),
+            version=row['installed_version'],commit=row['installed_commit'],seconds=seconds,
             mean_mbps=[scalar(v,100000) for v in traffic],
             telemetry_pct=scalar(row['observation']['telemetry_only_percent'],100),
             cpu_ms_per_sample=round(1000*scalar(row['cpu_seconds'])/samples,4),
@@ -922,7 +927,16 @@ def compare_intervals(first,second):
         flags.append('low_cadence')
     fields=('cpu_ms_per_sample','commands_per_sample','route_per_sample','ipfw_per_sample',
             'samples_per_minute','metrics_per_minute')
+    fields+=('netstat_per_sample','ifconfig_per_sample','ping_per_sample')
+    if None not in (a['heartbeat_per_minute'],b['heartbeat_per_minute']):
+        fields+=('heartbeat_per_minute',)
+    alerts=[]
+    if not flags:
+        for field in ('cpu_ms_per_sample','commands_per_sample','metrics_per_minute','heartbeat_per_minute'):
+            if field in fields and b[field]>1.1*a[field]:
+                alerts.append(field)
     return dict(schema=1,ok=True,before=a,after=b,review=flags,
+        increases_over_10_percent=None if flags else alerts,
         delta={k:round(b[k]-a[k],4) for k in fields},
         cpu_change_percent=None if flags or not a['cpu_ms_per_sample'] else
             round((b['cpu_ms_per_sample']/a['cpu_ms_per_sample']-1)*100,2),

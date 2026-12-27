@@ -482,7 +482,8 @@ class LightIntegrationTests(unittest.TestCase):
             self.assertFalse(light.requested(state,cfg,b'c',b'r',b'other'))
 
     def test_sparse_load_retains_frames_and_fault_rejection(self):
-        from virtual_native_load import compare_cadence,replay,compare_exits
+        from virtual_native_load import compare_cadence,replay,compare_exits,compare_shaper_exits
+        self.assertGreater(compare_shaper_exits(300)['eligible_exits'],0)
         self.assertGreater(compare_exits(300)['saved_route_commands'],0)
         result=compare_cadence(120)
         self.assertLess(result['fast_calls'],result['reference_calls']*.6)

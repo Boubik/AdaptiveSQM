@@ -87,6 +87,10 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertTrue(adapter.boundary_route(True))
                 self.assertTrue(adapter.boundary_route(False))
             self.assertEqual(cli.call_count,6)
+            adapter.counter.clock.return_value=0.
+            self.assertTrue(adapter.route_due())
+            adapter.counter.clock.return_value=10.99
+            self.assertFalse(adapter.route_due())
             adapter.counter.clock.return_value=11.
             self.assertTrue(adapter.boundary_route(True))
             self.assertEqual(cli.call_count,9)
