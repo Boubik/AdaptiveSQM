@@ -27,12 +27,11 @@ import native_rule_shadow as rules
 import native_queue_shadow as queue
 from native_counter_source import WanReader
 
-from native_counter_source import ShaperReader
+from native_counter_source import ShaperReader, BatchReader, batch_source
 
 READERS=(('counter',counter.SOURCE,WanReader),
          ('route',route.SOURCE,route.RouteReader),
-         ('shaper',topology.SOURCE,ShaperReader),
-         ('fq',fq.SOURCE,fq.FqReader),
+         ('shaper',topology.SOURCE,BatchReader),
          ('rules',rules.SOURCE,rules.RuleReader))
 
 
@@ -40,6 +39,8 @@ def build(directory):
     readers={}
     for name,source,wrapper in READERS:
         data=shadow.read_source(source)
+        if wrapper is BatchReader:
+            data=batch_source(data,shadow.read_source(fq.SOURCE))
         path=directory/(name+'.c')
         library=directory/(name+'.so')
         path.write_bytes(data)
@@ -61,12 +62,17 @@ def cli(iface,targets):
 
 
 def native(readers,iface,targets,live):
-    rates,parameters=readers['shaper'].collect(live[0],topology.selected_queues(live))
+    result=readers['shaper'].collect(live[0],topology.selected_queues(live))
+    if 'fq' in readers:
+        rates,parameters=result
+        params=readers['fq'].collect(live[0])
+    else:
+        rates,parameters,params=result
     counters,addresses=readers['counter'].collect_link(iface)
     return dict(routes=readers['route'].collect_set(tuple(targets)),
                 addresses=addresses,counters=counters,
                 rates=rates,
-                fq=readers['fq'].collect(live[0]),
+                fq=params,
                 rules=readers['rules'].collect(live,iface),
                 queues=parameters)
 
@@ -173,6 +179,7 @@ def collect(count,burst=1,*,held_lease=None):
                         fast_pair_only=len(epoch[5])==2,native_samples=count*burst,native_cpu_ms=counter.timing(cpu_times),
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
+                        dummynet_sockets_per_read=1,fq_parameter_queries_per_read=2,
                         selected_queue_semantics=True,note='Only selected plain queue rules are checked semantically. No write authority.')
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:

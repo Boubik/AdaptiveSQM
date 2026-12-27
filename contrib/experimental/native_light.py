@@ -4,7 +4,7 @@ from ipaddress import IPv4Address
 import re
 import time
 import hashlib
-from native_counter_source import RuleReader, cli_rules, parity, ShaperReader, FqReader, ShaperGuard
+from native_counter_source import RuleReader, cli_rules, parity, BatchReader, batch_source, ShaperGuard
 import json
 import subprocess
 
@@ -64,9 +64,9 @@ def prepare(source,config,state,guard,stats=None,route_source=None,rule_source=N
                     rules=None
                     if mode=='fast':
                         libs=[stack.enter_context(counter_library(part,digest(part),guard,continuous=True))
-                              for part in rule_source]
+                              for part in (rule_source[0],batch_source(*rule_source[1:]))]
                         rules=RuleReader(libs[0])
-                        rules.inventory=(ShaperReader(libs[1]),FqReader(libs[2]))
+                        rules.inventory=(BatchReader(libs[1]),None)
                         mode='load'
                     if mode=='load':
                         source=combined_source(source,route_source)

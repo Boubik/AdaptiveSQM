@@ -383,8 +383,13 @@ class Publisher:
             if self.metrics_interval==2:
                 activity=[point[0],own.ru_inblock+child.ru_inblock,own.ru_oublock+child.ru_oublock,
                           self.light_stats.get('fallbacks',0),self.light_stats.get('recoveries',0)]
+                if 'shaper_fast_reads' in self.light_stats:
+                    activity.extend(self.light_stats.get(k,0) for k in
+                                    ('rounds','load_rounds','rule_reads','shaper_fast_reads'))
                 if self.activity_point is not None:
                     diff=[b-a for a,b in zip(self.activity_point,activity)]
+                    if min(diff[5:],default=0)<0:
+                        diff=diff[:5]
                     if 0<diff[0]<=90000 and min(diff)>=0:
                         history['activity_window']=diff
                 self.activity_point=activity

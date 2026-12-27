@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc6 — development candidate
+
+* Fast mode and combined shadow share a single short-lived Dummynet socket and ABI call across scheduler, queue and both FQ-CoDel parameter reads. Suppress partial output on any failure.
+* Reuse the compact history encoder and omit empty latency windows. Keep checkpoint frequency, durability and retention unchanged.
+* Plot native and load rounds, rule and fast shaper reads per minute. Flag regressions in complete watch comparisons.
+
 ## 1.20.0-rc5 — development candidate
 - Reuse fixed IPFW input templates and validate fresh native rows against the bounded reference.
 - Avoid redundant account copies within an observation and index larger NSS inventories.

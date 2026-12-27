@@ -656,6 +656,17 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc6 Dummynet trial
+
+Leave an existing watch running against its original checkout. In a later stopped maintenance window run
+`python3 -B scripts/native_combined_shadow.py --samples 5 --burst 5`
+and the stopped candidate suite before a trial. Check selected queue parity and no unexpected rounding. Fast mode requires renewed opt-in after native source changes.
+The batch uses one socket for two inventory dumps and two FQ-CoDel queries. These are sequential, not an atomic kernel snapshot. CLI parity, drift checks and separate write verification remain mandatory. A failed query invalidates the batch.
+Advanced charts report counts per measured minute. Rule and fast shaper series overlap. Mixed legacy windows omit the new series.
+Compare equal complete watches with `cat before.json after.json | python3 -B scripts/native_trial_report.py --compare-watches`.
+Review cost increases above 15% (CPU also above 0.5 percentage points), or a cadence drop above 10%. Match traffic and VM load before drawing conclusions. File payload excludes filesystem amplification.
+The daily archive still checkpoints every 15 observed minutes in continuous mode. Empty latency windows are absent, populated values including zero are preserved.
+
 ### 1.20.0-rc5 steady load trial
 
 Keep the existing trial checkout unchanged until the running watch has finished.

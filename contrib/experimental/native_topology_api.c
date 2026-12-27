@@ -254,8 +254,12 @@ get_dump(int fd,uint8_t subtype,unsigned char *buf,socklen_t *len)
 }
 
 static int
-read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],int64_t *parameters)
+read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],int64_t *parameters,uint64_t *fq)
 {
+#ifndef ASQM_BATCH
+    if (fq)
+        return -1;
+#endif
     const uint32_t ids[2]={down,up},queues[2]={dq,uq};
     if (!out || !valid_ids(ids) || !valid_ids(queues))
         return -1;
@@ -274,6 +278,10 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
             if (get_dump(fd,DN_FS,buf,&len)==0)
                 result=finish_dump(rates,buf,len,ids,queues,out,parameters);
         }
+#ifdef ASQM_BATCH
+        if (!result && fq)
+            result=read_fq_fd(fd,down,up,fq);
+#endif
         close(fd);
     }
     free(buf);
@@ -283,8 +291,27 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
 EXPORT int
 asqm_read_topology(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2])
 {
-    return read_shaper(down,up,dq,uq,out,NULL);
+    return read_shaper(down,up,dq,uq,out,NULL,NULL);
 }
+
+#ifdef ASQM_BATCH
+EXPORT uint32_t asqm_batch_abi(void) { return 1; }
+
+/* Four sequential reads on one descriptor. Publish only a complete pair. */
+EXPORT int asqm_read_batch(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,
+    uint64_t out[2],int64_t parameters[2*QUEUE_WIDTH],uint64_t fq[12])
+{
+    uint64_t rates[2],params[12];
+    int64_t queues[2*QUEUE_WIDTH];
+    if (!out || !parameters || !fq ||
+        read_shaper(down,up,dq,uq,rates,queues,params)!=0)
+        return -1;
+    memcpy(out,rates,sizeof(rates));
+    memcpy(parameters,queues,sizeof(queues));
+    memcpy(fq,params,sizeof(params));
+    return 0;
+}
+#endif
 
 EXPORT uint32_t asqm_shaper_abi(void) { return 1; }
 
@@ -294,6 +321,6 @@ asqm_read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,
 {
     if (!parameters)
         return -1;
-    return read_shaper(down,up,dq,uq,out,parameters);
+    return read_shaper(down,up,dq,uq,out,parameters,NULL);
 }
 #endif

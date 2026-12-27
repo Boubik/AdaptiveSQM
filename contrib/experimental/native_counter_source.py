@@ -629,18 +629,25 @@ def queue_checked(row):
     return tuple(row)
 
 
+def batch_source(topology,fq):
+    return b'#define ASQM_BATCH 1\n'+fq+b'\n'+topology
+
+
 class ShaperReader:
     """One scheduler dump and one queue dump, with no partial publication."""
+    batch=False
     def __init__(self,library):
         self.library=library
-        abi=library.asqm_shaper_abi
+        abi=library.asqm_batch_abi if self.batch else library.asqm_shaper_abi
         abi.argtypes=[]
         abi.restype=ctypes.c_uint32
         if abi()!=1:
             raise ValueError('Combined shaper ABI mismatch')
-        self.read=library.asqm_read_shaper
+        self.read=library.asqm_read_batch if self.batch else library.asqm_read_shaper
         self.read.argtypes=[ctypes.c_uint32]*4+[
             ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_int64)]
+        if self.batch:
+            self.read.argtypes=self.read.argtypes+[ctypes.POINTER(ctypes.c_uint64)]
         self.read.restype=ctypes.c_int
 
     def collect(self,ids,queues):
@@ -648,10 +655,18 @@ class ShaperReader:
             raise ValueError('Invalid selected shaper')
         rates=(ctypes.c_uint64*2)()
         parameters=(ctypes.c_int64*14)()
-        if self.read(*ids,*queues,rates,parameters)!=0 or not all(0<v<2**32 for v in rates):
+        extra=((ctypes.c_uint64*12)(),) if self.batch else ()
+        if self.read(*ids,*queues,rates,parameters,*extra)!=0 or not all(0<v<2**32 for v in rates):
             raise ValueError('Combined shaper observation refused')
-        return (dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
+        result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
                 (queue_checked(parameters[:7]),queue_checked(parameters[7:])))
+        if self.batch:
+            return (*result,(fq_checked(extra[0][:6]),fq_checked(extra[0][6:])))
+        return result
+
+
+class BatchReader(ShaperReader):
+    batch=True
 
 
 class ShaperGuard:
@@ -661,8 +676,12 @@ class ShaperGuard:
         self.anchor=None
 
     def check(self,live,reference):
-        rates,queues=self.shaper.collect(live[0],selected_queues(live))
-        fq=self.fq.collect(live[0])
+        result=self.shaper.collect(live[0],selected_queues(live))
+        if self.fq is None:
+            rates,queues,fq=result
+        else:
+            rates,queues=result
+            fq=self.fq.collect(live[0])
         if tuple(rates['bps'])!=tuple(round(v*1000000) for v in live[1]):
             raise ValueError('Native bandwidth differs from verified rate')
         key=(live[0],live[2],queues,fq)

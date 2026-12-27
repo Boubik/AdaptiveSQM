@@ -172,6 +172,18 @@
                 <svg class="asqm-graph" id="asqm-block-chart" viewBox="0 0 720 210" role="img" aria-label="Block I/O per minute" tabindex="0" aria-describedby="asqm-chart-help asqm-block-chart-inspect"></svg>
                 <div id="asqm-block-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
+            <div class="col-md-6" id="asqm-rounds-panel" hidden><div class="asqm-card">
+                <h4>Native measurement rounds</h4><p>Per measured minute · gaps are unknown</p>
+                <p><span style="color:#428bca">■ All rounds</span> · <span style="color:#18a999">■ Load rounds</span></p>
+                <svg class="asqm-graph" id="asqm-rounds-chart" viewBox="0 0 720 210" role="img" aria-label="Native measurement rounds" tabindex="0" aria-describedby="asqm-chart-help asqm-rounds-chart-inspect"></svg>
+                <div id="asqm-rounds-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
+            <div class="col-md-6" id="asqm-rules-panel" hidden><div class="asqm-card">
+                <h4>Native IPFW reads</h4><p>Per measured minute · gaps are unknown</p>
+                <p><span style="color:#428bca">■ Rule reads</span> · <span style="color:#18a999">■ Fast shaper reads</span></p>
+                <svg class="asqm-graph" id="asqm-rules-chart" viewBox="0 0 720 210" role="img" aria-label="Native IPFW reads" tabindex="0" aria-describedby="asqm-chart-help asqm-rules-chart-inspect"></svg>
+                <div id="asqm-rules-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
             <div class="col-md-6" id="asqm-returns-panel" hidden><div class="asqm-card">
                 <h4>Native fallback and recovery</h4><p>Events per measured window · gaps are unknown</p>
                 <p><span style="color:#428bca">■ Fallback</span> · <span style="color:#18a999">■ Recovery</span></p>
@@ -667,6 +679,8 @@ $(function () {
             else{delete inspections[id];clearInspection(id,false);}
             return available;
         }
+        var roundsGraph=activityChart("rounds",["rounds","load"],["All rounds","Load rounds"],"/min");
+        var rulesGraph=activityChart("rules",["rules","fast"],["Rule reads","Fast shaper reads"],"/min");
         var blocks=activityChart("block",["inputs","outputs"],["Input","Output"],"/min");
         var returns=activityChart("returns",["fallbacks","recoveries"],["Fallback","Recovery"],"events");
         var adapters=["route","shaper","echo"].map(function(key,i){
@@ -683,7 +697,7 @@ $(function () {
         var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;},"CPU average","%");
         var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;},"ICMP non-response","%");
         var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;},"RTT variation","ms");
-        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || cost_payload || adapterData || blocks || returns);
+        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || cost_payload || roundsGraph || rulesGraph || adapterData || blocks || returns);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
@@ -748,7 +762,7 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
-    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-adapter-chart","asqm-block-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
+    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
     chartIds.forEach(bindInspection);
     $("#asqm-advanced").on("toggle",function(){
         if(advancedOpen()){history(lastRows,historyAvailable,true);}

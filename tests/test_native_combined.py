@@ -290,3 +290,77 @@ class CombinedTests(unittest.TestCase):
                     patch.object(combined.ctypes,'CDLL',return_value='library'):
                 self.assertEqual(combined.build(root),{'counter':'reader'})
                 wrapper.assert_called_once_with('library')
+
+
+class BatchTests(unittest.TestCase):
+    def test_one_socket_four_queries_no_partial_results(self):
+        import ctypes as c
+        import re, shutil, subprocess, tempfile
+        from test_native_topology import dump,group,fs
+        cc=shutil.which('cc')
+        if not cc:
+            self.skipTest('requires C compiler')
+        assets=ROOT/'contrib/experimental'
+        source=combined.batch_source(*(assets.joinpath('native_'+name+'_api.c').read_bytes()
+                                       for name in ('topology','fq'))).decode()
+        source=re.sub(r'^#include <(?:sys|net|netinet)/.*$','',source,flags=re.M)
+        prefix="""
+#include "native_topology_fixture.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <string.h>
+#define DN_API_VERSION 12500000u
+#define DN_SCH_PARAMS 139
+#ifndef IP_DUMMYNET3
+#define IP_DUMMYNET3 123
+#endif
+struct dn_extra_parms { struct dn_id oid; char name[16]; uint32_t nr; int64_t par[10]; };
+"""
+        for name,data in [('sched',dump(3,group(10,100)+group(20,200,30000000))),
+                          ('flows',dump(2,[fs(100,10),fs(200,20)]))]:
+            prefix+='static const unsigned char '+name+'[]={'+','.join(map(str,data))+'};\n'
+        prefix+="""
+int opens,closes,reads,fail_at;
+#define socket(a,b,c) (opens++,reads=0,42)
+#define close(fd) do { if ((fd)==42) closes++; } while(0)
+#define getsockopt(a,b,c,d,e) query(a,d,e)
+static int query(int fd,void *data,socklen_t *len) {
+    struct dn_id *req=data;
+    ++reads;
+    if(fd!=42 || reads==fail_at || req->type!=DN_CMD_GET ||
+       req->subtype!=(reads==1?DN_SCH:reads==2?DN_FS:DN_SCH_PARAMS)) return -1;
+    if(reads<=2) {
+        *len=reads==1?sizeof(sched):sizeof(flows);
+        memcpy(data,reads==1?sched:flows,*len);
+    } else {
+        struct dn_extra_parms *ep=data;
+        if(ep->nr!=(reads==3?10u:20u)) return -1;
+        strcpy(ep->name,"FQ_CODEL");
+        int64_t params[]={5000,100000,1,1492,1024,1024};
+        memcpy(ep->par,params,sizeof(params));
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            lib=Path(tmp)/'batch.so'
+            subprocess.run([cc,'-std=gnu11','-Wall','-Wextra','-Werror','-shared','-fPIC',
+                            '-I',str(ROOT/'tests/fixtures'),'-x','c','-','-o',str(lib)],
+                           input=prefix+source,text=True,check=True)
+            dll=c.CDLL(str(lib))
+            reader=combined.BatchReader(dll)
+            def value(key):
+                return c.c_int.in_dll(dll,key)
+            for i in range(1,5):
+                value('fail_at').value=i
+                buffers=[(t*n)(*([91]*n)) for t,n in ((c.c_uint64,2),(c.c_int64,14),(c.c_uint64,12))]
+                self.assertEqual(reader.read(10,20,100,200,*buffers),-1)
+                self.assertTrue(all(set(buf)=={91} for buf in buffers))
+                self.assertEqual(value('reads').value,i)
+            value('fail_at').value=0
+            rates,queues,params=reader.collect((10,20),(100,200))
+            self.assertEqual(rates['bps'],[155000000,30000000])
+            self.assertEqual(len(queues),2)
+            self.assertEqual(params,((5000,100000,1,1492,1024,1024),)*2)
+            self.assertEqual([value(k).value for k in ('opens','closes','reads')],[5,5,4])

@@ -17,7 +17,7 @@
 #define EXPORT __attribute__((visibility("default")))
 
 static int
-decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6])
+fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6])
 {
     if (!ep || !out || !id || id>=DN_MAX_ID || len!=sizeof(*ep) ||
         ep->oid.len!=sizeof(*ep) || ep->oid.type!=DN_CMD_GET ||
@@ -46,19 +46,16 @@ EXPORT int fixture_fq(const unsigned char *buf,size_t len,uint32_t id,uint64_t o
     if (!buf || len!=sizeof(ep))
         return -1;
     memcpy(&ep,buf,sizeof(ep));
-    return decode(&ep,len,id,out);
+    return fq_decode(&ep,len,id,out);
 }
 #else
-EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
+static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
 {
     if (!out || !first || !second || first==second ||
         first>=DN_MAX_ID || second>=DN_MAX_ID)
         return -1;
     uint32_t ids[2]={first,second};
     uint64_t rows[12];
-    int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
-    if (fd<0)
-        return -1;
     int result=-1;
     for (unsigned i=0;i<2;++i) {
         struct dn_extra_parms ep={0};
@@ -69,12 +66,21 @@ EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
         ep.nr=ids[i];
         socklen_t len=sizeof(ep);
         if (getsockopt(fd,IPPROTO_IP,IP_DUMMYNET3,&ep,&len)!=0 ||
-            decode(&ep,len,ids[i],rows+6*i)!=0)
+            fq_decode(&ep,len,ids[i],rows+6*i)!=0)
             goto done;
     }
     memcpy(out,rows,sizeof(rows));
     result=0;
 done:
+    return result;
+}
+
+EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
+{
+    int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
+    if (fd<0)
+        return -1;
+    int result=read_fq_fd(fd,first,second,out);
     close(fd);
     return result;
 }

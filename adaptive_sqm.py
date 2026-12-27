@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc5"
+VERSION = "1.20.0-rc6"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2264,8 +2264,9 @@ def history_file(path, flags):
 
 def activity_window(row):
     # Measured milliseconds, broker+reaped block input/output, falls, returns.
+    # Optional cumulative deltas for native rounds, load, rule and fast reads.
     v=row.get('activity_window')
-    if (type(v) is list and len(v)==5 and all(type(n) is int and 0<=n<2**53 for n in v)
+    if (type(v) is list and len(v) in (5,9) and all(type(n) is int and 0<=n<2**53 for n in v)
             and 0<v[0]<=3700000):
         return v.copy()
 
@@ -2283,6 +2284,7 @@ def resource_window(row):
 def merge_resources(previous,item):
     old,new=activity_window(previous),activity_window(item)
     if old:
+        # Mixed generations retain common counters without diluting coverage.
         total=[a+b for a,b in zip(old,new)] if new else old
         item.pop('activity_window',None)
         if activity_window({'activity_window':total}):
@@ -2299,6 +2301,9 @@ def merge_resources(previous,item):
         item['resource_window']=merged
 
 
+_history_encode=json.JSONEncoder(separators=(',',':'),allow_nan=False).encode
+
+
 def history_record(sample):
     # Only selected numerical measurements; no config XML, route or journal.
     row={key:sample[key] for key in (
@@ -2309,6 +2314,8 @@ def history_record(sample):
         'subprocess_calls_total')}
     windows=sample.get('latency_windows',{})
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
+    if not any(v is not None for v in row['latency_windows'].values()):
+        del row['latency_windows']
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
     row['probe_stats']=sample.get('probe_stats',{})
     activity=activity_window(sample)
@@ -2326,7 +2333,7 @@ def append_history(state, sample):
     state=Path(state)
     path=state/'history.jsonl'
     previous=state/'history.previous.jsonl'
-    data=(json.dumps(history_record(sample),separators=(',',':'),allow_nan=False)+'\n').encode()
+    data=(_history_encode(history_record(sample))+'\n').encode()
     if len(data)>4096:
         raise ValueError('History record too large')
     fd=history_file(path,os.O_WRONLY|os.O_CREAT|os.O_APPEND)
@@ -2608,7 +2615,7 @@ def _append_archive_day(state,day,observations):
         fd=history_file(old,os.O_RDONLY)
         os.close(fd)
     # Validate and serialize the replacement before removing any history.
-    data=json.dumps(doc,separators=(',',':'),allow_nan=False).encode('utf-8')
+    data=_history_encode(doc).encode('utf-8')
     if len(data)>ARCHIVE_BYTES:
         raise ValueError('Archive day exceeds size bound')
     # Trim before creating a new document to keep the file count bounded.

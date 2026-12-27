@@ -157,7 +157,7 @@ class HistoryTests(unittest.TestCase):
             a=sqm.HistoryAggregate()
             a.add([1.,2.],[200.,41.])
             row=dict(sample(100),aggregate=a.summary())
-            with patch.object(sqm.json,'dumps',wraps=json.dumps) as encode, \
+            with patch.object(sqm,'_history_encode',wraps=sqm._history_encode) as encode, \
                     patch.object(sqm.os,'fsync') as sync:
                 sqm.append_archive(d,row)
                 self.assertEqual(encode.call_count,1)
@@ -181,6 +181,18 @@ class HistoryTests(unittest.TestCase):
                 peak=15,route=1,shaper=0,echo=0))
             for bad in ([True]*7,[0]*7,[],None):
                 self.assertIsNone(overview.resource_rates(dict(resource_window=bad)))
+
+    def test_sparse_history_and_mixed_activity_versions(self):
+        import overview
+        row=sample(1)
+        self.assertNotIn('latency_windows',sqm.history_record(dict(row,latency_windows={})))
+        self.assertEqual(sqm.history_record(dict(row,latency_windows={'rtt_p90_10s':0}))['latency_windows']['rtt_p90_10s'],0)
+        new=dict(activity_window=[30000,1,1,0,0,25,10,9,7])
+        self.assertEqual(overview.activity_rates(new)['fast'],14)
+        sqm.merge_resources(new.copy(),new)
+        self.assertEqual(overview.activity_rates(new)['load'],20)
+        sqm.merge_resources(dict(activity_window=[60000,1,1,0,0]),new)
+        self.assertNotIn('load',overview.activity_rates(new))
 
     def test_archive_batch_matches_individual_observations_and_reduces_syncs(self):
         with tempfile.TemporaryDirectory() as batched, tempfile.TemporaryDirectory() as individual:

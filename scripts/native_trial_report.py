@@ -1147,9 +1147,16 @@ def compare_watches(first,second):
     a,b=summary(first),summary(second)
     if first['hours']!=second['hours']:
         raise ValueError('Watch durations differ')
-    return dict(schema=1,ok=True,hours=first['hours'],
+    regressions=[]
+    for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
+                'broker_payload_mib_per_hour','tracked_mib_per_hour'):
+        if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
+            regressions.append(key)
+    if b['samples_per_minute']<.9*a['samples_per_minute']:
+        regressions.append('samples_per_minute')
+    return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         versions=[r['installed_version'] for r in (first,second)],
-        review_required=any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
+        review_required=bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
         commits=[r['installed_commit'] for r in (first,second)],
         relative_percent={k:round((b[k]-a[k])*100/a[k],3) for k in a if k in b and a[k]>0},
         before=a,after=b,delta={k:round(b[k]-a[k],4) for k in a if k in b},

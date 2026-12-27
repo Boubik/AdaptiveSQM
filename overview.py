@@ -31,9 +31,12 @@ def ratio(a,b):
 def activity_rates(row):
     v=sqm.activity_window(row)
     if v:
-        ms,reads,writes,falls,returns=v
-        return dict(seconds=ms/1000,inputs=reads*60000/ms,outputs=writes*60000/ms,
+        ms,reads,writes,falls,returns=v[:5]
+        out=dict(seconds=ms/1000,inputs=reads*60000/ms,outputs=writes*60000/ms,
                     fallbacks=falls,recoveries=returns)
+        if len(v)==9:
+            out.update({k:n*60000/ms for k,n in zip(('rounds','load','rules','fast'),v[5:])})
+        return out
 
 
 def resource_rates(row):

@@ -788,6 +788,12 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('broker_payload_mib_per_hour',result['delta'])
         self.assertEqual(result['relative_percent']['cpu_percent_one_core'],-25)
         self.assertEqual(result['commits'],['a'*40,'b'*40])
+        self.assertEqual(result['regressions'],[])
+        worse=trial.compare_watches(a,dict(b,cpu_percent_one_core=5,samples_per_minute=49))
+        self.assertEqual(worse['regressions'],['cpu_percent_one_core','samples_per_minute'])
+        self.assertTrue(worse['review_required'])
+        self.assertEqual(trial.compare_watches(b,dict(b,watch_costs=dict(
+            broker_payload_mib_per_hour=6)))['regressions'],['broker_payload_mib_per_hour'])
         for change in (dict(missed=1),dict(hours=24,observations=97),dict(alerts=['short_span']),
                        dict(cpu_percent_one_core=True),dict(watch_costs=dict(cpu_ms_per_sample=-1))):
             with self.assertRaises(ValueError):
