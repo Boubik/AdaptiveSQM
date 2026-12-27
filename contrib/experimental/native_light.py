@@ -622,9 +622,17 @@ class Light:
             self.reader=None
             if self.stats is not None and self.stats['state'] in ('active','waiting'):
                 self.stats['state']='waiting'
-            if self.echo is not None:
-                self.echo.retire()
-            self.stack.close()
+            self.release_echo()
+
+    def release_echo(self):
+        # Drop ownership first. Close every socket even if retirement fails.
+        echo,self.echo=self.echo,None
+        stack,self.stack=self.stack,ExitStack()
+        try:
+            if echo is not None:
+                echo.retire()
+        finally:
+            stack.close()
 
     def disable(self,reason,stage=None):
         if not self.closed:
@@ -664,11 +672,7 @@ class Light:
                 manager.collector.native_light is not self or self.closed):
             self.disable('echo')
             return
-        if self.echo is not None:
-            self.echo.retire()
-        self.echo=None
-        self.stack.close()
-        self.stack=ExitStack()
+        self.release_echo()
         self.stats['fallbacks']+=1
         self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=transport_kind(exc))
         manager.failed(self,'transport')

@@ -491,6 +491,21 @@ class LightIntegrationTests(unittest.TestCase):
             self.assertEqual(light.requested(state,cfg,b'c',b'r',(b'ipfw',b'topo',b'fq')),'fast')
             self.assertFalse(light.requested(state,cfg,b'c',b'r',b'other'))
 
+    def test_release_echo_closes_descriptors_even_on_retire_error(self):
+        from native_light import Light
+        from contextlib import ExitStack
+        adapter=Light.__new__(Light)
+        adapter.stack=ExitStack()
+        close=Mock()
+        adapter.stack.callback(close)
+        adapter.echo=Mock()
+        adapter.echo.retire.side_effect=ValueError('fixture')
+        with self.assertRaises(ValueError):
+            adapter.release_echo()
+        self.assertIsNone(adapter.echo)
+        adapter.release_echo()
+        close.assert_called_once_with()
+
     def test_wrapped_transport_error_labels(self):
         import errno,native_light
         for error,kind in ((OSError(errno.ENOBUFS,'private'),'buffer'),

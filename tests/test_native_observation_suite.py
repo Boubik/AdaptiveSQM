@@ -13,6 +13,28 @@ import native_observation_suite as suite
 
 
 class ObservationSuiteTests(unittest.TestCase):
+    def test_compatibility(self):
+        initial=dict(ok=True,fingerprint='a'*64)
+        def children():
+            return [self.child(n,selected_queue_semantics=True,fast_pair_only=True,native_samples=n*5)
+                    for _,_,n in suite.COMPATIBILITY_STAGES]
+        with patch.object(suite.subprocess,'run',side_effect=children()) as calls:
+            result=suite.compatibility_report(lambda:initial)
+            self.assertTrue(result['ok'],result)
+            self.assertEqual(calls.call_count,6)
+            self.assertNotIn(initial['fingerprint'],json.dumps(result))
+            self.assertIn('--burst',calls.call_args_list[4].args[0])
+        for pos in (3,4,5):
+            rows=children()
+            rows[pos]=self.child(5 if pos<5 else 10,native_quorum_samples=9)
+            with patch.object(suite.subprocess,'run',side_effect=rows):
+                self.assertFalse(suite.compatibility_report(lambda:initial)['ok'])
+        for n in (0,2,7):
+            checks=iter([initial]*n+[dict(ok=True,fingerprint='bad')])
+            with patch.object(suite.subprocess,'run',side_effect=children()) as calls:
+                self.assertFalse(suite.compatibility_report(lambda:next(checks))['ok'])
+                self.assertEqual(calls.call_count,max(0,n-1))
+
     def child(self,count,**extra):
         row=dict(schema=1,ok=True,samples=count,production_authorization=False,
                  native_backend_active=False,native=dict(median_ms=.5,max_ms=1.),datalink='null')

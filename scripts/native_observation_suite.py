@@ -23,6 +23,8 @@ STAGES=(
     ('original_probe','native_api_shadow.py',5),
 )
 LATENCY_STAGES=(('echo','native_echo_shadow.py',10),('passive','native_passive_shadow.py',40))
+COMPATIBILITY_STAGES=tuple(stage for stage in STAGES if stage[0] in
+    ('counters','route','addresses','rules','combined'))+LATENCY_STAGES[:1]
 PROFILE_FLAGS={'guarded_cli':'--guarded-cli-poll','guarded_counter':'--native-counter-poll',
                'guarded_echo':'--native-echo-poll','guarded_counter_full':'--native-counter-full-poll',
                'guarded_native':'--native-poll'}
@@ -286,7 +288,11 @@ def counter_owner_projection(row,count):
 
 
 def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_user=None,
-        include_profiles=False,include_passive_comparison=False,include_counter_owner=False):
+        include_profiles=False,include_passive_comparison=False,include_counter_owner=False,compatibility=False):
+    if type(compatibility) is not bool or (compatibility and (guard is None or
+            include_latency or include_profiles or include_passive_comparison or
+            include_counter_owner or continue_on_failure or sandbox_user is not None)):
+        raise ValueError('Compatibility requires an independent stopped guard')
     if type(include_counter_owner) is not bool or (include_counter_owner and guard is None):
         raise ValueError('Counter ownership shadow requires stopped-state guard')
     if (type(include_passive_comparison) is not bool or
@@ -306,6 +312,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             (PROFILE_STAGES if include_profiles else ())+
             (PASSIVE_COMPARISON_STAGES if include_passive_comparison else ())+
             (COUNTER_OWNER_STAGES if include_counter_owner else ()))
+    if compatibility:
+        stages=COMPATIBILITY_STAGES
     for name,script,count in stages:
         # A failed experimental decoder need not prevent the next independent
         # experiment, but changed stopped state always does.
@@ -317,6 +325,8 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
         results.append(item)
         try:
             argv=[sys.executable,'-E','-s','-B',str(ROOT/'scripts'/script),'--samples',str(count)]
+            if compatibility and name=='combined':
+                argv.extend(('--burst','5'))
             if name in PROFILE_FLAGS:
                 argv=argv[:-2]+[PROFILE_FLAGS[name]]
             if name=='echo' and sandbox_user is not None:
@@ -348,6 +358,18 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
             # expose only expected stage/failure labels and numeric metrics.
             item['ok']=(proc.returncode==0 and row['ok'] is True and
                         type(row.get('samples')) is int and row['samples']==count)
+            if compatibility and item['ok']:
+                if name in ('rules','combined'):
+                    item['ok']=row.get('selected_queue_semantics') is True
+                if name=='combined':
+                    item['ok']=(item['ok'] and row.get('fast_pair_only') is True and
+                                type(row.get('native_samples')) is int and row['native_samples']==count*5)
+                if name=='echo':
+                    item['ok']=(echo_pair_projection(row,count) is not None and
+                                echo_target_projection(row,count) is not None and
+                                row['quorum_comparison']['both']==count)
+                if not item['ok']:
+                    item['error']='compatibility_not_verified'
             if name in PASSIVE_STAGES and sandbox_user is not None:
                 item['sandboxed']=row.get('sandboxed') is True
                 item['ok']=item['ok'] and item['sandboxed']
@@ -517,14 +539,32 @@ def run(*,include_latency=False,guard=None,continue_on_failure=False,sandbox_use
     return dict(report,ok=all(item['ok'] for item in results))
 
 
+def compatibility_report(check):
+    initial=check()
+    key=initial.get('fingerprint') if type(initial) is dict else None
+    if (type(key) is not str or len(key)!=64 or any(c not in '0123456789abcdef' for c in key)
+            or initial.get('ok') is not True):
+        return dict(schema=1,ok=False,production_authorization=False,native_backend_active=False,
+                    stages=[],error='stopped_state_not_verified')
+    result=run(guard=lambda:check()==initial,compatibility=True)
+    result.update(kernel_release=platform.release(),machine=platform.machine())
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--include-latency',action='store_true',
+    choice=parser.add_mutually_exclusive_group()
+    choice.add_argument('--compatibility',action='store_true',help='check stopped native paths before install')
+    choice.add_argument('--include-latency',action='store_true',
                         help='also run native echo and passive BPF diagnostics')
     args=parser.parse_args()
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         parser.error('Requires root on FreeBSD and a clean stopped service')
-    row=run(include_latency=args.include_latency)
+    if args.compatibility:
+        from native_rc5_acceptance import stopped_state
+        row=compatibility_report(stopped_state)
+    else:
+        row=run(include_latency=args.include_latency)
     print(json.dumps(row,sort_keys=True,allow_nan=False))
     return 0 if row['ok'] else 2
 

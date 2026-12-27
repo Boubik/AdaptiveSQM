@@ -66,7 +66,7 @@ def replay(hours,stress=False,compound=False):
             peak_pending=max(peak_pending,len(pub.archive_pending))
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
-            if now-pub.last_metrics>12 or now-pub.last_heartbeat>10:
+            if now-pub.last_metrics>12 or now-pub.last_heartbeat>12:
                 raise ValueError('Publication deadline missed')
         pub.finish()
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):

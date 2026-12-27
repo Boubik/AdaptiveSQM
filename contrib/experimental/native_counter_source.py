@@ -493,6 +493,7 @@ class RuleReader:
         self.checked=None
         self.expected=None
         self.buffer=None
+        self.decoded_pair=None
         self.pair_buffer=(ctypes.c_uint32*(2*RULE_WIDTH))()
 
     def collect(self,live=None,iface=None):
@@ -524,10 +525,18 @@ class RuleReader:
             code=self.checked(buf,2,ctypes.byref(count),pair,self.scratch,len(self.scratch))
         if code!=0 or count.value>CAPACITY_RULES or (live is not None and count.value!=2):
             raise ValueError('Native rule inventory refused')
+        if live is not None:
+            # Always execute the complete kernel read and selected-rule checks.
+            # Only reuse immutable Python tuples for identical validated bytes.
+            packed=bytes(buf)
+            if self.decoded_pair is not None and packed==self.decoded_pair[0]:
+                return self.decoded_pair[1]
         rows=tuple(tuple(buf[i*RULE_WIDTH:(i+1)*RULE_WIDTH]) for i in range(count.value))
         if any(not (0<=n<=65535 and 0<=s<32 and e in (0,1) and
                     k in (1,2) and 1<=t<=65534) for n,s,e,k,t in rows):
             raise ValueError('Invalid native rule reference')
+        if live is not None:
+            self.decoded_pair=(packed,rows)
         return rows
 
 

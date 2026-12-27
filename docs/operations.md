@@ -656,6 +656,23 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc12 compatibility trial
+
+Wait for the current watch to finish. With the service cleanly stopped and independent console access, run
+`/usr/local/bin/python3 -B scripts/native_observation_suite.py --compatibility`
+as root from the candidate checkout before installation. This sends active ICMP probes and acquires temporary leases.
+It checks counters, routes, addresses, selected rules, five bursts of five combined reads and ten echo comparisons.
+Both echo methods must reach quorum on every comparison. A transient outage can fail this check.
+Review the first failed stage. A changed stopped fingerprint requires fresh review, even if rates match.
+No backend is enabled. Run the normal candidate suite separately.
+
+The brief report groups fallback events from a bounded log tail that may include earlier sessions.
+Use session counters to establish current recovery. Compare matched watch intervals using broker bytes per sample
+and MiB/hour by destination. These measure serialized payload. Filesystem amplification and physical device writes remain unknown.
+The 72-hour offline replay produced 74,160 metrics replacements and 36,144 heartbeats over 252,720 samples.
+RC11 produced 76,248 and 38,232 respectively. Both archived 4,248 minutes in 142 batches.
+Settled full metrics can lag by twelve seconds plus scheduling delay. Changes still wake publication.
+
 ### 1.20.0-rc11 observation trial
 
 After the existing watch finishes, verify the selected native pair on the

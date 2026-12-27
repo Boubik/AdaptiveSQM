@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc12 — development candidate
+
+* Add a guarded FreeBSD compatibility check for counters, routes, addresses, IPFW, combined shaper reads and active echo.
+* Reuse decoded selected-rule tuples only on identical bytes after fresh kernel checks. Release echo resources even when retirement fails.
+* Summarize repeated fallback reasons and transport categories. Compare broker payload by destination and report bytes per sample.
+* Space settled full metrics and settled full/quiet heartbeats at twelve seconds. Keep early publication on changes and the existing archive bound.
+
 ## 1.20.0-rc11 — development candidate
 
 * Stage two selected IPFW records on the live path. Retain the full instruction walk, refusal on extra shaping references and separate diagnostic inventory.

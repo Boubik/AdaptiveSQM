@@ -190,6 +190,26 @@ FAULT_EVENTS=frozenset(('fatal','supervisor_fatal','isolated_runtime_fault','iso
     'restore_failed','watchdog_timeout','watchdog_recovery_timeout'))
 
 
+def fallback_summary(events):
+    # This is bounded log history, possibly spanning several sessions.
+    reasons={}
+    transports={}
+    for event in events:
+        if event.get('event')!='isolated_native_light' or event.get('outcome')!='fallback':
+            continue
+        safe=diagnostics.project_event(event)
+        if not safe:
+            continue
+        reason=safe['reason']
+        reasons[reason]=reasons.get(reason,0)+1
+        if reason=='transport':
+            kind=safe.get('transport_kind','unspecified')
+            transports[kind]=transports.get(kind,0)+1
+    return dict(counts=reasons,transport_kinds=transports,
+                repeated=sorted(k for k,n in reasons.items() if n>=2),
+                scope='Bounded log tail across sessions. Not current health.')
+
+
 def compact_events(events):
     """Keep recent exceptional/lifecycle events, plus last regulation evidence.
 
@@ -430,10 +450,11 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
             if boot is not None:
                 recovery['journal_boot_relation']='current_boot' if journal['boot_epoch']['boot']==boot else 'previous_boot'
     recovery['boot_relation_note']='Kernel boot comparison only; previous boot does not authorize retirement or identify the reboot cause.'
-    pause_history=None
+    pause_history=fallback_history=None
     try:
         log=diagnostics.read_events()
         tail=log['events']
+        fallback_history=fallback_summary(tail)
         # The diagnostics reader already computed this over the full tail.
         # Do not repeat timestamp parsing in the trial report.
         pause_history=log['pause_history'] if 'pause_history' in log else diagnostics.pause_history(tail)
@@ -446,7 +467,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                                  and status.get('runtime')=='isolated' else None),
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
-                last_sample=sample,recovery=recovery,events=events,last_fault=diagnostics.fault_summary(state),last_stop=last_stop_projection(state,now,status),
+                last_sample=sample,recovery=recovery,events=events,fallback_history=fallback_history,last_fault=diagnostics.fault_summary(state),last_stop=last_stop_projection(state,now,status),
                 learned_rates=learned_projection(state,now),operating_rates=operating_projection(state,now),
                 warning='Use the report from the installed release. Health is unknown.' if mismatch else None,
                 recent_performance=None if mismatch else recent_performance(state,status,now),
@@ -503,7 +524,7 @@ def brief_report(row):
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
           'health','metrics_recheck','last_reported_phase','status_age_seconds','recovery','learned_rates',
-          'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','soak','warning','error')
+          'pause_history','fallback_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','soak','warning','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
     out['last_sample']=None
@@ -1020,6 +1041,9 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             totals['metrics_replacements']+totals['heartbeat_replacements'])/elapsed,2)
     if all('bytes_'+k in totals for k in sqm.WRITE_BYTES):
         payload=sum(totals['bytes_'+k] for k in sqm.WRITE_BYTES)
+        costs['broker_mib_per_hour_by_sink']={k:round(totals['bytes_'+k]*3600/elapsed/1048576,5)
+                                               for k in sqm.WRITE_BYTES}
+        costs['broker_bytes_per_sample']=round(payload/samples,2)
         costs.update(broker_payload_bytes=payload,broker_payload_mib_per_hour=round(
             payload*3600/elapsed/1048576,3),
             byte_scope='Completed broker atomic JSON and recent history. Excludes logs, supervisor and physical storage overhead.')
@@ -1179,6 +1203,12 @@ def compare_watches(first,second):
         costs=row.get('watch_costs',{})
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
+        if 'broker_mib_per_hour_by_sink' in costs:
+            sinks=costs['broker_mib_per_hour_by_sink']
+            if type(sinks) is not dict or set(sinks)!=set(sqm.WRITE_BYTES):
+                raise ValueError('Invalid broker byte counters')
+            for name in sqm.WRITE_BYTES:
+                values[name+'_mib_per_hour']=sinks[name]
         if 'adapter_cpu_us_per_sample' in costs:
             adapters=costs['adapter_cpu_us_per_sample']
             if type(adapters) is not dict or set(adapters)!={'echo','route','shaper'}:

@@ -425,14 +425,14 @@ class PublicationTests(unittest.TestCase):
                 row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_heartbeat,10)
-                self.assertLessEqual(self.clock-p.last_metrics,10)
+                self.assertLessEqual(self.clock-p.last_heartbeat,12)
+                self.assertLessEqual(self.clock-p.last_metrics,12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,12)
+            self.assertEqual(p.metrics_replacements,11)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,13)
+            self.assertEqual(p.metrics_replacements,12)
             self.assertEqual(p.steady_samples,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):
@@ -452,7 +452,7 @@ class PublicationTests(unittest.TestCase):
                 for seq in range(1,61):
                     idle(seq)
                 self.assertEqual(self.publisher.metrics_replacements,5)
-                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),6)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),5)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)

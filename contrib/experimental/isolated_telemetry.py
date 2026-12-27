@@ -293,7 +293,7 @@ class Publisher:
         wake=wake or (self.steady_samples>=8 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=8:
-            interval=10 if self.steady_samples==30 else 4
+            interval=12 if self.steady_samples==30 else 4
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
@@ -370,7 +370,10 @@ class Publisher:
             sqm.emit(event='probe_result',outcome='independently_confirmed_gain',
                      limit_mbps=metrics['limit_mbps'],**context)
         # Account for the actual measured interval, not just its end rate.
-        self.aggregate.add(row['traffic_mbps'],[v/1000 for v in row['observed_rates_kbit']],
+        # Unchanged intervals already have the exact verified Mbps pair.
+        observed=([v/1000 for v in row['observed_rates_kbit']]
+                  if row['committed'] else metrics['limit_mbps'])
+        self.aggregate.add(row['traffic_mbps'],observed,
                            row['excess_ms'],row['raw_excess_ms'])
         self.aggregate.limits(metrics['limit_mbps'])
         if at-self.last_history>=sqm.HISTORY_PERIOD:
@@ -525,7 +528,7 @@ class Publisher:
         now=self.clock()
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=10 if self.steady_samples==30 or max(self.quiet_samples,self.light_samples)==3 else 5
+        spacing=12 if self.steady_samples==30 or self.quiet_samples==3 else 10 if self.light_samples==3 else 5
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

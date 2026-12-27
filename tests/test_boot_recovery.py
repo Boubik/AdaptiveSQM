@@ -233,6 +233,19 @@ os._exit(92)
         sqm.atomic_json(path,record)
         return path,record
 
+    def test_interrupted_recovery_rechecks_evidence_on_each_attempt(self):
+        path,record=self.interrupted()
+        with patch.object(sqm,'write_rate') as write:
+            for _ in range(3):
+                sqm.atomic_json(path,dict(record,reason='unknown'))
+                with self.assertRaises((ValueError,RuntimeError)):
+                    self.startup_review()(self.v.reader.collect())
+                self.assertTrue(self.v.path.exists())
+            sqm.atomic_json(path,record)
+            self.assertEqual(self.startup_review()(self.v.reader.collect()).rates,INITIAL)
+            self.assertFalse(self.v.path.exists())
+            write.assert_not_called()
+
     def test_resume_interrupted_archive_with_fresh_proof_and_no_writes(self):
         path,record=self.interrupted()
         with patch.object(sqm,'write_rate') as write:

@@ -784,6 +784,16 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0],('/usr/bin/procstat','-f','10'))
             self.assertTrue(all(call.kwargs['check'] and call.kwargs['close_fds'] for call in run.call_args_list))
 
+    def test_bounded_transport_summary(self):
+        row=dict(ts='2026-12-27T18:00:00+00:00',event='isolated_native_light',
+                 outcome='fallback',reason='transport',rounds=10)
+        out=trial.fallback_summary([row,dict(row,transport_kind='network',transport_phase='probe'),
+            dict(row,outcome='recovered'),dict(row,reason='private')])
+        self.assertEqual(out['repeated'],['transport'])
+        self.assertEqual(out['counts'],dict(transport=2))
+        self.assertEqual(out['transport_kinds'],dict(network=1,unspecified=1))
+        self.assertNotIn('private',str(out))
+
     def test_watch_comparison_refuses_gaps_and_keeps_missing_bytes_unknown(self):
         import io,json
         a=dict(schema=1,ok=True,hours=72,observations=289,missed=0,state='within_budget',
@@ -881,6 +891,7 @@ class TrialReportTests(unittest.TestCase):
         for field in sqm.IO_FIELDS:
             self.assertEqual(costs[field+'_per_hour'],20)
         self.assertEqual(costs['broker_payload_mib_per_hour'],20)
+        self.assertEqual(costs['broker_mib_per_hour_by_sink'],dict.fromkeys(sqm.WRITE_BYTES,4))
         self.assertEqual(costs['combined_replacements_per_hour'],840)
         self.assertEqual(costs['commands_per_sample'],len(trial.COMMANDS))
         rows[-1][0][1]['native_light'].update(fallbacks=4,recoveries=4)

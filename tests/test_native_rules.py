@@ -128,8 +128,10 @@ class RuleTests(unittest.TestCase):
             return 0
         lib.asqm_read_selected_pair.side_effect=read
         reader=rules.RuleReader(lib)
-        for _ in range(2):
-            self.assertEqual(reader.collect(LIVE,'pppoe0'),ROWS)
+        first=reader.collect(LIVE,'pppoe0')
+        self.assertEqual(first,ROWS)
+        self.assertIs(reader.collect(LIVE,'pppoe0'),first)
+        self.assertEqual(len(work),2)
         self.assertIs(templates[0],templates[1])
         self.assertIs(work[0],work[1])
         changed=(*LIVE[:2],(LIVE[2][0],(*LIVE[2][1][:2],UP+' changed','q')))
@@ -137,6 +139,13 @@ class RuleTests(unittest.TestCase):
         self.assertIsNot(templates[1],templates[2])
         with self.assertRaises(ValueError):
             reader.collect(changed,'pppoe1')
+        def corrupt(*args):
+            read(*args)
+            args[0][4]=0
+            return 0
+        lib.asqm_read_selected_pair.side_effect=corrupt
+        with self.assertRaises(ValueError):
+            reader.collect(LIVE,'pppoe0')
         lib.asqm_read_selected_pair.side_effect=None
         lib.asqm_read_selected_pair.return_value=-1
         with self.assertRaises(ValueError):
