@@ -417,6 +417,16 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertFalse(Projection().project(base,now=1.)['observation']['last_full'])
 
 class LightIntegrationTests(unittest.TestCase):
+    def test_short_bursts_before_sustained_load(self):
+        from virtual_native_load import replay
+        for period in (7,13,16):
+            with self.subTest(period=period):
+                row=replay(count=300,sparse=True,burst_period=period)
+                self.assertEqual(row['fallbacks'],0)
+                self.assertEqual(row['state'],'active')
+                self.assertGreater(row['load_rounds'],100)
+                self.assertEqual(row['echo_sent'],row['echo_matched'])
+
     def test_mixed_light_route_cost_and_coverage(self):
         from virtual_native_load import compare_light_routes
         self.assertGreater(compare_light_routes(300)['saved_commands'],0)

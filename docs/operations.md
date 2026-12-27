@@ -656,6 +656,15 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc12 burst trial
+
+Follow the RC11 trial procedure below with renewed fast consent. Check the
+bursts section of scripts/virtual_native_load.py for zero fallbacks and
+active status. A tentative counter reference diverted into a strict poll
+now triggers fresh reference sampling on the next pending WAN check.
+Missing brackets still reject the sample. Compare fallback counts, CPU and
+netstat calls under similar traffic mixes across independent sessions.
+
 ### 1.19.0-rc11 native retry trial
 
 Use the single checkout, stopped acceptance and renewed fast consent described below.

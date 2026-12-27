@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.0-rc12 — development candidate
+- Refresh reference counters for outstanding WAN validation after short traffic spikes.
+- Replay burst traffic before sustained load while retaining the existing drift and loss tests.
+
 ## 1.19.0-rc11 — development candidate
 - Retry failed native runtime measurements with fresh endpoints and bounded backoff. Keep setup failures on CLI.
 - Isolate IPFW and echo transport failures. Preserve strict source, route, binding and transaction checks.

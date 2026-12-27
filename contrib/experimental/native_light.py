@@ -584,7 +584,12 @@ class Light:
         if self.closed:
             return None
         try:
-            values=self.counter.read(verify=verify or self.force_parity)
+            # A tentative reference may have been diverted to strict CLI
+            # by a traffic spike before probe() consumed validate. Pair
+            # outstanding WAN validation with THIS endpoint, never reuse
+            # the abandoned bracket or bypass verify_light_path().
+            pending=self.load_enabled and self.validate
+            values=self.counter.read(verify=verify or self.force_parity or pending)
             self.force_parity=False
             if self.counter.last_bracketed:
                 self.validate=True

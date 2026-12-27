@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False):
+def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -76,7 +76,10 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
         try:
             cycle.start()
             for n in range(1,count+1):
-                v.advance((.5,.5) if n<=30 or (mixed and n%100<65) else (160.,25.))
+                # Short spikes can divert a reference read into strict polling
+                # before the adapter consumes its pending WAN validation.
+                quiet=(burst_period and n<=120 and n%burst_period!=1)
+                v.advance((.5,.5) if n<=30 or quiet or (mixed and n%100<65) else (160.,25.))
                 link.values=v.counts
                 link.now=wire.now=n
                 if fault=='index' and n==count//2:
@@ -187,5 +190,5 @@ def compare_cadence(count=400):
 
 
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',recovery={fault:replay(fault,400,recover=True) for fault in ('gateway','index','quorum','transport')},shaper=compare_shaper_exits(),exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',bursts=replay(count=300,sparse=True,burst_period=7),recovery={fault:replay(fault,400,recover=True) for fault in ('gateway','index','quorum','transport')},shaper=compare_shaper_exits(),exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))
