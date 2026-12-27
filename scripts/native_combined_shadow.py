@@ -83,12 +83,12 @@ def cli(iface,targets):
 
 def native(readers,iface,targets,live):
     rates,parameters=readers['shaper'].collect(live[0],topology.selected_queues(live))
-    return dict(routes=tuple(readers['route'].collect(t) for t in targets),
+    return dict(routes=readers['route'].collect_set(tuple(targets)),
                 addresses=readers['address'].collect(iface),
                 counters=readers['counter'].collect(iface),
                 rates=rates,
                 fq=readers['fq'].collect(live[0]),
-                rules=readers['rules'].collect(),
+                rules=readers['rules'].collect(live,iface),
                 queues=parameters)
 
 
@@ -171,7 +171,7 @@ def collect(count):
             return dict(result,ok=True,samples=count,maximum_rounding_bps=rounding,
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_read=0,dummynet_inventory_dumps_per_batch=2,
-                        note='Native batch excludes full IPFW rule semantics and unsupported queue configurations.')
+                        selected_queue_semantics=True,note='Only selected plain queue rules are checked semantically. No write authority.')
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,IndexError,AttributeError,
             OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         failure=dict(result,error='combined_shadow_refused_or_incomplete',failed_stage=stage)

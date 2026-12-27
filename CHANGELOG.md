@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.0-rc4 — development candidate
+- Use native WAN address observations between CLI comparisons in explicit load mode. Show address reads and references in Overview.
+- Verify selected queue rules in one stopped IPFW dump and batch the three route lookups in the combined comparison.
+
 ## 1.19.0-rc3 — development candidate
 - In explicit load mode, check all three paths via native RTM_GET at light telemetry reference boundaries. Compare against CLI on entry and every third boundary or after 30 seconds, whichever comes first at a boundary.
 - Keep interface observations, full checks, busy parity and transaction verification unchanged. Retire on gateway, interface or counter index drift.

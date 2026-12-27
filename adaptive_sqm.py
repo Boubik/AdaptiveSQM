@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.19.0-rc3"
+VERSION = "1.19.0-rc4"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2679,6 +2679,10 @@ def project_native_light(row):
     counters=('rounds','reads','checks','fallbacks')
     if type(value) is dict and 'load_rounds' in value:
         counters+=('load_rounds','route_sets')
+    if type(value) is dict and 'address_reads' in value:
+        if 'light_route_sets' not in value:
+            return None
+        counters+=('address_reads','address_references')
     if type(value) is dict and 'light_route_sets' in value:
         if 'load_rounds' not in value:
             return None
@@ -2694,6 +2698,8 @@ def project_native_light(row):
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
+            value.get('address_references',0)>value.get('address_reads',0) or
+            ('address_reads' in value and value['address_reads']<value['light_route_sets']+value['route_sets']) or
             value.get('light_route_sets',0)>value['checks'] or
             value.get('light_cli_sets',0)>value.get('light_route_sets',0) or
             3*value.get('light_cli_sets',0)<value.get('light_route_sets',0) or

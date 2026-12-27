@@ -11,6 +11,34 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_native_address_reuse_checks_peer_mask_index_and_cli(self):
+        import native_light as light
+        hosts=('1.1.1.1','8.8.8.8','9.9.9.9')
+        cfg=Mock(interface='pppoe0',targets=hosts)
+        initial='inet 192.0.2.1 --> 192.0.2.2 netmask 0xffffffff'
+        rows=light.cli_addresses(initial)
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',hosts), \
+                patch.object(light.sqm,'wan_interface_observation',return_value=initial) as cli, \
+                patch.object(light.sqm,'run',return_value='interface: pppoe0'):
+            route=light.sqm.route_identity()
+            for index,other in [(8,rows),(7,light.cli_addresses(initial.replace('.2 netmask','.3 netmask'))),
+                                (7,light.cli_addresses(initial.replace('ffffffff','ffffff00'))),(7,rows)]:
+                reader=Mock(routes=Mock(spec=light.RouteReader),addresses=Mock(spec=light.AddressReader))
+                reader.routes.collect_set.return_value=(('pppoe0','',7),)*3
+                reader.addresses.collect.return_value=(7,rows)
+                stats=dict(fallbacks=0)
+                adapter=light.Light(reader,cfg,route,stats,log=Mock())
+                cli.reset_mock()
+                cli.return_value=initial
+                self.assertTrue(adapter.load_route(True))
+                self.assertTrue(adapter.load_route())
+                self.assertEqual((stats['address_reads'],stats['address_references'],cli.call_count),(2,1,1))
+                reader.addresses.collect.return_value=(index,other)
+                cli.return_value=initial+' vhid 1'
+                self.assertFalse(adapter.load_route(index==7 and other==rows))
+                self.assertTrue(adapter.closed)
+                self.assertEqual(stats['state'],'wan')
+
     def test_light_routes_recheck_and_refuse_drift_between_references(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

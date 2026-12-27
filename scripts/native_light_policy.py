@@ -31,7 +31,7 @@ def change(enable,load=False):
             row=dict(schema=1,version=sqm.VERSION,binding=sqm.binding_token(sqm.BINDING),
                      mode='light',source=native_light.digest(installed['native_counter_api'][1]))
             if load:
-                row.update(mode='load',route=native_light.digest(installed['native_route_api'][1]))
+                row.update(mode='load',route=native_light.digest(installed['native_route_api'][1]+b'\n'+installed['native_address_api'][1]))
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Scope changed')
         lease()

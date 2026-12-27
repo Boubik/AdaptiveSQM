@@ -86,6 +86,30 @@ class RuleTests(unittest.TestCase):
             a=rule(100,ins(50,arg=1000))
             b=rule(200,ins(50,arg=2000))
             end=rule(65535,ins(60))
+            checked=ctypes.CDLL(str(library)).fixture_selected
+            checked.argtypes=fn.argtypes+[ctypes.POINTER(rules.ExpectedRule)]
+            wanted=rules.selected_rules(LIVE,'pppoe0')
+            def selected(i,*,name=b'pppoe0',direction=None,comment=None,extra=b'',glob=0):
+                msg=(comment or (b'selected up' if i else b'selected down'))+b'\0'
+                msg+=bytes(-len(msg)%4)
+                match=(ins(15,(129 if i else 1) if direction is None else direction)+
+                       ins(19,6)+struct.pack('=I16s',glob,name)+ins(0,1+len(msg)//4)+msg+extra)
+                return rule(100*(i+1),match+ins(50,arg=1000*(i+1)),len(match)//4)
+            def verify(data,ok=False):
+                out=(ctypes.c_uint32*20)(*([99]*20))
+                count=ctypes.c_uint32(99)
+                code=checked(data,len(data),out,4,ctypes.byref(count),wanted)
+                self.assertEqual(code,0 if ok else -1)
+                self.assertEqual(count.value,2 if ok else 99)
+                if not ok:
+                    self.assertEqual(list(out),[99]*20)
+            verify(dump([selected(0),selected(1),end]),True)
+            for opts in (dict(direction=1),dict(direction=193),dict(name=b'igc0'),dict(glob=1),
+                         dict(comment=b'selected other'),dict(extra=ins(15)),dict(extra=ins(20))):
+                verify(dump([selected(0),selected(1,**opts),end]))
+            verify(dump([selected(0),selected(1),end],mask=0))
+            verify(dump([selected(0),selected(0),selected(1),end]))
+            verify(dump([selected(0),b,end]))
             good=dump([a,b,end])
             def invoke(data,capacity=4):
                 out=(ctypes.c_uint32*20)(*([99]*20))

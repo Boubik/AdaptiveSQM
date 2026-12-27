@@ -19,3 +19,8 @@ typedef struct { ipfw_obj_tlv head; uint32_t count; uint16_t objsize; uint8_t ve
 typedef struct { ipfw_obj_tlv head; uint32_t idx; uint8_t set,type; uint16_t spare; char name[64]; } ipfw_obj_ntlv;
 typedef struct { uint8_t opcode,len; uint16_t arg1; } ipfw_insn;
 struct ip_fw_rule { uint16_t act_ofs,cmd_len,spare; uint8_t set,flags; uint32_t rulenum,id; ipfw_insn cmd[1]; };
+
+#define O_IN 15
+#define O_VIA 19
+#define O_NOP 0
+typedef struct { ipfw_insn o; union { int glob; } p; char name[16]; } ipfw_insn_if;

@@ -532,6 +532,12 @@ def interval_delta(first,second):
             if native['light_cli_sets']>native['light_route_sets'] or native['light_route_sets']>native['checks']:
                 raise ValueError('Inconsistent light route counts')
             native['light_route_commands_avoided']=3*(native['light_route_sets']-native['light_cli_sets'])
+        if 'address_reads' in first_light or 'address_reads' in last_light:
+            if 'address_reads' not in first_light or 'address_reads' not in last_light:
+                raise ValueError('Address accounting changed')
+            for k in ('address_reads','address_references'):
+                native[k]=delta(first_light[k],last_light[k])
+            native['ifconfig_calls_avoided']=delta(native['address_references'],native['address_reads'])
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
                 raise ValueError('Echo accounting changed')

@@ -19,6 +19,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
     wire=Replies()
     rounds=native_echo.EchoRounds
     observation='inet 192.0.2.10 --> 192.0.2.1 netmask 0xffffffff'
+    link.addresses=Mock(spec=light.AddressReader)
+    link.addresses.collect.return_value=(7,light.cli_addresses(observation))
     link.routes=Mock(spec=light.RouteReader)
     stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
     def lookup(host):
@@ -32,7 +34,7 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
             patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',cfg.targets), \
             patch.object(light.sqm,'run',side_effect=cli_reference) as cli, \
             patch.object(light.sqm,'parse_counter_link',side_effect=lambda *_:(7,link.values)), \
-            patch.object(light.sqm,'wan_interface_observation',return_value=observation), \
+            patch.object(light.sqm,'wan_interface_observation',return_value=observation) as ifconfig, \
             patch.object(light,'notice'), \
             patch.object(light,'freebsd_echo_transport',return_value=nullcontext(wire)), \
             patch.object(light,'EchoRounds',side_effect=lambda *a:rounds(*a,clock=lambda:wire.now)):
@@ -69,7 +71,9 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                     if previous!=client.sequence:
                         raise ValueError('Dispatched rejected observation')
                     discarded+=1
-            if (stats['echo_sent']!=wire.sent or
+            if (stats['address_references']!=ifconfig.call_count or
+                    stats['address_reads']!=link.addresses.collect.call_count or
+                    stats['echo_sent']!=wire.sent or
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
                     not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or

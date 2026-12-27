@@ -7,7 +7,7 @@ import json
 import subprocess
 
 import adaptive_sqm as sqm
-from native_counter_source import WanReader, ReferenceEndpoint, RouteReader
+from native_counter_source import AddressReader, cli_addresses, WanReader, ReferenceEndpoint, RouteReader
 from native_echo import EchoRounds, EchoSource, freebsd_echo_transport
 from native_library import counter_library, digest
 
@@ -55,7 +55,9 @@ def prepare(source,config,state,guard,stats=None,route_source=None):
                         source=combined_source(source,route_source)
                     library=stack.enter_context(counter_library(source,digest(source),guard,continuous=True))
                     routes=RouteReader(library) if mode=='load' else None
+                    addresses=AddressReader(library) if mode=='load' else None
                     reader=WanReader(library)
+                    reader.addresses=addresses
                     reader.routes=routes
             except ERRORS+(AttributeError,):
                 # A guard failure must still be observed by the lifecycle.
@@ -96,6 +98,12 @@ class Light:
         self.load_enabled=isinstance(self.routes,RouteReader)
         self.hosts=tuple(config.targets)
         self.route_index=None
+        self.address_reader=getattr(reader,'addresses',None)
+        self.native_address=isinstance(self.address_reader,AddressReader)
+        self.address_anchor=None
+        if self.native_address and stats is not None:
+            stats.setdefault('address_reads',0)
+            stats.setdefault('address_references',0)
         self.load_count=0
         self.load_at=None
         self.light_reference_at=None
@@ -119,6 +127,28 @@ class Light:
         self.local=self.echo=None
         self.rounds=0
 
+    def address_observation(self,verify):
+        # Pin the complete CLI spelling only after exact binary parity.
+        # Every reuse requires a fresh index, local, mask, peer and broadcast.
+        if not self.native_address:
+            return sqm.wan_interface_observation()
+        index,rows=self.address_reader.collect(self.interface)
+        if len(rows)!=1 or (self.route_index is not None and index!=self.route_index):
+            raise ValueError('Address index or multiplicity changed')
+        if self.address_anchor is not None and (index,rows)!=self.address_anchor[:2]:
+            raise ValueError('Native address drift')
+        self.route_index=index
+        reference=verify or self.address_anchor is None
+        if reference:
+            observation=sqm.wan_interface_observation()
+            if cli_addresses(observation)!=rows:
+                raise ValueError('Address parity failed')
+            self.address_anchor=(index,rows,observation)
+        if self.stats is not None:
+            self.stats['address_reads']+=1
+            self.stats['address_references']+=int(reference)
+        return self.address_anchor[2]
+
     def load_route(self,verify=False,*,telemetry=False):
         """Check all three target paths against the original complete CLI identity."""
         if self.closed or not self.load_enabled:
@@ -126,7 +156,7 @@ class Light:
         try:
             if sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts:
                 raise ValueError('WAN scope changed')
-            observation=sqm.wan_interface_observation()
+            observation=self.address_observation(verify)
             addresses=sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation))
             if len(addresses)!=1 or not addresses[0].split():
                 raise ValueError('WAN address unavailable')

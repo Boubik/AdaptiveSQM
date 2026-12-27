@@ -259,7 +259,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
             data=shadow.read_source(SOURCE)
             if load:
                 from native_light import combined_source
-                data=combined_source(data,shadow.read_source(SOURCE.with_name('native_route_api.c')))
+                data=combined_source(data,shadow.read_source(SOURCE.with_name('native_route_api.c'))+b'\n'+
+                                     shadow.read_source(SOURCE.with_name('native_address_api.c')))
             scope=CounterScope(lease)
             interface=scope.interface
             stage='compile'
@@ -269,7 +270,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
                     from native_counter_source import WanReader
                     reader=WanReader(library)
                     if load:
-                        from native_counter_source import RouteReader
+                        from native_counter_source import RouteReader, AddressReader
+                        reader.addresses=AddressReader(library)
                         reader.routes=RouteReader(library)
                 else:
                     reader=CounterReader(library)

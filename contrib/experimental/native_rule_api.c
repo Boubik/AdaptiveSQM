@@ -1,5 +1,5 @@
 /* Read-only IP_FW_XGET static shaping reference inventory.
- * Experimental: not rule semantic equivalence or write authorization.
+ * Experimental selected plain queue matches. No write authorization.
  */
 #ifdef ASQM_RULE_FIXTURE
 #include "native_rule_fixture.h"
@@ -21,10 +21,61 @@
 #define ROWS 4096u
 #define WIDTH 5u
 
+struct expected_rule {
+    uint32_t number, queue;
+    char name[16], comment[84];
+};
+
+/* Called only after the general instruction walk validated each length.
+ * Accept exactly a literal direction, via, comment and final queue action. */
+static int
+plain_queue(const unsigned char *cmd, const struct ip_fw_rule *r,
+    const struct expected_rule *want, unsigned up)
+{
+    unsigned seen=0;
+    if (r->rulenum!=want->number || r->act_ofs+1!=r->cmd_len ||
+        !want->name[0] || !want->comment[0] ||
+        !memchr(want->name,0,sizeof(want->name)) ||
+        !memchr(want->comment,0,sizeof(want->comment)))
+        return -1;
+    for (unsigned w=0; w<r->act_ofs;) {
+        const unsigned char *p=cmd+4*w;
+        ipfw_insn op;
+        memcpy(&op,p,sizeof(op));
+        unsigned len=F_LEN(&op);
+        if (!len || len>r->act_ofs-w || op.arg1 || (op.len&F_OR))
+            return -1;
+        if (op.opcode==O_IN) {
+            if ((seen&1) || len!=1 || !!(op.len&F_NOT)!=up)
+                return -1;
+            seen|=1;
+        } else if (op.opcode==O_VIA) {
+            ipfw_insn_if via;
+            if ((seen&2) || (op.len&F_NOT) || len*4!=sizeof(via))
+                return -1;
+            memcpy(&via,p,sizeof(via));
+            if (via.p.glob || !memchr(via.name,0,sizeof(via.name)) ||
+                strcmp(via.name,want->name))
+                return -1;
+            seen|=2;
+        } else if (op.opcode==O_NOP) {
+            size_t n=strlen(want->comment)+1;
+            if ((seen&4) || (op.len&F_NOT) || len!=1+(n+3)/4 ||
+                memcmp(p+4,want->comment,n))
+                return -1;
+            seen|=4;
+        } else
+            return -1;
+        w+=len;
+    }
+    return seen==7 ? 0 : -1;
+}
+
 static int
 decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
-    uint32_t *count)
+    uint32_t *count,const struct expected_rule *want)
 {
+    unsigned verified=0;
     ipfw_cfg_lheader cfg;
     if (!buf || !out || !count || !capacity || capacity>ROWS ||
         len<sizeof(cfg) || len>LIMIT)
@@ -98,6 +149,17 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
                             ins.len&(F_NOT|F_OR) || !ins.arg1 ||
                             ins.arg1==65535 || shaping++ || used>=capacity)
                             return -1;
+                        if (want && ins.opcode==O_QUEUE) {
+                            for (unsigned i=0;i<2;++i) {
+                                if (ins.arg1!=want[i].queue)
+                                    continue;
+                                if ((verified&(1u<<i)) || word!=r.act_ofs ||
+                                    !(cfg.set_mask&(1u<<r.set)) ||
+                                    plain_queue(buf+pos+sizeof(t)+base,&r,&want[i],i))
+                                    return -1;
+                                verified|=1u<<i;
+                            }
+                        }
                         rows[used][0]=r.rulenum;
                         rows[used][1]=r.set;
                         rows[used][2]=(cfg.set_mask>>r.set)&1u;
@@ -117,7 +179,7 @@ decode(const unsigned char *buf,size_t len,uint32_t *out,uint32_t capacity,
             return -1;
         off=end;
     }
-    if (!have_rules || last_rule!=65535)
+    if (!have_rules || last_rule!=65535 || (want && verified!=3))
         return -1;
     memcpy(out,rows,used*WIDTH*sizeof(uint32_t));
     *count=used;
@@ -129,10 +191,15 @@ EXPORT uint32_t asqm_rule_abi(void) { return 1; }
 EXPORT int fixture_rules(const unsigned char *buf,size_t len,uint32_t *out,
     uint32_t capacity,uint32_t *count)
 {
-    return decode(buf,len,out,capacity,count);
+    return decode(buf,len,out,capacity,count,NULL);
+}
+EXPORT int fixture_selected(const unsigned char *buf,size_t len,uint32_t *out,
+    uint32_t capacity,uint32_t *count,const struct expected_rule *want)
+{
+    return decode(buf,len,out,capacity,count,want);
 }
 #else
-EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count)
+static int read_inventory(uint32_t *out,uint32_t capacity,uint32_t *count,const struct expected_rule *want)
 {
     if (!out || !count || !capacity || capacity>ROWS)
         return -1;
@@ -151,10 +218,21 @@ EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count)
         socklen_t len=LIMIT;
         if (getsockopt(fd,IPPROTO_IP,IP_FW3,buf,&len)==0 &&
             len<=LIMIT)
-            result=decode(buf,len,out,capacity,count);
+            result=decode(buf,len,out,capacity,count,want);
         close(fd);
     }
     free(buf);
     return result;
+}
+EXPORT int asqm_read_rules(uint32_t *out,uint32_t capacity,uint32_t *count)
+{
+    return read_inventory(out,capacity,count,NULL);
+}
+EXPORT int asqm_read_selected(uint32_t *out,uint32_t capacity,uint32_t *count,
+    const struct expected_rule *want)
+{
+    if (!want || want[0].queue==want[1].queue)
+        return -1;
+    return read_inventory(out,capacity,count,want);
 }
 #endif

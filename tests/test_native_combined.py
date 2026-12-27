@@ -75,10 +75,11 @@ class CombinedTests(unittest.TestCase):
         lib.asqm_read_shaper.side_effect=read
         readers={k:Mock() for k in ('route','address','counter','fq','rules')}
         readers['shaper']=combined.ShaperReader(lib)
-        readers['route'].collect.side_effect=native(110,210)['routes']
+        readers['route'].collect_set.return_value=native(110,210)['routes']
         for name,field in (('address','addresses'),('counter','counters'),('fq','fq'),('rules','rules')):
             readers[name].collect.return_value=native(110,210)[field]
         self.assertEqual(combined.native(readers,IFACE,TARGETS,LIVE),native(110,210))
+        readers['rules'].collect.assert_called_once_with(LIVE,IFACE)
         lib.asqm_read_shaper.assert_called_once()
         lib.asqm_read_shaper.side_effect=None
         lib.asqm_read_shaper.return_value=-1

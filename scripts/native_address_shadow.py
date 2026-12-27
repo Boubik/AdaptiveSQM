@@ -18,71 +18,7 @@ import native_counter_shadow as counter
 import native_rc5_acceptance as acceptance
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_address_api.c'
-CAPACITY=64
-WIDTH=17
-
-
-def ipv4(text):
-    value=ipaddress.IPv4Address(text)
-    if str(value)!=text:
-        raise ValueError('Noncanonical IPv4 address')
-    return value.packed
-
-
-def cli_addresses(output):
-    rows=[]
-    # Deliberately refuse additional attributes (e.g. CARP vhid) rather
-    # than silently lose semantics from the current route fingerprint.
-    for line in re.findall(r'(?m)^\s*inet\s+([^\n]+)',output):
-        match=re.fullmatch(r'([0-9.]+)(?:\s+-->\s+([0-9.]+))?\s+netmask\s+(0x[0-9a-fA-F]{1,8})(?:\s+broadcast\s+([0-9.]+))?',line.strip())
-        if not match:
-            raise ValueError('Unsupported CLI IPv4 address representation')
-        addr,peer,mask,broadcast=match.groups()
-        if peer and broadcast:
-            raise ValueError('Ambiguous interface address')
-        rows.append(ipv4(addr)+int(mask,16).to_bytes(4,'big')+
-                    (ipv4(peer) if peer else bytes(4))+
-                    (ipv4(broadcast) if broadcast else bytes(4))+
-                    bytes([1 if peer else 2 if broadcast else 0]))
-    return checked_rows(rows)
-
-
-def checked_rows(rows):
-    if not 1<=len(rows)<=CAPACITY or len(set(rows))!=len(rows):
-        raise ValueError('Missing or duplicate IPv4 addresses')
-    for row in rows:
-        if (len(row)!=WIDTH or row[16] not in (0,1,2) or
-                (row[16]!=1 and any(row[8:12])) or
-                (row[16]!=2 and any(row[12:16])) or
-                (row[16]==2 and not any(row[12:16]))):
-            raise ValueError('Invalid IPv4 address evidence')
-    return tuple(sorted(rows))
-
-
-class AddressReader:
-    def __init__(self,library):
-        self.library=library
-        abi=library.asqm_address_abi
-        abi.argtypes=[]
-        abi.restype=ctypes.c_uint32
-        if abi()!=1:
-            raise ValueError('Address ABI mismatch')
-        self.read=library.asqm_read_addresses
-        self.read.argtypes=[ctypes.c_char_p,ctypes.POINTER(ctypes.c_uint32),
-            ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint8),ctypes.c_uint32]
-        self.read.restype=ctypes.c_int
-
-    def collect(self,interface):
-        if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
-            raise ValueError('Invalid native interface')
-        index=ctypes.c_uint32()
-        count=ctypes.c_uint32()
-        buf=(ctypes.c_uint8*(CAPACITY*WIDTH))()
-        if (self.read(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(count),
-                      buf,CAPACITY)!=0 or not index.value or not 1<=count.value<=CAPACITY):
-            raise ValueError('Native IPv4 observation failed')
-        data=bytes(buf)
-        return index.value,checked_rows([data[i*WIDTH:(i+1)*WIDTH] for i in range(count.value)])
+from native_counter_source import AddressReader, cli_addresses, checked_rows, ipv4, CAPACITY, WIDTH
 
 
 def collect(count):

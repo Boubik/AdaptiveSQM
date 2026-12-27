@@ -401,6 +401,12 @@ class TrialReportTests(unittest.TestCase):
                     dict(route_end,light_route_sets=True)):
             with self.assertRaises(ValueError):
                 interval(route_start,bad)
+        addr_start=dict(route_start,address_reads=0,address_references=0)
+        addr_end=dict(route_end,address_reads=5,address_references=2)
+        self.assertEqual(interval(addr_start,addr_end)['native_light']['ifconfig_calls_avoided'],3)
+        for bad in (route_end,dict(addr_end,address_reads=4),dict(addr_end,address_references=6)):
+            with self.assertRaises(ValueError):
+                interval(addr_start,bad)
         extra=dict(end,transition_rounds=1,echo_sent=6)
         zero=dict(start,load_rounds=0,route_sets=0,transition_rounds=0)
         self.assertEqual(interval(zero,extra)['native_light']['transition_rounds'],1)

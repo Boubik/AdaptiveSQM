@@ -656,6 +656,21 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc4 WAN and queue verification
+
+Keep existing trials running. Offline replay uses `python3 -B scripts/virtual_native_load.py`.
+At the next clean stopped lab window, run from the candidate checkout as root on FreeBSD.
+
+```sh
+python3 -B scripts/native_rule_shadow.py --samples 5
+python3 -B scripts/native_combined_shadow.py --samples 5
+python3 -B scripts/native_counter_shadow.py --wan-load --samples 20
+```
+
+Check selected_queue_semantics in the first result and require all three comparisons to succeed before testing load mode. IPFW decoding checks selected direction, interface and comment together with queue ownership. Unsupported rules must fail comparison. Live IPFW verification stays on CLI.
+
+After installing matching assets, explicitly renew the load policy with `--enable-load` while stopped. Old source pins do not enable new code. The adapter checks one IPv4 address, interface index, mask, peer and broadcast via getifaddrs between CLI references. Drift or unsupported observations retire the adapter. Overview counts only adapter address references. Other full checks can still invoke ifconfig. Compare CPU over similar traffic windows.
+
 ### 1.19.0-rc3 telemetry route checks
 
 Only the explicit load policy changes. At each light parity boundary the
