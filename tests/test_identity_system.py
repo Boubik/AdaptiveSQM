@@ -11,6 +11,18 @@ import service_identity as i
 
 
 class SystemIdentityTests(unittest.TestCase):
+    def test_cached_accounts_have_no_shared_mutable_rows(self):
+        accounts=([('name',1,2,'shell','home','locked','')],[('group',2,['name'])],[2])
+        result=s.copy_records(accounts)
+        self.assertEqual(result,accounts)
+        result[0].clear()
+        result[1][0][2].append('other')
+        result[1].clear()
+        result[2].clear()
+        self.assertEqual(accounts[0][0][0],'name')
+        self.assertEqual(accounts[1],[('group',2,['name'])])
+        self.assertEqual(accounts[2],[2])
+
     def test_config_ids_include_unassigned_users_and_group_members(self):
         xml=b'<opnsense><system><user><name>admin</name><uid>0</uid></user><user><name>other</name><uid>1999</uid></user><group><name>g</name><gid>1998</gid><member>1997,1996</member><member>1995</member></group></system></opnsense>'
         ids=s.configured_ids(xml)

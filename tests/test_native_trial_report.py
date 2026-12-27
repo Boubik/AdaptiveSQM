@@ -432,6 +432,14 @@ class TrialReportTests(unittest.TestCase):
         totals=interval(original,observed)['native_light']
         self.assertEqual(totals['ipfw_commands_avoided'],3)
         self.assertEqual(totals['transition_route_commands_avoided'],3)
+        old=dict(original,route_entries=0,route_exits=0,route_entry_checks=0,route_cpu_us=0,shaper_cpu_us=0,echo_cpu_us=0)
+        new=dict(observed,route_sets=6,address_reads=9,route_entries=1,route_exits=1,route_entry_checks=0,
+                 route_cpu_us=1200,shaper_cpu_us=800,echo_cpu_us=300)
+        self.assertEqual(interval(old,new)['native_light']['boundary_route_commands_avoided'],6)
+        costs=trial.sample_projection(dict(native_light=new),0)['load_costs']
+        self.assertEqual(costs['broker_thread_cpu_ms'],dict(route=1.2,shaper=.8,echo=.3))
+        for bad in (dict(new,route_entries=3),dict(new,route_cpu_us=True),dict(new,route_entry_checks=2)):
+            self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         for k in ('transition_exits','shaper_fast_reads'):
             with self.assertRaises(ValueError):
                 interval(original,dict(observed,**{k:2}))
@@ -634,10 +642,32 @@ class TrialReportTests(unittest.TestCase):
                 with patch.object(sqm,'load_metrics',return_value=old):
                     with self.assertRaises(ValueError):
                         trial.interval_snapshot(state,meta)
-                    self.assertEqual(sleep.call_count,7)
+                    self.assertEqual(sleep.call_count,14)
                     sleep.side_effect=lambda _:sqm.atomic_json(state/'status.json',dict(status,runtime_session='b'*64))
                     with self.assertRaisesRegex(ValueError,'Session changed'):
                         trial.interval_snapshot(state,meta)
+
+    def test_offline_comparison_gates_incompatible_load_and_bad_inputs(self):
+        import io,json
+        before=dict(schema=1,ok=True,installed_version='1.19.0-rc6',installed_commit='a'*40,
+            samples=120,interval_seconds=120,cpu_seconds=6.,writes=0,
+            native_command_counts=dict.fromkeys(trial.COMMANDS,120),
+            observation=dict(telemetry_only_percent=75.),traffic_sample_mean_mbps=[20.,2.],
+            native_light=dict(start_state='active',end_state='active',fallbacks=0),
+            publication=dict(metrics_replacements=30))
+        after=dict(before,cpu_seconds=4.5,installed_version='1.19.0-rc8',installed_commit='b'*40)
+        raw=(json.dumps(before)+chr(10)+json.dumps(after)+chr(10)).encode()
+        result=trial.compare_stream(io.BytesIO(raw))
+        self.assertEqual(result['cpu_change_percent'],-25.)
+        for change in (dict(writes=2),dict(interval_seconds=30),dict(traffic_sample_mean_mbps=[180.,5.])):
+            self.assertIsNone(trial.compare_intervals(before,dict(after,**change))['cpu_change_percent'])
+        for bad in (raw+raw,raw[:10],b'x'*70000):
+            with self.assertRaises(ValueError):
+                trial.compare_stream(io.BytesIO(bad))
+        for change in (dict(cpu_seconds=float('nan')),dict(samples=True),
+                       dict(native_light=dict(before['native_light'],fallbacks=1))):
+            with self.assertRaises(ValueError):
+                trial.compare_intervals(before,dict(after,**change))
 
     def test_coalesced_publication_projection(self):
         row=dict(samples_total=60,publication=dict(metrics_replacements=12,minimum_interval_seconds=2))

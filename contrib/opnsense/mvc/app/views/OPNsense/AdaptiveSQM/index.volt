@@ -110,6 +110,8 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr id="asqm-boundary-detail" hidden><th>Boundary route commands avoided</th><td id="asqm-boundary-saved">—</td><th>IPFW commands avoided vs full CLI</th><td id="asqm-shaper-saved">—</td></tr>
+                    <tr id="asqm-cost-detail" hidden><th>Broker thread CPU, route / shaper / echo (ms total)</th><td id="asqm-cost-cpu">—</td><th>Heartbeat file replacements</th><td id="asqm-heartbeats">—</td></tr>
                     <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
                     <tr id="asqm-fused-detail" hidden><th>Combined WAN reads</th><td id="asqm-fused-reads">—</td><th>Separate address reads</th><td id="asqm-separate-reads">—</td></tr>
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
@@ -440,6 +442,20 @@ $(function () {
         var fastOk=fusedOk && Number.isSafeInteger(light.rule_reads) && Number.isSafeInteger(light.rule_checks) &&
             light.rule_checks>=0 && light.rule_checks<=light.rule_reads && light.rule_reads<=10*light.rule_checks &&
             Number.isSafeInteger(light.load_references) && light.load_references>=0 && light.load_references<=light.checks;
+        var boundaries=fastOk && ["route_entries","route_exits","route_entry_checks","shaper_fast_reads"].every(function(k){
+            return Number.isSafeInteger(light[k]) && light[k]>=0;
+        }) && light.route_entry_checks<=light.route_entries && light.shaper_fast_reads<=light.rule_reads-light.rule_checks &&
+            light.route_entries+light.route_exits+2*light.load_rounds<=light.route_sets;
+        $("#asqm-boundary-detail").prop("hidden",!boundaries);
+        $("#asqm-boundary-saved").text(boundaries?3*(light.route_entries+light.route_exits-light.route_entry_checks):"—");
+        $("#asqm-shaper-saved").text(boundaries?light.rule_reads-light.rule_checks+2*light.shaper_fast_reads:"—");
+        var cpuFields=["route_cpu_us","shaper_cpu_us","echo_cpu_us"];
+        var measured=boundaries && cpuFields.every(function(k){return Number.isSafeInteger(light[k]) && light[k]>=0;});
+        var beats=d.publication && d.publication.heartbeat_replacements;
+        var beatsOk=Number.isSafeInteger(beats) && beats>=0;
+        $("#asqm-cost-detail").prop("hidden",!measured && !beatsOk);
+        $("#asqm-cost-cpu").text(measured?cpuFields.map(function(k){return fmt(light[k]/1000);}).join(" / "):"—");
+        $("#asqm-heartbeats").text(beatsOk?beats:"—");
         $("#asqm-fast-detail").prop("hidden",!fastOk);
         $("#asqm-fast-rules").text(fastOk?light.rule_reads+" / "+light.rule_checks:"—");
         $("#asqm-fast-refs").text(fastOk?light.load_references:"—");

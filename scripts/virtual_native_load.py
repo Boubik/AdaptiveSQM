@@ -51,6 +51,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
         adapter.counter.clock=lambda:link.now
         # Isolate counter cadence from rule parsing (covered by compiled fixtures).
         adapter.sparse=sparse
+        if sparse:
+            stats.update(route_entries=0,route_exits=0,route_entry_checks=0,transition_exits=0)
         c.native_light=adapter
         if reference:
             c.transition_ready=lambda:False
@@ -135,7 +137,11 @@ def compare_exits(count=1000):
     saved=before['strict_routes']-after['strict_routes']
     if saved<=0 or saved!=after['route_sets']-before['route_sets']:
         raise ValueError('Missing transition route replacement')
-    return dict(cycles=count,frames=after['controller_frames'],saved_route_commands=3*saved)
+    net=3*saved+before['simulated_cli_route_calls']-after['simulated_cli_route_calls']
+    if net<=0 or saved!=after['route_entries']+after['route_exits']:
+        raise ValueError('No net CLI saving')
+    return dict(cycles=count,frames=after['controller_frames'],saved_route_commands=net,
+                entries=after['route_entries'],exits=after['route_exits'],cli_rechecks=after['route_entry_checks'])
 
 
 def compare_cadence(count=400):

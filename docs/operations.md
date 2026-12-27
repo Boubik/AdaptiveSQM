@@ -656,6 +656,36 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc8 route and publication trial
+
+Follow the RC7 stopped checks below with the RC8 commit and renew fast consent after installation.
+Eligible compact full observations with stable rates and established WAN and route references
+use fresh kernel lookups on both sides. Entry cross-checks use CLI again after nine entries,
+at ten seconds since reference or on clock reversal. Forced observations, startup and write
+validation retain their checks. Boundary savings already include transition exit savings.
+The mixed replay in scripts/virtual_native_load.py compares against CLI boundaries.
+It models command counts and cannot predict CPU on a particular router.
+
+Continuous two-second publication mode spaces routine heartbeat replacements by three seconds.
+Selection checks still run on every progress call. Rebase publishes immediately.
+Heartbeat counts can lag until the next metrics publication. They measure file replacements,
+not device writes. Recovery and history durability are unchanged. Route, shaper and echo CPU
+measure broker thread time within instrumented calls, excluding child CPU and blocked time.
+
+Capture one compact report per version using its matching checkout and installed commit.
+Use comparable traffic and the same profile. Run the final line from RC8 with the older
+report first. This offline comparison reads exactly two single-line JSON documents.
+
+```sh
+/usr/local/bin/python3 -B scripts/native_trial_report.py --interval-seconds 120 --compact --expect-commit `git rev-parse HEAD`
+cat before.json after.json | /usr/local/bin/python3 -B scripts/native_trial_report.py --compare-intervals
+```
+
+Only active native intervals without fallback qualify.
+Review flags suppress the CPU percentage for short or dissimilar intervals, different write
+counts or low sample cadence. Absolute deltas remain descriptive. Repeat under idle, mixed
+and sustained traffic before drawing conclusions.
+
 ### 1.19.0-rc7 native shaper trial
 
 Keep the RC6 session on its own installed version until the trial is finished. Use the same single checkout, stopped acceptance and fresh fast opt-in described below. An RC6 marker cannot enable RC7. The combined comparison must also show zero bandwidth rounding. On unsupported platforms use the stopped policy selector with `--enable-load` or `--disable`.

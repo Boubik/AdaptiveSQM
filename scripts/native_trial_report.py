@@ -127,8 +127,16 @@ def sample_projection(row,now):
             result['load_costs'].update(
                 ipfw_commands_avoided=fast['rule_reads']-fast['rule_checks']+2*fast['shaper_fast_reads'],
                 transition_route_commands_avoided=3*fast['transition_exits'])
+        if 'route_entries' in fast:
+            result['load_costs'].update(
+                boundary_route_commands_avoided=3*(fast['route_entries']+fast['route_exits']-fast['route_entry_checks']),
+                broker_thread_cpu_ms={k:round(fast[k+'_cpu_us']/1000,3) for k in ('route','shaper','echo')},
+                cpu_scope='Selected adapter calls only. Excludes children, waits and other broker work.')
     if 'publication' in result:
         pub=result['publication']
+        elapsed=result['performance']['elapsed_seconds']
+        if elapsed and 'heartbeat_replacements' in pub:
+            pub['heartbeat_replacements_per_minute']=round(60*pub['heartbeat_replacements']/elapsed,2)
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
         pub['coalesced_percent']=round(100*pub['coalesced_samples']/result['samples_total'],2)
     advice=sqm.project_learned_advice(row.get('learned_advice'))
@@ -507,12 +515,12 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     # Keep the three-second freshness requirement. Only a live, idle
     # endpoint may wait for publication. Never cross a session boundary.
     if live_clock:
-        for _ in range(7):
+        for _ in range(14):
             if type(metrics) is not dict:
                 break
             obs=metrics.get('observation')
             seconds=age(metrics.get('updated_at'),now)
-            if (seconds is None or not 3<seconds<=7 or type(obs) is not dict or
+            if (seconds is None or not 3<seconds<=11 or type(obs) is not dict or
                     obs.get('last_full') is not False or obs.get('last_low_demand',False) is not False):
                 break
             time.sleep(.5)
@@ -607,6 +615,12 @@ def interval_delta(first,second):
                 raise ValueError('Invalid native inventory count')
             native['ipfw_commands_avoided']=native['ipfw_list_avoided']+2*native['shaper_fast_reads']
             native['transition_route_commands_avoided']=3*native['transition_exits']
+        if 'route_entries' in first_light or 'route_entries' in last_light:
+            for k in ('route_entries','route_exits','route_entry_checks','route_cpu_us','shaper_cpu_us','echo_cpu_us'):
+                if k not in first_light or k not in last_light:
+                    raise ValueError('Boundary profile changed')
+                native[k]=delta(first_light[k],last_light[k])
+            native['boundary_route_commands_avoided']=3*(delta(native['route_entry_checks'],native['route_entries'])+native['route_exits'])
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
                 raise ValueError('Echo accounting changed')
@@ -630,6 +644,10 @@ def interval_delta(first,second):
             raise ValueError('Inconsistent interval publication counts')
         publications=dict(metrics_replacements=replacements,
             minimum_interval_seconds=vb['minimum_interval_seconds'])
+        if 'heartbeat_replacements' in va or 'heartbeat_replacements' in vb:
+            if 'heartbeat_replacements' not in va or 'heartbeat_replacements' not in vb:
+                raise ValueError('Heartbeat accounting changed')
+            publications['heartbeat_replacements']=delta(va['heartbeat_replacements'],vb['heartbeat_replacements'])
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
     load=None
     def traffic_sums(row):
@@ -848,8 +866,84 @@ def interval_report(seconds,expected=None,*,capture=interval_snapshot,sleep=time
     return interval_delta(first,capture())
 
 
+def compare_intervals(first,second):
+    """Compare two saved interval reports without touching router state."""
+    def scalar(n,cap=10**12):
+        if type(n) not in (int,float) or not 0<=n<=cap:
+            raise ValueError('Invalid interval field')
+        return n
+
+    def summary(row):
+        if (type(row) is not dict or row.get('ok') is not True or
+                type(row.get('schema')) is not int or row['schema']!=1 or
+                not re.fullmatch(r'[0-9a-f]{40}',row['installed_commit']) or
+                not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+(?:-rc[0-9]+)?',row['installed_version'])):
+            raise ValueError('Missing candidate identity')
+        seconds=scalar(row['interval_seconds'],600)
+        samples=row['samples']
+        if seconds<5 or type(samples) is not int or not 1<=samples<=10000:
+            raise ValueError('Invalid interval length')
+        counts=row['native_command_counts']
+        if set(counts)!=set(COMMANDS) or any(type(v) is not int or not 0<=v<=10**7 for v in counts.values()):
+            raise ValueError('Invalid commands')
+        traffic=row['traffic_sample_mean_mbps']
+        if type(traffic) is not list or len(traffic)!=2:
+            raise ValueError('Unknown workload')
+        native=row['native_light']
+        if native['start_state']!='active' or native['end_state']!='active' or scalar(native['fallbacks']):
+            raise ValueError('Different backend')
+        metrics=scalar(row['publication']['metrics_replacements'])
+        if metrics>samples:
+            raise ValueError('Invalid publication')
+        return dict(version=row['installed_version'],commit=row['installed_commit'],seconds=seconds,
+            mean_mbps=[scalar(v,100000) for v in traffic],
+            telemetry_pct=scalar(row['observation']['telemetry_only_percent'],100),
+            cpu_ms_per_sample=round(1000*scalar(row['cpu_seconds'])/samples,4),
+            commands_per_sample=round(sum(counts.values())/samples,4),
+            route_per_sample=round(counts['route']/samples,4),
+            ipfw_per_sample=round(counts['ipfw']/samples,4),
+            samples_per_minute=round(samples*60/seconds,2),
+            metrics_per_minute=round(metrics*60/seconds,2),
+            writes=scalar(row['writes']))
+
+    a,b=summary(first),summary(second)
+    flags=[]
+    if min(a['seconds'],b['seconds'])<60:
+        flags.append('short_window')
+    if max(a['seconds'],b['seconds'])>1.2*min(a['seconds'],b['seconds']):
+        flags.append('different_duration')
+    if abs(a['telemetry_pct']-b['telemetry_pct'])>5:
+        flags.append('different_sample_mix')
+    if any(abs(x-y)>max(1,.15*max(x,y)) for x,y in zip(a['mean_mbps'],b['mean_mbps'])):
+        flags.append('different_load')
+    if a['writes']!=b['writes']:
+        flags.append('different_writes')
+    if min(a['samples_per_minute'],b['samples_per_minute'])<50:
+        flags.append('low_cadence')
+    fields=('cpu_ms_per_sample','commands_per_sample','route_per_sample','ipfw_per_sample',
+            'samples_per_minute','metrics_per_minute')
+    return dict(schema=1,ok=True,before=a,after=b,review=flags,
+        delta={k:round(b[k]-a[k],4) for k in fields},
+        cpu_change_percent=None if flags or not a['cpu_ms_per_sample'] else
+            round((b['cpu_ms_per_sample']/a['cpu_ms_per_sample']-1)*100,2),
+        note='After minus before. Descriptive only. Session reports cannot prove identical workloads.')
+
+
+def compare_stream(stream):
+    rows=[]
+    for _ in range(2):
+        data=stream.readline(65537)
+        if not data or len(data)>65536:
+            raise ValueError('Expected two bounded compact reports')
+        rows.append(json.loads(data))
+    if stream.read(1):
+        raise ValueError('Unexpected trailing input')
+    return compare_intervals(*rows)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compare-intervals',action='store_true',help='offline comparison of two compact interval reports on stdin')
     parser.add_argument('--compact',action='store_true')
     parser.add_argument('--brief',action='store_true',help='short status projection; interval reports unchanged')
     parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
@@ -859,6 +953,15 @@ def main():
     parser.add_argument('--include-controller',action='store_true',
                         help='also select a unique dedicated-UID direct controller child')
     args=parser.parse_args()
+    if args.compare_intervals:
+        if args.resources or args.include_controller or args.brief or args.expect_commit or args.interval_seconds is not None:
+            parser.error('Offline comparison only accepts --compact')
+        try:
+            print(json.dumps(compare_stream(sys.stdin.buffer),allow_nan=False,indent=None if args.compact else 2))
+            return 0
+        except (ValueError,TypeError,KeyError,RecursionError,OverflowError,OSError,AttributeError):
+            print(json.dumps(dict(ok=False,error='invalid_or_incompatible_intervals')))
+            return 2
     if args.include_controller and not args.resources:
         parser.error('Controller resource observation requires --resources')
     if args.resources and args.brief:

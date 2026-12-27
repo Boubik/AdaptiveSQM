@@ -68,6 +68,34 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertEqual((stats['light_route_sets'],stats['light_cli_sets']),(5,3))
                 self.assertEqual(cli.call_count,9)
 
+    def test_fast_boundary_rechecks_by_age_count_and_refuses_exit_drift(self):
+        import native_light as light
+        hosts=('1.1.1.1','8.8.8.8','9.9.9.9')
+        cfg=Mock(interface='pppoe0',targets=hosts)
+        good=('pppoe0','192.0.2.2',7)
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',hosts), \
+                patch.object(light.sqm,'wan_interface_observation',return_value='inet 192.0.2.1'), \
+                patch.object(light.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2') as cli:
+            route=light.sqm.route_identity()
+            reader=Mock(routes=Mock(spec=light.RouteReader))
+            reader.routes.collect_set.return_value=(good,)*3
+            stats=dict(fallbacks=0,route_entries=0,route_entry_checks=0,route_exits=0,route_cpu_us=0)
+            adapter=light.Light(reader,cfg,route,stats,log=Mock())
+            adapter.counter.clock=Mock(return_value=1.)
+            cli.reset_mock()
+            for _ in range(10):
+                self.assertTrue(adapter.boundary_route(True))
+                self.assertTrue(adapter.boundary_route(False))
+            self.assertEqual(cli.call_count,6)
+            adapter.counter.clock.return_value=11.
+            self.assertTrue(adapter.boundary_route(True))
+            self.assertEqual(cli.call_count,9)
+            reader.routes.collect_set.return_value=(good,good,('igc0','192.0.2.2',7))
+            self.assertFalse(adapter.boundary_route(False))
+            self.assertTrue(adapter.closed)
+            self.assertEqual((stats['route_entries'],stats['route_entry_checks'],stats['route_exits']),(11,3,10))
+            self.assertEqual(reader.routes.collect_set.call_count,22)
+
     def test_transition_loss_and_transport_error_retire_source(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

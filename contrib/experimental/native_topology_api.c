@@ -200,14 +200,11 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
 }
 
 static int
-decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fslen,
+finish_dump(const uint64_t rates[2],const unsigned char *fs,size_t fslen,
     const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2],int64_t *parameters)
 {
-    uint64_t rates[2];
     int64_t rows[2*QUEUE_WIDTH]={0};
-    if (!out || !valid_ids(ids) || !valid_ids(queues) ||
-        scheduler_dump(sch,schlen,ids,queues,rates)!=0 ||
-        queue_dump(fs,fslen,ids,queues,parameters?rows:NULL)!=0)
+    if (queue_dump(fs,fslen,ids,queues,parameters?rows:NULL)!=0)
         return -1;
     out[0]=rates[0];
     out[1]=rates[1];
@@ -219,6 +216,17 @@ decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fsl
 EXPORT uint32_t asqm_topology_abi(void) { return 1; }
 
 #ifdef ASQM_TOPOLOGY_FIXTURE
+static int
+decode(const unsigned char *sch,size_t schlen,const unsigned char *fs,size_t fslen,
+    const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2],int64_t *parameters)
+{
+    uint64_t rates[2];
+    if (!out || !valid_ids(ids) || !valid_ids(queues) ||
+        scheduler_dump(sch,schlen,ids,queues,rates)!=0)
+        return -1;
+    return finish_dump(rates,fs,fslen,ids,queues,out,parameters);
+}
+
 EXPORT int fixture_topology(const unsigned char *sch,size_t sl,
     const unsigned char *fs,size_t fl,const uint32_t ids[2],
     const uint32_t queues[2],uint64_t out[2])
@@ -251,19 +259,24 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
     const uint32_t ids[2]={down,up},queues[2]={dq,uq};
     if (!out || !valid_ids(ids) || !valid_ids(queues))
         return -1;
-    unsigned char *sch=calloc(1,LIMIT),*fs=calloc(1,LIMIT);
+    /* Keep one bounded scratch buffer. Never publish partial rates. */
+    unsigned char *buf=calloc(1,LIMIT);
+    if (!buf)
+        return -1;
     int result=-1;
-    if (sch && fs) {
-        int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
-        if (fd>=0) {
-            socklen_t sl,fl;
-            if (get_dump(fd,DN_SCH,sch,&sl)==0 && get_dump(fd,DN_FS,fs,&fl)==0)
-                result=decode(sch,sl,fs,fl,ids,queues,out,parameters);
-            close(fd);
+    int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
+    if (fd>=0) {
+        socklen_t len;
+        uint64_t rates[2];
+        if (get_dump(fd,DN_SCH,buf,&len)==0 &&
+            scheduler_dump(buf,len,ids,queues,rates)==0) {
+            memset(buf,0,len);
+            if (get_dump(fd,DN_FS,buf,&len)==0)
+                result=finish_dump(rates,buf,len,ids,queues,out,parameters);
         }
+        close(fd);
     }
-    free(sch);
-    free(fs);
+    free(buf);
     return result;
 }
 

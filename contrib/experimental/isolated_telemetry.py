@@ -197,6 +197,8 @@ class Publisher:
         if type(metrics_interval) not in (int,float) or not 0<=metrics_interval<=2:
             raise ValueError('Invalid metrics publication interval')
         self.metrics_interval=metrics_interval
+        self.last_heartbeat=-math.inf
+        self.heartbeat_replacements=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
@@ -289,6 +291,8 @@ class Publisher:
             metrics['native_light']=self.light_stats.copy()
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
+            if self.metrics_interval==2:
+                metrics['publication']['heartbeat_replacements']=self.heartbeat_replacements
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
                 session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
@@ -440,9 +444,15 @@ class Publisher:
         self.probes=PublicationProbeWindow()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
+        self.last_heartbeat=-math.inf
         self.progress()
 
     def progress(self):
         self.selected()
+        now=self.clock()
+        if self.metrics_interval==2 and 0<=now-self.last_heartbeat<3:
+            return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,
                                                     broker_pid=self.broker_pid))
+        self.last_heartbeat=now
+        self.heartbeat_replacements+=1

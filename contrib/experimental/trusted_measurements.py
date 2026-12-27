@@ -532,10 +532,15 @@ class Collector:
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         load=(single and not self.native_tail and self.native_light is not None and
               not self.native_light.closed and self.native_light.load_enabled is True)
-        # A mixed interval is discarded. Keep CLI entry and both full
-        # snapshots. Only its exit route can use the anchored native set.
-        native_exit=(not light and not single and not force_full and self.transition_ready()
-                     and self.native_light.sparse and self.native_light.address_anchor is not None)
+        # Keep both snapshots. An already anchored fast reader can bracket
+        # them with new kernel lookups. Prime, forced polls and writes stay CLI.
+        adapter=self.native_light
+        native_boundary=(self.compact_poll and not light and not single and not force_full
+            and adapter is not None and not adapter.closed and adapter.sparse is True
+            and adapter.load_enabled is True and adapter.address_anchor is not None
+            and adapter.route_reference is not None and rates==rates_before
+            and self.last_full is not None)
+        mixed_exit=native_boundary and self.transition_ready()
         if not light:
             # Re-read counters inside the route/source bracket on load.
             if single:
@@ -544,7 +549,12 @@ class Collector:
                 if not load:
                     self.check_route()
             elif self.compact_poll:
-                self._state(rates,route_before=True,route_after=False)
+                if native_boundary:
+                    if self.reader.sources()!=self.reader.source:
+                        raise ValueError('Measurement source changed before observation')
+                    if not adapter.boundary_route(True):
+                        return self.reject_load(rates,old)
+                self._state(rates,route_before=not native_boundary,route_after=False)
             else:
                 self.state(rates)
             if load:
@@ -624,12 +634,12 @@ class Collector:
             if self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:
-            self._state(rates,route_before=False,route_after=not native_exit)
-            if native_exit:
-                if not self.native_light.load_route():
+            self._state(rates,route_before=False,route_after=not native_boundary)
+            if native_boundary:
+                if not adapter.boundary_route(False):
                     return self.reject_load(rates,old)
-                if self.native_light.stats is not None and 'transition_exits' in self.native_light.stats:
-                    self.native_light.stats['transition_exits']+=1
+                if mixed_exit and adapter.stats is not None and 'transition_exits' in adapter.stats:
+                    adapter.stats['transition_exits']+=1
                 if self.reader.sources()!=self.reader.source:
                     raise ValueError('Measurement source changed after transition')
         else:

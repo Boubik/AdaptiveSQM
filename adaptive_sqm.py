@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.19.0-rc7"
+VERSION = "1.19.0-rc8"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -619,6 +619,7 @@ def _persistent_shaper_tree(root):
         if not nodes:
             continue
         numbers=set()
+        known=frozenset(keys)
         for node in nodes[0]:
             uid=node.get('uuid','').lower()
             if node.tag!=plural[:-1] or not UUID_RE.fullmatch(uid) or uid in seen:
@@ -626,7 +627,6 @@ def _persistent_shaper_tree(root):
             seen.add(uid)
             row={'uuid':uid}
             # One scan per XML object, preserving duplicate and nested field refusal.
-            known=dict.fromkeys(keys,'')
             for child in node:
                 if child.tag in known:
                     if child.tag in row or len(child):
@@ -659,7 +659,7 @@ def _persistent_shaper_tree(root):
         # UUIDs have hyphens and exactly 36 characters. Avoid splitting and
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
-        if id(node) not in internal and text and '-' in text:
+        if text and len(text)>=36 and '-' in text and id(node) not in internal:
             for part in text.split(','):
                 candidate=part.strip()
                 if len(candidate)==36:
@@ -2726,6 +2726,10 @@ def project_native_light(row):
         if 'load_rounds' not in value:
             return None
         counters+=('light_route_sets','light_cli_sets')
+    if type(value) is dict and 'route_entries' in value:
+        if 'shaper_fast_reads' not in value:
+            return None
+        counters+=('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us')
     if type(value) is dict and 'shaper_fast_reads' in value:
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
             return None
@@ -2741,6 +2745,8 @@ def project_native_light(row):
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
+            value.get('route_entry_checks',0)>value.get('route_entries',0) or
+            value.get('route_entries',0)+value.get('route_exits',0)+2*value.get('load_rounds',0)>value.get('route_sets',0) or
             value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
             value.get('transition_exits',0)>value.get('transition_rounds',0) or
             value.get('rule_checks',0)>value.get('rule_reads',0) or
@@ -2763,7 +2769,9 @@ def project_native_light(row):
 
 def project_publication(row):
     value=row.get('publication')
-    if (type(value) is not dict or set(value)!={'metrics_replacements','minimum_interval_seconds'} or
+    if (type(value) is not dict or set(value)-{'heartbeat_replacements'}!={'metrics_replacements','minimum_interval_seconds'} or
+            type(value.get('heartbeat_replacements',0)) is not int or
+            not 0<=value.get('heartbeat_replacements',0)<2**53 or
             type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or
             not 1<=value['metrics_replacements']<=row['samples_total'] or
             type(value['minimum_interval_seconds']) not in (int,float) or

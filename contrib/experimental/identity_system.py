@@ -281,6 +281,16 @@ def local_records(master,group):
     return users,groups
 
 
+def copy_records(records):
+    # Local and NSS users are tuples of strings and integers. Isolate
+    # mutable result lists, every membership list and supplementary IDs.
+    users,groups=records[:2]
+    result=(users.copy(),[(name,gid,members.copy()) for name,gid,members in groups])
+    if len(records)==2:
+        return result
+    return (*result,None if records[2] is None else records[2].copy())
+
+
 def reconcile(local,nss):
     """Check exact target rows in local files and NSS; union IDs for allocation."""
     lu,lg=local
@@ -419,8 +429,7 @@ class System:
         # Scope mode is read-only and never mutates the cached records.
         source=(hashlib.sha256(master).digest(),hashlib.sha256(group).digest()) if self.configuration_scope is not None else None
         if self.configuration_scope is not None and self._local_digest==source:
-            from copy import deepcopy
-            local=deepcopy(self._local_records)
+            local=copy_records(self._local_records)
         else:
             local=source_step('local_parse',local_records,master,group)
         if self._observing:
@@ -452,11 +461,10 @@ class System:
         # pre-dispatch read-only sample, with identical account bytes and
         # a freshly locked, identical config snapshot. All write, launch,
         # recovery and provisioning calls remain outside this scope.
-        from copy import deepcopy
         key=(source,before_stamp) if self._observing else None
         cached=self._account_observation
         if key is not None and cached is not None and cached[0]==key and not changed:
-            result=deepcopy(cached[1])
+            result=copy_records(cached[1])
         else:
             nss=source_step('nss_lookup',identity.system_records)
             result=source_step('local_nss_reconcile',reconcile,local,nss)
@@ -476,15 +484,15 @@ class System:
         elif source_step('config_recheck',read_config,local)!=before:
             raise IdentitySourceError('account_sources_changed')
         if self.configuration_scope is not None and self._local_digest!=source:
-            from copy import deepcopy
-            self._local_records=deepcopy(local)
+            self._local_records=copy_records(local)
             self._local_digest=source
         self.config=before
         self.configured=frozenset(configured)
         self.scope,self.projection=scope,projection
         if self._observing:
             self._observation_cache=(before_stamp,before)
-            self._account_observation=(key,deepcopy(result))
+            if cached is None or cached[0]!=key or changed:
+                self._account_observation=(key,copy_records(result))
         return result
 
     def verify_row(self,row):

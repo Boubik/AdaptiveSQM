@@ -177,6 +177,9 @@ class Light:
         self.address_reader=getattr(reader,'addresses',None)
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
+        self.path_key=None
+        self.route_reference=None
+        self.entry_count=0
         self.fuse_next=None
         rules=getattr(reader,'rules',None)
         self.window=RuleWindow(rules,self.interface,stats) if isinstance(rules,RuleReader) and self.native_address else None
@@ -185,6 +188,8 @@ class Light:
         if self.window and self.window.shaper is not None and stats is not None:
             stats.setdefault('shaper_fast_reads',0)
             stats.setdefault('transition_exits',0)
+            for k in ('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us'):
+                stats.setdefault(k,0)
         if self.window and stats is not None:
             for field in ('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us'):
                 stats.setdefault(field,0)
@@ -237,7 +242,43 @@ class Light:
             self.stats['address_references']+=int(reference)
         return self.address_anchor[2]
 
+    def cpu_start(self):
+        return time.thread_time_ns() if self.stats is not None and 'route_cpu_us' in self.stats else None
+
+    def account_cpu(self,key,start):
+        if start is not None:
+            self.stats[key]+=(time.thread_time_ns()-start)//1000
+
+    def measured_echo(self):
+        start=self.cpu_start()
+        try:
+            return self.echo()
+        finally:
+            self.account_cpu('echo_cpu_us',start)
+
+    def boundary_route(self,entry):
+        # Only non-forced, compact, read-only polls. Bound both elapsed
+        # time and observation count between independent CLI comparisons.
+        now=self.counter.clock()
+        verify=entry and (self.route_reference is None or self.entry_count>=9 or
+                         not 0<=now-self.route_reference<10)
+        if not self.load_route(verify):
+            return False
+        if entry:
+            self.entry_count+=1
+        if self.stats is not None and 'route_entries' in self.stats:
+            self.stats['route_entries' if entry else 'route_exits']+=1
+            self.stats['route_entry_checks']+=int(verify)
+        return True
+
     def load_route(self,verify=False,*,telemetry=False,link=None):
+        start=self.cpu_start()
+        try:
+            return self._load_route(verify,telemetry=telemetry,link=link)
+        finally:
+            self.account_cpu('route_cpu_us',start)
+
+    def _load_route(self,verify=False,*,telemetry=False,link=None):
         """Check all three target paths against the original complete CLI identity."""
         if self.closed or not self.load_enabled:
             return False
@@ -261,9 +302,17 @@ class Light:
                     raise ValueError('WAN path changed')
                 self.route_index=index
                 paths.append((host,gateway))
-            fingerprint=hashlib.sha256(json.dumps([self.interface,addresses,paths]).encode()).hexdigest()
-            if fingerprint!=self.route or (verify and sqm.route_from_observation(observation)!=self.route):
-                raise ValueError('Route parity failed')
+            key=(self.interface,tuple(addresses),tuple(paths),self.route)
+            if self.path_key!=key:
+                fingerprint=hashlib.sha256(json.dumps([self.interface,addresses,paths]).encode()).hexdigest()
+                if fingerprint!=self.route:
+                    raise ValueError('Route parity failed')
+                self.path_key=key
+            if verify:
+                if sqm.route_from_observation(observation)!=self.route:
+                    raise ValueError('Route parity failed')
+                self.route_reference=self.counter.clock()
+                self.entry_count=0
             if telemetry and self.counter.index!=self.route_index:
                 raise ValueError('Telemetry path index changed')
             if self.stats is not None:
@@ -331,6 +380,7 @@ class Light:
         if not self.window:
             return reader.snapshot()
         start=time.monotonic_ns()
+        cpu=self.cpu_start()
         try:
             if rates is not None and self.window.anchor is not None:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
@@ -341,6 +391,7 @@ class Light:
             return None
         finally:
             if self.stats is not None:
+                self.account_cpu('shaper_cpu_us',cpu)
                 self.stats['rule_wall_us']+=(time.monotonic_ns()-start)//1000
 
     def finish_load(self):
@@ -415,7 +466,7 @@ class Light:
             self.disable('wan')
             return None
         try:
-            replies=self.echo()
+            replies=self.measured_echo()
         except ERRORS:
             self.disable('echo')
             return None
@@ -455,7 +506,7 @@ class Light:
                 self.echo=EchoSource(rounds,transport)
             if local!=self.local:
                 raise ValueError('Local address changed')
-            replies=self.echo()
+            replies=self.measured_echo()
             if sum(v is not None for v in replies)<2:
                 self.disable('quorum')
                 return None

@@ -269,7 +269,7 @@ class PublicationTests(unittest.TestCase):
             heartbeat=[c for c in write.call_args_list if c.args[1]=='heartbeat']
             self.assertEqual(len(metrics),4)
             self.assertEqual(calls.call_count,4)
-            self.assertEqual(len(heartbeat),8)
+            self.assertEqual(len(heartbeat),3)
             self.assertEqual(self.publisher.projector.sequence,8)
             self.assertEqual(self.publisher.projector.traffic_sample_sums,[36000,8000])
             self.clock=7.1
@@ -280,6 +280,26 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(row['samples_total'],9)
             self.assertEqual(row['probe_stats']['probe_attempts'],27)
             self.assertEqual(row['publication']['metrics_replacements'],5)
+
+    def test_continuous_progress_checks_selection_even_when_coalesced(self):
+        pub=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        self.clock=0.
+        pub.progress()
+        for self.clock in (1.,2.,2.99):
+            pub.progress()
+        self.assertEqual(pub.heartbeat_replacements,1)
+        self.clock=3.
+        with patch.object(sqm,'publish_ephemeral_json',side_effect=OSError):
+            with self.assertRaises(OSError):
+                pub.progress()
+        pub.progress()
+        self.assertEqual(pub.heartbeat_replacements,2)
+        pub.rebase()
+        self.assertEqual(pub.heartbeat_replacements,3)
+        sqm.atomic_json(self.state/'status.json',dict(self.status,worker_pid=999))
+        with self.assertRaises(ValueError):
+            pub.progress()
 
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
@@ -298,7 +318,7 @@ class PublicationTests(unittest.TestCase):
                 for seq in range(1,61):
                     idle(seq)
                 self.assertEqual(self.publisher.metrics_replacements,8)
-                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),60)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),20)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)

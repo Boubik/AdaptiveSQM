@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc8 — development candidate
+- Use fresh native routes at eligible compact measurement boundaries with periodic CLI comparisons. Retain strict write and recovery checks.
+- Reduce repeated address parsing, identity copying and topology scratch allocation.
+- Coalesce routine continuous heartbeats and count replacements. Expose broker thread CPU by measurement and compare saved interval reports offline.
+
 ## 1.19.0-rc7 — development candidate
 - In fast mode verify both queue and scheduler inventories, exact bandwidth and FQ-CoDel parameters natively between full CLI references under sustained load.
 - Use native route lookups at eligible discarded transition exits. Keep strict entry, write and recovery checks.
