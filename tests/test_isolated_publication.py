@@ -301,6 +301,22 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pub.progress()
 
+    def test_light_publication_budget_and_loss(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        for seq in range(1,61):
+            self.clock=seq-1.
+            self.publish(sample(sequence=seq,traffic_mbps=[1.,.1],full_observation=False,
+                low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
+                raw_excess_ms=1.,excess_ms=1.))
+        self.assertEqual(self.publisher.metrics_replacements,15)
+        self.assertEqual(self.publisher.heartbeat_replacements,10)
+        self.assertEqual(self.publisher.projector.low_demand_observations,60)
+        self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
+            probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
+        self.assertEqual(self.publisher.metrics_replacements,16)
+        self.assertEqual(self.publisher.light_samples,0)
+
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
             row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,

@@ -32,10 +32,26 @@ def verify_store(store,directory):
     store._check(store.lock)
 
 
+def copy_projection(data):
+    """Own all mutable containers. Unknown future models use general copying."""
+    from copy import deepcopy
+    groups=('pipes','queues','rules')
+    if (type(data) is dict and data.keys()=={*groups,'model_version','external_target_references'}
+            and type(data['model_version']) is str
+            and type(data['external_target_references']) is list
+            and all(type(v) is str for v in data['external_target_references'])
+            and all(type(data[k]) is list and all(type(row) is dict and
+                all(type(v) in (str,int,bool) for v in row.values()) for row in data[k])
+                for k in groups)):
+        return dict(model_version=data['model_version'],
+            external_target_references=data['external_target_references'].copy(),
+            **{k:[row.copy() for row in data[k]] for k in groups})
+    return deepcopy(data)
+
+
 @contextmanager
 def authorized_identity(*,configuration_scope=None,scope_from_tree=False):
     """Hold and revalidate the dedicated identity and scoped source lease."""
-    from copy import deepcopy
     if platform.system()!='FreeBSD' or os.geteuid()!=0:
         raise ValueError('Native root identity required')
     install_guard.check()
@@ -57,7 +73,7 @@ def authorized_identity(*,configuration_scope=None,scope_from_tree=False):
             verify()
             if configuration_scope is None or system.projection is None:
                 raise ValueError('Missing verified runtime projection')
-            return deepcopy(system.projection)
+            return copy_projection(system.projection)
         verify.persistent=persistent
         verify.observation=system.observation
         verify()

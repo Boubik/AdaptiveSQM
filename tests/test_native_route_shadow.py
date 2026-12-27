@@ -46,6 +46,9 @@ class RouteShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader.collect_set(bad)
         lib.asqm_route_batch.assert_called_once()
+        first=reader.collect_set(targets)
+        self.assertIs(reader.collect_set(targets),first)
+        self.assertEqual(lib.asqm_route_batch.call_count,3)
         for flag in (0,2):
             with self.assertRaises(ValueError):
                 reader.collect_set(targets)

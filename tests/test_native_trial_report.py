@@ -757,6 +757,28 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0],('/usr/bin/procstat','-f','10'))
             self.assertTrue(all(call.kwargs['check'] and call.kwargs['close_fds'] for call in run.call_args_list))
 
+    def test_watch_growth_gap_and_session(self):
+        from unittest.mock import Mock
+        def point(i,session='private'):
+            key=(session,10,11,'c'*40,'1.19.0-rc10')
+            row=dict(worker_elapsed_seconds=i*900,worker_cpu_seconds=i*18,samples_total=i*900,
+                     native_light=dict(state='active',fallbacks=0))
+            r=dict(rss_kib=10000,vsz_kib=50000,open_descriptors=5)
+            return ((key,row),('hidden',),dict(broker=dict(r,open_descriptors=5+i*2),supervisor=r))
+        def run(rows):
+            now=[0.]
+            return trial.resource_watch(1,'c'*40,capture=Mock(side_effect=rows),
+                sleep=lambda s:now.__setitem__(0,now[0]+s),clock=lambda:now[0])
+        out=run([point(i) for i in range(5)])
+        self.assertEqual(out['alerts'],['broker_open_descriptors_growth'])
+        self.assertEqual(out['cpu_percent_one_core'],2)
+        self.assertNotIn('private',str(out))
+        self.assertNotIn('hidden',str(out))
+        out=run([point(1),ValueError(),point(3),point(4),point(5)])
+        self.assertIn('incomplete',out['alerts'])
+        with self.assertRaises(ValueError):
+            run([point(1),point(2,'other')])
+
     def test_resource_snapshot_refuses_session_change_and_interval_reports_signed_deltas(self):
         from unittest.mock import Mock
         key=('a'*64,10,11,'c'*40,'1.17.0-rc3')

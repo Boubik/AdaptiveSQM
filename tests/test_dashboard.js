@@ -422,6 +422,8 @@ assert.equal(scopeUI.control("transition-count").label,2);
 assert.equal(scopeUI.control("echo-sent").label,216);
 assert.equal(scopeUI.control("echo-matched").label,209);
 assert.equal(scopeUI.control("boundary-saved").label,9);
+assert.equal(scopeUI.control("coverage-route").label,"75.00");
+assert.equal(scopeUI.control("coverage-shaper").label,"90.00");
 assert.equal(scopeUI.control("shaper-saved").label,81);
 assert.equal(scopeUI.control("cost-cpu").label,"1.10 / 2.30 / 4.50");
 assert.equal(scopeUI.control("heartbeats").label,33);

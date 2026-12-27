@@ -295,6 +295,7 @@ class RouteReader:
                              ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint8)]
         self.lookup.restype=ctypes.c_int
         self._targets=None
+        self._decoded_key=None
         self.batch=library.asqm_route_batch
         self.batch.argtypes=self.lookup.argtypes
         self.batch.restype=ctypes.c_int
@@ -338,13 +339,20 @@ class RouteReader:
         name=self.ifname(index.value)
         if type(name) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
             raise ValueError('Invalid batch interface')
+        # No sampling shortcut. Compare every fresh ABI byte and the
+        # resolved interface before reusing an immutable rendering.
+        key=(targets,index.value,name,bytes(flags),bytes(gateways))
+        if key==self._decoded_key:
+            return self._decoded_rows
         rows=[]
         for i,flag in enumerate(flags):
             raw=bytes(gateways[4*i:4*i+4])
             if flag not in (0,1) or (not flag and any(raw)):
                 raise ValueError('Invalid batch gateway')
             rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',index.value))
-        return tuple(rows)
+        self._decoded_rows=tuple(rows)
+        self._decoded_key=key
+        return self._decoded_rows
 
 
 CAPACITY=64

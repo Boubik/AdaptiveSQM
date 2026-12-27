@@ -110,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr id="asqm-coverage" hidden><th>Native shaper reads without CLI (%)</th><td id="asqm-coverage-shaper">—</td><th>Boundary route sets without CLI (%)</th><td id="asqm-coverage-route">—</td></tr>
                     <tr id="asqm-boundary-detail" hidden><th>Boundary route commands avoided</th><td id="asqm-boundary-saved">—</td><th>IPFW commands avoided vs full CLI</th><td id="asqm-shaper-saved">—</td></tr>
                     <tr id="asqm-cost-detail" hidden><th>Broker thread CPU, route / shaper / echo (ms total)</th><td id="asqm-cost-cpu">—</td><th>Heartbeat file replacements</th><td id="asqm-heartbeats">—</td></tr>
                     <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
@@ -446,6 +447,10 @@ $(function () {
             return Number.isSafeInteger(light[k]) && light[k]>=0;
         }) && light.route_entry_checks<=light.route_entries && light.shaper_fast_reads<=light.rule_reads-light.rule_checks &&
             light.route_entries+light.route_exits+2*light.load_rounds<=light.route_sets;
+        $("#asqm-coverage").prop("hidden",!boundaries);
+        var sets=boundaries?light.route_entries+light.route_exits:0;
+        $("#asqm-coverage-route").text(sets?fmt(100*(sets-light.route_entry_checks)/sets):"—");
+        $("#asqm-coverage-shaper").text(boundaries && light.rule_reads?fmt(100*light.shaper_fast_reads/light.rule_reads):"—");
         $("#asqm-boundary-detail").prop("hidden",!boundaries);
         $("#asqm-boundary-saved").text(boundaries?3*(light.route_entries+light.route_exits-light.route_entry_checks):"—");
         $("#asqm-shaper-saved").text(boundaries?light.rule_reads-light.rule_checks+2*light.shaper_fast_reads:"—");

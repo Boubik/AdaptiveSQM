@@ -456,6 +456,7 @@ def soak_summary(row):
     if complete and recent['cpu_percent_one_core']>5:
         alerts.append('recent_cpu_budget')
     return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
+                reached_hours=[h for h in (24,48,72) if valid(elapsed) and elapsed>=3600*h],
                 alerts=alerts,session_hours=round(elapsed/3600,2) if valid(elapsed) else None,
                 recent_cpu_percent=recent.get('cpu_percent_one_core'),
                 session_cpu_percent=cpu,minimum_hours=24,cpu_budget_percent=5,
@@ -512,7 +513,7 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
         return (selected[0],status['worker_pid'],selected[1],commit,selected[2])
     key=identity()
     metrics=sqm.load_metrics(state,now)
-    # Keep the three-second freshness requirement. Only a live, idle
+    # Keep the three-second freshness requirement. Only a live telemetry
     # endpoint may wait for publication. Never cross a session boundary.
     if live_clock:
         for _ in range(14):
@@ -521,7 +522,7 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
             obs=metrics.get('observation')
             seconds=age(metrics.get('updated_at'),now)
             if (seconds is None or not 3<seconds<=11 or type(obs) is not dict or
-                    obs.get('last_full') is not False or obs.get('last_low_demand',False) is not False):
+                    obs.get('last_full') is not False or type(obs.get('last_low_demand',False)) is not bool):
                 break
             time.sleep(.5)
             if identity()!=key:
@@ -833,6 +834,70 @@ def resource_snapshot(*,capture=interval_snapshot,observe=process_resources,expe
     return last,identity,resources
 
 
+def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monotonic,sleep=time.sleep):
+    """Fixed quarter-hour observations. Hold only bounded numeric data in RAM."""
+    if type(hours) is not int or hours not in (1,24,48,72) or not re.fullmatch('[a-f0-9]{40}',expected or ''):
+        raise ValueError('Invalid watch')
+    start=clock()
+    first=None
+    points=[]
+    missed=0
+    alerts=[]
+    for i in range(4*hours+1):
+        due=start+i*900
+        if i:
+            sleep(max(0,due-clock()))
+        if clock()-due>60:
+            missed+=1
+            continue
+        try:
+            (key,m),identity,resources=capture()
+        except (OSError,ValueError,subprocess.SubprocessError):
+            if not i:
+                raise
+            missed+=1
+            continue
+        if key[3]!=expected or (first is not None and first!=(key,identity)):
+            raise ValueError('Watch session changed')
+        first=(key,identity)
+        values=(m['worker_elapsed_seconds'],m['worker_cpu_seconds'],m['samples_total'])
+        if (any(type(v) not in (int,float) or not 0<=v<=2**53-1 for v in values)
+                or points and (values[0]<=points[-1][0][0] or values[1]<points[-1][0][1]
+                               or values[2]<=points[-1][0][2])):
+            raise ValueError('Invalid watch counters')
+        native=m.get('native_light') or {}
+        if native.get('state')!='active' or native.get('fallbacks'):
+            if 'native_review' not in alerts:
+                alerts.append('native_review')
+        points.append((values,resources))
+    if len(points)<2:
+        raise ValueError('Insufficient observations')
+    if missed:
+        alerts.append('incomplete')
+    trends={}
+    for role in ('broker','supervisor'):
+        trends[role]={}
+        for field in ('rss_kib','vsz_kib','open_descriptors'):
+            series=[r[role][field] for _,r in points]
+            trends[role][field]=dict(first=series[0],last=series[-1],peak=max(series),
+                                    change=series[-1]-series[0])
+            threshold={'rss_kib':8192,'open_descriptors':4}.get(field)
+            if threshold and min(series[-3:])-series[0]>=threshold:
+                alerts.append(role+'_'+field+'_growth')
+    elapsed,cpu,samples=(b-a for a,b in zip(points[0][0],points[-1][0]))
+    if elapsed<hours*3600-60:
+        alerts.append('short_span')
+    if cpu*100/elapsed>5:
+        alerts.append('cpu_budget')
+    if samples*60/elapsed<50:
+        alerts.append('low_cadence')
+    return dict(schema=1,ok=True,installed_commit=expected,installed_version=first[0][4],
+                hours=hours,observations=len(points),missed=missed,resources=trends,
+                cpu_percent_one_core=round(cpu*100/elapsed,3),samples_per_minute=round(samples*60/elapsed,2),
+                state='review' if alerts else 'within_budget',alerts=alerts,
+                note='Sampled broker and supervisor only. Growth flags do not prove a leak. Gaps may hide events.')
+
+
 def resource_report(seconds,expected=None,*,capture=resource_snapshot,sleep=time.sleep):
     """Optional two-endpoint resource trend, not a continuous leak detector."""
     if seconds is not None and (type(seconds) is not int or not 10<=seconds<=300):
@@ -966,7 +1031,12 @@ def main():
                         help='opt-in selected broker/supervisor RSS, VSZ and numeric descriptor observation')
     parser.add_argument('--include-controller',action='store_true',
                         help='also select a unique dedicated-UID direct controller child')
+    parser.add_argument('--watch-hours',type=int,choices=(1,24,48,72),
+                        help='foreground resource trend, one read per 15 min, requires --expect-commit')
     args=parser.parse_args()
+    if args.watch_hours and (not args.expect_commit or args.interval_seconds is not None or
+            args.brief or args.compare_intervals or args.resources or args.include_controller):
+        parser.error('Watch requires a commit and a separate report')
     if args.compare_intervals:
         if args.resources or args.include_controller or args.brief or args.expect_commit or args.interval_seconds is not None:
             parser.error('Offline comparison only accepts --compact')
@@ -988,8 +1058,10 @@ def main():
         print(json.dumps(dict(schema=1,error='native_root_report_required')))
         return 2
     try:
-        if args.resources or args.interval_seconds is not None:
-            if args.resources:
+        if args.watch_hours or args.resources or args.interval_seconds is not None:
+            if args.watch_hours:
+                row=resource_watch(args.watch_hours,args.expect_commit)
+            elif args.resources:
                 def observe(key):
                     return process_resources(key,worker_receipt=worker_identity_receipt if args.include_controller else None)
                 row=resource_report(args.interval_seconds,args.expect_commit,

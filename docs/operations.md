@@ -656,6 +656,37 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc10 long trial
+
+Use one checkout. Collect RC6 baseline intervals before switching. After a clean stop,
+check for pending saves, run stopped acceptance for the chosen commit, install only
+on success and repeat fast opt-in. Confirm ready status and active native measurements.
+Repeat matched interval comparisons under idle, light and sustained traffic.
+
+Continuous mode spaces disposable GUI updates four seconds apart after three healthy
+low-demand samples below 3 ms raw and filtered excess. Heartbeats then use six seconds.
+Leaving this mode refreshes metrics immediately. This does not change recent history,
+archive cadence or recovery durability. Timing counters measure replacements, not SSD writes.
+The GUI percentages use observed shaper reads and boundary route sets respectively.
+They exclude forced checks outside those paths. All three native routes are still queried.
+
+Run from the matching installed checkout in a persistent console. Use 1 for a smoke
+test, then 24, 48 or 72 hours. The command stays in the foreground and prints one
+report at the end. Interrupting it loses the in-memory observations.
+
+```sh
+/usr/local/bin/python3 -B scripts/native_trial_report.py --watch-hours 24 --expect-commit `git rev-parse HEAD`
+```
+
+Every 15 minutes the watcher checks the same broker and supervisor, skipping transient
+read failures after the first observation. Session changes invalidate the run.
+Any missed point requires review. Growth of at least 8 MiB RSS or four descriptors
+above the first value at all three final readings is flagged per process.
+The 5% one-core CPU and 50 samples/minute thresholds use broker counter deltas.
+The rotating controller is excluded. No extra probes or periodic report files are written.
+A successful command can return state review. Check alerts and the regular trial report.
+The 24/48/72 hour milestones there describe session age only.
+
 ### 1.19.0-rc9 shared route checks
 
 Use the single checkout and stopped acceptance procedure below with the RC9 commit.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0-rc10 — development candidate
+- Reuse the rendering of identical native route replies and the parsed WAN address after fresh observations. Copy flat validated shaper records without recursive traversal.
+- Coalesce live metrics and heartbeat replacements during healthy, stable low demand. Keep minute history and recovery writes unchanged.
+- Show CLI-free coverage for shaper reads and boundary routes. Add session milestones and a read-only foreground resource watch.
+
 ## 1.19.0-rc9 — development candidate
 - Share recent route comparisons across fast load and compact boundaries. Keep fresh kernel reads and independent counter verification.
 - Recheck eligible full observation exits with the anchored native IPFW window after a strict CLI shaper entry.

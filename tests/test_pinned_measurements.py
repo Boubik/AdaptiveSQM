@@ -20,6 +20,26 @@ import native_trusted_measurements as diagnostic
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_scoped_projection_owns_all_containers(self):
+        from launch_identity import copy_projection
+        data=dict(model_version='1',pipes=[dict(enabled=True)],queues=[],rules=[],
+                  external_target_references=['x'])
+        for nested in (False,True):
+            if nested:
+                data['pipes'][0]['extra']=[1]
+            copy=copy_projection(data)
+            self.assertEqual(copy,data)
+            copy['external_target_references'].clear()
+            copy['pipes'][0]['enabled']=False
+            copy['rules'].append({})
+            if nested:
+                copy['pipes'][0]['extra'].clear()
+                self.assertEqual(data['pipes'][0]['extra'],[1])
+            self.assertEqual(data['external_target_references'],['x'])
+            self.assertTrue(data['pipes'][0]['enabled'])
+            self.assertFalse(data['rules'])
+
+
     def setUp(self):
         self.data=config()
         self.read=Mock(return_value=self.data)

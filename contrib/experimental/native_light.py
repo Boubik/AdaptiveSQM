@@ -179,6 +179,7 @@ class Light:
         self.address_anchor=None
         self.path_key=None
         self.route_reference=None
+        self.parsed_address=None
         self.entry_count=0
         self.fuse_next=None
         rules=getattr(reader,'rules',None)
@@ -289,10 +290,16 @@ class Light:
             if sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts:
                 raise ValueError('WAN scope changed')
             observation=self.address_observation(verify,link)
-            addresses=sorted(re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation))
-            if len(addresses)!=1 or not addresses[0].split():
-                raise ValueError('WAN address unavailable')
-            ip=IPv4Address(addresses[0].split()[0]).packed
+            # Reuse parsing only. address_observation above still compares
+            # every fresh native row, including index, mask and PPP peer.
+            if self.parsed_address is None or observation!=self.parsed_address[0]:
+                addresses=tuple(re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation))
+                if len(addresses)!=1 or not addresses[0].split():
+                    raise ValueError('WAN address unavailable')
+                ip=IPv4Address(addresses[0].split()[0]).packed
+                self.parsed_address=(observation,addresses,ip)
+            else:
+                _,addresses,ip=self.parsed_address
             if self.ip is not None and self.ip!=ip:
                 raise ValueError('WAN address changed')
             self.ip=ip

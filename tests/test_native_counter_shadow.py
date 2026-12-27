@@ -87,6 +87,8 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertTrue(adapter.boundary_route(True))
                 self.assertTrue(adapter.boundary_route(False))
             self.assertEqual(cli.call_count,6)
+            with patch.object(light,'IPv4Address',side_effect=AssertionError('reparsed WAN')):
+                self.assertTrue(adapter.load_route())
             adapter.counter.clock.return_value=0.
             self.assertTrue(adapter.route_due())
             adapter.counter.clock.return_value=10.99
@@ -98,7 +100,7 @@ class CounterShadowTests(unittest.TestCase):
             self.assertFalse(adapter.boundary_route(False))
             self.assertTrue(adapter.closed)
             self.assertEqual((stats['route_entries'],stats['route_entry_checks'],stats['route_exits']),(11,3,10))
-            self.assertEqual(reader.routes.collect_set.call_count,22)
+            self.assertEqual(reader.routes.collect_set.call_count,23)
 
     def test_transition_loss_and_transport_error_retire_source(self):
         import native_light as light
