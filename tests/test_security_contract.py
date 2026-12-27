@@ -9,6 +9,10 @@ import install_guard as guard
 ROOT=Path(__file__).resolve().parents[1]
 
 class SecurityContractTests(unittest.TestCase):
+    def test_release_marker_matches_runtime(self):
+        import adaptive_sqm
+        self.assertEqual((ROOT/"RELEASE_VERSION").read_text().strip(),adaptive_sqm.VERSION)
+
     def test_workflows_pin_actions(self):
         for p in (ROOT/'.github/workflows').glob('*.yml'):
             for line in p.read_text().splitlines():
