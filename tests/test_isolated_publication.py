@@ -478,6 +478,17 @@ class PublicationTests(unittest.TestCase):
                 samples_total=1,traffic_mbps=[195.,1.],excess_rtt_ms=4.,probe_replies=2)])
 
 
+    def test_metrics_trace_is_bounded_and_preserves_refusal(self):
+        self.publish()
+        path=self.state/'isolated-metrics.json'
+        row=sqm.bounded_private_json(path,65536)
+        row['metrics']['publication']['emit_bytes']=True
+        sqm.atomic_json(path,row)
+        stages=[]
+        self.assertIsNone(sqm.isolated_metrics(self.state,self.status,self.now+1,trace=stages))
+        self.assertEqual(stages[-1],'publication')
+        self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
     def test_degraded_state_requires_matching_live_broker_and_fresh_heartbeat(self):
         import os
         self.publish()
@@ -685,6 +696,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(archive.call_count,int(i==4))
             rows=archive.call_args.args[1]
             self.assertEqual(len(rows),5)
+            self.assertEqual(['resource_window' in r for r in rows],[False,True,False,True,True])
             self.assertEqual(self.publisher.archive_pending,[])
 
     def test_corrupt_archive_does_not_stop_live_measurements_or_recent_history(self):

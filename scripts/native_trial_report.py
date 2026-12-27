@@ -370,6 +370,17 @@ def recent_performance(state,status,now):
         return None
 
 
+def metrics_recheck(state,status,now):
+    # Diagnostic second observation only. The original health verdict wins.
+    trace=[]
+    try:
+        if sqm.isolated_metrics(state,status,now,trace=trace) is not None:
+            return 'valid_on_recheck'
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
+        pass
+    return trace[-1] if trace else 'unknown'
+
+
 def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     now=time.time() if now is None else now
     state=Path(state)
@@ -429,6 +440,8 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
         events=None
     return dict(schema=1,installed_version=version,installed_commit=commit,
                 report_version=sqm.VERSION,report_version_matches=None if version is None else version==sqm.VERSION,
+                metrics_recheck=(metrics_recheck(state,status,now) if health.get('state')=='waiting_metrics'
+                                 and status.get('runtime')=='isolated' else None),
                 health=health,last_reported_phase=phase if phase in ('starting','waiting_wan','running','fault','stopped') else None,
                 status_age_seconds=age(status.get('updated_at'),now),
                 last_sample=sample,recovery=recovery,events=events,last_fault=diagnostics.fault_summary(state),last_stop=last_stop_projection(state,now,status),
@@ -487,7 +500,7 @@ def brief_report(row):
     """
     keys=('schema','installed_version','installed_commit','expected_commit_matches',
           'report_version','report_version_matches',
-          'health','last_reported_phase','status_age_seconds','recovery','learned_rates',
+          'health','metrics_recheck','last_reported_phase','status_age_seconds','recovery','learned_rates',
           'pause_history','last_fault','last_stop','operating_rates','promotion_handoff','stop_save','stop_progress','recent_performance','soak','warning','error')
     out={k:row[k] for k in keys if k in row}
     sample=row.get('last_sample')
@@ -873,6 +886,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     missed=0
     alerts=[]
     counters=[]
+    milestones=[]
     for i in range(4*hours+1):
         due=start+i*900
         if i:
@@ -899,6 +913,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         pub=sqm.project_publication(m) or {}
         commands=m.get('subprocess_calls_total') or {}
         current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
+        current.update({k:pub.get(k) for k in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
         current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
         current.update({k:commands.get(k) for k in COMMANDS})
@@ -913,6 +928,13 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             if 'native_review' not in alerts:
                 alerts.append('native_review')
         points.append((values,resources))
+        if i in (96,192,288):
+            span,used,count=(b-a for a,b in zip(points[0][0],values))
+            milestones.append(dict(hours=i//4,elapsed_seconds=round(span,2),missed=missed,
+                cpu_percent_one_core=round(100*used/span,3),samples_per_minute=round(count*60/span,2),
+                broker_rss_kib=resources['broker']['rss_kib'],
+                supervisor_rss_kib=resources['supervisor']['rss_kib'],
+                review=bool(alerts or missed or span<i*900-60 or used*100>5*span or count*60<50*span)))
     if len(points)<2:
         raise ValueError('Insufficient observations')
     if missed:
@@ -942,6 +964,10 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs.update(broker_payload_bytes=payload,broker_payload_mib_per_hour=round(
             payload*3600/elapsed/1048576,3),
             byte_scope='Completed broker atomic JSON and recent history. Excludes logs, supervisor and physical storage overhead.')
+    extra=('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')
+    if 'broker_payload_bytes' in costs and all(k in totals for k in extra):
+        costs['tracked_mib_per_hour']=round((payload+sum(totals[k] for k in extra))*3600/elapsed/1048576,3)
+        costs['tracked_scope']='Broker payload plus supervisor atomic JSON and both emit streams. Logical bytes only.'
     if all(k in totals for k in COMMANDS):
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
     if elapsed<hours*3600-60:
@@ -951,7 +977,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     if samples*60/elapsed<50:
         alerts.append('low_cadence')
     return dict(schema=1,ok=True,installed_commit=expected,installed_version=first[0][4],
-                hours=hours,observations=len(points),missed=missed,resources=trends,watch_costs=costs,
+                hours=hours,milestones=milestones,observations=len(points),missed=missed,resources=trends,watch_costs=costs,
                 cpu_percent_one_core=round(cpu*100/elapsed,3),samples_per_minute=round(samples*60/elapsed,2),
                 state='review' if alerts else 'within_budget',alerts=alerts,
                 note='Sampled broker and supervisor only. Growth flags do not prove a leak. Gaps may hide events.')

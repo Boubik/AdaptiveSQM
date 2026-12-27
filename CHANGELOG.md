@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc3 — development candidate
+- Use fresh bounded native IPFW entry reads on discarded mixed transitions with a current topology anchor.
+- Batch continuous daily archive updates in groups of 15 and retain minute history.
+- Chart interval CPU, broker file throughput and peak RSS. Count supervisor JSON and emitted events separately.
+- Add watch milestones and a diagnostic validation stage on isolated metrics recheck.
+
 ## 1.20.0-rc2 — development candidate
 - Count completed broker JSON and history payload bytes by destination without additional file writes.
 - Compare complete watch reports offline, including older results without byte counters.

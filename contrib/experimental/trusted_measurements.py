@@ -558,7 +558,12 @@ class Collector:
                         raise ValueError('Measurement source changed before observation')
                     if not adapter.boundary_route(True):
                         return self.reject_load(rates,old)
-                self._state(rates,route_before=not native_boundary,route_after=False)
+                # This mixed interval is discarded before controller dispatch.
+                # Still require fresh entry and exit, with bounded CLI parity.
+                fast_entry=mixed_exit and adapter.anchored_shaper()
+                if self._state(rates,route_before=not native_boundary,route_after=False,
+                               load_adapter=adapter if fast_entry else None) is False:
+                    return self.reject_load(rates,old)
             else:
                 self.state(rates)
             if load:
@@ -638,7 +643,7 @@ class Collector:
             if self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:
-            # Keep the independent CLI entry. On a healthy exit read
+            # Keep the independent entry. On a healthy exit read
             # rules, queues and schedulers again via the checked window.
             fast_exit=native_boundary and quorum and adapter.anchored_shaper()
             if self._state(rates,route_before=False,route_after=not native_boundary,

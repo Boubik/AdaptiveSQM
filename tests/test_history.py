@@ -164,6 +164,20 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(sync.call_count,2)
             self.assertEqual(sqm.read_archive(d,'day',now=101)[0]['aggregate'],a.summary())
 
+    def test_resource_intervals(self):
+        import overview
+        with tempfile.TemporaryDirectory() as state:
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            rows=[dict(sample(i*60),aggregate=a.summary(),resource_window=[
+                60000,3000000,1048576,1024*i,600000,0,0]) for i in range(1,16)]
+            sqm.append_archive_batch(state,rows)
+            r=sqm.archive_document(sqm.archive_path(state,0),0)['tiers']['3600'][0]
+            self.assertEqual(overview.resource_rates(r),dict(seconds=900,cpu=5,payload=60,
+                peak=15,route=1,shaper=0,echo=0))
+            for bad in ([True]*7,[0]*7,[],None):
+                self.assertIsNone(overview.resource_rates(dict(resource_window=bad)))
+
     def test_archive_batch_matches_individual_observations_and_reduces_syncs(self):
         with tempfile.TemporaryDirectory() as batched, tempfile.TemporaryDirectory() as individual:
             observations=[]
@@ -179,7 +193,7 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(sqm.archive_document(sqm.archive_path(batched,0),0),
                              sqm.archive_document(sqm.archive_path(individual,0),0))
             with self.assertRaises(ValueError):
-                sqm.append_archive_batch(batched,observations+[observations[-1]])
+                sqm.append_archive_batch(batched,observations*2)
 
     def test_archive_invalid_schema_and_deep_json_do_not_crash_overview(self):
         import overview

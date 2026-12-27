@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc2"
+VERSION = "1.20.0-rc3"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -223,9 +223,14 @@ def recovery_floor_anchor(saved,route,live_rates):
     return saved['initial'] if saved is not None and saved['route']==route else live_rates
 
 
+EMITTED_BYTES=0
+
 def emit(**fields):
-    print(json.dumps({'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                      **fields}, separators=(',', ':'), allow_nan=False), flush=True)
+    global EMITTED_BYTES
+    line=json.dumps({'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                      **fields}, separators=(',', ':'), allow_nan=False)
+    print(line,flush=True)
+    EMITTED_BYTES+=len(line)+1  # ensure_ascii, LF on FreeBSD
 
 
 def snapshot(queue_stats=None,*,persistent_reader=None):
@@ -2257,6 +2262,29 @@ def history_file(path, flags):
         raise
 
 
+def resource_window(row):
+    # Duration ms, broker+reaped CPU us, broker file payload bytes,
+    # broker peak RSS KiB and selected thread CPU us (route, shaper, echo).
+    v=row.get('resource_window')
+    if (type(v) is list and len(v)==7 and
+            all(type(n) is int and 0<=n<2**53 for n in v) and
+            0<v[0]<=3700000 and v[3]>0):
+        return v.copy()
+
+
+def merge_resources(previous,item):
+    a,b=resource_window(previous),resource_window(item)
+    if a is None:
+        return
+    if b is None:
+        item['resource_window']=a
+        return
+    merged=[max(x,y) if i==3 else x+y for i,(x,y) in enumerate(zip(a,b))]
+    item.pop('resource_window',None)
+    if resource_window({'resource_window':merged}):
+        item['resource_window']=merged
+
+
 def history_record(sample):
     # Only selected numerical measurements; no config XML, route or journal.
     row={key:sample[key] for key in (
@@ -2269,6 +2297,9 @@ def history_record(sample):
     row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
     row['probe_stats']=sample.get('probe_stats',{})
+    window=resource_window(sample)
+    if window:
+        row['resource_window']=window
     if 'aggregate' in sample: row['aggregate']=sample['aggregate']
     return row
 
@@ -2500,8 +2531,8 @@ def append_archive(state,row):
 
 
 def append_archive_batch(state,observations):
-    """Commit at most eight minute records with one replacement per UTC day run."""
-    if type(observations) not in (list,tuple) or not 1<=len(observations)<=8:
+    """Commit at most fifteen minute records with one replacement per UTC day run."""
+    if type(observations) not in (list,tuple) or not 1<=len(observations)<=15:
         raise ValueError('Invalid archive batch')
     groups=[]
     for row in observations:
@@ -2537,6 +2568,7 @@ def _append_archive_day(state,day,observations):
             bucket=int(ts//step)*step
             item=dict(projected,bucket_start=bucket)
             if rows and rows[-1]['bucket_start']==bucket:
+                merge_resources(rows[-1],item)
                 item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
                 rows[-1]=item
             else:
@@ -2794,7 +2826,7 @@ def project_native_light(row):
 
 def project_publication(row):
     value=row.get('publication')
-    if (type(value) is not dict or set(value)-{'heartbeat_replacements','write_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
+    if (type(value) is not dict or set(value)-{'heartbeat_replacements','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
             type(value.get('heartbeat_replacements',0)) is not int or
             not 0<=value.get('heartbeat_replacements',0)<2**53 or
             type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or
@@ -2803,6 +2835,9 @@ def project_publication(row):
             not 0<=value['minimum_interval_seconds']<=2):
         return None
     result=dict(value)
+    for key in ('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
+        if key in value and (type(value[key]) is not int or not 0<=value[key]<2**53):
+            return None
     if 'write_bytes' in value:
         counts=value['write_bytes']
         if (type(counts) is not dict or counts.keys()!=WRITE_BYTES.keys() or
@@ -2812,8 +2847,9 @@ def project_publication(row):
     return result
 
 
-def isolated_metrics(state,status,now):
+def isolated_metrics(state,status,now,*,trace=None):
     """Select only a matching broker session, never fall back to stale legacy data."""
+    if trace is not None: trace.append('status')
     if (status.get('runtime')!='isolated' or status.get('phase')!='running' or
             status.get('version')!=VERSION or
             type(status.get('updated_at')) not in (int,float) or
@@ -2822,8 +2858,11 @@ def isolated_metrics(state,status,now):
     session=status.get('runtime_session')
     if type(session) is not str or not re.fullmatch(r'[0-9a-f]{64}',session):
         return None
+    if trace is not None: trace.append('envelope')
     envelope=bounded_private_json(state/'isolated-metrics.json',65536)
+    if trace is not None: trace.append('heartbeat')
     heartbeat=bounded_private_json(state/'heartbeat',4096)
+    if trace is not None: trace.append('session_or_heartbeat')
     if (set(envelope)!={'schema','session','broker_pid','supervisor_pid','metrics',
                         'observed_rates_kbit','probe_quality'} or
             type(envelope['schema']) is not int or envelope['schema']!=1 or
@@ -2833,6 +2872,7 @@ def isolated_metrics(state,status,now):
             heartbeat!=dict(schema=1,session=session,broker_pid=envelope['broker_pid']) or
             not 0<=now-(state/'heartbeat').lstat().st_mtime<=30):
         return None
+    if trace is not None: trace.append('process')
     for key,status_key in (('broker_pid','worker_pid'),('supervisor_pid','supervisor_pid')):
         pid=envelope[key]
         if type(pid) is not int or pid<=1 or pid!=status.get(status_key):
@@ -2840,6 +2880,7 @@ def isolated_metrics(state,status,now):
         os.kill(pid,0)
     if envelope['broker_pid']==envelope['supervisor_pid']:
         return None
+    if trace is not None: trace.append('sample')
     row=envelope['metrics']
     keys={'schema','version','updated_at','mode','limit_mbps','traffic_mbps',
           'excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum',
@@ -2865,6 +2906,7 @@ def isolated_metrics(state,status,now):
             not 1<=row['samples_total'] or
             not row['independently_confirmed_gains']<=row['writes_total']):
         return None
+    if trace is not None: trace.append('writes')
     write_counts=project_rate_writes(row)
     if 'rate_writes' in row:
         if write_counts is None:
@@ -2874,18 +2916,23 @@ def isolated_metrics(state,status,now):
         sample_writes=row['writes_total']
         if sample_writes>row['samples_total']:
             return None
+    if trace is not None: trace.append('native')
     if 'native_light' in row and project_native_light(row) is None:
         return None
+    if trace is not None: trace.append('publication')
     if 'publication' in row and project_publication(row) is None:
         return None
+    if trace is not None: trace.append('advice')
     if 'learned_advice' in row and not valid_learned_advice(row['learned_advice']):
         return None
+    if trace is not None: trace.append('traffic')
     if 'traffic_sample_sum_milli_mbps' in row:
         totals=row['traffic_sample_sum_milli_mbps']
         if (type(totals) is not list or len(totals)!=2 or
                 any(type(v) is not int or not round(last*1000)<=v<=min(2**53-1,row['samples_total']*100000000)
                     for v,last in zip(totals,row['traffic_mbps']))):
             return None
+    if trace is not None: trace.append('observation')
     if 'observation' in row:
         obs=row['observation']
         basic={'full_samples','idle_samples','last_full'}
@@ -2902,6 +2949,7 @@ def isolated_metrics(state,status,now):
                 obs['full_samples']<sample_writes or
                 (obs['full_samples'] if obs['last_full'] else low if last_low else obs['idle_samples'])<1):
             return None
+    if trace is not None: trace.append('commands')
     if 'subprocess_calls_total' in row:
         calls=row['subprocess_calls_total']
         if (type(calls) is not dict or set(calls)!={'route','ifconfig','netstat','ping','ipfw'} or
@@ -2913,6 +2961,7 @@ def isolated_metrics(state,status,now):
                 any(not number(v,10**10) for v in durations.values()) or
                 any(row['subprocess_calls_total'][k]==0 and v!=0 for k,v in durations.items())):
             return None
+    if trace is not None: trace.append('probes')
     if extra<=set(row):
         stats=row['probe_stats']
         if (type(row['probe_replies']) is not int or not 2<=row['probe_replies']<=3 or
@@ -2925,6 +2974,7 @@ def isolated_metrics(state,status,now):
                 (stats['rtt_variation_ms'] is not None and not number(stats['rtt_variation_ms'],60000)) or
                 type(stats['increase_allowed']) is not bool or stats['increase_allowed']!=envelope['probe_quality']):
             return None
+    if trace is not None: trace.append('rates')
     observed=envelope['observed_rates_kbit']
     if (type(observed) is not list or len(observed)!=2 or
             any(type(v) is not int or not 1<=v<=round(TECH_MAX*1000) for v in observed)):

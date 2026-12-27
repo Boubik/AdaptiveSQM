@@ -2,6 +2,7 @@
 from bisect import bisect_left,insort
 from collections import deque
 import math
+import resource
 import os
 from pathlib import Path
 import re
@@ -183,6 +184,7 @@ class Publisher:
         self.projector=Projection()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
+        self.resource_point=None
         self.probes=PublicationProbeWindow()
         self.started=self.clock()
         self.byte_start=sqm.WRITE_BYTES.copy()
@@ -191,7 +193,7 @@ class Publisher:
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
-        if type(archive_batch) is not int or not 1<=archive_batch<=8:
+        if type(archive_batch) is not int or not 1<=archive_batch<=15:
             raise ValueError('Invalid archive checkpoint batch')
         self.archive_batch=archive_batch
         self.archive_pending=[]
@@ -238,6 +240,9 @@ class Publisher:
                 status.get('profile')!=self.profile or
                 not 0<=now-status['updated_at']<=30):
             raise ValueError('Broker session not selected')
+        io=status.get('supervisor_io')
+        self.supervisor_io=io if (type(io) is list and len(io)==2 and
+            all(type(n) is int and 0<=n<2**53 for n in io)) else None
         return True
 
     def record_fault(self,row):
@@ -296,6 +301,10 @@ class Publisher:
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             if self.metrics_interval==2:
+                metrics['publication']['emit_bytes']=sqm.EMITTED_BYTES
+                if getattr(self,'supervisor_io',None) is not None:
+                    metrics['publication'].update(supervisor_atomic_bytes=self.supervisor_io[0],
+                                                  supervisor_emit_bytes=self.supervisor_io[1])
                 metrics['publication']['heartbeat_replacements']=self.heartbeat_replacements
                 metrics['publication']['write_bytes']={k:n-self.byte_start[k]
                     for k,n in sqm.WRITE_BYTES.items()}
@@ -343,6 +352,15 @@ class Publisher:
             history.pop('publication',None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
                 history.setdefault(key,None)
+            # Reuse publication counters. Never bridge a reset or long gap.
+            point=[round(at*1000),round(self.cpu_time()*1000000),sum(sqm.WRITE_BYTES.values())]
+            point.extend(self.light_stats.get(k+'_cpu_us',0) for k in ('route','shaper','echo'))
+            if self.resource_point is not None:
+                delta=[b-a for a,b in zip(self.resource_point,point)]
+                if 0<delta[0]<=90000 and min(delta)>=0:
+                    delta.insert(3,resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+                    history['resource_window']=delta
+            self.resource_point=point
             self.last_history=at
             try:
                 self.write_history('recent',sqm.append_history,history,at)
@@ -450,6 +468,7 @@ class Publisher:
         self.probes=PublicationProbeWindow()
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
+        self.resource_point=None
         self.last_heartbeat=-math.inf
         self.progress()
 

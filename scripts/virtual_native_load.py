@@ -169,7 +169,7 @@ def compare_exits(count=1000):
 
 def compare_shaper_exits(count=1000):
     row=replay(count=count,mixed=True,sparse=True,exit_fixture=True)
-    exits=row['adapter_snapshots']-row['load_rounds']
+    exits=row['adapter_snapshots']-row['load_rounds']-row['transition_exits']
     if exits<=0 or exits!=row['route_exits'] or row['fallbacks']:
         raise ValueError('Fast shaper dispatch mismatch')
     return dict(cycles=count,eligible_exits=exits,frames=row['controller_frames'])

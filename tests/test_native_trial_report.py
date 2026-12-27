@@ -798,6 +798,10 @@ class TrialReportTests(unittest.TestCase):
             now=[0.]
             return trial.resource_watch(1,'c'*40,capture=Mock(side_effect=rows),
                 sleep=lambda s:now.__setitem__(0,now[0]+s),clock=lambda:now[0])
+        clock=[0.]
+        long=trial.resource_watch(72,'c'*40,capture=Mock(side_effect=[point(i) for i in range(289)]),
+            sleep=lambda s:clock.__setitem__(0,clock[0]+s),clock=lambda:clock[0])
+        self.assertEqual([x['hours'] for x in long['milestones']],[24,48,72])
         out=run([point(i) for i in range(5)])
         self.assertEqual(out['alerts'],['broker_open_descriptors_growth'])
         self.assertEqual(out['cpu_percent_one_core'],2)
@@ -810,12 +814,15 @@ class TrialReportTests(unittest.TestCase):
             m['native_light'].update(fallbacks=3,recoveries=3)
             m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
                                   minimum_interval_seconds=2)
+            m['publication'].update(emit_bytes=i*1048576,supervisor_atomic_bytes=i*1048576,
+                                    supervisor_emit_bytes=i*1048576)
             m['publication']['write_bytes']=dict.fromkeys(sqm.WRITE_BYTES,i*1048576)
             m['subprocess_calls_total']=dict.fromkeys(trial.COMMANDS,i*900)
         out=run(rows)
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['tracked_mib_per_hour'],32)
         self.assertEqual(costs['broker_payload_mib_per_hour'],20)
         self.assertEqual(costs['combined_replacements_per_hour'],840)
         self.assertEqual(costs['commands_per_sample'],len(trial.COMMANDS))

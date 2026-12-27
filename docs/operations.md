@@ -656,6 +656,36 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc3 resource history
+
+In Overview select Last 24 hours and open advanced graphs. The interval CPU
+chart includes broker and reaped child time. Peak RSS is the broker lifetime
+high-water mark. File throughput counts broker atomic JSON and recent history
+payloads before the next observation. Selected route, shaper and echo thread
+costs in diagnostics.resources exclude waits and children. Archive rates use
+summed measured durations. Initial samples, rebases and gaps over 90 seconds
+contribute no interval. A partial bucket represents measured time only.
+
+Continuous isolated mode now queues 15 minute records per daily archive
+update. Recent history remains immediate. Orderly shutdown attempts a flush.
+An abrupt exit can lose up to 14 queued records from the daily tier.
+Recovery and transaction durability are unchanged.
+
+The dashboard also reports process counters for supervisor atomic JSON and
+UTF-8 JSON event lines emitted by each process. Supervisor totals lag by a
+status refresh and can span multiple brokers. The watch reports deltas within
+one broker session. These are logical bytes. They exclude rotation, other
+writers, filesystem metadata and hypervisor or SSD write amplification.
+The 72-hour watch includes cumulative 24/48/72 hour checkpoints when captured.
+Check missed observations and final growth alerts separately. A waiting_metrics
+report may show the validation stage of a second read. Even a successful second
+read cannot override health.
+
+Run the stopped candidate suite and native comparison on the target before
+enabling fast mode. Exercise repeated idle-to-load changes, parity expiry,
+route loss, reload and clean stop. Verify the journal and live limits after
+each test. No production authorization is implied.
+
 ### 1.20.0-rc2 broker I/O trial
 
 Keep the previous watch on its original checkout until complete. After

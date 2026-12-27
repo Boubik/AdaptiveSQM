@@ -24,7 +24,7 @@ class StatusPublisher:
     cadence and never change recovery, heartbeat or binding durability here.
     """
     PERIOD=300.
-    VOLATILE=frozenset(('updated_at','reconnect_wait','heartbeat_age_seconds'))
+    VOLATILE=frozenset(('supervisor_io','updated_at','reconnect_wait','heartbeat_age_seconds'))
 
     def __init__(self,state,*,clock=time.monotonic):
         self.state=private_dir(state)
@@ -421,7 +421,9 @@ def main():
         status_writer=StatusPublisher(state)
         def status(phase, **fields):
             nonlocal availability_minute
-            if isolated: fields.setdefault('runtime','isolated')
+            if isolated:
+                fields.setdefault('runtime','isolated')
+                fields['supervisor_io']=[sum(sqm.WRITE_BYTES.values()),sqm.EMITTED_BYTES]
             if phase=='waiting_wan': fields['wait_reason']=getattr(args,'wait_reason','wan_unverified')
             status_writer.publish(dict(version=sqm.VERSION,mode='active' if args.active else 'observe',
                 phase=phase,profile=args.profile,thresholds_ms=thresholds,probe_targets=sqm.TARGETS,snapshot_interval_seconds=args.snapshot_interval,

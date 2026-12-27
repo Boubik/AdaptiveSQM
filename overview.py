@@ -28,13 +28,22 @@ def ratio(a,b):
     return nonnegative(a/b) if a is not None and b is not None and b>0 else None
 
 
+def resource_rates(row):
+    values=sqm.resource_window(row)
+    if not values:
+        return None
+    ms,cpu,payload,rss,route,shaper,echo=values
+    return dict(seconds=ms/1000,cpu=cpu/(10*ms),payload=payload*3600000/(ms*1048576),
+                peak=rss/1024,route=route/(10*ms),shaper=shaper/(10*ms),echo=echo/(10*ms))
+
+
 def diagnostics(row):
     elapsed=nonnegative(row.get('worker_elapsed_seconds'))
     calls=row.get('subprocess_calls_total')
     calls=calls if isinstance(calls,dict) else {}
     names=('route','ifconfig','netstat','ping','ipfw')
     measured=(all(type(calls.get(k)) is int and 0<=calls[k]<=2**53-1 for k in names))
-    return dict(native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
+    return dict(resources=resource_rates(row),native_calls_per_second=ratio(sum(calls[k] for k in names),elapsed) if measured else None,
                 worker_elapsed_seconds=elapsed,
                 cpu_core_fraction=ratio(row.get('worker_cpu_seconds'),elapsed),
                 ipfw_calls_per_second=ratio(calls.get('ipfw'),elapsed),

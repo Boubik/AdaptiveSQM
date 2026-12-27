@@ -159,16 +159,18 @@ graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;
 const reply=graphs.requests[0];
 reply.success({status:"ok",overview:{available:false,history_available:true,history:[
-    {updated_at:now,diagnostics:{cpu_core_fraction:0.12},probe_no_reply_pct:0,rtt_variation_ms:null}
+    {updated_at:now,diagnostics:{cpu_core_fraction:0.12,resources:{cpu:2.1,payload:0,peak:56}},probe_no_reply_pct:0,rtt_variation_ms:null}
 ]}});
 reply.complete();
 assert.equal(graphs.control("cpu-panel").props.hidden,false);
+for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,false);
 assert.equal(graphs.control("loss-panel").props.hidden,false,"zero non-response is measured data");
 assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,true);
 graphs.event("refresh","click");
 graphs.finish(1);
 assert.equal(graphs.control("cpu-panel").props.hidden,true);
+for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,true);
 assert.equal(graphs.control("loss-panel").props.hidden,true);
 assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,false);
