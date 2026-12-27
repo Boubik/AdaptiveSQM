@@ -18,18 +18,7 @@ import native_rc5_acceptance as acceptance
 SOURCE=shadow.ROOT/'contrib/experimental/native_topology_api.c'
 
 
-def selected_queues(live):
-    ids,rates,signatures=live
-    queues=tuple(int(v[1]) for v in signatures)
-    if not valid_pair(ids) or not valid_pair(queues):
-        raise ValueError('Invalid selected topology')
-    return queues
-
-
-def valid_pair(pair):
-    return (type(pair) is tuple and len(pair)==2 and pair[0]!=pair[1] and
-            all(type(v) is int and 1<=v<=65535 for v in pair))
-
+from native_counter_source import selected_queues, valid_pair
 
 class TopologyReader:
     def __init__(self,library):

@@ -1,5 +1,5 @@
 /*
- * Experimental Dummynet topology observation, never installed or authoritative.
+ * Experimental Dummynet topology observation, measurement only.
  * Validate the selected link/scheduler/child relationships using two fixed
  * read-only dumps. Rule ownership and FQ-CoDel extra parameters still require
  * independent checks. Synthetic fixture declarations are not a kernel ABI.

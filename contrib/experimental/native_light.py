@@ -4,7 +4,7 @@ from ipaddress import IPv4Address
 import re
 import time
 import hashlib
-from native_counter_source import RuleReader, cli_rules, parity
+from native_counter_source import RuleReader, cli_rules, parity, ShaperReader, FqReader, ShaperGuard
 import json
 import subprocess
 
@@ -18,6 +18,10 @@ ERRORS=(ValueError,OSError,RuntimeError,TypeError,OverflowError,subprocess.Subpr
 
 def combined_source(source,route_source):
     return source+b'\n#define ASQM_ROUTE_MS 75\n'+route_source
+
+
+def shaper_digest(parts):
+    return digest(''.join(digest(part) for part in parts).encode('ascii'))
 
 
 def requested(state,config,source,route_source=None,rule_source=None):
@@ -34,8 +38,9 @@ def requested(state,config,source,route_source=None,rule_source=None):
         return 'light'
     if type(route_source) is bytes and row==dict(expected,mode='load',route=digest(route_source)):
         return 'load'
-    if (type(route_source) is bytes and type(rule_source) is bytes and
-            row==dict(expected,mode='fast',route=digest(route_source),rules=digest(rule_source))):
+    if (type(route_source) is bytes and type(rule_source) is tuple and len(rule_source)==3 and
+            all(type(v) is bytes for v in rule_source) and
+            row==dict(expected,mode='fast',route=digest(route_source),rules=shaper_digest(rule_source))):
         return 'fast'
     return False
 
@@ -58,8 +63,10 @@ def prepare(source,config,state,guard,stats=None,route_source=None,rule_source=N
                 if mode:
                     rules=None
                     if mode=='fast':
-                        lib=stack.enter_context(counter_library(rule_source,digest(rule_source),guard,continuous=True))
-                        rules=RuleReader(lib)
+                        libs=[stack.enter_context(counter_library(part,digest(part),guard,continuous=True))
+                              for part in rule_source]
+                        rules=RuleReader(libs[0])
+                        rules.inventory=(ShaperReader(libs[1]),FqReader(libs[2]))
                         mode='load'
                     if mode=='load':
                         source=combined_source(source,route_source)
@@ -102,6 +109,9 @@ class RuleWindow:
     def __init__(self,reader,interface,stats,clock=time.monotonic):
         self.reader,self.interface,self.stats,self.clock=reader,interface,stats,clock
         self.anchor=None
+        inventory=getattr(reader,'inventory',None)
+        self.shaper=ShaperGuard(*inventory) if type(inventory) is tuple else None
+        self.reference=None
         self.left=0
         self.until=0.
 
@@ -111,7 +121,10 @@ class RuleWindow:
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
         if check:
-            live,text=sqm.snapshot_with_rules(persistent_reader=persistent)
+            if self.shaper is None:
+                live,text=sqm.snapshot_with_rules(persistent_reader=persistent)
+            else:
+                live,text,reference=sqm._measurement_reference(persistent)
             refs=cli_rules(text)
             if len(refs)!=2 or len(sqm._shaping_lines(text))!=2:
                 raise ValueError('Additional shaping rules')
@@ -123,18 +136,29 @@ class RuleWindow:
         parity(rows,refs,refs,live)
         if self.anchor and (rows!=self.anchor[2] or refs!=self.anchor[1] or live[2]!=self.anchor[0][2]):
             raise ValueError('Rule epoch changed')
+        if self.shaper is not None:
+            self.shaper.check(live,check)
+            if check:
+                self.reference=reference
         if check:
             # Store only selected CLI lines. No unrelated firewall text.
             self.anchor=(live,refs,rows,'\n'.join(sqm._shaping_lines(text)))
             self.left,self.until=9,now+10
         else:
-            queues=sqm.run('/sbin/ipfw','queue','show')
-            sched=sqm.run('/sbin/ipfw','sched','show')
-            live=sqm._verify_snapshot_text(text,queues,sched,None,persistent)
+            if self.shaper is None:
+                queues=sqm.run('/sbin/ipfw','queue','show')
+                sched=sqm.run('/sbin/ipfw','sched','show')
+                live=sqm._verify_snapshot_text(text,queues,sched,None,persistent)
+            else:
+                live=sqm._revalidate_measurement(self.reference,persistent)
+                if live!=self.anchor[0]:
+                    raise ValueError('Binding changed during measurement')
             self.left-=1
         if self.stats is not None:
             self.stats['rule_reads']+=1
             self.stats['rule_checks']+=int(check)
+            if self.shaper is not None:
+                self.stats['shaper_fast_reads']+=int(not check)
         return live
 
 
@@ -158,6 +182,9 @@ class Light:
         self.window=RuleWindow(rules,self.interface,stats) if isinstance(rules,RuleReader) and self.native_address else None
         self.sparse=bool(self.window)
         self.reference_at=None
+        if self.window and self.window.shaper is not None and stats is not None:
+            stats.setdefault('shaper_fast_reads',0)
+            stats.setdefault('transition_exits',0)
         if self.window and stats is not None:
             for field in ('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us'):
                 stats.setdefault(field,0)
@@ -300,11 +327,14 @@ class Light:
         self.validate=False
         return values
 
-    def measurement_snapshot(self,reader):
+    def measurement_snapshot(self,reader,rates=None):
         if not self.window:
             return reader.snapshot()
         start=time.monotonic_ns()
         try:
+            if rates is not None and self.window.anchor is not None:
+                if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
+                    self.window.left=0
             return self.window.observe(reader.measurement_persistent)
         except ERRORS+(AttributeError,KeyError,IndexError):
             self.disable('wan')
@@ -378,7 +408,7 @@ class Light:
             return None
 
     def transition_probe(self):
-        # Quorum only. The caller still checks both CLI route boundaries
+        # Quorum only. The caller still checks both route boundaries
         # and discards this entire interval, including RTT and gain history.
         if (self.closed or not self.load_enabled or self.validate or self.echo is None or
                 self.local!=self.ip or sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts):

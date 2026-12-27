@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc7 native shaper trial
+
+Keep the RC6 session on its own installed version until the trial is finished. Use the same single checkout, stopped acceptance and fresh fast opt-in described below. An RC6 marker cannot enable RC7. The combined comparison must also show zero bandwidth rounding. On unsupported platforms use the stopped policy selector with `--enable-load` or `--disable`.
+
+Fast measurements compare native rules, topology, child queues, bandwidth in bits/s and FQ-CoDel parameters to the verified CLI snapshot. Each intermediate load round rereads the native data before reusing the matching CLI representation for binding and persistent checks. The first read, a requested rate change, nine intervening reads or a ten-second deadline require a fresh CLI triplet. Any disagreement discards the sample and retires the adapter. The mixed telemetry-to-full interval still gets two strict shaper snapshots and a CLI entry route. A verified fast adapter may check all three exit routes and WAN identity natively before discarding the interval. Forced observations, writes and recovery retain strict checks.
+
+For a matched report inspect `native_light.shaper_fast_reads`, `transition_exits`, `fallbacks` and `load_costs`. A fast intermediate read avoids three CLI invocations relative to full CLI and two relative to RC6. A native transition exit avoids three route commands. These counts do not estimate CPU. Compare equivalent workloads and check readiness across worker rotation and firewall reload before evaluating a long run.
+
 ### 1.19.0-rc6 verified load trial
 
 Use one checkout in `~/AdaptiveSQM`. Leave a running soak alone. Only fetch during it. Once stopped and all receipts are resolved, select the reviewed commit and run the stopped candidate suite before installing. Use an independent console for service changes. After install-only, while still stopped, run

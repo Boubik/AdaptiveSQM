@@ -378,7 +378,7 @@ class Collector:
             raise ValueError('Measurement source or route changed')
         if route_before:
             self.check_route()
-        live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r)
+        live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r,rates)
         if load_adapter is not None and live is None:
             return False
         signature,observed=snapshot_fields(live)
@@ -532,6 +532,10 @@ class Collector:
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         load=(single and not self.native_tail and self.native_light is not None and
               not self.native_light.closed and self.native_light.load_enabled is True)
+        # A mixed interval is discarded. Keep CLI entry and both full
+        # snapshots. Only its exit route can use the anchored native set.
+        native_exit=(not light and not single and not force_full and self.transition_ready()
+                     and self.native_light.sparse and self.native_light.address_anchor is not None)
         if not light:
             # Re-read counters inside the route/source bracket on load.
             if single:
@@ -620,7 +624,14 @@ class Collector:
             if self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:
-            self._state(rates,route_before=False,route_after=True)
+            self._state(rates,route_before=False,route_after=not native_exit)
+            if native_exit:
+                if not self.native_light.load_route():
+                    return self.reject_load(rates,old)
+                if self.native_light.stats is not None and 'transition_exits' in self.native_light.stats:
+                    self.native_light.stats['transition_exits']+=1
+                if self.reader.sources()!=self.reader.source:
+                    raise ValueError('Measurement source changed after transition')
         else:
             self.state(rates)
         end=self.clock()

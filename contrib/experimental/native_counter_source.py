@@ -2,6 +2,7 @@
 
 Only a caller-pinned, preloaded library is accepted. No fallback or write authority.
 """
+from decimal import Decimal
 import ctypes
 import socket
 import ipaddress
@@ -503,3 +504,144 @@ def parity(rows,first,last,live):
         if matches!=expected or not any(e and (n,k,t)==expected[0] for n,s,e,k,t in rows):
             raise ValueError('Selected shaping reference not exclusive')
     return rows
+
+
+def selected_queues(live):
+    ids,rates,signatures=live
+    queues=tuple(int(v[1]) for v in signatures)
+    if not valid_pair(ids) or not valid_pair(queues):
+        raise ValueError('Invalid selected topology')
+    return queues
+
+
+def valid_pair(pair):
+    return (type(pair) is tuple and len(pair)==2 and pair[0]!=pair[1] and
+            all(type(v) is int and 1<=v<=65535 for v in pair))
+
+
+BOUNDS=((1,5000000),(1,100000000),(0,1),(1,9000),(1,20480),(1,65536))
+
+
+def fq_checked(row):
+    if len(row)!=6 or any(type(v) is not int or not lo<=v<=hi
+                           for v,(lo,hi) in zip(row,BOUNDS)):
+        raise ValueError('Invalid FQ-CoDel parameters')
+    return tuple(row)
+
+
+def micros(value):
+    match=re.fullmatch(r'([0-9]{1,9}(?:\.[0-9]{1,6})?)(us|ms|fs)',value)
+    if not match:
+        raise ValueError('Unsupported FQ-CoDel time representation')
+    # Target ipfw us_to_time() prints the literal suffix "fs" for seconds.
+    n=Decimal(match[1])*{'us':1,'ms':1000,'fs':1000000}[match[2]]
+    if n!=n.to_integral_value():
+        raise ValueError('Nonintegral FQ-CoDel time')
+    return int(n)
+
+
+def fq_parameters(live):
+    rows=[]
+    for signature in live[2]:
+        # snapshot_from_text captures the text after the FQ_CODEL prefix.
+        match=re.fullmatch(r'target (\S+) interval (\S+) quantum (\d{1,5}) limit (\d{1,5}) flows (\d{1,5}) (ECN|NoECN)',signature[0])
+        if not match:
+            raise ValueError('Unsupported FQ-CoDel CLI parameters')
+        rows.append(fq_checked((micros(match[1]),micros(match[2]),int(match[6]=='ECN'),
+                             int(match[3]),int(match[4]),int(match[5]))))
+    if len(rows)!=2:
+        raise ValueError('Missing selected FQ-CoDel parameters')
+    return tuple(rows)
+
+
+class FqReader:
+    def __init__(self,library):
+        self.library=library
+        abi=library.asqm_fq_abi
+        abi.argtypes=[]
+        abi.restype=ctypes.c_uint32
+        if abi()!=1:
+            raise ValueError('FQ-CoDel ABI mismatch')
+        self.read=library.asqm_read_fq
+        self.read.argtypes=[ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64)]
+        self.read.restype=ctypes.c_int
+
+    def collect(self,ids):
+        if not valid_pair(ids):
+            raise ValueError('Invalid selected schedulers')
+        out=(ctypes.c_uint64*12)()
+        if self.read(*ids,out)!=0:
+            raise ValueError('Native FQ-CoDel read refused')
+        return fq_checked(out[:6]),fq_checked(out[6:])
+
+
+def queue_parameters(live):
+    result=[]
+    for sid,sig in zip(live[0],live[2]):
+        match=re.fullmatch(r'q(\d+)\s+(\d+)\s+(sl\.|B|KB)\s+<dynamic> flows \((\d+) buckets\) sched (\d+) weight (-?\d+) lmax (-?\d+) pri (-?\d+) droptail',sig[3])
+        if not match:
+            raise ValueError('Unsupported queue representation')
+        q,size,unit,buckets,s,weight,lmax,pri=match.groups()
+        if int(q)!=int(sig[1]) or int(s)!=sid:
+            raise ValueError('Queue signature changed')
+        result.append((int(size)*(1024 if unit=='KB' else 1),int(unit!='sl.'),
+                       int(buckets),int(weight),int(lmax),int(pri)))
+    if len(result)!=2:
+        raise ValueError('Missing queue parameters')
+    return tuple(result)
+
+
+def queue_checked(row):
+    if (len(row)!=7 or any(type(v) is not int for v in row) or
+            not 1<=row[0]<=2**31-1 or row[1] not in (0,1) or
+            not 0<=row[2]<2**32 or any(not -1<=v<=2**31-1 for v in row[3:6]) or
+            not 0<=row[6]<=14 or row[6]&~14 or bool(row[6]&8)!=bool(row[1])):
+        raise ValueError('Invalid native queue parameters')
+    return tuple(row)
+
+
+class ShaperReader:
+    """One scheduler dump and one queue dump, with no partial publication."""
+    def __init__(self,library):
+        self.library=library
+        abi=library.asqm_shaper_abi
+        abi.argtypes=[]
+        abi.restype=ctypes.c_uint32
+        if abi()!=1:
+            raise ValueError('Combined shaper ABI mismatch')
+        self.read=library.asqm_read_shaper
+        self.read.argtypes=[ctypes.c_uint32]*4+[
+            ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_int64)]
+        self.read.restype=ctypes.c_int
+
+    def collect(self,ids,queues):
+        if not valid_pair(ids) or not valid_pair(queues):
+            raise ValueError('Invalid selected shaper')
+        rates=(ctypes.c_uint64*2)()
+        parameters=(ctypes.c_int64*14)()
+        if self.read(*ids,*queues,rates,parameters)!=0 or not all(0<v<2**32 for v in rates):
+            raise ValueError('Combined shaper observation refused')
+        return (dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
+                (queue_checked(parameters[:7]),queue_checked(parameters[7:])))
+
+
+class ShaperGuard:
+    """Compare complete selected native parameters to a verified CLI epoch."""
+    def __init__(self,shaper,fq):
+        self.shaper,self.fq=shaper,fq
+        self.anchor=None
+
+    def check(self,live,reference):
+        rates,queues=self.shaper.collect(live[0],selected_queues(live))
+        fq=self.fq.collect(live[0])
+        if tuple(rates['bps'])!=tuple(round(v*1000000) for v in live[1]):
+            raise ValueError('Native bandwidth differs from verified rate')
+        key=(live[0],live[2],queues,fq)
+        if self.anchor is not None and key!=self.anchor:
+            raise ValueError('Native scheduler or queue drift')
+        if reference:
+            if fq!=fq_parameters(live) or tuple(v[:6] for v in queues)!=queue_parameters(live):
+                raise ValueError('Native shaper parity failed')
+            self.anchor=key
+        elif self.anchor is None:
+            raise ValueError('Missing shaper reference')

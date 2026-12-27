@@ -123,6 +123,10 @@ def sample_projection(row,now):
             rule_snapshot_wall_ms=round(fast['rule_wall_us']/1000,3),
             counter_and_route_wall_ms=round(fast['counter_wall_us']/1000,3),
             note='Cumulative load-path wall time, including failed attempts and command waits.')
+        if 'shaper_fast_reads' in fast:
+            result['load_costs'].update(
+                ipfw_commands_avoided=fast['rule_reads']-fast['rule_checks']+2*fast['shaper_fast_reads'],
+                transition_route_commands_avoided=3*fast['transition_exits'])
     if 'publication' in result:
         pub=result['publication']
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
@@ -594,6 +598,15 @@ def interval_delta(first,second):
             for k in ('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us'):
                 native[k]=delta(first_light[k],last_light[k])
             native['ipfw_list_avoided']=delta(native['rule_checks'],native['rule_reads'])
+        if 'shaper_fast_reads' in first_light or 'shaper_fast_reads' in last_light:
+            for k in ('shaper_fast_reads','transition_exits'):
+                if k not in first_light or k not in last_light:
+                    raise ValueError('Native inventory accounting changed')
+                native[k]=delta(first_light[k],last_light[k])
+            if native['shaper_fast_reads']>native['ipfw_list_avoided']:
+                raise ValueError('Invalid native inventory count')
+            native['ipfw_commands_avoided']=native['ipfw_list_avoided']+2*native['shaper_fast_reads']
+            native['transition_route_commands_avoided']=3*native['transition_exits']
         if 'echo_sent' in first_light or 'echo_sent' in last_light:
             if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
                 raise ValueError('Echo accounting changed')

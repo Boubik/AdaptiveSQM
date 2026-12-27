@@ -426,6 +426,15 @@ class TrialReportTests(unittest.TestCase):
         final=dict(addr_end,fused_reads=1,rule_reads=1,rule_checks=1,load_references=1,
                    rule_wall_us=30,counter_wall_us=45)
         self.assertEqual(interval(fast,final)['native_light']['counter_wall_us'],45)
+        original=dict(fast,transition_exits=0,transition_rounds=0,shaper_fast_reads=0,echo_sent=0,echo_matched=0)
+        observed=dict(final,transition_exits=1,transition_rounds=1,shaper_fast_reads=1,echo_sent=9,echo_matched=9,
+                      rule_reads=2,route_sets=5,address_reads=8,rounds=2,load_rounds=2)
+        totals=interval(original,observed)['native_light']
+        self.assertEqual(totals['ipfw_commands_avoided'],3)
+        self.assertEqual(totals['transition_route_commands_avoided'],3)
+        for k in ('transition_exits','shaper_fast_reads'):
+            with self.assertRaises(ValueError):
+                interval(original,dict(observed,**{k:2}))
         for invalid in (dict(final,rule_checks=2),dict(final,rule_wall_us=-1),dict(final,rule_checks=0)):
             with self.assertRaises(ValueError):
                 interval(fast,invalid)

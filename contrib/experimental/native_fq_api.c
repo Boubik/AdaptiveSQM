@@ -1,4 +1,4 @@
-/* Read-only FQ-CoDel parameter observation; experimental, not installed. */
+/* Read-only FQ-CoDel parameter observation; measurement only. */
 #ifdef ASQM_FQ_FIXTURE
 #include "native_fq_fixture.h"
 #else

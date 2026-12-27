@@ -19,61 +19,7 @@ import native_rc5_acceptance as acceptance
 from native_topology_shadow import valid_pair
 
 SOURCE=shadow.ROOT/'contrib/experimental/native_fq_api.c'
-BOUNDS=((1,5000000),(1,100000000),(0,1),(1,9000),(1,20480),(1,65536))
-
-
-def checked(row):
-    if len(row)!=6 or any(type(v) is not int or not lo<=v<=hi
-                           for v,(lo,hi) in zip(row,BOUNDS)):
-        raise ValueError('Invalid FQ-CoDel parameters')
-    return tuple(row)
-
-
-def micros(value):
-    match=re.fullmatch(r'([0-9]{1,9}(?:\.[0-9]{1,6})?)(us|ms|fs)',value)
-    if not match:
-        raise ValueError('Unsupported FQ-CoDel time representation')
-    # Target ipfw us_to_time() prints the literal suffix "fs" for seconds.
-    n=Decimal(match[1])*{'us':1,'ms':1000,'fs':1000000}[match[2]]
-    if n!=n.to_integral_value():
-        raise ValueError('Nonintegral FQ-CoDel time')
-    return int(n)
-
-
-def cli_parameters(live):
-    rows=[]
-    for signature in live[2]:
-        # snapshot_from_text captures the text after the FQ_CODEL prefix.
-        match=re.fullmatch(r'target (\S+) interval (\S+) quantum (\d{1,5}) limit (\d{1,5}) flows (\d{1,5}) (ECN|NoECN)',signature[0])
-        if not match:
-            raise ValueError('Unsupported FQ-CoDel CLI parameters')
-        rows.append(checked((micros(match[1]),micros(match[2]),int(match[6]=='ECN'),
-                             int(match[3]),int(match[4]),int(match[5]))))
-    if len(rows)!=2:
-        raise ValueError('Missing selected FQ-CoDel parameters')
-    return tuple(rows)
-
-
-class FqReader:
-    def __init__(self,library):
-        self.library=library
-        abi=library.asqm_fq_abi
-        abi.argtypes=[]
-        abi.restype=ctypes.c_uint32
-        if abi()!=1:
-            raise ValueError('FQ-CoDel ABI mismatch')
-        self.read=library.asqm_read_fq
-        self.read.argtypes=[ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64)]
-        self.read.restype=ctypes.c_int
-
-    def collect(self,ids):
-        if not valid_pair(ids):
-            raise ValueError('Invalid selected schedulers')
-        out=(ctypes.c_uint64*12)()
-        if self.read(*ids,out)!=0:
-            raise ValueError('Native FQ-CoDel read refused')
-        return checked(out[:6]),checked(out[6:])
-
+from native_counter_source import BOUNDS, FqReader, fq_checked as checked, fq_parameters as cli_parameters, micros
 
 def collect(count):
     if type(count) is not int or not 1<=count<=20:

@@ -20,30 +20,7 @@ from native_topology_shadow import selected_queues,valid_pair
 SOURCE=shadow.ROOT/'contrib/experimental/native_queue_api.c'
 
 
-def cli_parameters(live):
-    result=[]
-    for sid,sig in zip(live[0],live[2]):
-        match=re.fullmatch(r'q(\d+)\s+(\d+)\s+(sl\.|B|KB)\s+<dynamic> flows \((\d+) buckets\) sched (\d+) weight (-?\d+) lmax (-?\d+) pri (-?\d+) droptail',sig[3])
-        if not match:
-            raise ValueError('Unsupported queue representation')
-        q,size,unit,buckets,s,weight,lmax,pri=match.groups()
-        if int(q)!=int(sig[1]) or int(s)!=sid:
-            raise ValueError('Queue signature changed')
-        result.append((int(size)*(1024 if unit=='KB' else 1),int(unit!='sl.'),
-                       int(buckets),int(weight),int(lmax),int(pri)))
-    if len(result)!=2:
-        raise ValueError('Missing queue parameters')
-    return tuple(result)
-
-
-def checked(row):
-    if (len(row)!=7 or any(type(v) is not int for v in row) or
-            not 1<=row[0]<=2**31-1 or row[1] not in (0,1) or
-            not 0<=row[2]<2**32 or any(not -1<=v<=2**31-1 for v in row[3:6]) or
-            not 0<=row[6]<=14 or row[6]&~14 or bool(row[6]&8)!=bool(row[1])):
-        raise ValueError('Invalid native queue parameters')
-    return tuple(row)
-
+from native_counter_source import queue_parameters as cli_parameters, queue_checked as checked
 
 class QueueReader:
     def __init__(self,library):

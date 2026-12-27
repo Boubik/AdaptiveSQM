@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0-rc7 — development candidate
+- In fast mode verify both queue and scheduler inventories, exact bandwidth and FQ-CoDel parameters natively between full CLI references under sustained load.
+- Use native route lookups at eligible discarded transition exits. Keep strict entry, write and recovery checks.
+- Share the stopped and runtime decoders. Pin all three shaper sources and require zero display rounding for fast activation.
+- Count verified fast reads and avoided CLI commands in session and interval reports.
+
 ## 1.19.0-rc6 — development candidate
 - Add --enable-fast, an opt-in stopped compatibility check and load-only native IPFW rule reader. Keep queue/scheduler and transaction verification on CLI.
 - Space load netstat checks in this mode, count CLI references and measure counter/route and rule snapshot wall time.

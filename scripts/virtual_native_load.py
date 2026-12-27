@@ -126,10 +126,24 @@ def compare_light_routes(count=1000):
                 saved_commands=commands,strict_routes=after['strict_routes'],snapshots=after['snapshots'])
 
 
+def compare_exits(count=1000):
+    before=replay(count=count,mixed=True)
+    after=replay(count=count,mixed=True,sparse=True)
+    for k in ('controller_frames','discarded','load_rounds','echo_sent','fallbacks','snapshots'):
+        if before[k]!=after[k]:
+            raise ValueError('Transition changed coverage')
+    saved=before['strict_routes']-after['strict_routes']
+    if saved<=0 or saved!=after['route_sets']-before['route_sets']:
+        raise ValueError('Missing transition route replacement')
+    return dict(cycles=count,frames=after['controller_frames'],saved_route_commands=3*saved)
+
+
 def compare_cadence(count=400):
     base=replay(count=count)
     fast=replay(count=count,sparse=True)
-    for k in ('controller_frames','load_rounds','discarded','echo_sent','fallbacks','route_sets'):
+    if base['strict_routes']+base['route_sets']!=fast['strict_routes']+fast['route_sets']:
+        raise ValueError('Route boundary coverage changed')
+    for k in ('controller_frames','load_rounds','discarded','echo_sent','fallbacks','snapshots'):
         if base[k]!=fast[k]:
             raise ValueError('Changed measurement coverage')
     if not 0<fast['netstat_calls']<base['netstat_calls']:
@@ -139,5 +153,5 @@ def compare_cadence(count=400):
 
 
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

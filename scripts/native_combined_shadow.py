@@ -27,30 +27,7 @@ import native_rule_shadow as rules
 import native_queue_shadow as queue
 from native_counter_source import WanReader
 
-class ShaperReader:
-    """One scheduler dump and one queue dump, with no partial publication."""
-    def __init__(self,library):
-        self.library=library
-        abi=library.asqm_shaper_abi
-        abi.argtypes=[]
-        abi.restype=ctypes.c_uint32
-        if abi()!=1:
-            raise ValueError('Combined shaper ABI mismatch')
-        self.read=library.asqm_read_shaper
-        self.read.argtypes=[ctypes.c_uint32]*4+[
-            ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_int64)]
-        self.read.restype=ctypes.c_int
-
-    def collect(self,ids,queues):
-        if not topology.valid_pair(ids) or not topology.valid_pair(queues):
-            raise ValueError('Invalid selected shaper')
-        rates=(ctypes.c_uint64*2)()
-        parameters=(ctypes.c_int64*14)()
-        if self.read(*ids,*queues,rates,parameters)!=0 or not all(0<v<2**32 for v in rates):
-            raise ValueError('Combined shaper observation refused')
-        return (dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
-                (queue.checked(parameters[:7]),queue.checked(parameters[7:])))
-
+from native_counter_source import ShaperReader
 
 READERS=(('counter',counter.SOURCE,WanReader),
          ('route',route.SOURCE,route.RouteReader),

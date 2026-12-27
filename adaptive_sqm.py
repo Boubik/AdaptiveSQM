@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.19.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.19.0-rc6"
+VERSION = "1.19.0-rc7"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -234,16 +234,24 @@ def snapshot(queue_stats=None,*,persistent_reader=None):
 
 def snapshot_with_rules(queue_stats=None,*,persistent_reader=None):
     """Return the verified snapshot and its exact rule listing, without reread."""
+    rules,queues,sched=_snapshot_listings()
+    return _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader),rules
+
+
+def _snapshot_listings():
     rules = run('/sbin/ipfw', 'list')
     queues = run('/sbin/ipfw', 'queue', 'show')
     sched = run('/sbin/ipfw', 'sched', 'show')
-    verified=_verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader)
-    return verified,rules
+    return rules,queues,sched
+
+
+def _check_binding_file():
+    if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
+        raise RuntimeError('Saved binding changed during session; stop and inspect')
 
 
 def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
-    if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
-        raise RuntimeError('Saved binding changed during session; stop and inspect')
+    _check_binding_file()
     if BINDING is None:
         result=snapshot_from_text(rules, queues, sched, IFACE)
         if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,result[0]))
@@ -252,6 +260,12 @@ def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
     # the physical interface match and the persistent relationship on every read.
     selected=binding_rules(BINDING)
     live,verified=_inventory_and_snapshot(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
+    result=_bound_snapshot(live,verified,selected,persistent_reader)
+    if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,result[0]))
+    return result
+
+
+def _bound_snapshot(live,verified,selected,persistent_reader):
     persistent=(read_persistent if persistent_reader is None else persistent_reader)()
     plan=setup_plan(persistent,live,selected)
     verify_binding(BINDING,plan)
@@ -259,8 +273,22 @@ def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
         raise ValueError('Missing verified live shaper snapshot')
     ids,rates,signatures=verified
     # Journal/cache identity includes persistent UUIDs for explicit bindings.
-    if queue_stats is not None: queue_stats.extend(parse_scheduler_stats(sched,ids))
     return ids,rates,tuple(sig+(BINDING_TOKEN,) for sig in signatures)
+
+
+def _measurement_reference(persistent_reader):
+    """Keep only parsed static inventory, never raw scheduler flow dumps."""
+    rules,queues,sched=_snapshot_listings()
+    _check_binding_file()
+    selected=binding_rules(BINDING)
+    inventory,verified=_inventory_and_snapshot(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
+    return _bound_snapshot(inventory,verified,selected,persistent_reader),rules,(inventory,verified)
+
+
+def _revalidate_measurement(reference,persistent_reader):
+    """Only after fresh native rule, queue, rate and FQ-CoDel parity."""
+    _check_binding_file()
+    return _bound_snapshot(*reference,binding_rules(BINDING),persistent_reader)
 
 
 def snapshot_from_text(rules, queues, sched, iface, selected=None):
@@ -2698,6 +2726,10 @@ def project_native_light(row):
         if 'load_rounds' not in value:
             return None
         counters+=('light_route_sets','light_cli_sets')
+    if type(value) is dict and 'shaper_fast_reads' in value:
+        if 'rule_reads' not in counters or 'transition_rounds' not in value:
+            return None
+        counters+=('shaper_fast_reads','transition_exits')
     if type(value) is dict and 'transition_rounds' in value:
         if 'echo_sent' not in value or 'load_rounds' not in value:
             return None
@@ -2709,6 +2741,8 @@ def project_native_light(row):
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value['echo_sent']<3*(value['rounds']+value.get('transition_rounds',0)))) or
+            value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
+            value.get('transition_exits',0)>value.get('transition_rounds',0) or
             value.get('rule_checks',0)>value.get('rule_reads',0) or
             value.get('rule_reads',0)>10*value.get('rule_checks',0) or
             value.get('load_references',0)>value['checks'] or

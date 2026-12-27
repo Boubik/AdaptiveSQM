@@ -457,7 +457,7 @@ class LightIntegrationTests(unittest.TestCase):
             adapter.begin_load.return_value=v.counts
             adapter.probe.return_value=(1.,2.,3.)
             adapter.finish_load.return_value=True
-            adapter.measurement_snapshot.side_effect=lambda reader:reader.snapshot()
+            adapter.measurement_snapshot.side_effect=lambda reader,rates:reader.snapshot()
             c.poll(v.policy.rates)
             adapter.finish_load.assert_called_once()
             self.assertEqual(c.reference_updates,reference)
@@ -476,13 +476,14 @@ class LightIntegrationTests(unittest.TestCase):
             self.assertFalse(light.requested(state,cfg,b'c',b'changed'))
             self.assertFalse(light.requested(state,cfg,b'changed',b'r'))
             self.assertFalse(light.requested(state,cfg,b'c'))
-            marker.update(mode='fast',rules=light.digest(b'ipfw'))
+            marker.update(mode='fast',rules=light.shaper_digest((b'ipfw',b'topo',b'fq')))
             light.sqm.atomic_json(state/'native-light.json',marker)
-            self.assertEqual(light.requested(state,cfg,b'c',b'r',b'ipfw'),'fast')
+            self.assertEqual(light.requested(state,cfg,b'c',b'r',(b'ipfw',b'topo',b'fq')),'fast')
             self.assertFalse(light.requested(state,cfg,b'c',b'r',b'other'))
 
     def test_sparse_load_retains_frames_and_fault_rejection(self):
-        from virtual_native_load import compare_cadence,replay
+        from virtual_native_load import compare_cadence,replay,compare_exits
+        self.assertGreater(compare_exits(300)['saved_route_commands'],0)
         result=compare_cadence(120)
         self.assertLess(result['fast_calls'],result['reference_calls']*.6)
         for fault in ('gateway','index','quorum'):
@@ -605,12 +606,12 @@ class LightIntegrationTests(unittest.TestCase):
             bundle.return_value={'native_counter_api':(selector.entry.BASE/path,(ROOT/path).read_bytes())}
             self.assertEqual(selector.change(True)['requested'],'light')
             import native_combined_shadow
-            for key in ('native_address_api','native_route_api','native_rule_api'):
+            for key in ('native_address_api','native_route_api','native_rule_api','native_topology_api','native_fq_api'):
                 file=path.with_name(key+'.c')
                 bundle.return_value[key]=(selector.entry.BASE/file,(ROOT/file).read_bytes())
             with patch.object(native_combined_shadow,'collect') as check:
-                valid=dict(ok=True,native_samples=25,selected_queue_semantics=True,fast_pair_only=True)
-                for bad in (dict(ok=False),dict(valid,native_samples=24),dict(valid,fast_pair_only=False)):
+                valid=dict(ok=True,maximum_rounding_bps=0,native_samples=25,selected_queue_semantics=True,fast_pair_only=True)
+                for bad in (dict(ok=False),dict(valid,maximum_rounding_bps=1),dict(valid,native_samples=24),dict(valid,fast_pair_only=False)):
                     check.return_value=bad
                     with self.assertRaises(ValueError):
                         selector.change(True,True,True)

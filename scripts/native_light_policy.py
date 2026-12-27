@@ -37,10 +37,10 @@ def change(enable,load=False,fast=False):
             if fast:
                 import native_combined_shadow
                 result=native_combined_shadow.collect(5,5,held_lease=lease)
-                if (result.get('ok') is not True or result.get('native_samples')!=25 or
+                if (result.get('maximum_rounding_bps')!=0 or result.get('ok') is not True or result.get('native_samples')!=25 or
                         result.get('fast_pair_only') is not True or result.get('selected_queue_semantics') is not True):
                     raise ValueError('Native parity failed')
-                row.update(mode='fast',rules=native_light.digest(installed['native_rule_api'][1]))
+                row.update(mode='fast',rules=native_light.shaper_digest(tuple(installed[k][1] for k in ('native_rule_api','native_topology_api','native_fq_api'))))
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Scope changed')
         lease()

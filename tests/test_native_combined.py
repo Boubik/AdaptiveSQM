@@ -35,6 +35,57 @@ def native(rx,tx):
 
 
 class CombinedTests(unittest.TestCase):
+    def test_reference_revalidates_binding_without_reparsing_flows(self):
+        core=combined.sqm
+        persistent=Mock(return_value={})
+        with patch.object(core,'_snapshot_listings',return_value=('rules','queues','sched')), \
+                patch.object(core,'_check_binding_file') as check, patch.object(core,'binding_rules'), \
+                patch.object(core,'_inventory_and_snapshot',return_value=({},LIVE)) as parse, \
+                patch.object(core,'setup_plan'),patch.object(core,'verify_binding') as validate:
+            live,_,anchor=core._measurement_reference(persistent)
+            self.assertEqual(core._revalidate_measurement(anchor,persistent),live)
+            validate.side_effect=ValueError('binding drift')
+            with self.assertRaisesRegex(ValueError,'binding drift'):
+                core._revalidate_measurement(anchor,persistent)
+            self.assertEqual((parse.call_count,check.call_count,persistent.call_count),(1,3,3))
+
+    def test_native_window_exact_inventory_and_drift(self):
+        import native_light as light
+        rules,shaper,fq=Mock(),Mock(),Mock()
+        rules.inventory=(shaper,fq)
+        rules.collect.return_value=RULE_ROWS
+        row=native(0,0)
+        shaper.collect.return_value=(row['rates'],row['queues'])
+        fq.collect.return_value=row['fq']
+        stats=dict(rule_checks=0,rule_reads=0,shaper_fast_reads=0)
+        window=light.RuleWindow(rules,IFACE,stats,lambda:0)
+        listings=(LIVE,DOWN+chr(10)+UP,({},LIVE))
+        with patch.object(light.sqm,'BINDING',{}), patch.object(light.sqm,'IFACE',IFACE), \
+                patch.object(light.sqm,'_measurement_reference',return_value=listings) as ref, \
+                patch.object(light.sqm,'_revalidate_measurement',return_value=LIVE) as verify, \
+                patch.object(light.sqm,'run') as cli_run:
+            for _ in range(11):
+                self.assertEqual(window.observe(None),LIVE)
+            self.assertEqual((ref.call_count,verify.call_count,shaper.collect.call_count,fq.collect.call_count),(2,9,11,11))
+            self.assertEqual(stats['shaper_fast_reads'],9)
+            cli_run.assert_not_called()
+            for field in ('rate','weight','flags','fq'):
+                bad=native(0,0)
+                if field=='rate':
+                    bad['rates']['bps'][0]+=1
+                elif field=='fq':
+                    bad['fq']=((5001,*ROW[1:]),ROW)
+                else:
+                    q=list(QUEUE_ROW)
+                    q[3 if field=='weight' else 6]+=2
+                    bad['queues']=(tuple(q),QUEUE_ROW)
+                shaper.collect.return_value=(bad['rates'],bad['queues'])
+                fq.collect.return_value=bad['fq']
+                with self.assertRaises(ValueError):
+                    window.observe(None)
+            self.assertEqual(verify.call_count,9)
+
+
     def test_core_snapshot_with_rules_preserves_verification_and_single_triplet(self):
         core=combined.sqm
         stats=[]
