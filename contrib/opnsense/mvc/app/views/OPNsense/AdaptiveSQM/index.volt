@@ -118,6 +118,7 @@
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
                     <tr id="asqm-light-path-detail" hidden><th>Native telemetry route sets</th><td id="asqm-light-paths">—</td><th>CLI cross-checks (sets)</th><td id="asqm-light-cli">—</td></tr>
                     <tr id="asqm-load-detail" hidden><th>Native load rounds</th><td id="asqm-load-rounds">—</td><th>Verified native route sets</th><td id="asqm-route-sets">—</td></tr>
+                    <tr id="asqm-retry-detail" hidden><th>Native retries / recoveries</th><td id="asqm-retries">—</td><th>Recovery status</th><td id="asqm-retry-status">—</td></tr>
                     <tr id="asqm-detail-native" hidden><th>Native WAN measurement</th><td id="asqm-native-state">—</td><th>Echo rounds / WAN reads / parity checks / fallbacks</th><td id="asqm-native-counts">—</td></tr>
                     <tr id="asqm-publication-detail" hidden><th>Samples without a separate GUI update</th><td id="asqm-coalesced">—</td><th>Share of samples</th><td id="asqm-coalesced-pct">—</td></tr>
                     <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
@@ -423,11 +424,12 @@ $(function () {
             ["rounds","reads","checks","fallbacks"].every(function(k){return Number.isSafeInteger(light[k]) && light[k]>=0;});
         var loadOk=validLight && Number.isSafeInteger(light.load_rounds) && Number.isSafeInteger(light.route_sets) &&
             light.load_rounds>=0 && light.load_rounds<=light.rounds && light.route_sets>=2*light.load_rounds;
-        var echoOk=validLight && light.state!=="cli" && Number.isSafeInteger(light.echo_sent) &&
-            Number.isSafeInteger(light.echo_matched) && light.echo_sent>=3*light.rounds &&
+        var delegated=validLight && light.cli_echo_rounds!==undefined?light.cli_echo_rounds:0;
+        var echoOk=validLight && Number.isSafeInteger(delegated) && delegated>=0 && delegated<=light.rounds && light.state!=="cli" && Number.isSafeInteger(light.echo_sent) &&
+            Number.isSafeInteger(light.echo_matched) && light.echo_sent>=3*(light.rounds-delegated) &&
             light.echo_matched>=0 && light.echo_matched<=light.echo_sent;
         var transitionOk=echoOk && loadOk && Number.isSafeInteger(light.transition_rounds) &&
-            light.transition_rounds>=0 && light.echo_sent>=3*(light.rounds+light.transition_rounds);
+            light.transition_rounds>=0 && light.echo_sent>=3*(light.rounds-delegated+light.transition_rounds);
         $("#asqm-transition-detail").prop("hidden",!transitionOk);
         $("#asqm-transition-count").text(transitionOk?light.transition_rounds:"—");
         $("#asqm-echo-detail").prop("hidden",!echoOk);
@@ -477,6 +479,21 @@ $(function () {
         $("#asqm-load-rounds").text(loadOk?light.load_rounds:"—");
         $("#asqm-route-sets").text(loadOk?light.route_sets:"—");
         $("#asqm-detail-native").prop("hidden",!validLight);
+        var retryOk=validLight && ["retry_attempts","recoveries","retry_seconds","shaper_cli","echo_cli"].every(function(k){
+            return Number.isSafeInteger(light[k]) && light[k]>=0;
+        }) && light.retry_seconds<=900 && light.shaper_cli+light.echo_cli<=1 && light.recoveries<=light.retry_attempts;
+        $("#asqm-retry-detail").prop("hidden",!retryOk);
+        $("#asqm-retries").text(retryOk?light.retry_attempts+" / "+light.recoveries:"—");
+        var waiting=retryOk && (light.shaper_cli || light.echo_cli || ["active","waiting"].indexOf(light.state)<0);
+        $("#asqm-retry-status").text(!retryOk?"—":waiting?
+            (light.shaper_cli?"IPFW CLI":light.echo_cli?"ICMP CLI":"CLI")+" · "+(light.retry_seconds?"retry in ~"+light.retry_seconds+" s":"awaiting verification"):
+            (light.state==="active"?"Active":"Waiting"));
+        var causes=["","WAN","interface index","WAN address","scope","route lookup","route identity",
+            "CLI route parity","transition","counter bracket","IPFW","counter epoch","counter read",
+            "counter parity","ICMP transport","probe quorum","ICMP","counters","multiple components"];
+        if (retryOk && Number.isSafeInteger(light.retry_cause) && light.retry_cause>0 && light.retry_cause<causes.length) {
+            $("#asqm-retry-status").text((waiting?(light.retry_seconds?"Retry in ~"+light.retry_seconds+" s":"Awaiting check"):"Last fallback")+" · "+causes[light.retry_cause]);
+        }
         $("#asqm-native-state").text(validLight?(["cli","waiting","active"].indexOf(light.state)>=0?light.state:"CLI fallback ("+light.state+")"):"—");
         $("#asqm-native-counts").text(validLight?[light.rounds,light.reads,light.checks,light.fallbacks].join(" / "):"—");
         var publication=d.publication;

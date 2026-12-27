@@ -45,8 +45,12 @@ def project_event(row):
         outcome=row.get('outcome')
         if outcome=='active' and reason=='telemetry':
             fields=('rounds','direct_reads','parity_checks')
-        elif outcome=='fallback' and reason in ('setup','counter','echo','quorum','wan'):
-            fields=() if reason=='setup' else ('rounds',)
+        elif outcome=='fallback' and reason=='setup':
+            fields=()
+        elif outcome in ('scheduled','fallback','recovered') and reason in (
+                'counter','echo','quorum','wan','index','address','scope','route_lookup',
+                'route_identity','route_cli','transition','bracket','shaper','native_epoch','native_read','cli_parity','transport','combined'):
+            fields=('seconds',) if outcome=='scheduled' else ('rounds',)
         else:
             return None
         if any(type(row.get(k)) is not int or not 0<=row[k]<2**53 for k in fields):

@@ -49,6 +49,41 @@ class CombinedTests(unittest.TestCase):
                 core._revalidate_measurement(anchor,persistent)
             self.assertEqual((parse.call_count,check.call_count,persistent.call_count),(1,3,3))
 
+    def test_shaper_quarantine_keeps_wan_and_requires_new_window(self):
+        import native_light as light
+        stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,rule_wall_us=0)
+        cfg=Mock(interface=IFACE,targets=TARGETS)
+        host=Mock()
+        a=light.Light(Mock(),cfg,'f'*64,stats,log=Mock())
+        now=[0.]
+        mgr=light.Recovery(host,lambda:a,stats,clock=lambda:now[0])
+        a.window=Mock(anchor=None)
+        a.window.observe.side_effect=ValueError('drift')
+        reader=Mock()
+        reader.snapshot.return_value=LIVE
+        self.assertIsNone(a.measurement_snapshot(reader))
+        reader.snapshot.assert_not_called()
+        self.assertFalse(a.closed)
+        self.assertFalse(a.sparse)
+        self.assertEqual(stats['shaper_cli'],1)
+        self.assertEqual(a.measurement_snapshot(reader),LIVE)
+        now[0]=31.
+        mgr.tick(None,None,False)
+        self.assertIsNone(a.window)
+        with patch.object(light,'RuleWindow') as factory:
+            mgr.tick(None,None,True)
+            factory.assert_called_once()
+            self.assertEqual(stats['recoveries'],0)
+            factory.return_value.observe.return_value=LIVE
+            self.assertEqual(a.measurement_snapshot(reader),LIVE)
+            self.assertEqual(stats['recoveries'],1)
+            self.assertTrue(a.sparse)
+        now[0]=332.
+        mgr.tick(None,None,True)
+        self.assertEqual(mgr.delay,30)
+        mgr.close()
+        self.assertTrue(a.closed)
+
     def test_native_window_exact_inventory_and_drift(self):
         import native_light as light
         rules,shaper,fq=Mock(),Mock(),Mock()

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0-rc11 — development candidate
+- Retry failed native runtime measurements with fresh endpoints and bounded backoff. Keep setup failures on CLI.
+- Isolate IPFW and echo transport failures. Preserve strict source, route, binding and transaction checks.
+- Report failure stages, retry status and successful recoveries in the dashboard and trial reports.
+- Simulate transient gateway and echo failures, persistent index drift and missing quorum.
+
 ## 1.19.0-rc10 — development candidate
 - Reuse the rendering of identical native route replies and the parsed WAN address after fresh observations. Copy flat validated shaper records without recursive traversal.
 - Coalesce live metrics and heartbeat replacements during healthy, stable low demand. Keep minute history and recovery writes unchanged.

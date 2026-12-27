@@ -481,6 +481,19 @@ class LightIntegrationTests(unittest.TestCase):
             self.assertEqual(light.requested(state,cfg,b'c',b'r',(b'ipfw',b'topo',b'fq')),'fast')
             self.assertFalse(light.requested(state,cfg,b'c',b'r',b'other'))
 
+    def test_native_recovery_rechecks_without_dispatching_failed_frames(self):
+        from virtual_native_load import replay
+        for fault in ('gateway','index','quorum','transport'):
+            row=replay(fault,400,recover=True)
+            self.assertEqual(row['controller_frames']+row['discarded'],400)
+            if fault in ('gateway','transport'):
+                self.assertEqual((row['state'],row['retry_attempts'],row['recoveries']),('active',1,1))
+                self.assertEqual(row['fallbacks'],1)
+                self.assertEqual(row['cli_echo_rounds']>0,fault=='transport')
+            else:
+                self.assertEqual((row['retry_attempts'],row['recoveries'],row['fallbacks']),(2,0,3))
+                self.assertEqual(row['retry_seconds'],10)
+
     def test_sparse_load_retains_frames_and_fault_rejection(self):
         from virtual_native_load import compare_cadence,replay,compare_exits,compare_shaper_exits
         self.assertGreater(compare_shaper_exits(300)['eligible_exits'],0)

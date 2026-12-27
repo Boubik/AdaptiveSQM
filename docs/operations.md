@@ -656,6 +656,32 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.19.0-rc11 native retry trial
+
+Use the single checkout, stopped acceptance and renewed fast consent described below.
+Archive the previous report before switching. A running resource watch belongs to its
+original broker. End that watch separately before upgrading and use a new output file.
+Run scripts/virtual_native_load.py to inspect the four recovery simulations.
+
+Only the continuous optional runtime adapter retries. Setup failures require stopped
+review. Retries wait at least 30, 60, 120, 240, 480 and then 900 seconds, subject to
+eligible sampling boundaries. Five minutes after recovery the delay resets on polling.
+The state is in memory for the collector lifetime. No service restart or config write
+is requested. A new measurement epoch creates new state.
+
+A failed IPFW window drops the sample and uses strict snapshots until a fresh comparison
+succeeds. An isolated echo transport failure retires sockets and uses CLI probes on later
+rounds. Counter and WAN integrity failures retire the paired adapter together. Lost quorum
+and overlapping faults can also require full fallback. The full retry checks the original
+source and route, reference counters, interface index when known and probe quorum. The
+trial interval is discarded and counters are primed again. Real drift still goes to normal
+lifecycle handling. A recovered WAN does not certify future IPFW readings.
+
+Use native_recovery in the brief report and isolated_native_light events. Zero delay
+may mean waiting for a suitable observation. Historical fallback totals remain visible
+and still flag soak review. Compare intervals only outside fallback and recovery.
+The dashboard countdown is sampled. A successful simulation is not live WAN evidence.
+
 ### 1.19.0-rc10 long trial
 
 Use one checkout. Collect RC6 baseline intervals before switching. After a clean stop,

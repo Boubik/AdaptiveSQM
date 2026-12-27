@@ -1757,8 +1757,14 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
                         if light_reader is not None:
-                            collector.native_light=native_light.Light(light_reader,config,policy.route,light_stats)
-                            source_stack.callback(collector.native_light.close)
+                            def fresh_light(route=policy.route):
+                                return native_light.Light(light_reader,config,route,light_stats)
+                            if config.count is None and light_stats is not None:
+                                recovery=native_light.Recovery(collector,fresh_light,light_stats)
+                                source_stack.callback(recovery.close)
+                            else:
+                                collector.native_light=fresh_light()
+                                source_stack.callback(collector.native_light.close)
                         identity_check()
                         calibration=None
                         if config.count is None:

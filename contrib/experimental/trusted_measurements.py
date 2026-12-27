@@ -308,6 +308,7 @@ class Collector:
         self.recent=deque(maxlen=3)
         self.quality=deque(maxlen=5)
         self.native_light=None
+        self.recovery=None
         self.native_tail=False
 
     def require_open(self):
@@ -480,6 +481,9 @@ class Collector:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
         old_at,old,rates_before=self.previous
+        if self.recovery is not None and self.recovery.tick(rates,old,
+                not force_full and not self.native_tail and rates==rates_before and previous_bracketed):
+            return LIGHT_REPRIMED
         # Only already calibrated, settled, low-load intervals are eligible.
         # The tentative read is never used as an authoritative busy sample.
         refresh=(self.lean_demand and self.was_idle and self.last_full is not None and

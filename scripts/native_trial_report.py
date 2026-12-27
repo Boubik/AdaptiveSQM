@@ -118,6 +118,14 @@ def sample_projection(row,now):
         if value is not None:
             result[key]=value
     fast=result.get('native_light',{})
+    if 'retry_cause' in fast:
+        names=('none','wan','index','address','scope','route_lookup','route_identity','route_cli',
+               'transition','bracket','shaper','native_epoch','native_read','cli_parity',
+               'transport','quorum','echo','counter','combined')
+        result['native_recovery']=dict(last_cause=names[fast['retry_cause']],
+            attempts=fast['retry_attempts'],recoveries=fast['recoveries'],
+            delay_seconds=fast['retry_seconds'],ipfw_cli=bool(fast['shaper_cli']),
+            icmp_cli=bool(fast['echo_cli']))
     if 'rule_reads' in fast:
         result['load_costs']=dict(ipfw_list_avoided=fast['rule_reads']-fast['rule_checks'],
             rule_snapshot_wall_ms=round(fast['rule_wall_us']/1000,3),
@@ -479,7 +487,7 @@ def brief_report(row):
     if type(sample) is dict:
         fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
                 'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
-                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light','load_costs')
+                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light','native_recovery','load_costs')
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (
@@ -631,9 +639,14 @@ def interval_delta(first,second):
                 if 'transition_rounds' not in first_light or 'transition_rounds' not in last_light:
                     raise ValueError('Transition accounting changed')
                 native['transition_rounds']=delta(first_light['transition_rounds'],last_light['transition_rounds'])
-            total=native['rounds']+native.get('transition_rounds',0)
+            if 'cli_echo_rounds' in first_light or 'cli_echo_rounds' in last_light:
+                for k in ('cli_echo_rounds','retry_attempts','recoveries'):
+                    native[k]=delta(first_light[k],last_light[k])
+            total=delta(native.get('cli_echo_rounds',0),native['rounds'])+native.get('transition_rounds',0)
             if native['echo_matched']>native['echo_sent'] or native['echo_sent']<3*total:
                 raise ValueError('Inconsistent echo accounting')
+        if 'retry_cause' in last_light:
+            native['partial_cli']=any(v['shaper_cli'] or v['echo_cli'] for v in (first_light,last_light))
         native.update(start_state=first_light['state'],end_state=last_light['state'])
     publications=None
     if 'publication' in a or 'publication' in b:
@@ -955,7 +968,7 @@ def compare_intervals(first,second):
         if type(traffic) is not list or len(traffic)!=2:
             raise ValueError('Unknown workload')
         native=row['native_light']
-        if native['start_state']!='active' or native['end_state']!='active' or scalar(native['fallbacks']):
+        if native['start_state']!='active' or native['end_state']!='active' or scalar(native['fallbacks']) or native.get('partial_cli',False) is not False:
             raise ValueError('Different backend')
         metrics=scalar(row['publication']['metrics_replacements'])
         if metrics>samples:

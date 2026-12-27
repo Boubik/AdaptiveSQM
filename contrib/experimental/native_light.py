@@ -162,9 +162,104 @@ class RuleWindow:
         return live
 
 
+class Recovery:
+    """One collector lifetime. Never revive retired endpoints or reload code."""
+    def __init__(self,collector,factory,stats,clock=time.monotonic):
+        self.collector,self.factory,self.stats,self.clock=collector,factory,stats,clock
+        self.until=None
+        self.delay=30
+        self.stable=None
+        self.stage=None
+        self.index=None
+        self.stats.setdefault('retry_cause',0)
+        self.stats.setdefault('cli_echo_rounds',0)
+        self.stats.setdefault('retry_attempts',0)
+        self.stats.setdefault('recoveries',0)
+        self.stats.update(retry_seconds=0,shaper_cli=0,echo_cli=0)
+        self.install(factory())
+        collector.recovery=self
+
+    def install(self,adapter):
+        self.collector.native_light=adapter
+        adapter.recovery=self
+
+    def close(self):
+        self.collector.recovery=None
+        self.collector.native_light.close()
+
+    def failed(self,adapter,stage):
+        if self.index is None:
+            self.index=adapter.counter.index or adapter.route_index
+        causes=('wan','index','address','scope','route_lookup','route_identity','route_cli',
+                'transition','bracket','shaper','native_epoch','native_read','cli_parity',
+                'transport','quorum','echo','counter','combined')
+        self.stats['retry_cause']=causes.index(stage)+1 if stage in causes else 0
+        self.stage=stage
+        self.stable=None
+        self.until=self.clock()+self.delay
+        self.stats.update(retry_seconds=self.delay,shaper_cli=int(stage=='shaper'),echo_cli=int(stage=='transport'))
+        adapter.log('scheduled',stage,seconds=self.delay)
+        self.delay=min(900,2*self.delay)
+
+    def recovered(self,adapter):
+        self.stats['recoveries']+=1
+        self.stats.update(retry_seconds=0,shaper_cli=0,echo_cli=0)
+        adapter.log('recovered',self.stage,rounds=adapter.rounds)
+        self.until=self.stage=None
+        self.stable=self.clock()
+
+    def tick(self,rates,old,eligible):
+        now=self.clock()
+        if self.until is None:
+            if self.stable is not None and now-self.stable>=300:
+                self.delay=30
+                self.stable=None
+            return False
+        self.stats['retry_seconds']=max(0,min(900,int(self.until-now+.999)))
+        if not eligible or now<self.until:
+            return False
+        c=self.collector
+        self.stats['retry_attempts']+=1
+        if self.stage=='transport':
+            # Next eligible native round opens fresh sockets after route parity.
+            c.native_light.validate=True
+            c.native_light.force_parity=True
+            c.native_light.light_reference_at=None
+            self.until=None
+            return False
+        if self.stage=='shaper':
+            # Only re-enter with a new mandatory CLI reference. Defer
+            # success until the full rule and topology comparison passes.
+            a=c.native_light
+            a.window=RuleWindow(a.reader.rules,a.interface,self.stats)
+            self.until=None
+            return False
+        c.state(rates)
+        candidate=self.factory()
+        candidate.recovery=self
+        try:
+            values=candidate.read(old,verify=True)
+            if values is not None and self.index is not None and candidate.counter.index!=self.index:
+                candidate.disable('counter','index')
+            if not candidate.closed:
+                candidate.probe()
+            # No trial RTT, counters or decision reaches the worker.
+            c.reject_load(rates,values if values is not None and not candidate.closed else old)
+            if not candidate.closed and candidate.rounds:
+                self.install(candidate)
+                self.recovered(candidate)
+                candidate=None
+        finally:
+            if candidate is not None:
+                candidate.close()
+        return True
+
+
 class Light:
-    """One route epoch. Any native failure retires both adapters until restart/rebind."""
+    """One route epoch. A replacement always starts with fresh anchors."""
     def __init__(self,reader,config,route,stats=None,*,log=None):
+        self.recovery=None
+        self.force_parity=False
         self.log=notice if log is None else log
         self.interface=config.interface
         self.route=route
@@ -286,9 +381,11 @@ class Light:
         """Check all three target paths against the original complete CLI identity."""
         if self.closed or not self.load_enabled:
             return False
+        stage="scope"
         try:
             if sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts:
                 raise ValueError('WAN scope changed')
+            stage="address"
             observation=self.address_observation(verify,link)
             # Reuse parsing only. address_observation above still compares
             # every fresh native row, including index, mask and PPP peer.
@@ -304,9 +401,11 @@ class Light:
                 raise ValueError('WAN address changed')
             self.ip=ip
             paths=[]
+            stage="route_lookup"
             observed=self.routes.collect_set(self.hosts)
             if type(observed) is not tuple or len(observed)!=3:
                 raise ValueError('Incomplete route set')
+            stage="route_identity"
             for host,(name,gateway,index) in zip(self.hosts,observed):
                 if name!=self.interface or (self.route_index is not None and index!=self.route_index):
                     raise ValueError('WAN path changed')
@@ -319,10 +418,12 @@ class Light:
                     raise ValueError('Route parity failed')
                 self.path_key=key
             if verify:
+                stage="route_cli"
                 if sqm.route_from_observation(observation)!=self.route:
                     raise ValueError('Route parity failed')
                 self.route_reference=self.counter.clock()
                 self.entry_count=0
+            stage='index'
             if telemetry and self.counter.index!=self.route_index:
                 raise ValueError('Telemetry path index changed')
             if self.stats is not None:
@@ -333,7 +434,7 @@ class Light:
                     self.stats['route_sets']+=1
             return True
         except ERRORS:
-            self.disable('wan')
+            self.disable('wan',stage)
             return False
 
     def verify_light_path(self):
@@ -341,7 +442,7 @@ class Light:
         # Always query every destination. Only the CLI cross-check is spaced.
         now=self.counter.last_read_at
         if not self.counter.last_bracketed or now is None:
-            self.disable('wan')
+            self.disable('wan','bracket')
             return False
         reference=(self.light_reference_at is None or self.light_since_reference>=2 or
                    now-self.light_reference_at>=30)
@@ -359,7 +460,7 @@ class Light:
         # A recent CLI comparison of the same paths in another mode
         # can cover this entry. Counter cadence remains independent.
         shared=self.sparse and self.native_address
-        route_check=self.route_due() if shared else verify
+        route_check=self.force_parity or (self.route_due() if shared else verify)
         # On reference rounds CLI follows route verification and the
         # upper guard is a new read. Fast intermediate rounds use the
         # fused counter directly, with both route boundaries still required.
@@ -382,7 +483,7 @@ class Light:
         if values is None:
             return None
         if self.counter.index!=self.route_index:
-            self.disable('wan')
+            self.disable('wan','index')
             return None
         if shared and not route_check:
             self.entry_count+=1
@@ -407,9 +508,22 @@ class Light:
             if rates is not None and self.window.anchor is not None:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
                     self.window.left=0
-            return self.window.observe(reader.measurement_persistent)
+            live=self.window.observe(reader.measurement_persistent)
+            if self.recovery is not None and self.recovery.stage=='shaper':
+                self.sparse=True
+                self.recovery.recovered(self)
+            return live
         except ERRORS+(AttributeError,KeyError,IndexError):
-            self.disable('wan')
+            if isinstance(self.recovery,Recovery) and self.recovery.stage=='transport':
+                self.disable('wan','combined')
+            elif isinstance(self.recovery,Recovery):
+                self.window=None
+                self.sparse=False
+                self.stats['fallbacks']+=1
+                self.log('fallback','shaper',rounds=self.rounds)
+                self.recovery.failed(self,'shaper')
+            else:
+                self.disable('wan')
             return None
         finally:
             if self.stats is not None:
@@ -457,18 +571,21 @@ class Light:
                 self.echo.retire()
             self.stack.close()
 
-    def disable(self,reason):
+    def disable(self,reason,stage=None):
         if not self.closed:
             self.close()
             if self.stats is not None:
                 self.stats.update(state=reason,fallbacks=self.stats['fallbacks']+1)
-            self.log('fallback',reason,rounds=self.rounds)
+            self.log('fallback',stage or reason,rounds=self.rounds)
+            if self.recovery is not None:
+                self.recovery.failed(self,stage or reason)
 
     def read(self,minimum,*,verify=False):
         if self.closed:
             return None
         try:
-            values=self.counter.read(verify=verify)
+            values=self.counter.read(verify=verify or self.force_parity)
+            self.force_parity=False
             if self.counter.last_bracketed:
                 self.validate=True
                 if self.stats is not None:
@@ -477,20 +594,36 @@ class Light:
                 raise ValueError('Counter below verified endpoint')
             return values
         except ERRORS:
-            self.disable('counter')
+            stage=getattr(self.counter,'failure',None)
+            self.disable('counter',stage if stage in ('native_epoch','native_read','cli_parity') else 'counter')
             return None
+
+    def transport_failure(self):
+        manager=self.recovery
+        if (manager is None or manager.stage is not None or
+                manager.collector.native_light is not self or self.closed):
+            self.disable('echo')
+            return
+        if self.echo is not None:
+            self.echo.retire()
+        self.echo=None
+        self.stack.close()
+        self.stack=ExitStack()
+        self.stats['fallbacks']+=1
+        self.log('fallback','transport',rounds=self.rounds)
+        manager.failed(self,'transport')
 
     def transition_probe(self):
         # Quorum only. The caller still checks both route boundaries
         # and discards this entire interval, including RTT and gain history.
         if (self.closed or not self.load_enabled or self.validate or self.echo is None or
                 self.local!=self.ip or sqm.IFACE!=self.interface or tuple(sqm.TARGETS)!=self.hosts):
-            self.disable('wan')
+            self.disable('wan','transition')
             return None
         try:
             replies=self.measured_echo()
         except ERRORS:
-            self.disable('echo')
+            self.transport_failure()
             return None
         if sum(v is not None for v in replies)<2:
             self.disable('quorum')
@@ -501,12 +634,16 @@ class Light:
     def probe(self):
         if self.closed:
             return None
+        delegated=False
+        opening=False
         try:
             if sqm.IFACE!=self.interface:
-                raise ValueError('Interface changed')
+                self.disable('wan','scope')
+                return None
             local=self.ip
             if local is None:
-                raise ValueError('Missing source')
+                self.disable('wan','address')
+                return None
             if self.validate and self.load_enabled:
                 if not self.verify_light_path():
                     return None
@@ -519,19 +656,35 @@ class Light:
                     self.disable('wan')
                     return None
                 self.validate=False
-            if self.echo is None:
+            delegated=(self.recovery is not None and self.recovery.stage=='transport'
+                       and self.recovery.until is not None)
+            if delegated:
+                # The failed round was already dropped. Use one fresh CLI
+                # round on subsequent cycles only, under the same brackets.
+                replies=self.recovery.collector.probe_replies()
+                if sum(v is not None for v in replies)<2:
+                    self.disable('quorum')
+                    return None
+                self.stats['cli_echo_rounds']+=1
+            elif self.echo is None:
+                opening=True
                 self.local=local
                 transport=self.stack.enter_context(freebsd_echo_transport(local,self.targets))
                 rounds=EchoRounds(local,self.targets)
                 if self.stats is not None and 'echo_sent' in self.stats:
                     rounds.accounting=self.stats
                 self.echo=EchoSource(rounds,transport)
-            if local!=self.local:
-                raise ValueError('Local address changed')
-            replies=self.measured_echo()
+            if not delegated:
+                if local!=self.local:
+                    self.disable('wan','address')
+                    return None
+                opening=True
+                replies=self.measured_echo()
             if sum(v is not None for v in replies)<2:
                 self.disable('quorum')
                 return None
+            if not delegated and self.recovery is not None and self.recovery.stage=='transport':
+                self.recovery.recovered(self)
             self.rounds+=1
             if self.stats is not None:
                 self.stats.update(state='active',rounds=self.stats['rounds']+1)
@@ -540,5 +693,10 @@ class Light:
                        parity_checks=self.counter.parity_checks)
             return replies
         except ERRORS:
-            self.disable('echo')
+            if delegated:
+                raise
+            if not opening:
+                self.disable('wan','address')
+                return None
+            self.transport_failure()
             return None

@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False):
+def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -54,6 +54,13 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
         if sparse:
             stats.update(route_entries=0,route_exits=0,route_entry_checks=0,transition_exits=0)
         c.native_light=adapter
+        if recover:
+            def replacement():
+                fresh=light.Light(link,cfg,v.route,stats)
+                fresh.counter.clock=lambda:link.now
+                return fresh
+            manager=light.Recovery(c,replacement,stats,clock=lambda:link.now)
+            adapter=c.native_light
         if reference:
             c.transition_ready=lambda:False
         c.probes=Mock(wraps=c.probes)
@@ -74,6 +81,8 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                 link.now=wire.now=n
                 if fault=='index' and n==count//2:
                     link.index=8
+                if fault=='transport' and n==count//2:
+                    adapter.echo=Mock(side_effect=OSError('synthetic socket loss'))
                 if fault=='quorum' and n==count//2:
                     wire.receive=lambda timeout:None
                 if all_cli_checks:
@@ -89,10 +98,12 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                     (not fault and stats['address_reads']!=link.addresses.collect.call_count+link.fused) or
                     stats['echo_sent']!=wire.sent or
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
-                    not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
-                    adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
+                    not stats['load_rounds'] or (not recover and stats['fallbacks']!=int(bool(fault))) or
+                    adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
+            if recover and light.sqm.project_native_light(dict(native_light=stats)) is None:
+                raise ValueError('Recovery accounting rejected')
             if exit_fixture:
                 stats['adapter_snapshots']=adapter.measurement_snapshot.call_count
             return dict(stats,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
@@ -100,7 +111,10 @@ def replay(fault=None,count=3500,*,mixed=False,reference=False,all_cli_checks=Fa
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)
         finally:
-            adapter.close()
+            if recover:
+                manager.close()
+            else:
+                adapter.close()
             cycle.close()
 
 
@@ -173,5 +187,5 @@ def compare_cadence(count=400):
 
 
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',shaper=compare_shaper_exits(),exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
+    print(json.dumps(dict(mode='offline',recovery={fault:replay(fault,400,recover=True) for fault in ('gateway','index','quorum','transport')},shaper=compare_shaper_exits(),exits=compare_exits(),cadence=compare_cadence(),light_routes=compare_light_routes(),mixed=compare_transitions(),normal=replay(),**{k:replay(k,400)
                      for k in ('index','gateway','quorum')}),sort_keys=True))

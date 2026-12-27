@@ -25,6 +25,14 @@ class TrialReportTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 sqm.run('/sbin/route','-n','get','-inet','1.1.1.1')
 
+    def test_recovery_projection(self):
+        fast=dict(state='active',rounds=10,reads=25,checks=3,fallbacks=1,retry_attempts=1,
+                  recoveries=1,retry_seconds=0,shaper_cli=0,echo_cli=0,cli_echo_rounds=0,retry_cause=10)
+        sample=trial.sample_projection(dict(native_light=fast),0)
+        self.assertEqual(sample['native_recovery']['last_cause'],'shaper')
+        for change in (dict(retry_cause=19),dict(recoveries=2),dict(shaper_cli=1,echo_cli=1)):
+            self.assertNotIn('native_recovery',trial.sample_projection(dict(native_light=dict(fast,**change)),0))
+
     def test_soak_session_budget(self):
         perf=dict(elapsed_seconds=86400,average_samples_per_minute=56,average_cpu_percent_of_one_core=3)
         sample=dict(age_seconds=2,performance=perf)
@@ -672,6 +680,7 @@ class TrialReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trial.compare_stream(io.BytesIO(bad))
         for change in (dict(cpu_seconds=float('nan')),dict(samples=True),
+                       dict(native_light=dict(before['native_light'],partial_cli=True)),
                        dict(native_light=dict(before['native_light'],fallbacks=1))):
             with self.assertRaises(ValueError):
                 trial.compare_intervals(before,dict(after,**change))

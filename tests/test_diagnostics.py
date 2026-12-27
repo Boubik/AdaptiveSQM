@@ -22,6 +22,13 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(dict(row,outcome='fallback',reason='echo')),
             dict(ts=STAMP,event='isolated_native_light',outcome='fallback',reason='echo',rounds=15))
 
+    def test_native_retry_has_only_bounded_public_details(self):
+        row=dict(ts=STAMP,event='isolated_native_light',outcome='scheduled',
+                 reason='route_cli',seconds=30,raw='private')
+        self.assertEqual(d.project_event(row),{k:v for k,v in row.items() if k!='raw'})
+        self.assertIsNone(d.project_event(dict(row,reason='private')))
+        self.assertIsNone(d.project_event(dict(row,seconds=-1)))
+
     def test_projection_redacts_raw_data(self):
         row=dict(ts=STAMP,event='applied',limit_mbps=[200,41],reason='decrease_delay',
                  error='SECRET',probe_targets=['192.168.1.1'],ids=[10000,10001])
