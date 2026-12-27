@@ -39,7 +39,7 @@ class StatusCheckpointTests(unittest.TestCase):
                 self.assertEqual(sync.call_count,2)
                 for n in range(1,30):
                     now[0]=10.*n
-                    writer.publish(dict(row,updated_at=1000.+now[0],
+                    writer.publish(dict(row,updated_at=1000.+now[0],supervisor_io=[n*500,n*20],
                                         reconnect_wait={'completed_seconds':n}))
                 self.assertEqual(sync.call_count,2)
                 self.assertEqual(sqm.read_json(Path(tmp)/'status.json')['updated_at'],1290.)
