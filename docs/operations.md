@@ -656,6 +656,20 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc13 measurement trial
+
+Use the stopped compatibility check below after the existing watch ends. Inspect combined reads before enabling native measurements.
+The batch reader reuses output space per thread and validates changed queue or FQ-CoDel parameters. A failed query invalidates the entire observation.
+Mixed entries may refresh an expired shaper window using a full CLI comparison before a fresh native exit. Forced polls and write verification remain strict.
+In sparse native WAN mode two validated telemetry references allow up to four intermediate native path sets. The 30-second reference limit still applies.
+This helps only if the count limit is reached before the time limit. The standard mixed replay showed no route command reduction.
+
+Stable full samples move to six-second publication after eight observations and twelve seconds after twenty. Healthy low demand uses twelve seconds after three observations.
+A changed rate, lost reply or exit from stable load wakes publication. The 30-record archive cap remains. The first minute of a new UTC day flushes the old batch.
+A batch crossing midnight previously required a replacement for each day, so batch counts alone cannot measure disk traffic.
+Compare equal-duration watches with similar traffic. Use the individual command rates and output block counts per thousand samples to distinguish process I/O from logical payload.
+Neither reports physical SSD wear. No additional device polling is required.
+
 ### 1.20.0-rc12 compatibility trial
 
 Wait for the current watch to finish. With the service cleanly stopped and independent console access, run

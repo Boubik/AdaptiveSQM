@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc13: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc12"
+VERSION = "1.20.0-rc13"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2314,10 +2314,11 @@ def history_record(sample):
         'subprocess_calls_total')}
     if row['missed_quorum_total'] is None:
         del row['missed_quorum_total']
-    windows=sample.get('latency_windows',{})
-    row['latency_windows']={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
-    if not any(v is not None for v in row['latency_windows'].values()):
-        del row['latency_windows']
+    if 'latency_windows' in sample:
+        windows=sample['latency_windows']
+        selected={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
+        if any(v is not None for v in selected.values()):
+            row['latency_windows']=selected
     row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
     row['probe_stats']=sample.get('probe_stats',{})
     activity=activity_window(sample)

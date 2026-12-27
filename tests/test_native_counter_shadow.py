@@ -41,7 +41,7 @@ class CounterShadowTests(unittest.TestCase):
 
     def test_shared_reference_never_slides_or_skips_native_path(self):
         import native_light as light
-        adapter=Mock(sparse=True,native_address=True,light_reference_at=1.,
+        adapter=Mock(light_verified=0,sparse=True,native_address=True,light_reference_at=1.,
                      route_reference=8.,entry_count=1,light_since_reference=2,stats={})
         adapter.counter.last_read_at=9.
         adapter.counter.last_bracketed=True
@@ -52,7 +52,7 @@ class CounterShadowTests(unittest.TestCase):
         for ref,at,entries in ((8.,10.,1),(9.,19.,1),(25.,24.,1),(26.,27.,9)):
             adapter.route_reference=ref
             adapter.counter.last_read_at=at
-            adapter.light_since_reference=2
+            adapter.light_since_reference=4
             adapter.entry_count=entries
             self.assertTrue(light.Light.verify_light_path(adapter))
             adapter.load_route.assert_called_with(True,telemetry=True)

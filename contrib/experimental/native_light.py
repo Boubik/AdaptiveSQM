@@ -262,6 +262,7 @@ class Recovery:
             c.native_light.validate=True
             c.native_light.force_parity=True
             c.native_light.light_reference_at=None
+            c.native_light.light_verified=0
             self.until=None
             return False
         if self.stage=='shaper':
@@ -335,6 +336,7 @@ class Light:
         self.load_at=None
         self.light_reference_at=None
         self.light_since_reference=0
+        self.light_verified=0
         self.stats=stats
         if self.load_enabled and stats is not None:
             stats.setdefault('load_rounds',0)
@@ -482,8 +484,11 @@ class Light:
         if not self.counter.last_bracketed or now is None:
             self.disable('wan','bracket')
             return False
-        reference=(self.light_reference_at is None or self.light_since_reference>=2 or
-                   now-self.light_reference_at>=30)
+        # Space only redundant CLI comparisons after two verified sets.
+        # Every target still gets a fresh native lookup, including exits.
+        limit=4 if self.sparse and self.native_address and self.light_verified>=2 else 2
+        reference=(self.light_reference_at is None or self.light_since_reference>=limit or
+                   not 0<=now-self.light_reference_at<30)
         # A newer independent load/transition CLI comparison can cover
         # one due light check. Keep its original time; no sliding expiry.
         shared=(reference and self.sparse and self.native_address and
@@ -493,6 +498,7 @@ class Light:
         if not self.load_route(reference and not shared,telemetry=True):
             return False
         if reference:
+            self.light_verified=min(2,self.light_verified+1)
             self.light_reference_at=self.route_reference if shared else now
             if shared and self.stats is not None:
                 self.stats['light_shared_sets']=self.stats.get('light_shared_sets',0)+1
@@ -547,6 +553,13 @@ class Light:
             self.load_count=0
         self.validate=False
         return values
+
+    def renewable_shaper(self):
+        # Renew on a discarded mixed entry or a healthy exit after strict entry.
+        # observe() takes a fresh CLI triplet on expiry or exhausted budget.
+        w=self.window
+        return (w is not None and w.shaper is not None and w.anchor is not None
+                and w.reference is not None and w.primed and w.until-10<=w.clock())
 
     def anchored_shaper(self):
         # Only a complete, still current topology reference is eligible.

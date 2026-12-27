@@ -353,12 +353,12 @@ class PublicationTests(unittest.TestCase):
             self.publish(sample(sequence=seq,traffic_mbps=[1.,.1],full_observation=False,
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,6)
-        self.assertEqual(self.publisher.heartbeat_replacements,6)
+        self.assertEqual(self.publisher.metrics_replacements,5)
+        self.assertEqual(self.publisher.heartbeat_replacements,5)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,7)
+        self.assertEqual(self.publisher.metrics_replacements,6)
         self.assertEqual(self.publisher.light_samples,0)
 
     def test_native_fallback_and_recovery_publish_even_without_state_change(self):
@@ -428,11 +428,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
                 self.assertLessEqual(self.clock-p.last_metrics,12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,11)
+            self.assertEqual(p.metrics_replacements,9)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,12)
+            self.assertEqual(p.metrics_replacements,10)
             self.assertEqual(p.steady_samples,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):
@@ -764,6 +764,21 @@ class PublicationTests(unittest.TestCase):
             envelope['metrics']['traffic_sample_sum_milli_mbps']=invalid
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
+    def test_archive_separates_utc_days(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                                            clock=lambda:self.clock,archive_batch=sqm.ARCHIVE_BATCH)
+        with patch.object(sqm,'append_archive_batch') as archive, patch.object(telemetry.time,'time',side_effect=lambda:self.now):
+            self.now=(int(self.now//86400)+1)*86400-60.
+            for i in range(2):
+                self.clock=60.*i
+                self.status['updated_at']=self.now
+                sqm.atomic_json(self.state/'status.json',self.status)
+                self.publish(sample(sequence=i+1))
+                self.now+=60.
+            self.assertEqual(archive.call_count,1)
+            self.assertEqual(len(archive.call_args.args[1]),1)
+            self.assertEqual(len(self.publisher.archive_pending),1)
 
     def test_archive_batch_preserves_recent_minutes_and_survives_rebase(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',

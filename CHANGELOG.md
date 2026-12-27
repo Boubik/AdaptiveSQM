@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc13 — development candidate
+
+* Reuse thread-local Dummynet output arrays and immutable decoded parameters on exact equality. Keep all four native queries and fresh rates.
+* Renew expired shaper comparisons on mixed transitions and healthy exits. Space redundant light telemetry CLI route comparisons after warmup.
+* Adapt publication to stable load and low demand. Separate archive batches at UTC day boundaries.
+* Compare command rates, broker bytes per sample and output block operations per thousand samples in paired watch reports.
+
 ## 1.20.0-rc12 — development candidate
 
 * Add a guarded FreeBSD compatibility check for counters, routes, addresses, IPFW, combined shaper reads and active echo.

@@ -676,21 +676,35 @@ class ShaperReader:
     def collect(self,ids,queues):
         if not valid_pair(ids) or not valid_pair(queues):
             raise ValueError('Invalid selected shaper')
-        rates=(ctypes.c_uint64*2)()
-        parameters=(ctypes.c_int64*14)()
         extra=()
         if self.batch:
             # ctypes releases the GIL during kernel reads. Never share scratch.
             scratch=getattr(self.local,'scratch',None)
             if scratch is None:
                 scratch=self.local.scratch=(ctypes.c_ubyte*(1<<20))()
-            extra=((ctypes.c_uint64*12)(),scratch,len(scratch))
+                self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14)(),
+                                    ((ctypes.c_uint64*12)(),scratch,len(scratch)))
+                self.local.decoded=None
+            rates,parameters,extra=self.local.outputs
+        else:
+            rates=(ctypes.c_uint64*2)()
+            parameters=(ctypes.c_int64*14)()
         if self.read(*ids,*queues,rates,parameters,*extra)!=0 or not all(0<v<2**32 for v in rates):
             raise ValueError('Combined shaper observation refused')
+        # The C ABI commits all outputs together on success. Never skip
+        # a dump, a parameter query or the comparison to live rates.
+        if self.batch:
+            raw=(bytes(parameters),bytes(extra[0]))
+            previous=self.local.decoded
+            if previous is None or previous[0]!=raw:
+                queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
+                fq=(fq_checked(extra[0][:6]),fq_checked(extra[0][6:]))
+                self.local.decoded=(raw,queues,fq)
+            else:
+                _,queues,fq=previous
+            return dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),queues,fq
         result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
                 (queue_checked(parameters[:7]),queue_checked(parameters[7:])))
-        if self.batch:
-            return (*result,(fq_checked(extra[0][:6]),fq_checked(extra[0][6:])))
         return result
 
 

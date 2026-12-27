@@ -560,7 +560,7 @@ class Collector:
                         return self.reject_load(rates,old)
                 # This mixed interval is discarded before controller dispatch.
                 # Still require fresh entry and exit, with bounded CLI parity.
-                fast_entry=mixed_exit and adapter.anchored_shaper()
+                fast_entry=mixed_exit and (adapter.anchored_shaper() or adapter.renewable_shaper())
                 if self._state(rates,route_before=not native_boundary,route_after=False,
                                load_adapter=adapter if fast_entry else None) is False:
                     return self.reject_load(rates,old)
@@ -645,7 +645,8 @@ class Collector:
         elif single or self.compact_poll:
             # Keep the independent entry. On a healthy exit read
             # rules, queues and schedulers again via the checked window.
-            fast_exit=native_boundary and quorum and adapter.anchored_shaper()
+            fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
+                (not fast_entry and adapter.renewable_shaper()))
             if self._state(rates,route_before=False,route_after=not native_boundary,
                            load_adapter=adapter if fast_exit else None) is False:
                 return self.reject_load(rates,old)

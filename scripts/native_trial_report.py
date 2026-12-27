@@ -1062,6 +1062,8 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs['most_frequent_command']=max(COMMANDS,key=totals.get) if any(totals[k] for k in COMMANDS) else None
     outputs=[k for k in sqm.IO_FIELDS if k.endswith('_oublock')]
     if outputs and all(k in totals for k in outputs):
+        costs['output_blocks_per_1000_samples']=round(sum(totals[k] for k in outputs)*1000/samples,3)
+        costs['output_scope']='Process resource counters. No conversion to physical device bytes.'
         costs['output_blocks_per_hour']=round(sum(totals[k] for k in outputs)*3600/elapsed,3)
     if elapsed<hours*3600-60:
         alerts.append('short_span')
@@ -1203,6 +1205,12 @@ def compare_watches(first,second):
         costs=row.get('watch_costs',{})
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
+        if 'command_calls_per_minute' in costs:
+            calls=costs['command_calls_per_minute']
+            if type(calls) is not dict or set(calls)!=set(COMMANDS):
+                raise ValueError('Invalid command breakdown')
+            for name in COMMANDS:
+                values[name+'_calls_per_minute']=calls[name]
         if 'broker_mib_per_hour_by_sink' in costs:
             sinks=costs['broker_mib_per_hour_by_sink']
             if type(sinks) is not dict or set(sinks)!=set(sqm.WRITE_BYTES):
@@ -1216,6 +1224,7 @@ def compare_watches(first,second):
             for name in ('echo','route','shaper'):
                 values[name+'_cpu_us_per_sample']=adapters[name]
         for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour','output_blocks_per_hour',
+                  'broker_bytes_per_sample','output_blocks_per_1000_samples',
                   'broker_payload_mib_per_hour','tracked_mib_per_hour')+tuple(
                       field+'_per_hour' for field in sqm.IO_FIELDS+('fallbacks','recoveries')):
             if k in costs:
@@ -1243,7 +1252,9 @@ def compare_watches(first,second):
     savings={k:round((a[k]-b[k])*100/a[k],3) for k in
              ('cpu_ms_per_sample','cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
               'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour',
-              'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')
+              'broker_bytes_per_sample','output_blocks_per_1000_samples',
+              'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')+tuple(
+                  name+'_calls_per_minute' for name in COMMANDS)
              if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         savings_percent=savings,

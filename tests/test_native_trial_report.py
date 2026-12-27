@@ -881,6 +881,13 @@ class TrialReportTests(unittest.TestCase):
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
         self.assertEqual(costs['output_blocks_per_hour'],60)
+        self.assertEqual(costs['output_blocks_per_1000_samples'],16.667)
+        comparison=trial.compare_watches(out,out)
+        self.assertEqual(comparison['delta']['ipfw_calls_per_minute'],0)
+        self.assertEqual(comparison['before']['route_calls_per_minute'],60)
+        self.assertEqual(comparison['delta']['broker_bytes_per_sample'],0)
+        with self.assertRaises(ValueError):
+            trial.compare_watches(out,dict(out,watch_costs=dict(costs,command_calls_per_minute={'route':1})))
         self.assertEqual(out['resources']['broker']['rss_kib']['p95_kib'],10000)
         self.assertEqual(costs['mean_mbps'],[10.,1.])
         self.assertEqual(costs['adapter_cpu_ms_per_hour'],dict(route=7.2,shaper=3.6,echo=10.8))

@@ -278,7 +278,7 @@ class Publisher:
         wake=(self.quiet_samples>=3 and not calm) or (self.light_samples>=3 and not low)
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
-        interval=12 if self.quiet_samples==3 else 10 if self.light_samples==3 else self.metrics_interval
+        interval=12 if max(self.quiet_samples,self.light_samples)==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -293,7 +293,7 @@ class Publisher:
         wake=wake or (self.steady_samples>=8 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=8:
-            interval=12 if self.steady_samples==30 else 4
+            interval=12 if self.steady_samples>=20 else 6
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
@@ -414,6 +414,12 @@ class Publisher:
             self.last_history=at
             try:
                 self.write_history('recent',sqm.append_history,history,at)
+                # Finish the preceding UTC day without rewriting the new
+                # day for just a partial batch. Preserve the 30-record cap.
+                if (self.archive_pending and self.archive_batch==sqm.ARCHIVE_BATCH and
+                        history['updated_at']//86400!=self.archive_pending[-1]['updated_at']//86400):
+                    pending,self.archive_pending=self.archive_pending,[]
+                    self.write_history('archive',sqm.append_archive_batch,pending,at)
                 self.archive_pending.append(history)
                 if len(self.archive_pending)>=self.archive_batch:
                     pending,self.archive_pending=self.archive_pending,[]
@@ -528,7 +534,7 @@ class Publisher:
         now=self.clock()
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=12 if self.steady_samples==30 or self.quiet_samples==3 else 10 if self.light_samples==3 else 5
+        spacing=12 if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3 else 5
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

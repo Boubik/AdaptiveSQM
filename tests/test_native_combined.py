@@ -84,6 +84,24 @@ class CombinedTests(unittest.TestCase):
         mgr.close()
         self.assertTrue(a.closed)
 
+    def test_light_reference_limits_and_clock_reset(self):
+        import native_light as light
+        adapter=Mock(sparse=True,native_address=True,light_verified=0,light_reference_at=None,
+                     route_reference=None,light_since_reference=0,stats=None)
+        adapter.counter.last_bracketed=True
+        adapter.load_route.return_value=True
+        checks=[]
+        for t in [*range(14),43,42]:
+            adapter.counter.last_read_at=t
+            self.assertTrue(light.Light.verify_light_path(adapter))
+            if adapter.load_route.call_args.args[0]:
+                checks.append(t)
+        self.assertEqual(checks,[0,3,8,13,43,42])
+        self.assertEqual(adapter.load_route.call_count,16)
+        adapter.counter.last_bracketed=False
+        self.assertFalse(light.Light.verify_light_path(adapter))
+        adapter.disable.assert_called_once_with('wan','bracket')
+
     def test_native_window_exact_inventory_and_drift(self):
         import native_light as light
         rules,shaper,fq=Mock(),Mock(),Mock()
@@ -132,6 +150,10 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual(verify.call_count,28)
             adapter=Mock(window=window)
             self.assertTrue(light.Light.anchored_shaper(adapter))
+            window.clock=lambda:11.
+            self.assertTrue(light.Light.renewable_shaper(adapter))
+            window.clock=lambda:-1.
+            self.assertFalse(light.Light.renewable_shaper(adapter))
             for t in (10.,-1.):
                 window.clock=lambda:t
                 self.assertFalse(light.Light.anchored_shaper(adapter))
@@ -381,5 +403,21 @@ static int query(int fd,void *data,socklen_t *len) {
             saved=reader.local.scratch
             self.assertEqual(reader.collect((10,20),(100,200)),(rates,queues,params))
             self.assertIs(saved,reader.local.scratch)
+            self.assertIs(reader.local.decoded[1],queues)
+            self.assertIs(reader.local.decoded[2],params)
             self.assertEqual(bytes(saved),bytes(len(saved)))
             self.assertEqual([value(k).value for k in ('opens','closes','reads')],[6,6,4])
+            value('fail_at').value=4
+            with self.assertRaises(ValueError):
+                reader.collect((10,20),(100,200))
+            value('fail_at').value=0
+            rates['bps'][0]=1
+            self.assertEqual(reader.collect((10,20),(100,200))[0]['bps'][0],155000000)
+            original=reader.read
+            def corrupt(*args):
+                result=original(*args)
+                args[6][0]=0
+                return result
+            reader.read=corrupt
+            with self.assertRaises(ValueError):
+                reader.collect((10,20),(100,200))
