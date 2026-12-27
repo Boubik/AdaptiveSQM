@@ -29,8 +29,8 @@ def collect(count):
     try:
         with acceptance.stopped_lease() as lease:
             stage='initial_state'
-            before=acceptance.stopped_observation(lease)
-            if not before['ok']:
+            initial_state=acceptance.stopped_observation(lease)
+            if not initial_state['ok']:
                 raise ValueError('Unverified stopped state')
             stage='source'
             data=shadow.read_source(SOURCE)
@@ -72,7 +72,7 @@ def collect(count):
                         raise ValueError('Native reference epoch changed')
                     previous=rows
             stage='final_state'
-            if acceptance.stopped_observation(lease)!=before:
+            if acceptance.stopped_observation(lease)!=initial_state:
                 raise ValueError('Stopped state changed')
             return dict(result,ok=True,selected_queue_semantics=True,samples=count,native=counter.timing(native_times),
                         full_cli_snapshot=counter.timing(cli_times),subprocesses_per_native_read=0)

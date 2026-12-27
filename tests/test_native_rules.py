@@ -41,6 +41,25 @@ def dump(rows,mask=0xffffffff,prefix=b''):
 
 
 class RuleTests(unittest.TestCase):
+    def test_rule_trial_keeps_stopped_evidence_across_samples(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        initial=dict(ok=True,fingerprint='a'*64)
+        with patch.object(rules.acceptance,'stopped_lease',return_value=nullcontext(Mock())), \
+                patch.object(rules.acceptance,'stopped_observation') as observe, \
+                patch.object(rules.shadow,'read_source',return_value=b'fixture'), \
+                patch.object(rules.subprocess,'run'),patch.object(rules.ctypes,'CDLL'), \
+                patch.object(rules.sqm,'snapshot',return_value=LIVE), \
+                patch.object(rules.sqm,'route_identity',return_value='r'), \
+                patch.object(rules.sqm,'snapshot_with_rules',return_value=(LIVE,DOWN+'\n'+UP)), \
+                patch.object(rules,'RuleReader') as reader:
+            reader.return_value.collect.return_value=ROWS
+            observe.side_effect=[initial,dict(initial)]
+            self.assertTrue(rules.collect(5)['ok'])
+            self.assertEqual(reader.return_value.collect.call_count,5)
+            observe.side_effect=[initial,dict(initial,fingerprint='b'*64)]
+            self.assertEqual(rules.collect(5)['failed_stage'],'final_state')
+
     def test_measurement_window_requires_cli_parity_and_rechecks(self):
         from unittest.mock import patch
         import native_light as light
