@@ -126,7 +126,8 @@ class RuleWindow:
             else:
                 live,text,reference=sqm._measurement_reference(persistent)
             refs=cli_rules(text)
-            if len(refs)!=2 or len(sqm._shaping_lines(text))!=2:
+            shaping=sqm._shaping_lines(text)
+            if len(refs)!=2 or len(shaping)!=2:
                 raise ValueError('Additional shaping rules')
         else:
             live,refs,_,text=self.anchor
@@ -142,7 +143,7 @@ class RuleWindow:
                 self.reference=reference
         if check:
             # Store only selected CLI lines. No unrelated firewall text.
-            self.anchor=(live,refs,rows,'\n'.join(sqm._shaping_lines(text)))
+            self.anchor=(live,refs,rows,'\n'.join(shaping))
             self.left,self.until=9,now+10
         else:
             if self.shaper is None:
@@ -281,6 +282,7 @@ class Light:
         self.window=RuleWindow(rules,self.interface,stats) if isinstance(rules,RuleReader) and self.native_address else None
         self.sparse=bool(self.window)
         self.reference_at=None
+        self.since_reference=0
         if self.window and self.window.shaper is not None and stats is not None:
             stats.setdefault('shaper_fast_reads',0)
             stats.setdefault('transition_exits',0)
@@ -478,11 +480,14 @@ class Light:
             return None
         try:
             start=time.monotonic_ns() if self.window else 0
-            reference=(not self.sparse or verify or self.load_count%4==0 or
+            reference=(not self.sparse or (verify and not shared) or self.since_reference>=3 or
                        self.reference_at is None or now-self.reference_at>=4)
             values=self.read(minimum,verify=reference)
             if values is not None and self.counter.last_bracketed:
                 self.reference_at=now
+                self.since_reference=0
+            elif values is not None:
+                self.since_reference+=1
             if self.window and self.stats is not None:
                 self.stats['counter_wall_us']+=(time.monotonic_ns()-start)//1000
                 self.stats['load_references']+=int(values is not None and self.counter.last_bracketed)

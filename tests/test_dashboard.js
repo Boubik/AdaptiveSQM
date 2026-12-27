@@ -412,7 +412,7 @@ scopeUI.requests[0].success({status:"ok",overview:{available:true,sample:{
         low_demand_samples:10,telemetry_only_percent:80},diagnostics:{worker_elapsed_seconds:120,samples_total:100,writes_total:4,
         rate_writes:{sample:1,operating_resume:2,recovery_rollback:1},
         native_light:{state:"active",retry_attempts:2,recoveries:1,retry_seconds:30,retry_cause:10,echo_cli:0,shaper_cli:1,load_rounds:30,route_sets:64,route_entries:2,route_exits:2,route_entry_checks:1,shaper_fast_reads:27,route_cpu_us:1100,shaper_cpu_us:2300,echo_cpu_us:4500,light_shared_sets:1,light_route_sets:6,light_cli_sets:2,rule_reads:30,rule_checks:3,load_references:7,fused_reads:30,address_reads:70,address_references:5,transition_rounds:2,echo_sent:216,echo_matched:209,rounds:70,reads:82,checks:8,fallbacks:0},
-        publication:{metrics_replacements:50,minimum_interval_seconds:2,heartbeat_replacements:33}}},history_available:true,history:[]}});
+        publication:{metrics_replacements:50,minimum_interval_seconds:2,heartbeat_replacements:33,write_bytes:{metrics:1048576,heartbeat:0,archive:0,recent:0,other_atomic:0}}}},history_available:true,history:[]}});
 scopeUI.requests[0].complete();
 assert.match(scopeUI.control("limit-basis").label,/idle telemetry.*last verified rates/);
 assert.equal(scopeUI.control("observation-counts").label,"20 / 70 / 10");
@@ -429,6 +429,9 @@ assert.equal(scopeUI.control("coverage-shaper").label,"90.00");
 assert.equal(scopeUI.control("shaper-saved").label,81);
 assert.equal(scopeUI.control("cost-cpu").label,"1.10 / 2.30 / 4.50");
 assert.equal(scopeUI.control("heartbeats").label,33);
+assert.equal(scopeUI.control("byte-rate").label,"30.00");
+assert.equal(scopeUI.control("byte-source").label,"metrics (100.00%)");
+assert.equal(scopeUI.control("session-hours").label,"0.03");
 assert.equal(scopeUI.control("files-hour").label,"2490.00");
 assert.equal(scopeUI.control("shared-wan").label,1);
 assert.equal(scopeUI.control("fast-rules").label,"30 / 3");

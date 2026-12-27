@@ -185,6 +185,7 @@ class Publisher:
         self.last_history=-math.inf
         self.probes=PublicationProbeWindow()
         self.started=self.clock()
+        self.byte_start=sqm.WRITE_BYTES.copy()
         self.cpu_start=self.cpu_time()
         self.command_start,self.command_wall_start=self.command_snapshot()
         self.baseline_state=None
@@ -296,6 +297,8 @@ class Publisher:
                                         minimum_interval_seconds=self.metrics_interval)
             if self.metrics_interval==2:
                 metrics['publication']['heartbeat_replacements']=self.heartbeat_replacements
+                metrics['publication']['write_bytes']={k:n-self.byte_start[k]
+                    for k,n in sqm.WRITE_BYTES.items()}
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
                 session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],

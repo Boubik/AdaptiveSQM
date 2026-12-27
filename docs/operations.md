@@ -656,6 +656,31 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc2 broker I/O trial
+
+Keep the previous watch on its original checkout until complete. After
+stopped acceptance, installation and renewed fast consent on the new
+candidate, start a separate watch. Compare two complete same-duration
+watch files offline from the RC2 checkout, for example
+
+    cat /root/adaptivesqm-results/rc12-72h.json /root/adaptivesqm-results/rc2-72h.json | /usr/local/bin/python3 -B scripts/native_trial_report.py --compare-watches
+
+Both pretty and compact JSON are accepted. Missing readings, short spans
+and different durations refuse comparison. Review alerts remain visible.
+Compare similar loads. The dashboard shows current broker lifetime, not
+guaranteed uptime. Publication write_bytes covers completed broker writes
+before the current metrics replace. Metrics and heartbeat count encoded
+JSON. Recent counts appended JSONL including LF. Archive counts the entire
+daily JSON replacement. Other_atomic includes remaining broker writes via
+the same atomic helper. Replacements count even when content repeats.
+Logs, supervisor and third-party writes, failed partial writes, filesystem
+metadata, compression, host caching and SSD wear are outside the counters.
+The watch takes endpoint deltas. Earlier versions supply no byte baseline.
+
+Fast fused load counters keep a maximum of three intervening reads or
+four seconds before rechecking at the next sample. Independent route
+checks keep their own cadence. No transaction or recovery check is skipped.
+
 ### 1.20.0-rc1 efficiency trial
 
 Use a fresh watch after the stopped candidate checks and fast opt-in.

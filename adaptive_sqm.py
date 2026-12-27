@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc1"
+VERSION = "1.20.0-rc2"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -660,6 +660,8 @@ def _persistent_shaper_tree(root):
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
         if text and len(text)>=36 and '-' in text and id(node) not in internal:
+            if ',' not in text and len(text.strip())!=36:
+                continue
             for part in text.split(','):
                 candidate=part.strip()
                 if len(candidate)==36:
@@ -907,7 +909,7 @@ def config_bytes(config_path='/conf/config.xml'):
                     raise BlockingIOError('Configuration source changed')
                 if before.st_size>CONFIG_LIMIT:
                     raise ValueError('Unsupported or oversized configuration XML')
-                data=stream.read(CONFIG_LIMIT+1)
+                data=stream.read(before.st_size+1)
                 after=os.fstat(stream.fileno())
                 if (len(data)!=before.st_size or
                         (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_mode,
@@ -1766,6 +1768,11 @@ def private_dir(path):
     return path
 
 
+# Single broker process. Count only successful payloads, with no sidecar
+# writes. An exported sample covers completed writes before its own replace.
+WRITE_BYTES=dict(metrics=0,heartbeat=0,recent=0,archive=0,other_atomic=0)
+
+
 def _atomic_json(path, value, *, durable):
     _atomic_json_bytes(path,json.dumps(value,allow_nan=False,separators=(',', ':')).encode('utf-8'),
                        durable=durable)
@@ -1783,6 +1790,10 @@ def _atomic_json_bytes(path, data, *, durable):
                 os.fsync(f.fileno())
         os.replace(tmp, path)
         tmp=None
+        kind=('metrics' if path.name=='isolated-metrics.json' else
+              'heartbeat' if path.name=='heartbeat' else
+              'archive' if path.name.startswith('history-day-') else 'other_atomic')
+        WRITE_BYTES[kind]+=len(data)
         if durable:
             fd = os.open(path.parent, os.O_RDONLY)
             try: os.fsync(fd)
@@ -2284,6 +2295,7 @@ def append_history(state, sample):
         # No fsync: telemetry may be lost on sudden power failure.
         if os.write(fd,data)!=len(data):
             raise OSError('Short history write')
+        WRITE_BYTES['recent']+=len(data)
     finally:
         if fd is not None: os.close(fd)
 
@@ -2782,7 +2794,7 @@ def project_native_light(row):
 
 def project_publication(row):
     value=row.get('publication')
-    if (type(value) is not dict or set(value)-{'heartbeat_replacements'}!={'metrics_replacements','minimum_interval_seconds'} or
+    if (type(value) is not dict or set(value)-{'heartbeat_replacements','write_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
             type(value.get('heartbeat_replacements',0)) is not int or
             not 0<=value.get('heartbeat_replacements',0)<2**53 or
             type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or
@@ -2790,7 +2802,14 @@ def project_publication(row):
             type(value['minimum_interval_seconds']) not in (int,float) or
             not 0<=value['minimum_interval_seconds']<=2):
         return None
-    return dict(value)
+    result=dict(value)
+    if 'write_bytes' in value:
+        counts=value['write_bytes']
+        if (type(counts) is not dict or counts.keys()!=WRITE_BYTES.keys() or
+                any(type(n) is not int or not 0<=n<2**53 for n in counts.values())):
+            return None
+        result['write_bytes']=counts.copy()
+    return result
 
 
 def isolated_metrics(state,status,now):

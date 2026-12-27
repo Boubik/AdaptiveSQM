@@ -510,6 +510,9 @@ class LightIntegrationTests(unittest.TestCase):
         self.assertGreater(compare_exits(300)['saved_route_commands'],0)
         result=compare_cadence(120)
         self.assertLess(result['fast_calls'],result['reference_calls']*.6)
+        sustained=compare_cadence(400)
+        self.assertLess(sustained['fast_calls'],100)
+        self.assertEqual(sustained['frames'],399)
         for fault in ('gateway','index','quorum'):
             self.assertEqual(replay(fault,120,sparse=True)['fallbacks'],1)
 

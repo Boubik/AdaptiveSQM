@@ -330,6 +330,25 @@ class PublicationTests(unittest.TestCase):
                 probe_replies_ms=[10.,11.,12.],raw_excess_ms=1.,excess_ms=1.))
         self.assertEqual(self.publisher.metrics_replacements,3)
 
+    def test_completed_bytes_match_real_files_and_failed_replace_does_not_count(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        self.publish(sample(probe_quality=False,probe_replies_ms=[10.,11.,12.]))
+        expected={'metrics':(self.state/'isolated-metrics.json').stat().st_size,
+                  'heartbeat':(self.state/'heartbeat').stat().st_size,
+                  'archive':sum(p.stat().st_size for p in self.state.glob('history-day-*.json')),
+                  'recent':(self.state/'history.jsonl').stat().st_size,'other_atomic':0}
+        self.assertGreater(expected['archive'],0)
+        with patch.object(sqm.os,'replace',side_effect=OSError):
+            with self.assertRaises(OSError):
+                sqm.atomic_json(self.state/'failed.json',dict(value=1))
+        self.clock=3.
+        self.publish(sample(sequence=2,probe_quality=False,probe_replies_ms=[10.,11.,12.]))
+        row=sqm.load_metrics(self.state,self.now+1)
+        self.assertEqual(row['publication']['write_bytes'],expected)
+        for bad in (dict(expected,metrics=True),dict(expected,archive=-1),{},dict(expected,extra=0)):
+            self.assertIsNone(sqm.project_publication(dict(row,publication=dict(row['publication'],write_bytes=bad))))
+
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
             row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,

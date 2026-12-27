@@ -94,7 +94,7 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
         # A cache hit still opens and validates the file and its path.
         # Configuration reads also hold the vendor shared lock; local account
         # files have no cooperating vendor lock and use the full stat bracket.
-        data=cached[1] if cached is not None and cached[0]==stamp else stream.read(limit+1)
+        data=cached[1] if cached is not None and cached[0]==stamp else stream.read(st.st_size+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
                 stamp!=file_stamp(after) or

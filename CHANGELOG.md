@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc2 — development candidate
+- Count completed broker JSON and history payload bytes by destination without additional file writes.
+- Compare complete watch reports offline, including older results without byte counters.
+- Show session duration, native recovery counts and byte costs on the dashboard.
+- Space load references from the last successful counter bracket, avoid a second IPFW text scan and size locked reads to the verified file length.
+- Poll healthy heartbeat metadata once a second while retaining 250 ms process checks and the 30 second watchdog.
+
 ## 1.20.0-rc1 — development candidate
 - Space replaceable snapshots and heartbeats while publishing native faults and recoveries immediately on the next sample.
 - Skip unchanged heartbeat decoding and reject replacement races during watchdog validation.

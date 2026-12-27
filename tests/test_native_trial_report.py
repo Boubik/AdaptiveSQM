@@ -770,6 +770,22 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0],('/usr/bin/procstat','-f','10'))
             self.assertTrue(all(call.kwargs['check'] and call.kwargs['close_fds'] for call in run.call_args_list))
 
+    def test_watch_comparison_refuses_gaps_and_keeps_missing_bytes_unknown(self):
+        import io,json
+        a=dict(schema=1,ok=True,hours=72,observations=289,missed=0,state='within_budget',
+               installed_version='1.19.0-rc12',installed_commit='a'*40,alerts=[],
+               cpu_percent_one_core=4.,samples_per_minute=58.)
+        b=dict(a,installed_version='1.20.0-rc2',cpu_percent_one_core=3.,
+               watch_costs=dict(broker_payload_mib_per_hour=4.5))
+        stream=io.BytesIO((json.dumps(a,indent=2)+'\n'+json.dumps(b)).encode())
+        result=trial.compare_stream(stream,watches=True)
+        self.assertEqual(result['delta']['cpu_percent_one_core'],-1.)
+        self.assertNotIn('broker_payload_mib_per_hour',result['delta'])
+        for change in (dict(missed=1),dict(hours=24,observations=97),dict(alerts=['short_span']),
+                       dict(cpu_percent_one_core=True),dict(watch_costs=dict(cpu_ms_per_sample=-1))):
+            with self.assertRaises(ValueError):
+                trial.compare_watches(a,dict(b,**change))
+
     def test_watch_growth_gap_and_session(self):
         from unittest.mock import Mock
         def point(i,session='private'):
@@ -794,11 +810,13 @@ class TrialReportTests(unittest.TestCase):
             m['native_light'].update(fallbacks=3,recoveries=3)
             m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
                                   minimum_interval_seconds=2)
+            m['publication']['write_bytes']=dict.fromkeys(sqm.WRITE_BYTES,i*1048576)
             m['subprocess_calls_total']=dict.fromkeys(trial.COMMANDS,i*900)
         out=run(rows)
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['broker_payload_mib_per_hour'],20)
         self.assertEqual(costs['combined_replacements_per_hour'],840)
         self.assertEqual(costs['commands_per_sample'],len(trial.COMMANDS))
         rows[-1][0][1]['native_light'].update(fallbacks=4,recoveries=4)

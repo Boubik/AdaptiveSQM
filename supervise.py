@@ -167,6 +167,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     received_signal=None
     seen=None
     started=last_progress=last_status=clock()
+    next_heartbeat=started
     def selected():
         status('running',worker_pid=child.pid,runtime='isolated',runtime_session=session)
     def terminate(grace=ISOLATED_FAULT_GRACE):
@@ -184,7 +185,12 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
         selected()
         while child.poll() is None:
             now=clock()
-            stamp=isolated_heartbeat(state,session,child.pid,seen)
+            # Poll stop/exit every 250 ms. Inspect the file once a second
+            # while healthy, every turn near the unchanged watchdog deadline.
+            stamp=None
+            if now>=next_heartbeat or now-last_progress>=28:
+                stamp=isolated_heartbeat(state,session,child.pid,seen)
+                next_heartbeat=now+1
             if stamp is not None and (seen is None or stamp>seen):
                 seen=stamp
                 last_progress=now

@@ -148,6 +148,11 @@ def sample_projection(row,now):
             pub['combined_replacements_per_hour']=round(3600*(pub['metrics_replacements']+
                 pub['heartbeat_replacements'])/elapsed,2)
             pub['heartbeat_replacements_per_minute']=round(60*pub['heartbeat_replacements']/elapsed,2)
+        if 'write_bytes' in pub:
+            total=sum(pub['write_bytes'].values())
+            pub['broker_payload_bytes']=total
+            pub['broker_payload_mib_per_hour']=round(total*3600/elapsed/1048576,3) if elapsed else None
+            pub['scope']='Completed broker atomic JSON and recent history before this sample. Excludes logs, supervisor and storage overhead.'
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
         pub['coalesced_percent']=round(100*pub['coalesced_samples']/result['samples_total'],2)
     advice=sqm.project_learned_advice(row.get('learned_advice'))
@@ -670,6 +675,9 @@ def interval_delta(first,second):
             if 'heartbeat_replacements' not in va or 'heartbeat_replacements' not in vb:
                 raise ValueError('Heartbeat accounting changed')
             publications['heartbeat_replacements']=delta(va['heartbeat_replacements'],vb['heartbeat_replacements'])
+        if 'write_bytes' in va or 'write_bytes' in vb:
+            publications['write_bytes']={k:delta(va['write_bytes'][k],vb['write_bytes'][k])
+                                         for k in sqm.WRITE_BYTES}
     calls={k:delta(pa['native_command_counts'][k],pb['native_command_counts'][k]) for k in COMMANDS}
     load=None
     def traffic_sums(row):
@@ -891,6 +899,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         pub=sqm.project_publication(m) or {}
         commands=m.get('subprocess_calls_total') or {}
         current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
+        current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
         current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
         current.update({k:commands.get(k) for k in COMMANDS})
         for name,value in current.items():
@@ -928,6 +937,11 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     if {'metrics_replacements','heartbeat_replacements'}<=totals.keys():
         costs['combined_replacements_per_hour']=round(3600*(
             totals['metrics_replacements']+totals['heartbeat_replacements'])/elapsed,2)
+    if all('bytes_'+k in totals for k in sqm.WRITE_BYTES):
+        payload=sum(totals['bytes_'+k] for k in sqm.WRITE_BYTES)
+        costs.update(broker_payload_bytes=payload,broker_payload_mib_per_hour=round(
+            payload*3600/elapsed/1048576,3),
+            byte_scope='Completed broker atomic JSON and recent history. Excludes logs, supervisor and physical storage overhead.')
     if all(k in totals for k in COMMANDS):
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
     if elapsed<hours*3600-60:
@@ -1053,7 +1067,50 @@ def compare_intervals(first,second):
         note='After minus before. Descriptive only. Session reports cannot prove identical workloads.')
 
 
-def compare_stream(stream):
+def compare_watches(first,second):
+    # Allow RC12 reports without payload counters. Never impute zero.
+    def summary(row):
+        if (type(row) is not dict or row.get('ok') is not True or
+                type(row.get('schema')) is not int or row['schema']!=1 or
+                not re.fullmatch(r'[0-9a-f]{40}',row['installed_commit']) or
+                not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+(?:-rc[0-9]+)?',row['installed_version']) or
+                type(row['hours']) is not int or row['hours'] not in (1,24,48,72) or
+                type(row['missed']) is not int or row['missed']!=0 or
+                type(row['observations']) is not int or row['observations']!=4*row['hours']+1 or
+                row['state'] not in ('review','within_budget') or type(row['alerts']) is not list or
+                'short_span' in row['alerts'] or 'incomplete' in row['alerts']):
+            raise ValueError('Incomplete watch')
+        values={k:row[k] for k in ('cpu_percent_one_core','samples_per_minute')}
+        costs=row.get('watch_costs',{})
+        if type(costs) is not dict:
+            raise ValueError('Invalid watch costs')
+        for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour',
+                  'broker_payload_mib_per_hour'):
+            if k in costs:
+                values[k]=costs[k]
+        if any(type(n) not in (int,float) or not 0<=n<2**53 for n in values.values()):
+            raise ValueError('Invalid cost')
+        return values
+    a,b=summary(first),summary(second)
+    if first['hours']!=second['hours']:
+        raise ValueError('Watch durations differ')
+    return dict(schema=1,ok=True,hours=first['hours'],
+        versions=[r['installed_version'] for r in (first,second)],
+        review_required=any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
+        before=a,after=b,delta={k:round(b[k]-a[k],4) for k in a if k in b},
+        note='After minus before. Traffic mixes may differ. Only shared metrics have deltas.')
+
+
+def compare_stream(stream,*,watches=False):
+    if watches:
+        data=stream.read(131073)
+        if len(data)>131072:
+            raise ValueError('Oversize watch input')
+        text=data.decode('utf-8').strip()
+        decoder=json.JSONDecoder()
+        before,end=decoder.raw_decode(text)
+        after=json.loads(text[end:].lstrip())
+        return compare_watches(before,after)
     rows=[]
     for _ in range(2):
         data=stream.readline(65537)
@@ -1067,6 +1124,7 @@ def compare_stream(stream):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compare-watches',action='store_true',help='two complete watch JSON reports on stdin')
     parser.add_argument('--compare-intervals',action='store_true',help='offline comparison of two compact interval reports on stdin')
     parser.add_argument('--compact',action='store_true')
     parser.add_argument('--brief',action='store_true',help='short status projection; interval reports unchanged')
@@ -1082,14 +1140,16 @@ def main():
     if args.watch_hours and (not args.expect_commit or args.interval_seconds is not None or
             args.brief or args.compare_intervals or args.resources or args.include_controller):
         parser.error('Watch requires a commit and a separate report')
-    if args.compare_intervals:
+    if args.compare_watches and (args.compare_intervals or args.watch_hours):
+        parser.error('Choose a single comparison')
+    if args.compare_intervals or args.compare_watches:
         if args.resources or args.include_controller or args.brief or args.expect_commit or args.interval_seconds is not None:
             parser.error('Offline comparison only accepts --compact')
         try:
-            print(json.dumps(compare_stream(sys.stdin.buffer),allow_nan=False,indent=None if args.compact else 2))
+            print(json.dumps(compare_stream(sys.stdin.buffer,watches=args.compare_watches),allow_nan=False,indent=None if args.compact else 2))
             return 0
         except (ValueError,TypeError,KeyError,RecursionError,OverflowError,OSError,AttributeError):
-            print(json.dumps(dict(ok=False,error='invalid_or_incompatible_intervals')))
+            print(json.dumps(dict(ok=False,error='invalid_or_incompatible_watches' if args.compare_watches else 'invalid_or_incompatible_intervals')))
             return 2
     if args.include_controller and not args.resources:
         parser.error('Controller resource observation requires --resources')

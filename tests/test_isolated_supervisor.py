@@ -155,6 +155,16 @@ class MonitorTests(unittest.TestCase):
         self.child.terminate.assert_called_once()
         self.assertEqual(self.status.call_args.args,('stopped',))
 
+    def test_stable_progress_keeps_quarter_second_stop_polling(self):
+        def step(seconds):
+            self.assertEqual(seconds,.25)
+            self.advance(seconds)
+            self.stop=self.now>=10.25
+        with patch.object(supervise,'isolated_heartbeat',side_effect=lambda *a:int(self.now*1e9)) as read:
+            self.assertEqual(self.run_monitor(step,count=None),0)
+            self.assertEqual(read.call_count,11)
+        self.assertEqual(self.now,10.25)
+
     def test_continuous_watchdog_still_faults_on_no_progress(self):
         self.assertEqual(self.run_monitor(count=None),1)
         self.assertGreater(self.now,30.)

@@ -112,6 +112,8 @@
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
                     <tr id="asqm-coverage" hidden><th>Native shaper reads without CLI (%)</th><td id="asqm-coverage-shaper">—</td><th>Boundary route sets without CLI (%)</th><td id="asqm-coverage-route">—</td></tr>
                     <tr id="asqm-boundary-detail" hidden><th>Boundary route commands avoided</th><td id="asqm-boundary-saved">—</td><th>IPFW commands avoided vs full CLI</th><td id="asqm-shaper-saved">—</td></tr>
+                    <tr id="asqm-byte-detail" hidden><th>Broker JSON + history (MiB/h)</th><td id="asqm-byte-rate">—</td><th>Largest payload source (session)</th><td id="asqm-byte-source">—</td></tr>
+                    <tr id="asqm-session-detail" hidden><th>Broker session (hours)</th><td id="asqm-session-hours">—</td><th>Native fallbacks / recoveries</th><td id="asqm-session-retries">—</td></tr>
                     <tr id="asqm-file-detail" hidden><th>Metrics + heartbeat replacements/h</th><td id="asqm-files-hour">—</td><th>Shared WAN checks</th><td id="asqm-shared-wan">—</td></tr>
                     <tr id="asqm-cost-detail" hidden><th>Broker thread CPU, route / shaper / echo (ms total)</th><td id="asqm-cost-cpu">—</td><th>Heartbeat file replacements</th><td id="asqm-heartbeats">—</td></tr>
                     <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
@@ -510,6 +512,19 @@ $(function () {
         $("#asqm-file-detail").prop("hidden",!fileRate && !sharedOk);
         $("#asqm-files-hour").text(fileRate?fmt(3600*(publication.metrics_replacements+beats)/d.worker_elapsed_seconds):"—");
         $("#asqm-shared-wan").text(sharedOk?shared:"—");
+        var bytes=publication && publication.write_bytes;
+        var sources=["metrics","heartbeat","recent","archive","other_atomic"];
+        var byteOk=fileRate && bytes && sources.every(function(k){return Number.isSafeInteger(bytes[k]) && bytes[k]>=0;});
+        var total=byteOk?sources.reduce(function(n,k){return n+bytes[k];},0):0;
+        var biggest=total?sources.reduce(function(a,b){return bytes[a]>=bytes[b]?a:b;}):null;
+        $("#asqm-byte-detail").prop("hidden",!byteOk);
+        $("#asqm-byte-rate").text(byteOk?fmt(total*3600/1048576/d.worker_elapsed_seconds):"—");
+        $("#asqm-byte-source").text(biggest?biggest+" ("+fmt(100*bytes[biggest]/total)+"%)":"—");
+        var uptimeOk=Number.isFinite(d.worker_elapsed_seconds) && d.worker_elapsed_seconds>0;
+        $("#asqm-session-detail").prop("hidden",!uptimeOk);
+        $("#asqm-session-hours").text(uptimeOk?fmt(d.worker_elapsed_seconds/3600):"—");
+        $("#asqm-session-retries").text(light && Number.isSafeInteger(light.fallbacks) && Number.isSafeInteger(light.recoveries)?
+            light.fallbacks+" / "+light.recoveries:"—");
         var skipped=grouped ? d.samples_total-publication.metrics_replacements : 0;
         $("#asqm-publication-detail").prop("hidden",!grouped);
         $("#asqm-coalesced").text(grouped?skipped:"—");
