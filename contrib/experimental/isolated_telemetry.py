@@ -265,9 +265,10 @@ class Publisher:
         wake=(self.quiet_samples>=3 and not calm) or (self.light_samples>=3 and not low)
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
-        interval=8 if self.quiet_samples==3 else 4 if self.light_samples==3 else self.metrics_interval
+        interval=10 if self.quiet_samples==3 else 6 if self.light_samples==3 else self.metrics_interval
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
-                    row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'])
+                    row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
+                    self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
         due=(wake or at-self.last_metrics>=interval or
                 at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
@@ -452,9 +453,9 @@ class Publisher:
     def progress(self):
         self.selected()
         now=self.clock()
-        # Only settled healthy idle telemetry can extend the gap.
+        # Settled idle and low demand can space heartbeat writes further.
         # The supervisor still checks the same 30-second deadline.
-        spacing=6 if max(self.quiet_samples,self.light_samples)==3 else 3
+        spacing=8 if max(self.quiet_samples,self.light_samples)==3 else 5
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

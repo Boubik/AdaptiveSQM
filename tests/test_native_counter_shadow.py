@@ -39,6 +39,28 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertTrue(adapter.closed)
                 self.assertEqual(stats['state'],'wan')
 
+    def test_shared_reference_never_slides_or_skips_native_path(self):
+        import native_light as light
+        adapter=Mock(sparse=True,native_address=True,light_reference_at=1.,
+                     route_reference=8.,entry_count=1,light_since_reference=2,stats={})
+        adapter.counter.last_read_at=9.
+        adapter.counter.last_bracketed=True
+        self.assertTrue(light.Light.verify_light_path(adapter))
+        adapter.load_route.assert_called_once_with(False,telemetry=True)
+        self.assertEqual(adapter.light_reference_at,8.)
+        self.assertEqual(adapter.stats['light_shared_sets'],1)
+        for ref,at,entries in ((8.,10.,1),(9.,19.,1),(25.,24.,1),(26.,27.,9)):
+            adapter.route_reference=ref
+            adapter.counter.last_read_at=at
+            adapter.light_since_reference=2
+            adapter.entry_count=entries
+            self.assertTrue(light.Light.verify_light_path(adapter))
+            adapter.load_route.assert_called_with(True,telemetry=True)
+        adapter.counter.last_bracketed=False
+        self.assertFalse(light.Light.verify_light_path(adapter))
+        adapter.disable.assert_called_once_with('wan','bracket')
+        self.assertEqual(adapter.load_route.call_count,5)
+
     def test_light_routes_recheck_and_refuse_drift_between_references(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

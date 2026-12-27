@@ -656,6 +656,27 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc1 efficiency trial
+
+Use a fresh watch after the stopped candidate checks and fast opt-in.
+The continuous isolated broker still processes each sample. Healthy idle
+and light GUI updates target 10 and 6 seconds after three quiet samples.
+Full observations return to the two-second cadence. Loss, change of limits,
+native failure and recovery wake publication. Heartbeat spacing is 5 seconds
+or 8 when quiet. The 30-second watchdog validates each new stamp and
+discards replacements racing validation. Durable transactions are unchanged.
+
+Fast telemetry can count a newer independent CLI path comparison once,
+only within the same adapter, under 10 seconds old and below nine entries.
+The bracket, fresh interface and three native paths remain mandatory.
+The light_shared_sets counter is a subset of light_route_sets.
+
+The watch_costs deltas span the first through last successful observation.
+Historical fallbacks are separate. New fallbacks and sampled partial CLI
+operation trigger review. Missing series are omitted. File replacements
+exclude status, history, journals and filesystem overhead. Compare similar
+traffic mixes and note missed observations before drawing conclusions.
+
 ### 1.19.0-rc12 burst trial
 
 Follow the RC11 trial procedure below with renewed fast consent. Check the

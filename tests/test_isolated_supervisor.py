@@ -101,6 +101,23 @@ class MonitorTests(unittest.TestCase):
                     lambda:False,allow_boot_review=True)
             spawn.assert_not_called()
 
+    def test_heartbeat_unchanged_or_replaced_during_validation(self):
+        path=self.state/'heartbeat'
+        session='a'*64
+        row=dict(schema=1,session=session,broker_pid=101)
+        sqm.atomic_json(path,row)
+        stamp=supervise.isolated_heartbeat(self.state,session,101)
+        with patch.object(sqm,'bounded_private_json') as read:
+            self.assertIsNone(supervise.isolated_heartbeat(self.state,session,101,stamp))
+            read.assert_not_called()
+            def replace(*args):
+                sqm.atomic_json(path,dict(row,broker_pid=102))
+                return row
+            read.side_effect=replace
+            self.assertIsNone(supervise.isolated_heartbeat(self.state,session,101,stamp-1))
+            read.assert_called_once()
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,session,101))
+
     def test_heartbeat_requires_exact_private_session_and_pid(self):
         path=self.state/'heartbeat'
         session='a'*64

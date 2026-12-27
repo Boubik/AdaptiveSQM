@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc1 — development candidate
+- Space replaceable snapshots and heartbeats while publishing native faults and recoveries immediately on the next sample.
+- Skip unchanged heartbeat decoding and reject replacement races during watchdog validation.
+- Share recent verified WAN comparisons across load and light polling in fast mode.
+- Report interval CPU, publication, command and recovery costs separately from pre-watch fallback history.
+
 ## 1.19.0-rc12 — development candidate
 - Refresh reference counters for outstanding WAN validation after short traffic spikes.
 - Replay burst traffic before sustained load while retaining the existing drift and loss tests.

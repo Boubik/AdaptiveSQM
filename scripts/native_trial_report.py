@@ -144,6 +144,9 @@ def sample_projection(row,now):
         pub=result['publication']
         elapsed=result['performance']['elapsed_seconds']
         if elapsed and 'heartbeat_replacements' in pub:
+            pub['metrics_replacements_per_minute']=round(60*pub['metrics_replacements']/elapsed,2)
+            pub['combined_replacements_per_hour']=round(3600*(pub['metrics_replacements']+
+                pub['heartbeat_replacements'])/elapsed,2)
             pub['heartbeat_replacements_per_minute']=round(60*pub['heartbeat_replacements']/elapsed,2)
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
         pub['coalesced_percent']=round(100*pub['coalesced_samples']/result['samples_total'],2)
@@ -524,12 +527,12 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     # Keep the three-second freshness requirement. Only a live telemetry
     # endpoint may wait for publication. Never cross a session boundary.
     if live_clock:
-        for _ in range(14):
+        for _ in range(18):
             if type(metrics) is not dict:
                 break
             obs=metrics.get('observation')
             seconds=age(metrics.get('updated_at'),now)
-            if (seconds is None or not 3<seconds<=11 or type(obs) is not dict or
+            if (seconds is None or not 3<seconds<=13 or type(obs) is not dict or
                     obs.get('last_full') is not False or type(obs.get('last_low_demand',False)) is not bool):
                 break
             time.sleep(.5)
@@ -595,6 +598,11 @@ def interval_delta(first,second):
                 native[k]=delta(first_light[k],last_light[k])
             if native['light_cli_sets']>native['light_route_sets'] or native['light_route_sets']>native['checks']:
                 raise ValueError('Inconsistent light route counts')
+            if 'light_shared_sets' in first_light or 'light_shared_sets' in last_light:
+                shared=delta(first_light.get('light_shared_sets',0),last_light.get('light_shared_sets',0))
+                if shared+native['light_cli_sets']>native['light_route_sets']:
+                    raise ValueError('Inconsistent shared reference counts')
+                native['light_shared_sets']=shared
             native['light_route_commands_avoided']=3*(native['light_route_sets']-native['light_cli_sets'])
         if 'address_reads' in first_light or 'address_reads' in last_light:
             if 'address_reads' not in first_light or 'address_reads' not in last_light:
@@ -856,6 +864,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     points=[]
     missed=0
     alerts=[]
+    counters=[]
     for i in range(4*hours+1):
         due=start+i*900
         if i:
@@ -879,7 +888,19 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
                                or values[2]<=points[-1][0][2])):
             raise ValueError('Invalid watch counters')
         native=m.get('native_light') or {}
-        if native.get('state')!='active' or native.get('fallbacks'):
+        pub=sqm.project_publication(m) or {}
+        commands=m.get('subprocess_calls_total') or {}
+        current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
+        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
+        current.update({k:commands.get(k) for k in COMMANDS})
+        for name,value in current.items():
+            previous=counters[-1][name] if counters else None
+            if value is not None and (type(value) is not int or not 0<=value<2**53 or
+                                      previous is not None and value<previous):
+                raise ValueError('Invalid watch accounting')
+        counters.append(current)
+        if (native.get('state')!='active' or native.get('shaper_cli') or native.get('echo_cli')
+                or native.get('fallbacks')!=counters[0]['fallbacks']):
             if 'native_review' not in alerts:
                 alerts.append('native_review')
         points.append((values,resources))
@@ -898,6 +919,17 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             if threshold and min(series[-3:])-series[0]>=threshold:
                 alerts.append(role+'_'+field+'_growth')
     elapsed,cpu,samples=(b-a for a,b in zip(points[0][0],points[-1][0]))
+    # Omit incomplete series rather than treating missing observations as zero.
+    totals={k:counters[-1][k]-counters[0][k] for k in counters[0]
+            if all(row[k] is not None for row in counters)}
+    costs=dict(deltas=totals,prior_fallbacks=counters[0]['fallbacks'],
+               cpu_ms_per_sample=round(cpu*1000/samples,3),
+               note='Observed interval only. Replacements count metrics and heartbeat files, not physical disk writes.')
+    if {'metrics_replacements','heartbeat_replacements'}<=totals.keys():
+        costs['combined_replacements_per_hour']=round(3600*(
+            totals['metrics_replacements']+totals['heartbeat_replacements'])/elapsed,2)
+    if all(k in totals for k in COMMANDS):
+        costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
     if elapsed<hours*3600-60:
         alerts.append('short_span')
     if cpu*100/elapsed>5:
@@ -905,7 +937,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     if samples*60/elapsed<50:
         alerts.append('low_cadence')
     return dict(schema=1,ok=True,installed_commit=expected,installed_version=first[0][4],
-                hours=hours,observations=len(points),missed=missed,resources=trends,
+                hours=hours,observations=len(points),missed=missed,resources=trends,watch_costs=costs,
                 cpu_percent_one_core=round(cpu*100/elapsed,3),samples_per_minute=round(samples*60/elapsed,2),
                 state='review' if alerts else 'within_budget',alerts=alerts,
                 note='Sampled broker and supervisor only. Growth flags do not prove a leak. Gaps may hide events.')

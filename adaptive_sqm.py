@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.19.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.19.0-rc12"
+VERSION = "1.20.0-rc1"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2728,6 +2728,10 @@ def project_native_light(row):
         if 'load_rounds' not in value:
             return None
         counters+=('light_route_sets','light_cli_sets')
+        if 'light_shared_sets' in value:
+            if 'address_reads' not in value:
+                return None
+            counters+=('light_shared_sets',)
     if type(value) is dict and 'route_entries' in value:
         if 'shaper_fast_reads' not in value:
             return None
@@ -2763,7 +2767,10 @@ def project_native_light(row):
             ('address_reads' in value and value['address_reads']<value['light_route_sets']+value['route_sets']) or
             value.get('light_route_sets',0)>value['checks'] or
             value.get('light_cli_sets',0)>value.get('light_route_sets',0) or
-            3*value.get('light_cli_sets',0)<value.get('light_route_sets',0) or
+            'light_shared_sets' in value and value['light_shared_sets']>min(
+                value.get('light_route_sets',0)-value.get('light_cli_sets',0),
+                value.get('address_references',0)-value.get('light_cli_sets',0)) or
+            3*(value.get('light_cli_sets',0)+value.get('light_shared_sets',0))<value.get('light_route_sets',0) or
             value.get('load_rounds',0)>value['rounds'] or
             value.get('load_rounds',0)*2>value.get('route_sets',0) or
             value['checks']*2>value['reads'] or value['rounds']>value['reads'] or

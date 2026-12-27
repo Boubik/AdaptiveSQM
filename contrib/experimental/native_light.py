@@ -446,10 +446,18 @@ class Light:
             return False
         reference=(self.light_reference_at is None or self.light_since_reference>=2 or
                    now-self.light_reference_at>=30)
-        if not self.load_route(reference,telemetry=True):
+        # A newer independent load/transition CLI comparison can cover
+        # one due light check. Keep its original time; no sliding expiry.
+        shared=(reference and self.sparse and self.native_address and
+                self.light_reference_at is not None and self.route_reference is not None and
+                self.light_reference_at<self.route_reference<=now and
+                now-self.route_reference<10 and self.entry_count<9)
+        if not self.load_route(reference and not shared,telemetry=True):
             return False
         if reference:
-            self.light_reference_at=now
+            self.light_reference_at=self.route_reference if shared else now
+            if shared and self.stats is not None:
+                self.stats['light_shared_sets']=self.stats.get('light_shared_sets',0)+1
             self.light_since_reference=0
         else:
             self.light_since_reference+=1

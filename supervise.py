@@ -110,17 +110,25 @@ def spawn_isolated_child(args,binding,count,lock,session):
 
 
 
-def isolated_heartbeat(state,session,pid):
+def isolated_heartbeat(state,session,pid,seen=None):
     """Only count a private heartbeat from the selected broker session."""
     try:
         path=Path(state)/'heartbeat'
+        before=path.lstat()
+        # Metadata can reject old progress, never establish new progress.
+        if seen is not None and before.st_mtime_ns<=seen:
+            return None
         row=sqm.bounded_private_json(path,4096)
         if (type(row) is not dict or set(row)!={'schema','session','broker_pid'} or
                 type(row['schema']) is not int or row['schema']!=1 or
                 row['session']!=session or type(row['broker_pid']) is not int or
                 row['broker_pid']!=pid):
             return None
-        return path.lstat().st_mtime_ns
+        after=path.lstat()
+        if (before.st_dev,before.st_ino,before.st_mtime_ns,before.st_ctime_ns)!=(
+                after.st_dev,after.st_ino,after.st_mtime_ns,after.st_ctime_ns):
+            return None
+        return after.st_mtime_ns
     except (OSError,ValueError,TypeError,KeyError,RecursionError):
         return None
 
@@ -176,7 +184,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
         selected()
         while child.poll() is None:
             now=clock()
-            stamp=isolated_heartbeat(state,session,child.pid)
+            stamp=isolated_heartbeat(state,session,child.pid,seen)
             if stamp is not None and (seen is None or stamp>seen):
                 seen=stamp
                 last_progress=now

@@ -269,7 +269,7 @@ class PublicationTests(unittest.TestCase):
             heartbeat=[c for c in write.call_args_list if c.args[1]=='heartbeat']
             self.assertEqual(len(metrics),4)
             self.assertEqual(calls.call_count,4)
-            self.assertEqual(len(heartbeat),3)
+            self.assertEqual(len(heartbeat),2)
             self.assertEqual(self.publisher.projector.sequence,8)
             self.assertEqual(self.publisher.projector.traffic_sample_sums,[36000,8000])
             self.clock=7.1
@@ -286,10 +286,10 @@ class PublicationTests(unittest.TestCase):
             clock=lambda:self.clock,metrics_interval=2)
         self.clock=0.
         pub.progress()
-        for self.clock in (1.,2.,2.99):
+        for self.clock in (1.,2.,4.99):
             pub.progress()
         self.assertEqual(pub.heartbeat_replacements,1)
-        self.clock=3.
+        self.clock=5.
         with patch.object(sqm,'publish_ephemeral_json',side_effect=OSError):
             with self.assertRaises(OSError):
                 pub.progress()
@@ -309,13 +309,26 @@ class PublicationTests(unittest.TestCase):
             self.publish(sample(sequence=seq,traffic_mbps=[1.,.1],full_observation=False,
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,15)
-        self.assertEqual(self.publisher.heartbeat_replacements,10)
+        self.assertEqual(self.publisher.metrics_replacements,10)
+        self.assertEqual(self.publisher.heartbeat_replacements,8)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
-        self.assertEqual(self.publisher.metrics_replacements,16)
+        self.assertEqual(self.publisher.metrics_replacements,11)
         self.assertEqual(self.publisher.light_samples,0)
+
+    def test_native_fallback_and_recovery_publish_even_without_state_change(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        for seq in range(1,7):
+            self.clock=seq-1.
+            if seq==5:
+                self.publisher.light_stats['fallbacks']=1
+            if seq==6:
+                self.publisher.light_stats['recoveries']=1
+            self.publish(sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,
+                probe_replies_ms=[10.,11.,12.],raw_excess_ms=1.,excess_ms=1.))
+        self.assertEqual(self.publisher.metrics_replacements,3)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
@@ -333,12 +346,12 @@ class PublicationTests(unittest.TestCase):
             with patch.object(sqm,'publish_ephemeral_json',wraps=sqm.publish_ephemeral_json) as write:
                 for seq in range(1,61):
                     idle(seq)
-                self.assertEqual(self.publisher.metrics_replacements,8)
-                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),10)
+                self.assertEqual(self.publisher.metrics_replacements,6)
+                self.assertEqual(sum(c.args[1]=='heartbeat' for c in write.call_args_list),8)
                 self.assertEqual(self.publisher.projector.traffic_sample_sums,[6000,6000])
                 idle(61)
                 idle(62,**changes)
-                self.assertEqual(self.publisher.metrics_replacements,10)
+                self.assertEqual(self.publisher.metrics_replacements,8)
                 self.assertIsNotNone(sqm.load_metrics(self.state,time.time()+1),changes)
                 self.assertEqual(sqm.load_metrics(self.state,time.time()+1)["samples_total"],62)
 

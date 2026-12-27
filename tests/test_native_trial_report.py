@@ -647,10 +647,14 @@ class TrialReportTests(unittest.TestCase):
                     self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
                     sleep.assert_called_once_with(.5)
                 sleep.reset_mock()
+                with patch.object(sqm,'load_metrics',side_effect=[old]*17+[fresh]):
+                    self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
+                    self.assertEqual(sleep.call_count,17)
+                sleep.reset_mock()
                 with patch.object(sqm,'load_metrics',return_value=old):
                     with self.assertRaises(ValueError):
                         trial.interval_snapshot(state,meta)
-                    self.assertEqual(sleep.call_count,14)
+                    self.assertEqual(sleep.call_count,18)
                     sleep.side_effect=lambda _:sqm.atomic_json(state/'status.json',dict(status,runtime_session='b'*64))
                     with self.assertRaisesRegex(ValueError,'Session changed'):
                         trial.interval_snapshot(state,meta)
@@ -783,6 +787,25 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(out['cpu_percent_one_core'],2)
         self.assertNotIn('private',str(out))
         self.assertNotIn('hidden',str(out))
+        self.assertNotIn('combined_replacements_per_hour',out['watch_costs'])
+        rows=[point(i) for i in range(1,6)]
+        for i,entry in enumerate(rows,1):
+            m=entry[0][1]
+            m['native_light'].update(fallbacks=3,recoveries=3)
+            m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
+                                  minimum_interval_seconds=2)
+            m['subprocess_calls_total']=dict.fromkeys(trial.COMMANDS,i*900)
+        out=run(rows)
+        self.assertNotIn('native_review',out['alerts'])
+        costs=out['watch_costs']
+        self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['combined_replacements_per_hour'],840)
+        self.assertEqual(costs['commands_per_sample'],len(trial.COMMANDS))
+        rows[-1][0][1]['native_light'].update(fallbacks=4,recoveries=4)
+        self.assertIn('native_review',run(rows)['alerts'])
+        rows[-1][0][1]['publication']['heartbeat_replacements']=1
+        with self.assertRaises(ValueError):
+            run(rows)
         out=run([point(1),ValueError(),point(3),point(4),point(5)])
         self.assertIn('incomplete',out['alerts'])
         with self.assertRaises(ValueError):
