@@ -19,7 +19,7 @@ class CounterShadowTests(unittest.TestCase):
         scope.bracket.side_effect=lambda:nullcontext()
         reader=Mock(local=bytes([192,0,2,1]))
         reader.routes=Mock(spec=native_light.RouteReader)
-        reader.routes.collect.return_value=('pppoe0','192.0.2.2',7)
+        reader.routes.collect_set.return_value=(('pppoe0','192.0.2.2',7),)*3
         reader.collect.return_value=dict(schema=1,ifindex=7,counters=[100,200])
         with patch.object(shadow.time,'sleep'),patch.object(shadow.sqm,'IFACE',scope.interface), \
                 patch.object(shadow.sqm,'TARGETS',names),patch.object(shadow.sqm,'emit') as emit, \
@@ -32,8 +32,8 @@ class CounterShadowTests(unittest.TestCase):
             source.return_value.return_value=(1.,2.,3.)
             stats=shadow.wan_trial(reader,scope,12,load=True)['native_light']
             self.assertEqual((stats['load_rounds'],stats['route_sets'],stats['checks']),(12,24,12))
-            self.assertEqual(reader.routes.collect.call_count,72)
-            reader.routes.collect.return_value=('pppoe0','192.0.2.3',7)
+            self.assertEqual(reader.routes.collect_set.call_count,24)
+            reader.routes.collect_set.return_value=(('pppoe0','192.0.2.3',7),)*3
             with self.assertRaises(ValueError):
                 shadow.wan_trial(reader,scope,12,load=True)
             self.assertEqual(source.return_value.call_count,12)

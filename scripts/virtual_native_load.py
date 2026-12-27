@@ -20,12 +20,12 @@ def replay(fault=None,count=3500):
     rounds=native_echo.EchoRounds
     observation='inet 192.0.2.10 --> 192.0.2.1 netmask 0xffffffff'
     link.routes=Mock(spec=light.RouteReader)
-    stats=dict(rounds=0,reads=0,checks=0,fallbacks=0)
+    stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
     def lookup(host):
         if fault=='gateway' and wire.now>count//2 and wire.now<count//2+1:
             return cfg.interface,'192.0.2.2',7
         return cfg.interface,'192.0.2.1',7
-    link.routes.collect.side_effect=lookup
+    link.routes.collect_set.side_effect=lambda hosts:tuple(lookup(h) for h in hosts)
     def reference(*args):
         return 'interface: pppoe0\ngateway: 192.0.2.1\n'
     with tempfile.TemporaryDirectory() as tmp, \
@@ -62,7 +62,9 @@ def replay(fault=None,count=3500):
                     if previous!=client.sequence:
                         raise ValueError('Dispatched rejected observation')
                     discarded+=1
-            if (not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
+            if (stats['echo_sent']!=wire.sent or
+                    (fault=='quorum' and stats['echo_matched']>=wire.sent) or
+                    not stats['load_rounds'] or stats['fallbacks']!=int(bool(fault)) or
                     adapter.closed!=bool(fault) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')

@@ -72,13 +72,15 @@ def performance_projection(row):
     # Assume 20-byte IPv4 + 8-byte ICMP + 56-byte data, one reply each.
     nominal=None
     if counts is not None:
-        octets=counts['ping']*84
+        light=sqm.project_native_light(row) or {}
+        octets=(counts['ping']+light.get('echo_sent',0))*84
         nominal=dict(request_ipv4_bytes=octets,reply_ipv4_bytes_if_all_reply=octets,
             average_request_kbit_per_second=round(octets*8/elapsed/1000,4)
                 if elapsed and elapsed>=1 else None,
             average_reply_kbit_per_second_if_all_reply=round(octets*8/elapsed/1000,4)
                 if elapsed and elapsed>=1 else None,
-            note='Estimate only: one default-size IPv4 echo per invocation; excludes link framing, failed sends and other ICMP.')
+            note=('CLI ping invocations plus native sends. ' if 'echo_sent' in light else 'CLI ping invocations only. ')+
+                 'Estimated IPv4 bytes assuming 84 bytes per request, excluding link framing.')
     return dict(elapsed_seconds=elapsed,broker_and_reaped_children_cpu_seconds=cpu,
                 average_cpu_percent_of_one_core=round(cpu/elapsed*100,2)
                     if elapsed and elapsed>=1 and cpu is not None and cpu/elapsed<=1024 else None,
@@ -493,6 +495,13 @@ def interval_delta(first,second):
             raise ValueError('Missing native telemetry accounting')
         native={k:delta(first_light.get(k,0),last_light.get(k,0)) for k in
                 ('rounds','reads','checks','fallbacks','load_rounds','route_sets')}
+        if 'echo_sent' in first_light or 'echo_sent' in last_light:
+            if 'echo_sent' not in first_light or 'echo_sent' not in last_light:
+                raise ValueError('Echo accounting changed')
+            for k in ('echo_sent','echo_matched'):
+                native[k]=delta(first_light[k],last_light[k])
+            if native['echo_matched']>native['echo_sent'] or native['echo_sent']<3*native['rounds']:
+                raise ValueError('Inconsistent echo accounting')
         native.update(start_state=first_light['state'],end_state=last_light['state'])
     publications=None
     if 'publication' in a or 'publication' in b:
@@ -546,7 +555,7 @@ def interval_delta(first,second):
         native_command_wall_seconds=wall,
         traffic_sample_mean_mbps=load,
         samples_per_minute=round(samples*60/elapsed,2),observation=observation,
-        nominal_icmp_request_kbit_per_second=round(calls['ping']*84*8/elapsed/1000,4),
+        nominal_icmp_request_kbit_per_second=round((calls['ping']+(native or {}).get('echo_sent',0))*84*8/elapsed/1000,4),
         initial_limit_mbps=pair(a.get('limit_mbps')),final_limit_mbps=pair(b.get('limit_mbps')),
         note='Same broker session counter deltas, including any pauses and reaped child CPU. Traffic mean is over successful measured samples, not elapsed time or byte totals. Not a matched-load benchmark. No extra network traffic or session identifiers exported.')
 

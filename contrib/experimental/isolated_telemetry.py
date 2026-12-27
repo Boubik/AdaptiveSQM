@@ -200,7 +200,7 @@ class Publisher:
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
-        self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0)
+        self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
         self.recovery_noted=False
 
     @staticmethod

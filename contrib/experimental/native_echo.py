@@ -94,6 +94,7 @@ class EchoRounds:
         self.sequence=0
         self.closed=False
         self.last_end=None
+        self.accounting=None
 
     def collect(self,transport):
         if self.closed:
@@ -123,6 +124,8 @@ class EchoRounds:
                     raise ValueError('Echo send deadline or clock violation')
                 try:
                     transport.send(i,request)
+                    if self.accounting is not None:
+                        self.accounting['echo_sent']+=1
                 except OSError as exc:
                     if exc.errno==errno.ENOBUFS:
                         raise ProbeBufferFault() from exc
@@ -161,6 +164,8 @@ class EchoRounds:
                 if replies[i] is None and echo_reply(packet,self.local,self.targets[i],
                         identifier,self.sequence,requests[i][1]):
                     replies[i]=(at-sent[i])*1000
+                    if self.accounting is not None:
+                        self.accounting['echo_matched']+=1
                     outstanding-=1
             else:
                 # A flooded socket must not provide partially credible quorum.

@@ -282,6 +282,9 @@ class RouteReader:
         self.lookup.argtypes=[ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint32),
                              ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint8)]
         self.lookup.restype=ctypes.c_int
+        self.batch=library.asqm_route_batch
+        self.batch.argtypes=self.lookup.argtypes
+        self.batch.restype=ctypes.c_int
 
     def collect(self,target):
         if type(target) is not str:
@@ -301,3 +304,27 @@ class RouteReader:
         if type(name) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
             raise ValueError('Invalid native interface name')
         return name,str(ipaddress.IPv4Address(bytes(gw))) if has.value else '',index.value
+
+    def collect_set(self,targets):
+        if (type(targets) is not tuple or len(targets)!=3 or
+                any(type(v) is not str for v in targets) or len(set(targets))!=3):
+            raise ValueError('Invalid route set')
+        addresses=tuple(ipaddress.IPv4Address(t) for t in targets)
+        if tuple(map(str,addresses))!=targets:
+            raise ValueError('Noncanonical route set')
+        buf=(ctypes.c_uint8*12).from_buffer_copy(b''.join(v.packed for v in addresses))
+        index=ctypes.c_uint32()
+        flags=(ctypes.c_uint8*3)()
+        gateways=(ctypes.c_uint8*12)()
+        if self.batch(buf,ctypes.byref(index),flags,gateways)!=0 or not index.value:
+            raise ValueError('Native route batch failed')
+        name=self.ifname(index.value)
+        if type(name) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
+            raise ValueError('Invalid batch interface')
+        rows=[]
+        for i,flag in enumerate(flags):
+            raw=bytes(gateways[4*i:4*i+4])
+            if flag not in (0,1) or (not flag and any(raw)):
+                raise ValueError('Invalid batch gateway')
+            rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',index.value))
+        return tuple(rows)

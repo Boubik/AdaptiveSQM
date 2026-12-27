@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.0-rc10 — controlled target candidate (not released)
+- Share one routing socket across three independent GET requests per load boundary. Reject incomplete batches and interface changes.
+- Count native requests and validated replies in Overview and reports, including interrupted rounds. Include native sends in nominal IPv4 estimates when recorded.
+
 ## 1.18.0-rc9 — controlled target candidate (not released)
 - Add explicit --enable-load for calibrated sustained traffic. Pair native echo with bracketed WAN counters and verify all three IPv4 paths using RTM_GET before and after the sample.
 - Preserve independent CLI checks and discard rejected busy samples before controller dispatch. Keep --enable light-only and default to CLI.

@@ -108,6 +108,7 @@
                     <tr><th>Measurement process + reaped child CPU (one core)</th><td id="asqm-cpu">—</td><th>IPFW calls/s</th><td id="asqm-ipfw">—</td></tr>
                     <tr><th>Worker elapsed (s)</th><td id="asqm-elapsed">—</td><th>Samples</th><td id="asqm-samples">—</td></tr>
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
+                    <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
                     <tr id="asqm-load-detail" hidden><th>Native load rounds</th><td id="asqm-load-rounds">—</td><th>Verified native route sets</th><td id="asqm-route-sets">—</td></tr>
                     <tr id="asqm-detail-native" hidden><th>Native WAN measurement</th><td id="asqm-native-state">—</td><th>Echo rounds / WAN reads / parity checks / fallbacks</th><td id="asqm-native-counts">—</td></tr>
                     <tr id="asqm-detail-write-breakdown" hidden><th>Regulation / resume / recovery writes</th><td id="asqm-write-breakdown">—</td><th>Live metrics replacements</th><td id="asqm-publication-count">—</td></tr>
@@ -413,6 +414,12 @@ $(function () {
             ["rounds","reads","checks","fallbacks"].every(function(k){return Number.isSafeInteger(light[k]) && light[k]>=0;});
         var loadOk=validLight && Number.isSafeInteger(light.load_rounds) && Number.isSafeInteger(light.route_sets) &&
             light.load_rounds>=0 && light.load_rounds<=light.rounds && light.route_sets>=2*light.load_rounds;
+        var echoOk=validLight && light.state!=="cli" && Number.isSafeInteger(light.echo_sent) &&
+            Number.isSafeInteger(light.echo_matched) && light.echo_sent>=3*light.rounds &&
+            light.echo_matched>=0 && light.echo_matched<=light.echo_sent;
+        $("#asqm-echo-detail").prop("hidden",!echoOk);
+        $("#asqm-echo-sent").text(echoOk?light.echo_sent:"—");
+        $("#asqm-echo-matched").text(echoOk?light.echo_matched:"—");
         $("#asqm-load-detail").prop("hidden",!loadOk);
         $("#asqm-load-rounds").text(loadOk?light.load_rounds:"—");
         $("#asqm-route-sets").text(loadOk?light.route_sets:"—");

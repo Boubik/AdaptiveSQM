@@ -129,8 +129,10 @@ class Light:
                 raise ValueError('WAN address changed')
             self.ip=ip
             paths=[]
-            for host in self.hosts:
-                name,gateway,index=self.routes.collect(host)
+            observed=self.routes.collect_set(self.hosts)
+            if type(observed) is not tuple or len(observed)!=3:
+                raise ValueError('Incomplete route set')
+            for host,(name,gateway,index) in zip(self.hosts,observed):
                 if name!=self.interface or (self.route_index is not None and index!=self.route_index):
                     raise ValueError('WAN path changed')
                 self.route_index=index
@@ -235,7 +237,10 @@ class Light:
             if self.echo is None:
                 self.local=local
                 transport=self.stack.enter_context(freebsd_echo_transport(local,self.targets))
-                self.echo=EchoSource(EchoRounds(local,self.targets),transport)
+                rounds=EchoRounds(local,self.targets)
+                if self.stats is not None and 'echo_sent' in self.stats:
+                    rounds.accounting=self.stats
+                self.echo=EchoSource(rounds,transport)
             if local!=self.local:
                 raise ValueError('Local address changed')
             replies=self.echo()

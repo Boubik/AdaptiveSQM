@@ -32,6 +32,23 @@ class RouteShadowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader.collect(bad)
         lib.asqm_route_lookup.assert_called_once()
+        targets=('1.1.1.1','8.8.8.8','9.9.9.9')
+        def batch(buf,index,flags,gateways):
+            self.assertEqual(bytes(buf),bytes([1]*4+[8]*4+[9]*4))
+            ctypes.cast(index,ctypes.POINTER(ctypes.c_uint32))[0]=7
+            flags[:]=[1,0,flag]
+            gateways[:]=[192,0,2,1]+[0]*4+[192,0,2,3]
+            return 0
+        lib.asqm_route_batch.side_effect=batch
+        flag=1
+        self.assertEqual(reader.collect_set(targets),tuple(('pppoe0',g,7) for g in ('192.0.2.1','','192.0.2.3')))
+        for bad in (targets[:2],targets[:2]+('::1',),(targets[0],)*3):
+            with self.assertRaises(ValueError):
+                reader.collect_set(bad)
+        lib.asqm_route_batch.assert_called_once()
+        for flag in (0,2):
+            with self.assertRaises(ValueError):
+                reader.collect_set(targets)
         lib.asqm_route_abi.return_value=2
         with self.assertRaises(ValueError):
             shadow.RouteReader(lib)
@@ -70,7 +87,7 @@ class RouteShadowTests(unittest.TestCase):
                 if kind=='route':
                     routes[-1]='d'*64
                 reader=Mock()
-                reader.collect.side_effect=native
+                reader.collect_set.return_value=tuple(native)
                 with patch.object(shadow.acceptance,'stopped_lease',side_effect=lease), \
                         patch.object(shadow.acceptance,'stopped_observation',side_effect=[state,after]), \
                         patch.object(shadow.shadow,'read_source',return_value=b'fixture'), \
@@ -100,6 +117,19 @@ class RouteShadowTests(unittest.TestCase):
                 '-fPIC','-shared','-DASQM_ROUTE_FIXTURE','-I',str(ROOT/'tests/fixtures'),
                 str(shadow.SOURCE),'-o',str(lib)],capture_output=True,check=True,timeout=30)
             handle=ctypes.CDLL(str(lib))
+            batch=handle.asqm_route_batch
+            batch.argtypes=[ctypes.c_void_p]*4
+            targets=bytes(range(12))
+            for mode,counts in enumerate((113,100,112,113)):
+                handle.fixture_batch(mode)
+                index=ctypes.c_uint32(99)
+                flags=(ctypes.c_uint8*3)(99,99,99)
+                gateways=(ctypes.c_uint8*12)(*([99]*12))
+                self.assertEqual(batch(targets,ctypes.byref(index),flags,gateways),-1 if mode else 0)
+                self.assertEqual(handle.fixture_counts(),counts)
+                self.assertEqual(index.value,99 if mode else 7)
+                self.assertEqual(list(flags),[99 if mode else 1]*3)
+                self.assertEqual(bytes(gateways),bytes([99]*12) if mode else targets)
             decode=handle.fixture_decode
             decode.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_int32,ctypes.c_int32,
                 ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint8),

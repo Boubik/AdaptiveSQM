@@ -656,6 +656,19 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### RC10 route batches and echo accounting
+
+Use the RC9 trial procedure below with a matching RC10 checkout and installed helper.
+A complete native load round opens two route sockets instead of six. Each
+boundary checks three destinations individually. No result or socket carries
+over to the next boundary. The independent CLI checks remain enabled.
+Compare equal idle and busy intervals with the same traffic and profile.
+Check route sets, fallback state, CPU and samples per minute together.
+Overview counts successful native sends and validated replies, including
+partial rounds. A gap can include discarded or late replies. It does not
+measure WAN uptime. Nominal IPv4 estimates include native sends from RC10
+onward and CLI invocations at 84 bytes each. Older samples lack native send counts.
+
 ### RC9 sustained load trial
 
 Default is CLI. The RC8 --enable choice still selects only light telemetry.

@@ -34,3 +34,24 @@ struct sockaddr_dl {
     uint8_t sdl_type,sdl_nlen,sdl_alen,sdl_slen;
     char sdl_data[16];
 };
+
+/* Fixed simulated route requests for exercising the real batch loop. */
+static unsigned opens, closes, requests, failure;
+void fixture_batch(unsigned mode) {
+    failure = mode;
+    opens = closes = requests = 0;
+}
+unsigned fixture_counts(void) { return opens*100 + closes*10 + requests; }
+static int open_route(void) { ++opens; return failure == 1 ? -1 : 42; }
+static void close_route(int fd) { if (fd == 42) ++closes; }
+static int lookup_fd(int fd, const unsigned char *target, uint32_t *index,
+    uint8_t *has, unsigned char *gw) {
+    ++requests;
+    if (fd != 42 || (failure == 2 && requests == 2))
+        return -1;
+    *index = failure == 3 && requests == 3 ? 9 : 7;
+    *has = 1;
+    for (unsigned j = 0; j < 4; ++j)
+        gw[j] = target[j];
+    return 0;
+}

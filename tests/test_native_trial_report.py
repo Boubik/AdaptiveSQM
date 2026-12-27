@@ -389,6 +389,14 @@ class TrialReportTests(unittest.TestCase):
             rounds=1,reads=2,checks=1,fallbacks=0,load_rounds=0,route_sets=0))
         load=dict(last,load_rounds=1,route_sets=2)
         self.assertEqual(interval(first,load)['native_light']['route_sets'],2)
+        start=dict(first,echo_sent=0,echo_matched=0)
+        end=dict(load,echo_sent=4,echo_matched=2)
+        measured=interval(start,end)
+        self.assertEqual(measured['native_light']['echo_matched'],2)
+        self.assertGreater(measured['nominal_icmp_request_kbit_per_second'],result['nominal_icmp_request_kbit_per_second'])
+        for bad in (load,dict(end,echo_sent=2),dict(end,echo_matched=5),dict(end,echo_sent=True)):
+            with self.assertRaises(ValueError):
+                interval(start,bad)
         for bad in (dict(load,route_sets=1),dict(load,load_rounds=2),dict(last,reads=1),dict(last,rounds=True),dict(last,state='private'),
                     dict(last,addr='secret'),None):
             with self.assertRaises(ValueError):

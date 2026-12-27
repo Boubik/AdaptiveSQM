@@ -127,8 +127,8 @@ millis(void)
 
 /* Fixed single-host lookup, in the calling process's FIB. No caching.
  * AF_ROUTE write is a GET request, not a routing-table mutation. */
-EXPORT int
-asqm_route_lookup(const unsigned char target[4], uint32_t *index,
+static int
+lookup_fd(int fd, const unsigned char target[4], uint32_t *index,
     uint8_t *has_gateway, unsigned char gateway[4])
 {
     if (!target || !index || !has_gateway || !gateway)
@@ -159,9 +159,6 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
     memcpy(message, &request.h, sizeof(request.h));
     memcpy(message+sizeof(request.h), &request.dst, sizeof(request.dst));
     memcpy(message+sizeof(request.h)+dstlen, &request.ifp, sizeof(request.ifp));
-    int fd = socket(PF_ROUTE, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0)
-        return -1;
     int result = -1;
     int64_t start = millis();
     if (start < 0 || write(fd, message, length) != (ssize_t)length)
@@ -189,7 +186,60 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
             break;
     }
 done:
+    return result;
+}
+
+static int
+open_route(void)
+{
+    return socket(PF_ROUTE, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+}
+
+static void
+close_route(int fd)
+{
     close(fd);
+}
+
+EXPORT int
+asqm_route_lookup(const unsigned char target[4], uint32_t *index,
+    uint8_t *has_gateway, unsigned char gateway[4])
+{
+    int fd = open_route();
+    if (fd < 0)
+        return -1;
+    int result = lookup_fd(fd, target, index, has_gateway, gateway);
+    close_route(fd);
     return result;
 }
 #endif
+
+/* One short-lived socket per observation boundary, never across samples.
+ * Each GET retains its own sequence, deadline and unrelated-message budget. */
+EXPORT int
+asqm_route_batch(const unsigned char targets[12], uint32_t *index,
+    uint8_t has[3], unsigned char gateways[12])
+{
+    uint32_t selected = 0;
+    uint8_t flags[3];
+    unsigned char addresses[12];
+    if (!targets || !index || !has || !gateways)
+        return -1;
+    int fd = open_route();
+    if (fd < 0)
+        return -1;
+    for (unsigned i = 0; i < 3; ++i) {
+        uint32_t current = 0;
+        if (lookup_fd(fd, targets+4*i, &current, &flags[i], addresses+4*i) ||
+            !current || (i && current != selected)) {
+            close_route(fd);
+            return -1;
+        }
+        selected = current;
+    }
+    close_route(fd);
+    *index = selected;
+    memcpy(has, flags, sizeof(flags));
+    memcpy(gateways, addresses, sizeof(addresses));
+    return 0;
+}

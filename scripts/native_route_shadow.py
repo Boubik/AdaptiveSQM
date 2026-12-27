@@ -75,7 +75,7 @@ def collect(count):
                     first=tuple(cli_route(t) for t in targets)
                     cli_times.append((time.monotonic()-start)*1000)
                     start=time.monotonic()
-                    observed=tuple(reader.collect(t) for t in targets)
+                    observed=reader.collect_set(targets)
                     native_times.append((time.monotonic()-start)*1000)
                     last=tuple(cli_route(t) for t in targets)
                     if first!=last or tuple(v[:2] for v in observed)!=first:
@@ -89,7 +89,7 @@ def collect(count):
             stage='final_state'
             if acceptance.stopped_observation(lease)!=before:
                 raise ValueError('Stopped state changed')
-            return dict(result,ok=True,samples=count,lookups_per_sample=3,
+            return dict(result,ok=True,samples=count,lookups_per_sample=3,route_sockets_per_sample=1,
                         native_batch=counter.timing(native_times),cli_batch=counter.timing(cli_times),
                         subprocesses_per_native_lookup=0)
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,
