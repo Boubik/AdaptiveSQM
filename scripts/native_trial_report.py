@@ -976,9 +976,24 @@ def rss_trend(series):
                 sustained=min(steps)>=512 and sum(steps)>=4096)
 
 
+def rss_long_growth(hourly):
+    """First and last six-hour medians plus persistence across the run."""
+    def center(values):
+        group=sorted(values)
+        return (group[2]+group[3])/2
+    if len(hourly)<18:
+        raise ValueError('Short RSS series')
+    start,end=center(hourly[:6]),center(hourly[-6:])
+    delta=end-start
+    rising=sum(a<b for a,b in zip(hourly,hourly[1:]))
+    return dict(first_six_median_kib=start,last_six_median_kib=end,
+                median_growth_kib=delta,rising_hours=rising,
+                sustained_growth=delta>=4096 and 4*rising>=3*(len(hourly)-1))
+
+
 def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monotonic,sleep=time.sleep):
     """Fixed quarter-hour observations. Hold only bounded numeric data in RAM."""
-    if type(hours) is not int or hours not in (1,24,48,72) or not re.fullmatch('[a-f0-9]{40}',expected or ''):
+    if type(hours) is not int or hours not in (1,24,48,72,168) or not re.fullmatch('[a-f0-9]{40}',expected or ''):
         raise ValueError('Invalid watch')
     start=clock()
     first=None
@@ -1040,7 +1055,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             if 'native_review' not in alerts:
                 alerts.append('native_review')
         points.append((values,resources))
-        if i in (96,192,288):
+        if i in (96,192,288,672):
             span,used,count=(b-a for a,b in zip(points[0][0],values))
             milestones.append(dict(hours=i//4,elapsed_seconds=round(span,2),missed=missed,
                 cpu_percent_one_core=round(100*used/span,3),samples_per_minute=round(count*60/span,2),
@@ -1064,9 +1079,12 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             rss=[r[role]['rss_kib'] for _,r in points[5:]]
             hourly=[sum(sorted(rss[j:j+4])[1:3])/2 for j in range(0,len(rss),4)]
             growth=hourly[-1]-hourly[0]
+            pattern=rss_long_growth(hourly)
+            if pattern['sustained_growth']:
+                alerts.append(role+'_rss_long_growth')
             trends[role]['rss_after_warmup']=dict(hours=len(hourly),change_kib=growth,
                 kib_per_hour=round(growth/(len(hourly)-1),2),
-                rising_hours=sum(a<b for a,b in zip(hourly,hourly[1:])))
+                **pattern)
         for field in ('rss_kib','vsz_kib','open_descriptors'):
             series=[r[role][field] for _,r in points]
             trends[role][field]=dict(first=series[0],last=series[-1],peak=max(series),
@@ -1318,7 +1336,7 @@ def compare_watches(first,second):
                 type(row.get('schema')) is not int or row['schema']!=1 or
                 not re.fullmatch(r'[0-9a-f]{40}',row['installed_commit']) or
                 not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+(?:-rc[0-9]+)?',row['installed_version']) or
-                type(row['hours']) is not int or row['hours'] not in (1,24,48,72) or
+                type(row['hours']) is not int or row['hours'] not in (1,24,48,72,168) or
                 type(row['missed']) is not int or row['missed']!=0 or
                 type(row['observations']) is not int or row['observations']!=4*row['hours']+1 or
                 row['state'] not in ('review','within_budget') or type(row['alerts']) is not list or
@@ -1504,7 +1522,7 @@ def main():
                         help='opt-in selected broker/supervisor RSS, VSZ and numeric descriptor observation')
     parser.add_argument('--include-controller',action='store_true',
                         help='also select a unique dedicated-UID direct controller child')
-    parser.add_argument('--watch-hours',type=int,choices=(1,24,48,72),
+    parser.add_argument('--watch-hours',type=int,choices=(1,24,48,72,168),
                         help='foreground resource trend, one read per 15 min, requires --expect-commit')
     args=parser.parse_args()
     if args.watch_hours and (not args.expect_commit or args.interval_seconds is not None or

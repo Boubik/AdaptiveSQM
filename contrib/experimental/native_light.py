@@ -491,7 +491,9 @@ class Light:
             verify=True
         if not self.load_route(verify):
             return False
-        if entry:
+        # Only after four matches, count entries since the independent
+        # comparison. Keep cold and standard cadences unchanged.
+        if entry and not (verify and self.route_matches==4 and self.bounded_routes() is True):
             self.entry_count+=1
         if self.stats is not None and 'route_entries' in self.stats:
             self.stats['route_entries' if entry else 'route_exits']+=1

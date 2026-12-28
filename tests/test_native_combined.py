@@ -436,12 +436,22 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(failed['fallbacks'],1)
                 self.assertEqual(failed['frames']+failed['discarded'],750)
 
+    def test_irregular_load_keeps_independent_checks(self):
+        from virtual_flow_cost import periodic
+        row=periodic(1000,pulse=(11,16,12,17,20,13))
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(935,65,0))
+        self.assertEqual((row['observations'],row['route_observations']),(487,684))
+        self.assertLessEqual(row['cli_triplets'],101)
+        self.assertLessEqual(row['route_commands'],276)
+        self.assertLessEqual(row['max_cli_gap'],30)
+
     def test_repeated_short_bursts_keep_frames_and_detect_drift(self):
         from virtual_flow_cost import periodic
         row=periodic(550,pulse=11)
         self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(502,48,0))
-        self.assertLess(row['cli_triplets'],110)
-        self.assertLess(row['route_commands'],330)
+        self.assertLessEqual(row['cli_triplets'],64)
+        self.assertLessEqual(row['route_commands'],180)
+        self.assertLessEqual(row['max_cli_gap'],30)
         for cause in ('burst_entry','burst_exit'):
             with self.subTest(cause=cause):
                 row=periodic(550,pulse=11,fault=cause)
@@ -899,6 +909,7 @@ int opens,closes,reads,fail_at;
 static int query(int fd,void *data,socklen_t *len) {
     struct dn_id *req=data;
     ++reads;
+    if(reads<=2 && reads==fail_at && *len==1048576) memset(data,0xa5,*len);
     if(fd!=42 || reads==fail_at || req->type!=DN_CMD_GET ||
        req->subtype!=(reads==1?DN_SCH:reads==2?DN_FS:DN_SCH_PARAMS)) return -1;
     if(reads<=2) {
@@ -948,11 +959,14 @@ static int query(int fd,void *data,socklen_t *len) {
             value('fail_at').value=4
             with self.assertRaises(ValueError):
                 reader.collect((10,20),(100,200))
+            self.assertFalse(vars(reader.local))
+            self.assertEqual(bytes(saved),bytes(len(saved)))
             value('fail_at').value=0
             rates['bps'][0]=1
             self.assertEqual(reader.collect((10,20),(100,200))[0]['bps'][0],155000000)
             self.assertEqual(reader.collect((10,20),(100,200),_pair_only=True),
                              ((155000000,30000000),queues,params))
+            self.assertIsNot(saved,reader.local.scratch)
             original=reader.read
             def corrupt(*args):
                 result=original(*args)

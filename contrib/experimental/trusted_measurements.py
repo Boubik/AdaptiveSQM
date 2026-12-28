@@ -622,6 +622,15 @@ class Collector:
                     and not adapter.window.primed and adapter.window.anchor is None
                     and adapter.window.left==0 and (adapter.recovery is None or adapter.recovery.stage is None))
                 fast_entry=mixed_exit and (prime_pair or adapter.anchored_shaper() or adapter.renewable_shaper())
+                # On a discarded boundary bring a nearly expired mixed
+                # reference forward. Only a fresh paired comparison can
+                # qualify the next poll. No previous read credit survives.
+                if (fast_entry and not prime_pair and previous_bracketed and
+                        adapter.bounded_routes() is True and adapter.window.mixed_matches==3 and
+                        not adapter.window.long_window and adapter.window.checked_at is not None and
+                        10<=(age:=adapter.window.clock()-adapter.window.checked_at)<25 and
+                        (age>=19.5 or not adapter.anchored_shaper())):
+                    adapter.window.left=0
                 # Only the immediate successor of two checked native reads
                 # may reuse a new or twice-matched mixed CLI reference.
                 # Both boundaries still require fresh kernel observations.

@@ -911,6 +911,11 @@ class TrialReportTests(unittest.TestCase):
         self.assertFalse(trial.rss_trend([100]*15+[30000])['sustained'])
         self.assertTrue(trial.rss_trend([10000+i*400 for i in range(16)])['sustained'])
 
+    def test_long_memory_pattern_ignores_spikes_and_single_steps(self):
+        for values in ([1]*22+[9000],[1]*12+[9000]*11,[5000]*23):
+            self.assertFalse(trial.rss_long_growth(values)['sustained_growth'])
+        self.assertTrue(trial.rss_long_growth([10000+300*i for i in range(23)])['sustained_growth'])
+
     def test_watch_growth_gap_and_session(self):
         from unittest.mock import Mock
         def point(i,session='private'):
@@ -928,6 +933,14 @@ class TrialReportTests(unittest.TestCase):
             sleep=lambda s:clock.__setitem__(0,clock[0]+s),clock=lambda:clock[0])
         self.assertEqual(long['resources']['broker']['rss_after_warmup']['hours'],71)
         self.assertEqual([x['hours'] for x in long['milestones']],[24,48,72])
+        week=[point(i) for i in range(673)]
+        for i,(_,_,resources) in enumerate(week):
+            resources['broker'].update(rss_kib=10000+10*i,open_descriptors=5)
+        report=trial.resource_watch(168,'c'*40,capture=Mock(side_effect=week),
+            sleep=lambda s:clock.__setitem__(0,clock[0]+s),clock=lambda:clock[0])
+        self.assertEqual(report['alerts'],['broker_rss_long_growth'])
+        self.assertEqual(report['milestones'][-1]['hours'],168)
+        self.assertEqual(report['resources']['broker']['rss_after_warmup']['hours'],167)
         out=run([point(i) for i in range(5)])
         self.assertEqual(out['alerts'],['broker_open_descriptors_growth'])
         self.assertEqual(out['cpu_percent_one_core'],2)

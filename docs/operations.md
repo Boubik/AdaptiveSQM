@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc13 Mixed reference timing and resource watch
+
+Run python3 -B scripts/virtual_flow_cost.py offline. A mixed entry already discarded at a transition can advance a CLI comparison after three mixed matches. This consumes the remaining read budget. A fresh comparison is required to renew it. Only a primed bounded route window after four matches may exclude the successful CLI reference itself from the unchecked entry count. Time limits, write validation and fallback remain in force.
+
+| Replay | CLI shaper triplets RC12 → RC13 | Route commands RC12 → RC13 | Frames in both |
+| --- | --- | --- | --- |
+| 550 cycles, pulse 11 | 92 → 64 | 276 → 180 | 502 |
+| 1000 cycles, repeating 11/16/12/17/20/13 | 121 → 101 | 336 → 276 | 935 |
+| 650 steady cycles | 54 → 54 | 171 → 171 | 649 |
+
+These are synthetic command counts. Repeat stopped native parity and acceptance on FreeBSD before installing. The C fixture exercises dirty failed dumps and truncated headers. It cannot certify the appliance ABI.
+
+The second locked check of changed configuration at least 256 KiB compares against the first snapshot in chunks. Any differing bytes or stamp invalidate the observation. Continuous status spacing moves from 20 to 22 seconds after two healthy minutes and returns to 10 seconds on stalled progress. This affects status.json only. Device writes depend on filesystem behavior.
+
+With matching source and installation, scripts/native_trial_report.py --watch-hours 168 --expect-commit SHA accepts a full commit ID. Complete watches of at least 24 hours discard warmup for RSS analysis. Growth of at least 4096 KiB between the first and last six-hour medians with at least 75% rising hourly steps triggers review. Investigate workload and allocator behavior before inferring a leak. An incomplete series cannot establish stability.
+
 ### 1.21.0-rc12 Short bursts and availability
 
 Keep RC26 running while reviewing offline. The new mixed burst tier requires three matched mixed references, a primed native pair, four route matches, actual CLI route evidence no older than the topology, fewer than 20 route entries and at least four remaining shaper observations at eligibility. Recovery, forced parity and the continuous tier exclude it. Follow-up eligibility stops after 19.5 seconds and the anchored path expires at 20 seconds. This does not reset the 25-second mixed window or its observation budget. Every native observation still checks kernel data. Repeat stopped acceptance and native parity on FreeBSD before deployment.

@@ -213,7 +213,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
     received_signal=None
     seen=None
     started=last_progress=last_status=clock()
-    next_heartbeat=started
+    next_heartbeat=stable_since=started
     def selected():
         status('running',worker_pid=child.pid,runtime='isolated',runtime_session=session)
     def terminate(grace=ISOLATED_FAULT_GRACE):
@@ -242,10 +242,14 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 last_progress=now
             # Keep healthy status well inside the 30s freshness window.
             # Continue publishing every 10s when broker progress stalls.
-            # With a recent verified heartbeat, leave ten
-            # seconds of margin. Never stretch a stalled broker's status.
-            healthy=seen is not None and now-last_progress<16
-            if now-last_status>=(20 if healthy else 10):
+            # After two healthy minutes allow a continuous broker up
+            # to 22 seconds between status writes. Any lapse resets
+            # qualification. Keep eight seconds of freshness margin.
+            healthy=seen is not None and 0<=now-last_progress<16
+            if not healthy:
+                stable_since=now
+            mature=healthy and count is None and now-stable_since>=120
+            if now-last_status>=(22 if mature else 20 if healthy else 10):
                 selected()
                 last_status=now
             if stopping():

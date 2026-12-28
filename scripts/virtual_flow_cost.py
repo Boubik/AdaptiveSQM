@@ -197,6 +197,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
+        irregular_cost=periodic(1000,pulse=(11,16,12,17,20,13)),
         burst_cost=periodic(550,pulse=11),late_burst_cost=periodic(750,pulse=15),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},

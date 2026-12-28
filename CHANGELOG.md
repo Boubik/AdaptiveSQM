@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc13 — development candidate
+
+- Align mature mixed IPFW checks with discarded transitions and count unchecked route entries after qualified parity. Keep independent kernel observations on both boundaries.
+- Decode complete Dummynet flow pairs in the C tail, reuse thread-local ctypes arguments and release the batch cache on failed kernel reads.
+- Compare large changed XML snapshots in chunks under lock, space continuous healthy status replacements and add a seven-day RSS watch with persistent growth warnings.
+
 ## 1.21.0-rc12 — development candidate
 
 * Permit verified native burst boundaries up to 20 seconds from a mature mixed CLI comparison when the route evidence is at least as recent. Keep all native reads and the independent acquisition limits. Process four-row Dummynet tails in C.

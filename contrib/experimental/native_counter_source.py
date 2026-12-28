@@ -750,28 +750,36 @@ class ShaperReader:
         if not valid_pair(ids) or not valid_pair(queues):
             raise ValueError('Invalid selected shaper')
         if self.batch:
-            # ctypes releases the GIL during kernel reads. Never share scratch.
-            scratch=getattr(self.local,'scratch',None)
-            if scratch is None:
-                size=1<<20
-                # Anonymous zero pages, resident only as the kernel fills
-                # the dump. Keep the mapping alive through the ctypes view.
-                scratch=(ctypes.c_ubyte*size).from_buffer(
-                    mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
-                # Adjacent views permit one immutable comparison of all
-                # queue and FQ fields. The rates are read independently.
-                block=(ctypes.c_uint64*26)()
-                self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
-                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B").cast("Q"))
-                self.local.decoded=None
-                self.local.scratch=scratch
-            rates,parameters,extra,block=self.local.outputs
             # Reuse only validated immutable arguments and thread-local
             # output addresses. Every call still reads the kernel.
             call=getattr(self.local,'call',None)
             if call is None or call[0]!=ids or call[1]!=queues:
-                call=self.local.call=(ids,queues,(*ids,*queues,rates,parameters,*extra))
-            result=self.read(*call[2])
+                # ctypes releases the GIL during kernel reads. Never share scratch.
+                scratch=getattr(self.local,'scratch',None)
+                if scratch is None:
+                    size=1<<20
+                    # Anonymous zero pages, resident only as the kernel fills
+                    # the dump. Keep the mapping alive through the ctypes view.
+                    scratch=(ctypes.c_ubyte*size).from_buffer(
+                        mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
+                    # Adjacent views permit one immutable comparison of all
+                    # queue and FQ fields. The rates are read independently.
+                    block=(ctypes.c_uint64*26)()
+                    self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
+                                        ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B").cast("Q"))
+                    self.local.decoded=None
+                    self.local.scratch=scratch
+                rates,parameters,extra,block=self.local.outputs
+                call=self.local.call=(ids,queues,(*ids,*queues,rates,parameters,*extra),self.local.outputs)
+            rates,parameters,extra,block=call[3]
+            try:
+                result=self.read(*call[2])
+            except OSError:
+                self.local.__dict__.clear()
+                raise
+            if result!=0:
+                # Retire this thread's mapping and projections on failed I/O.
+                self.local.__dict__.clear()
         else:
             rates=(ctypes.c_uint64*2)()
             parameters=(ctypes.c_int64*14)()

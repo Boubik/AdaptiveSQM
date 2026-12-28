@@ -583,7 +583,12 @@ class System:
             # observation. First sight and XML changes require two full reads.
             # read_fixed still reopens, locks and checks path, owner and stamp.
             reuse=None if changed else (before_stamp,before)
-            after_stamp,after=source_step('config_recheck',read_config_snapshot,local,reuse)
+            if changed and len(before)>=262144:
+                # The first snapshot is fully parsed. Independently reopen
+                # and compare every byte, including when stamps still match.
+                after_stamp,after=source_step('config_recheck',read_config_snapshot,local,compare=before)
+            else:
+                after_stamp,after=source_step('config_recheck',read_config_snapshot,local,reuse)
             if before_stamp!=after_stamp or before!=after:
                 raise IdentitySourceError('account_sources_changed')
         elif source_step('config_recheck',read_config,local)!=before:

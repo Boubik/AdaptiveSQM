@@ -125,6 +125,13 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             off+=8*stride;
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
             off+=4*stride;
+        if (len-off>=2*stride) {
+            uint32_t a,b;
+            memcpy(&a,buf+off,sizeof(a));
+            memcpy(&b,buf+off+stride,sizeof(b));
+            if (!(((a^expected)|(b^expected))&mask))
+                off+=2*stride;
+        }
         while (len-off>=sizeof(struct dn_id)) {
             uint32_t word;
             memcpy(&word,buf+off,sizeof(word));

@@ -587,6 +587,23 @@ class SystemIdentityTests(unittest.TestCase):
             sleep.assert_called_once_with(.05)
             self.assertIsNone(system._account_observation)
 
+    def test_large_config_recheck_detects_changed_bytes_even_with_same_stamp(self):
+        data=b'<opnsense><system/><plugin>'+b'a'*300000+b'</plugin></opnsense>'
+        changed=data.replace(b'aaa</plugin>',b'aab</plugin>')
+        system=s.System(configuration_scope=lambda root:('a'*64,{}),scope_from_tree=True)
+        with patch.object(s.os.path,'lexists',return_value=False), \
+                patch.object(s,'read_fixed',return_value=((1,),b'fixture')), \
+                patch.object(s,'local_records',return_value=([],[])), \
+                patch.object(s,'read_config_snapshot',side_effect=[((1,),data),((1,),changed)]*4) as read, \
+                patch.object(s.time,'sleep'), \
+                patch.object(s.identity,'system_records',return_value=([],[],None)):
+            with self.assertRaisesRegex(s.IdentitySourceError,'account_sources_changed'):
+                with system.observation():
+                    system.records()
+            self.assertIs(read.call_args.kwargs['compare'],data)
+            self.assertIsNone(system.config)
+            self.assertIsNone(system._observation_cache)
+
     def test_observation_cache_is_local_to_sample_and_strict_reads_remain(self):
         data=b'<opnsense><system/></opnsense>'
         system=s.System(configuration_scope=lambda b:('a'*64,{}))
