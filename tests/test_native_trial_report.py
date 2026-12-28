@@ -851,6 +851,27 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(out['transport_kinds'],dict(network=1,unspecified=1))
         self.assertNotIn('private',str(out))
 
+    def test_watch_command_impact_requires_paired_evidence(self):
+        def report(version,ipfw,route,netstat,traffic=10):
+            counts=dict.fromkeys(trial.COMMANDS,0)
+            counts.update(ipfw=ipfw,route=route,netstat=netstat,ifconfig=500)
+            return dict(schema=1,ok=True,hours=72,observations=289,missed=0,state='within_budget',
+                installed_version=version,installed_commit='a'*40,alerts=[],
+                cpu_percent_one_core=3.,samples_per_minute=56.,
+                watch_costs=dict(mean_mbps=[traffic,2],command_calls_per_1000_samples=counts))
+        old=report('1.20.0-rc26',600,300,100)
+        new=report('1.21.0-rc19',300,350,50)
+        def impact(a,b):
+            return trial.compare_watches(a,b)['command_impact']
+        result=impact(old,new)
+        self.assertEqual((result['avoided_per_1000'],result['savings_percent'],result['increased']),
+                         (300,30,['route']))
+        self.assertIsNone(impact(report('1.20.0-rc26',0,0,0),new)['savings_percent'])
+        for a in (dict(old,watch_costs={}),report('1.20.0-rc26',600,300,100,35),
+                  dict(old,watch_costs=dict(old['watch_costs'],mean_mbps=None))):
+            self.assertFalse(impact(a,new)['comparable'])
+            self.assertNotIn('avoided_per_1000',impact(a,new))
+
     def test_watch_comparison_refuses_gaps_and_keeps_missing_bytes_unknown(self):
         import io,json
         a=dict(schema=1,ok=True,hours=72,observations=289,missed=0,state='within_budget',

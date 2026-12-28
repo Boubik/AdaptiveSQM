@@ -173,6 +173,16 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     adapter.window.shaper.check.side_effect=[None,ValueError('exit drift')]
                 return complete()
             adapter.complete_transition_check=inject_cross
+        if fault in ('follow_index','follow_exit'):
+            endpoint=adapter.periodic_reference
+            def change_endpoint(old):
+                if link.now>=120 and not adapter.window.long_window:
+                    if fault=='follow_index':
+                        link.index=8
+                    else:
+                        link.addresses.collect.return_value=(8,link.addresses.collect.return_value[1])
+                return endpoint(old)
+            adapter.periodic_reference=change_endpoint
         if fault=='periodic_index':
             endpoint=adapter.periodic_reference
             def change_index(old):
@@ -242,7 +252,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
-        warm_load=warm_cost(),warm_bursts=warm_cost(1000,6),
+        warm_seven=warm_cost(1000,7),warm_load=warm_cost(),warm_bursts=warm_cost(1000,6),
         warm_delayed=warm_cost(1200),warm_address=warm_cost(1050),
         strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),
         crossing_cost=periodic(600,pulse=12),

@@ -484,7 +484,7 @@ class CombinedTests(unittest.TestCase):
         row=periodic(600,pulse=12)
         self.assertEqual((row['observations'],row['frames'],row['discarded']),(363,552,48))
         self.assertEqual(row['fallbacks'],0)
-        for key,budget in dict(cli_triplets=70,modeled_ifconfig=63,adapter_netstat=80,
+        for key,budget in dict(cli_triplets=70,modeled_ifconfig=63,adapter_netstat=97,modeled_netstat=165,
                                route_commands=189,max_cli_gap=30,max_counter_gap=11).items():
             self.assertLessEqual(row[key],budget,key)
         for fault in ('cross_gateway','cross_shaper','cross_index'):
@@ -817,7 +817,7 @@ class WarmLoadTests(unittest.TestCase):
     def test_sustained_and_burst_costs(self):
         from virtual_flow_cost import warm_cost
         for row,frames,observations,triplets,counters,routes in (
-                (warm_cost(),480,497,17,53,51),(warm_cost(1000,6),400,560,32,240,48)):
+                (warm_cost(),480,497,17,53,51),(warm_cost(1000,6),400,560,32,176,48)):
             self.assertEqual(row['fallbacks'],0)
             self.assertEqual(row['frames'],frames)
             self.assertEqual(row['discarded'],480-frames)
@@ -826,6 +826,17 @@ class WarmLoadTests(unittest.TestCase):
             self.assertEqual(row['cli_triplets'],triplets)
             self.assertEqual(row['modeled_netstat'],counters)
             self.assertEqual(row['route_commands'],routes)
+
+    def test_seven_cycle_bursts_and_counter_handoff(self):
+        from virtual_flow_cost import periodic,warm_cost
+        row=warm_cost(1000,7)
+        self.assertEqual(row,dict(frames=412,discarded=68,observations=478,route_observations=684,
+            cli_triplets=34,modeled_netstat=143,modeled_ifconfig=16,route_commands=48,fallbacks=0))
+        for fault in ('follow_index','follow_exit'):
+            with self.subTest(fault=fault):
+                failed=periodic(250,pulse=7,fault=fault)
+                self.assertEqual(failed['fallbacks'],1)
+                self.assertEqual(failed['frames']+failed['discarded'],250)
 
     def test_delayed_polls_keep_route_and_controller_coverage(self):
         from virtual_flow_cost import warm_cost

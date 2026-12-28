@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc19 Mixed load and publication costs
+
+On a qualified mixed WAN, a discarded transition can bring a paired check forward when six observations remain and the reference is at least 14 seconds old. An eligible immediate follow-up can use its existing CLI counter endpoint for parity after verifying native counters on both sides. A mismatch invalidates the observation. No elapsed time or observation credit is added to an old reference.
+
+Run `python3 -B scripts/virtual_flow_cost.py` offline. In the 650-cycle seven-step pulse fixture, RC18 and RC19 both produced 561 frames, 89 discards, 652 shaper observations and 918 route observations. CLI shaper triplets fell from 100 to 74, route commands from 237 to 159 and modeled netstat calls from 290 to 212. These counts describe the fixture only.
+
+Run `python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries` to exercise pauses and recovery. The steady threshold is two matching samples. Snapshot replacements fell from 44,184 to 43,008 with the same 40,489 heartbeat replacements and 9,072 archived minutes. Payload sizes measure application data only. Filesystem and physical device writes require separate measurements.
+
+Compare two completed watches of equal duration in baseline-first order.
+
+```sh
+cat rc26-72h.json rc19-72h.json | python3 -B scripts/native_trial_report.py --compare-watches --compact
+```
+
+Inspect `command_impact` for ipfw, route and netstat together. Missing counts or dissimilar workloads cannot establish savings. Check individual regressions, CPU, fallbacks and recovery alongside command volume. A comparison does not authorize deployment.
+
 ### 1.21.0-rc18 Delayed samples and device I/O
 
 Leave the RC26 soak and its checkout unchanged. In a separate development environment

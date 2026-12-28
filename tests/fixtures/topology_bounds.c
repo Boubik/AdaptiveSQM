@@ -163,9 +163,13 @@ int main(void)
         memcpy(pos,&bad,sizeof(bad));
         compare(large,bytes+1,1);
         bad=h;
+        if (indices[j]<16)
+            compare(large,16*stride+1,1);
         bad.type=DN_SCH;
         memcpy(pos,&bad,sizeof(bad));
         compare(large,bytes+1,1);
+        if (indices[j]<16)
+            compare(large,16*stride+1,1);
         memcpy(pos,&h,sizeof(h));
     }
     free(large);

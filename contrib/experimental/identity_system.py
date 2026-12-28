@@ -112,7 +112,7 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
             # Reuse a single private buffer only within this locked read.
             # startswith compares the full buffer in C. No memoryview of
             # the full XML or mutable content escapes the descriptor.
-            chunk=64*1024
+            chunk=48*1024
             block=bytearray(min(chunk,st.st_size))
             for offset in range(0,st.st_size,chunk):
                 remaining=st.st_size-offset
@@ -344,6 +344,7 @@ def revision_only_change(before,after):
             return False
         # A literal tag in a comment can only expand this outer bound.
         # This is a rejection filter only. Never infer XML identity here.
+        left=right=-1
         if type(before) is bytes and 262144<=len(before)<=LIMIT:
             left=before.find(b'<revision>')
             right=before.rfind(b'</revision>')
@@ -356,9 +357,16 @@ def revision_only_change(before,after):
         # before parsing a second large plugin tree. Positive matches
         # still require complete validation of both XML documents.
         end=len(after)-(len(before)-b)
-        view=memoryview(before)
-        if end<a or not after.startswith(view[:a]) or not after.endswith(view[b:]):
+        if end<a:
             return False
+        # The outer checks already proved equality up to the opening
+        # tag and from the closing tag. Skip a second full comparison
+        # only when Expat confirms those exact bounds. Both parsers
+        # require a literal ten-byte opening tag at the same offset.
+        if left<0 or a!=left+10 or b!=right:
+            view=memoryview(before)
+            if not after.startswith(view[:a]) or not after.endswith(view[b:]):
+                return False
         return _revision_span(after)==[a,end]
     except (ValueError,TypeError,OverflowError):
         return False

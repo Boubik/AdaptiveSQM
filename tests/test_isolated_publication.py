@@ -473,6 +473,19 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
 
+    def test_short_steady_burst_wakes_on_third_interval(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(3):
+            self.clock=float(i)
+            self.publish(sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.]))
+        self.assertEqual((p.metrics_replacements,p.steady_samples),(1,2))
+        self.clock=2.1
+        self.publish(sample(sequence=4,full_observation=True,probe_replies_ms=[10.,None,12.],
+                            probe_quality=False))
+        self.assertEqual((p.metrics_replacements,p.steady_samples,p.last_metrics),(2,0,2.1))
+
     def test_steady_load_sixth_sample_still_wakes_on_fallback(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -481,7 +494,7 @@ class PublicationTests(unittest.TestCase):
             self.clock=float(i)
             self.publish(sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.]))
             p.progress()
-        self.assertEqual(p.last_metrics,2.)
+        self.assertEqual(p.last_metrics,0.)
         self.clock=9.
         p.light_stats.update(state='wan',fallbacks=1)
         self.publish(sample(sequence=10,full_observation=True,probe_replies_ms=[10.,11.,12.]))
@@ -502,11 +515,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
                 self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=(10 if p.mild_samples else 16) else 15 if p.stable_view>=5 else 12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,5)
+            self.assertEqual(p.metrics_replacements,4)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,6)
+            self.assertEqual(p.metrics_replacements,5)
             self.assertEqual(p.steady_samples,0)
 
     def test_mild_telemetry_budget_and_wakeup(self):

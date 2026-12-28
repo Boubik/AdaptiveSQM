@@ -674,7 +674,8 @@ class Collector:
                         adapter.bounded_routes() is True and adapter.window.mixed_matches==3 and
                         not adapter.window.long_window and adapter.window.checked_at is not None and
                         10<=(age:=adapter.window.clock()-adapter.window.checked_at)<25 and
-                        (age>=19.5 or adapter.window.left<=5 or not adapter.anchored_shaper())):
+                        (age>=19.5 or adapter.window.left<=5 or
+                         (age>=14 and adapter.window.left==6) or not adapter.anchored_shaper())):
                     adapter.window.left=0
                 # Only the immediate successor of two checked native reads
                 # may reuse a new or twice-matched mixed CLI reference.
@@ -711,9 +712,14 @@ class Collector:
                 counters=self.native_light.begin_load(old,start)
                 if counters is None:
                     return self.reject_load(rates,old)
-            elif (renew>=60 and self.periodic_cli is True and self.verified_counters is None
-                    and adapter.window.long_window and adapter.bounded_routes() is True
-                    and adapter.native_address and adapter.validate is False):
+            elif (self.periodic_cli is True and self.verified_counters is None and
+                    ((renew>=60 and adapter.window.long_window) or
+                     (follow and native_boundary and fast_entry and previous_bracketed and
+                      adapter.window is not None and adapter.window.mixed_matches==3 and
+                      adapter.anchored_shaper() and adapter.echo is not None and
+                      adapter.local==adapter.ip)) and
+                    adapter.bounded_routes() is True and adapter.native_address and
+                    adapter.validate is False):
                 # Same CLI endpoint as the continuous CLI source, now also
                 # bracketed by native counters on the selected interface.
                 counters=adapter.periodic_reference(old)

@@ -360,9 +360,9 @@ class Publisher:
                 not row['gain_confirmed'] and same_view and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
-        wake=wake or (self.steady_samples>=4 and not steady)
+        wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
-        if self.steady_samples>=4:
+        if self.steady_samples>=2:
             interval=12 if self.steady_samples>=6 else 6
         # Only the replaceable GUI snapshot may wait longer. A changed
         # class starts over, even if both classes qualify for coalescing.

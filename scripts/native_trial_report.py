@@ -1493,7 +1493,25 @@ def compare_watches(first,second):
              +tuple(role+'_'+direction+'_ops_per_1000_samples'
                     for direction in ('input','output') for role in ('broker','children','supervisor'))
              if workload=='similar' and k in a and k in b and a[k]>0}
+    # Do not let a change in sampling cadence masquerade as cheaper
+    # measurement. A missing command breakdown stays unknown, including
+    # when only one report predates per-sample accounting.
+    focus=('ipfw','route','netstat')
+    keys=tuple(k+'_calls_per_1000_samples' for k in focus)
+    complete=all(k in a and k in b for k in keys)
+    comparable=complete and workload=='similar'
+    impact=dict(commands=list(focus),comparable=comparable,
+                reason='missing_breakdown' if not complete else
+                       'workload_'+workload if not comparable else 'matched')
+    if comparable:
+        old=sum(a[k] for k in keys)
+        new=sum(b[k] for k in keys)
+        impact.update(before_per_1000=round(old,3),after_per_1000=round(new,3),
+                      avoided_per_1000=round(old-new,3),
+                      savings_percent=round(100*(old-new)/old,3) if old else None,
+                      increased=[name for name,k in zip(focus,keys) if b[k]>a[k]])
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
+        command_impact=impact,
         savings_percent=savings,
         workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,
         versions=[r['installed_version'] for r in (first,second)],

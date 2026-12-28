@@ -19,7 +19,7 @@ class SystemIdentityTests(unittest.TestCase):
                 return s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)[1]
             path.write_bytes(old)
             self.assertIs(read(),old)
-            for i in (0,65535,65536,98303,98304,131071,131072,len(old)-1):
+            for i in (0,49151,49152,49153,65535,65536,98303,98304,131071,131072,len(old)-1):
                 changed=old[:i]+b'b'+old[i+1:]
                 path.write_bytes(changed)
                 self.assertEqual(read(),changed)
@@ -305,6 +305,17 @@ class SystemIdentityTests(unittest.TestCase):
             for doc in (b'<!DOCTYPE opnsense><opnsense/>',
                         b'<!--! --><!DOCTYPE opnsense><opnsense/>'):
                 with self.assertRaises((s.IdentitySourceError,ValueError)): parse(prefix+doc)
+
+    def test_large_revision_decoy_does_not_hide_plugin_changes(self):
+        real=b'<revision><time>1</time><username>x</username><description>d</description></revision>'
+        decoy=b'<!--<revision>comment</revision>-->'
+        old=b'<opnsense>'+decoy+b'<plugin>'+b'a'*300000+b'</plugin>'+real+decoy+b'</opnsense>'
+        new=old.replace(b'<time>1',b'<time>22')
+        self.assertTrue(s.revision_only_change(old,new))
+        self.assertFalse(s.revision_only_change(old,new.replace(b'aaa',b'aab',1)))
+        self.assertFalse(s.revision_only_change(old,new.replace(b'comment',b'changed')))
+        plain=old.replace(decoy,b'')
+        self.assertFalse(s.revision_only_change(plain,plain.replace(b'<revision>',b'<revision >')))
 
     def test_nested_revision_decoys_are_never_metadata(self):
         decoy=b'<plugin>'*100+b'<revision>keep</revision>'+b'</plugin>'*100

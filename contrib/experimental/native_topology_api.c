@@ -132,23 +132,26 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             }
             off+=32*stride;
         }
-        /* At the tail a complete group is often followed by a scheduler
-         * or queue. Avoid speculative header reads in its body. A short
-         * final header must still fail, even after a long valid run. */
-        if (off==len || (len-off>=sizeof(struct dn_id) &&
-            buf[off+offsetof(struct dn_id,type)]!=DN_FLOW)) {
-            *offset=off;
-            return 0;
-        }
+        /* For a tail shorter than 32, reduce in quarters.
+         * Skip only complete groups. The first different record may be
+         * a valid scheduler or queue and belongs to the outer decoder. */
         if (len-off>=16*stride) {
-            uint32_t first=flow_diff8(buf+off,expected);
-            uint32_t second=flow_diff8(buf+off+8*stride,expected);
-            if ((first|second)&mask) {
-                /* Do not rescan a verified first half when a new
-                 * scheduler or an invalid flow starts in the second. */
-                if (!(first&mask))
+            const unsigned char *p=buf+off;
+            uint32_t a=flow_diff4(p,expected);
+            uint32_t b=flow_diff4(p+4*stride,expected);
+            uint32_t c=flow_diff4(p+8*stride,expected);
+            uint32_t d=flow_diff4(p+12*stride,expected);
+            if ((a|b|c|d)&mask) {
+                /* Reuse the proven prefix, even when the next object
+                 * begins inside a group. At most three flows remain
+                 * before the first mismatch. */
+                if (!((a|b)&mask)) {
                     off+=8*stride;
-                goto tail4;
+                    a=c;
+                }
+                if (!(a&mask))
+                    off+=4*stride;
+                goto tail2;
             }
             off+=16*stride;
         }
@@ -159,6 +162,7 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
 tail4:
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
             off+=4*stride;
+tail2:
         if (len-off>=2*stride) {
             uint32_t a,b;
             memcpy(&a,buf+off,sizeof(a));

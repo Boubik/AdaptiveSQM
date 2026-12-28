@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc19 — development candidate
+
+- Align mixed-load reference checks with discarded transitions and bracket eligible follow-up CLI counters with fresh native reads. Preserve both observation boundaries and fallback on disagreement.
+- Reuse verified flow prefixes in the C Dummynet decoder. Reduce XML comparison scratch space and avoid duplicate revision scans on matching boundaries.
+- Coalesce steady dashboard snapshots earlier while publishing changes promptly. Compare command counts per thousand samples in comparable watch reports.
+- Extend burst, counter identity, malformed flow, revision and publication tests. No changes to rate authority or service defaults.
+
 ## 1.21.0-rc18 — development candidate
 
 - Align delayed counter and route checks on a qualified continuous WAN. Allow a short fourth address comparison to reuse the verified spelling only after fresh binary equality.
