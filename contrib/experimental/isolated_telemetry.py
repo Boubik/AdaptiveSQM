@@ -351,21 +351,22 @@ class Publisher:
         view_state=(row['baseline_ready'],row.get('learned_advice'),
                     row['probe_quality'],self.projector.previous,healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
+        same_view=view_state==self.last_metrics_state
         # Stable full measurements remain at control cadence. Coalesce only
         # disposable GUI output, and wake immediately on leaving this state.
         steady=(self.metrics_interval==2 and healthy and row['probe_quality'] and
                 row['baseline_ready'] and row.get('full_observation') is True and
                 self.light_stats['state']=='active' and not row['committed'] and
-                not row['gain_confirmed'] and view_state==self.last_metrics_state and
+                not row['gain_confirmed'] and same_view and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
         wake=wake or (self.steady_samples>=4 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=4:
-            interval=12 if self.steady_samples>=8 else 6
+            interval=12 if self.steady_samples>=6 else 6
         # Only the replaceable GUI snapshot may wait longer. A changed
         # class starts over, even if both classes qualify for coalescing.
-        stable=(interval==12 and not wake and view_state==self.last_metrics_state
+        stable=(interval==12 and not wake and same_view
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
         self.stable_view=min(60,self.stable_view+1) if stable else 0
@@ -376,7 +377,7 @@ class Publisher:
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
-                view_state!=self.last_metrics_state)
+                not same_view)
         # No change or event is pending. Reuse the published limits while
         # retaining every throughput and latency observation for history.
         if (not due and not history_due and
@@ -663,7 +664,7 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=11 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+        if self.stable_view>=11 or self.steady_samples>=6 or max(self.quiet_samples,self.light_samples)==3:
             spacing=15 if self.stable_view>=11 else 12
         elif self.steady_samples>=4:
             spacing=6

@@ -473,6 +473,20 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
 
+    def test_steady_load_sixth_sample_still_wakes_on_fallback(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(9):
+            self.clock=float(i)
+            self.publish(sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.]))
+            p.progress()
+        self.assertEqual(p.last_metrics,2.)
+        self.clock=9.
+        p.light_stats.update(state='wan',fallbacks=1)
+        self.publish(sample(sequence=10,full_observation=True,probe_replies_ms=[10.,11.,12.]))
+        self.assertEqual((p.last_metrics,p.steady_samples),(9.,0))
+
     def test_stable_full_wakes_on_latency_and_loss(self):
         for change in (dict(raw_excess_ms=15.),dict(probe_replies_ms=[None,11.,12.]),
                        dict(full_observation=False),dict(baseline_ready=False)):

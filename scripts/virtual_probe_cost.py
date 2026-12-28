@@ -14,7 +14,7 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
 from test_native_echo import LOCAL,TARGETS,echo,response
-from native_counter_source import RouteReader, EchoCodec
+from native_counter_source import RouteReader, EchoCodec, ReferenceEndpoint
 
 
 class Loop:
@@ -100,6 +100,20 @@ def transport_cost(directory):
         return measure(run)
 
 
+def counter_cost():
+    class Reader:
+        def collect(self,interface):
+            return dict(schema=1,ifindex=7,counters=[653231928913,982013344])
+    def refuse():
+        raise AssertionError('Unexpected CLI call')
+    refuse.check=refuse
+    endpoint=ReferenceEndpoint(Reader(),'pppoe0',refuse)
+    def direct():
+        if endpoint._direct(7,(11000000,12000000))!=(7,(653231928913,982013344)):
+            raise ValueError('Unexpected direct observation')
+    return measure(direct)
+
+
 if __name__=='__main__':
     loop=Loop()
     def entropy(n):
@@ -125,5 +139,5 @@ if __name__=='__main__':
     def route():
         if reader.collect_set(targets)!=(('pppoe0','192.0.2.1',7),)*3:
             raise ValueError('Route fixture changed')
-    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,icmp_c_io_fixture=exchange,route=measure(route),
+    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,icmp_c_io_fixture=exchange,route=measure(route),counter_direct=counter_cost(),
         scope='Synthetic round CPU and Python allocations. Excludes real entropy, sockets, kernel, NSS and RSS.')))

@@ -243,6 +243,7 @@ if __name__=='__main__':
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
         warm_load=warm_cost(),warm_bursts=warm_cost(1000,6),
+        warm_delayed=warm_cost(1200),warm_address=warm_cost(1050),
         strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),
         crossing_cost=periodic(600,pulse=12),
         irregular_cost=periodic(1000,pulse=(11,16,12,17,20,13)),

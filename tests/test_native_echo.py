@@ -92,6 +92,23 @@ class EchoTests(unittest.TestCase):
                 for sock in sockets:
                     sock.close.assert_not_called()
 
+    def test_native_io_fresh_descriptors_and_partial_accounting(self):
+        sockets=tuple(MagicMock() for i in TARGETS)
+        transport=echo.ConnectedEchoTransport(sockets)
+        rounds=echo.EchoRounds(LOCAL,TARGETS)
+        rounds.codec=MagicMock()
+        rounds.last_start=0
+        for i,sock in enumerate(sockets):
+            sock.fileno.side_effect=[i+10,i+20,i+30]
+        for offset,times in ((10,(1,-1,2)),(20,(-1,-1,-1))):
+            rounds.codec.exchange.return_value=(0,(3,2,1,*times))
+            result=rounds._exchange(transport,bytes(170),0)
+            self.assertEqual(rounds.codec.exchange.call_args.args[0],tuple(range(offset,offset+3)))
+            self.assertEqual(result,tuple(None if t==-1 else t/1000000 for t in times))
+        rounds.codec.exchange.return_value=(0,(3,2,1,1,-1,-1))
+        with self.assertRaises(ValueError):
+            rounds._exchange(transport,bytes(170),0)
+
     def test_compiled_triplet_wire_and_replay(self):
         import ctypes
         import shutil

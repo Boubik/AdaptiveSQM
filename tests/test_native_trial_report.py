@@ -12,6 +12,22 @@ import adaptive_sqm as sqm
 
 
 class TrialReportTests(unittest.TestCase):
+    def test_device_window_ignores_boot_and_rejects_mixed_inputs(self):
+        from io import BytesIO
+        header=b'device r/s w/s kr/s kw/s ms/r ms/w ms/o ms/t qlen %b\n'
+        boot=b'vtbd0 10 99 100 90000 0 0 0 0 0 0\n'
+        line=b'vtbd0 2 3 4 1024 0 0 0 0 0 0\n'
+        raw=header+boot+header+line+line.replace(b'1024',b'0')
+        with patch.object(trial.subprocess,'run',side_effect=AssertionError):
+            result=trial.device_window(BytesIO(raw),'vtbd0',10,3)
+        self.assertEqual((result['estimated_write_mib'],result['write_kib_s'],
+                          result['peak_interval_write_kib_s']),(10,512,1024))
+        for bad in (raw[:-1],raw+line,raw+header,raw.replace(b'kw/s',b'kw/i'),
+                    raw.replace(b'1024',b'nan'),raw.replace(b'1024',b'-1'),
+                    raw.replace(line,line.replace(b'vtbd0',b'ada0')),b' '*262144+raw):
+            with self.assertRaises(ValueError):
+                trial.device_window(BytesIO(bad),'vtbd0',10,3)
+
     def test_read_only_descriptors_preserve_write_errors(self):
         import subprocess
         with patch.object(sqm,"IFACE","igc0"),patch.object(sqm.subprocess,"check_output",return_value="ok") as run:

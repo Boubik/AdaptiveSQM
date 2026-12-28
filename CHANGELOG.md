@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc18 — development candidate
+
+- Align delayed counter and route checks on a qualified continuous WAN. Allow a short fourth address comparison to reuse the verified spelling only after fresh binary equality.
+- Avoid transient counter sets, echo timing lists and route keys on stable measurements. Check long Dummynet flow tails before inspecting the next object's payload.
+- Reduce heartbeat refreshes during stable full observations. Retain immediate publication on faults, loss, control changes and recovery.
+- Add a bounded offline single-device FreeBSD iostat reader and delayed-clock scenarios. No new daemon commands or write privileges.
+
 ## 1.21.0-rc17 — development candidate
 
 - Align expiring WAN counter and route checks with full paired observations on sustained load. Renew short remaining mixed rule budgets earlier after discarded transitions.

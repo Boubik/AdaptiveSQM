@@ -121,9 +121,11 @@ class EchoRounds:
     def _exchange(self,transport,entropy,start):
         transport.require_open()
         transport.pending.clear()
-        code,out=self.codec.exchange(tuple(s.fileno() for s in transport.sockets),
+        # Fetch all descriptors anew. Never keep fd numbers across rounds.
+        x,y,z=transport.sockets
+        code,out=self.codec.exchange((x.fileno(),y.fileno(),z.fileno()),
                                      self.wire_scope,entropy,self.sequence,start,transport.next_read)
-        sent,matched,cursor,*times=out
+        sent,matched,cursor,a,b,c=out
         if not (0<=matched<=sent<=3 and 0<=cursor<3):
             raise ValueError('Invalid echo accounting')
         stats=self.accounting
@@ -135,15 +137,21 @@ class EchoRounds:
         if code:
             raise OSError(code,'Native echo exchange failed')
         end=tick(self.clock)
-        if (end<self.last_start or sent!=3 or any(t< -1 or t>=850000000 for t in times)
-                or 3-times.count(-1) not in (0,matched)):
+        # A saturated receive budget can suppress all timings even when
+        # partial matches were counted. Never publish a partial mismatch.
+        valid=(a!=-1)+(b!=-1)+(c!=-1)
+        if (end<self.last_start or sent!=3 or not -1<=a<850000000 or
+                not -1<=b<850000000 or not -1<=c<850000000 or
+                (valid and valid!=matched)):
             raise ValueError('Invalid native echo response')
         transport.next_read=cursor
         self.last_end=end
         if stats is not None:
             for key in ('echo_c_rounds','echo_io_rounds'):
                 stats[key]=stats.get(key,0)+1
-        return tuple(None if t==-1 else t/1000000 for t in times)
+        return (None if a==-1 else a/1000000,
+                None if b==-1 else b/1000000,
+                None if c==-1 else c/1000000)
 
     def collect(self,transport):
         if self.closed:

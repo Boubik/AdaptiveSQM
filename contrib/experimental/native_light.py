@@ -415,7 +415,8 @@ class Light:
         index,rows=self.address_reader.collect(self.interface) if link is None else link
         if len(rows)!=1 or (self.route_index is not None and index!=self.route_index):
             raise ValueError('Address index or multiplicity changed')
-        if self.address_anchor is not None and (index,rows)!=self.address_anchor[:2]:
+        if self.address_anchor is not None and (
+                index!=self.address_anchor[0] or rows!=self.address_anchor[1]):
             raise ValueError('Native address drift')
         self.route_index=index
         reference=verify or self.address_anchor is None or self.address_at is None
@@ -429,6 +430,15 @@ class Light:
         if warm:
             age=now-self.address_at
             reference=not 0<=age<30 or self.address_count>=59
+        elif (verify and self.sparse and self.route_matches==3 and not self.force_parity and
+              self.address_at is not None and self.address_anchor is not None and
+              self.window is not None and self.window.primed is True and
+              self.window.reference is not None and self.window.shaper is not None and
+              (self.recovery is None or self.recovery.stage is None) and
+              0<=now-self.address_at<15 and self.address_count<29):
+            # A fourth route comparison may use the pinned spelling after
+            # fresh binary equality. Do not refresh address age or count.
+            reference=False
         self.address_count=min(60,self.address_count+1)
         if reference:
             observation=sqm.wan_interface_observation()
@@ -485,7 +495,7 @@ class Light:
         # entry. Only move a real comparison earlier, never renew by age.
         if (entry and not verify and prior>=60 and self.route_reference is not None
                 and self.native_address and self.bounded_routes() is True and self.window.long_window
-                and 29<=self.counter.clock()-self.route_reference<30):
+                and 28.75<=self.counter.clock()-self.route_reference<30):
             verify=True
         # Move the fourth CLI comparison forward to the mandatory full
         # entry. Only actual successful parity can qualify the new epoch.
@@ -543,8 +553,13 @@ class Light:
             stage="route_identity"
             # Real RouteReader reuses an immutable tuple only after a fresh
             # batch and interface resolution. Mock/custom readers must parse.
-            key=(self.interface,self.hosts,addresses,self.route,self.route_index,observed)
-            if type(self.routes) is not RouteReader or self.path_key!=key:
+            previous=self.path_key
+            # Repeated lookups on a stable WAN normally return the same
+            # immutable route tuple. Skip building a new key on a hit.
+            if (type(self.routes) is not RouteReader or previous is None or
+                    previous[5] is not observed or previous[4]!=self.route_index or
+                    previous[3]!=self.route or previous[2]!=addresses or
+                    previous[1]!=self.hosts or previous[0]!=self.interface):
                 paths=[]
                 for host,(name,gateway,index) in zip(self.hosts,observed):
                     if name!=self.interface or (self.route_index is not None and index!=self.route_index):

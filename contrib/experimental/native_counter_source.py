@@ -19,7 +19,14 @@ def integer(v,lo,hi):
 
 
 def pair(v):
-    return type(v) in (list,tuple) and len(v)==2 and all(integer(x,0,2**64-1) for x in v)
+    return (type(v) in (list,tuple) and len(v)==2 and
+            integer(v[0],0,2**64-1) and integer(v[1],0,2**64-1))
+
+
+def counter_shape(row):
+    # Both direct reads and verification sandwiches use this fixed shape.
+    return (type(row) is dict and len(row)==3 and 'schema' in row and
+            'ifindex' in row and 'counters' in row)
 
 
 class CounterReader:
@@ -140,7 +147,7 @@ class PinnedCounter:
             stage='native_read'
             row=self.reader.collect(self.interface)
             stage='native_schema'
-            if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+            if (not counter_shape(row) or
                     type(row['schema']) is not int or row['schema']!=1 or
                     not integer(row['ifindex'],1,2**32-1) or
                     type(row['counters']) is not list or not pair(row['counters'])):
@@ -225,7 +232,7 @@ class ReferenceEndpoint(PinnedCounter):
 
     def _direct(self,index,minimum):
         row=self.reader.collect(self.interface)
-        if (type(row) is not dict or set(row)!={'schema','ifindex','counters'} or
+        if (not counter_shape(row) or
                 type(row['schema']) is not int or row['schema']!=1 or
                 not integer(row['ifindex'],1,2**32-1) or
                 type(row['counters']) is not list or not pair(row['counters']) or
@@ -312,7 +319,8 @@ class EchoCodec:
 
     def exchange(self,fds,scope,seed,sequence,start,cursor):
         if (type(fds) is not tuple or len(fds)!=3 or
-                any(not integer(fd,0,2147483647) for fd in fds) or
+                not integer(fds[0],0,2147483647) or not integer(fds[1],0,2147483647) or
+                not integer(fds[2],0,2147483647) or
                 type(scope) is not bytes or len(scope)!=16 or
                 type(seed) is not bytes or len(seed)!=170 or
                 not integer(sequence,0,65535) or not integer(start,0,2**63-1) or
@@ -387,7 +395,7 @@ class RouteReader:
         buf,index,pointer,flags,gateways=state.buffers
         index.value=0
         flags[:]=b'\xff'*3
-        gateways[:]=bytes(12)
+        gateways[:]=b'\x00'*12
         if self.batch(buf,pointer,flags,gateways)!=0 or not index.value:
             raise ValueError('Native route batch failed')
         name=self.ifname(index.value)

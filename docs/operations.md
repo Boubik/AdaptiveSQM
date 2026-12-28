@@ -656,6 +656,37 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc18 Delayed samples and device I/O
+
+Leave the RC26 soak and its checkout unchanged. In a separate development environment
+run `python3 -B scripts/virtual_flow_cost.py`, `python3 -B scripts/virtual_probe_cost.py`
+and `python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries`.
+
+Compare the last 480 cycles after a 170-cycle prefix. At 1.2 s, RC17 to RC18
+changes modeled netstat from 77 to 60 and IPFW triplets from 19 to 20.
+Route commands rise from 57 to 60. At 1.05 s, modeled ifconfig drops from
+17 to 16. Both cases retain 480 frames and 960 route observations. These
+are deterministic examples, not predicted service averages. An earlier
+paired observation can shift the number of full checks inside a window.
+A fresh address read is required even if a recent CLI rendering is reused.
+Neither count nor expiry is reset on reuse.
+
+For optional device evidence after switching to this source, substitute an
+actual single disk name for vtbd0 on both sides. Use the same disk, interval
+and comparable traffic when comparing versions.
+
+```sh
+env LC_ALL=C iostat -x -w 10 -c 7 vtbd0 | /usr/local/bin/python3 -B scripts/native_trial_report.py --device-window vtbd0 10 7
+```
+
+This separate stdin report ignores the initial boot average and expects
+six uniform intervals. It checks the device, count and rate columns and
+rejects mixed devices, truncated captures or incompatible formats. The
+nominal duration comes from the arguments. Rounded rates yield estimates
+only. A guest disk includes all VM workloads, caching and delayed writes.
+Do not add this estimate to the per-process JSON bytes or infer physical
+SSD wear. The reporter never starts iostat and does not change the watch.
+
 ### 1.21.0-rc17 Sustained load and short bursts
 
 Keep the RC26 soak running. Run `python3 -B scripts/virtual_flow_cost.py` and

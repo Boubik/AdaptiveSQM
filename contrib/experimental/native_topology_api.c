@@ -132,6 +132,14 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             }
             off+=32*stride;
         }
+        /* At the tail a complete group is often followed by a scheduler
+         * or queue. Avoid speculative header reads in its body. A short
+         * final header must still fail, even after a long valid run. */
+        if (off==len || (len-off>=sizeof(struct dn_id) &&
+            buf[off+offsetof(struct dn_id,type)]!=DN_FLOW)) {
+            *offset=off;
+            return 0;
+        }
         if (len-off>=16*stride) {
             uint32_t first=flow_diff8(buf+off,expected);
             uint32_t second=flow_diff8(buf+off+8*stride,expected);

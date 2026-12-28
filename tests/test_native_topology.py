@@ -144,6 +144,18 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
+            # Exercise exact and partial block tails at high occupancy.
+            # Neither a short header nor an invalid second group may
+            # publish the first group's rates or FQ parameters.
+            for size in (16383,16384,16385):
+                flows=[record(8,bytes(8))]*size
+                sched=dump(3,a+flows+b+flows)
+                queues_dump=dump(2,[fs(100,10)]+flows+[fs(200,20)]+flows)
+                combined(sched,queues_dump,0)
+                bad=[record(8,b'x')]
+                combined(dump(3,a+flows+bad+b),queues_dump,-1)
+                combined(sched,dump(2,[fs(100,10)]+flows+[fs(200,20)]+flows+bad),-1)
+                combined(dump(3,a+flows+b+[b'x']),queues_dump,-1)
             combined(dump(3,b+a),good_q,0)
             # A nonzero link alone never proves a complete scheduler group.
             for partial in (a+b[:1],a+b[:-1],b+a[:1],b+a[:-1],a+b+a,

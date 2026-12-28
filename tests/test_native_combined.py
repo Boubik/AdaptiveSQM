@@ -245,6 +245,24 @@ class CombinedTests(unittest.TestCase):
             window.observe(None,**hot)
             self.assertEqual(ref.call_count,20)
 
+    def test_fourth_address_comparison_has_no_sliding_credit(self):
+        import native_light as light
+        for age,used,force,expected in ((14.99,28,False,0),(15,0,False,1),
+                (1,29,False,1),(1,0,True,1),(-1,0,False,1)):
+            a=Mock(native_address=True,route_index=7,address_anchor=(7,ADDRESSES,'old'),
+                   sparse=True,route_matches=3,address_at=30.,address_count=used,
+                   force_parity=force,window=Mock(primed=True),recovery=None,stats=None)
+            a.counter.clock.return_value=30+age
+            with patch.object(light.sqm,'wan_interface_observation',return_value='new') as cli, \
+                    patch.object(light,'cli_addresses',return_value=ADDRESSES):
+                result=light.Light.address_observation(a,True,(7,ADDRESSES))
+                self.assertEqual(cli.call_count,expected)
+                self.assertEqual(result,'new' if expected else 'old')
+                if not expected:
+                    self.assertEqual((a.address_at,a.address_count),(30.,29))
+                    with self.assertRaises(ValueError):
+                        light.Light.address_observation(a,True,(8,ADDRESSES))
+
     def test_mixed_route_warmup_and_expiry(self):
         import native_light as light
         adapter=Mock(route_reference=10.,entry_count=0,load_streak=0,
@@ -808,6 +826,15 @@ class WarmLoadTests(unittest.TestCase):
             self.assertEqual(row['cli_triplets'],triplets)
             self.assertEqual(row['modeled_netstat'],counters)
             self.assertEqual(row['route_commands'],routes)
+
+    def test_delayed_polls_keep_route_and_controller_coverage(self):
+        from virtual_flow_cost import warm_cost
+        for step,netstat,ifconfig,triplets in ((1200,60,19,20),(1050,50,16,17)):
+            row=warm_cost(step)
+            self.assertEqual((row['frames'],row['route_observations'],row['fallbacks']),(480,960,0))
+            self.assertEqual((row['modeled_netstat'],row['modeled_ifconfig'],row['cli_triplets']),
+                             (netstat,ifconfig,triplets))
+            self.assertEqual(row['observations'],480+triplets)
 
     def test_renewal_refuses_counter_or_shaper_drift(self):
         from virtual_flow_cost import periodic

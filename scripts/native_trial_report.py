@@ -1525,6 +1525,51 @@ def compare_stream(stream,*,watches=False):
     return compare_intervals(*rows)
 
 
+def device_window(stream,device,seconds,count):
+    """Read one bounded FreeBSD iostat -x capture. Never launch a process."""
+    if (type(device) is not str or not re.fullmatch(r'[A-Za-z][A-Za-z0-9._-]{0,30}',device)
+            or type(seconds) is not int or not 1<=seconds<=300
+            or type(count) is not int or not 2<=count<=361):
+        raise ValueError('Invalid device window')
+    raw=stream.read(262145)
+    if len(raw)>262144 or not raw.endswith(b'\n'):
+        raise ValueError('Incomplete device capture')
+    header=None
+    rows=0
+    totals=[0.]*4
+    peak=0.
+    pending=False
+    for line in raw.decode('ascii').splitlines():
+        fields=line.split()
+        if not fields or line.strip()=='extended device statistics':
+            continue
+        if fields[0]=='device':
+            if (pending or fields[:5]!=['device','r/s','w/s','kr/s','kw/s'] or
+                    len(fields)!=len(set(fields)) or (header is not None and header!=fields)):
+                raise ValueError('Incompatible device columns')
+            header=fields
+            pending=True
+            continue
+        if (header is None or fields[0]!=device or len(fields)!=len(header) or
+                any(not re.fullmatch(r'[0-9]{1,14}(?:\.[0-9]{1,9})?',v) for v in fields[1:])):
+            raise ValueError('Unexpected device row')
+        pending=False
+        rows+=1
+        if rows==1:
+            continue  # since boot
+        for i,v in enumerate(fields[1:5]):
+            totals[i]+=float(v)
+        peak=max(peak,float(fields[4]))
+    if rows!=count or pending:
+        raise ValueError('Device sample count mismatch')
+    reads,writes,kr,kw=(round(n/(rows-1),4) for n in totals)
+    return dict(ok=True,schema=1,device=device,intervals=rows-1,nominal_seconds=seconds*(rows-1),
+                reads_per_second=reads,writes_per_second=writes,read_kib_s=kr,write_kib_s=kw,
+                peak_interval_write_kib_s=peak,estimated_write_mib=round(totals[3]*seconds/1024,4),
+                scope='Device-wide rounded rates over nominal intervals. Includes other processes. '
+                      'Guest I/O does not measure host storage or SSD wear.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compare-watches',action='store_true',help='two complete watch JSON reports on stdin')
@@ -1539,7 +1584,21 @@ def main():
                         help='also select a unique dedicated-UID direct controller child')
     parser.add_argument('--watch-hours',type=int,choices=(1,24,48,72,168),
                         help='foreground resource trend, one read per 15 min, requires --expect-commit')
+    parser.add_argument('--device-window',nargs=3,metavar=('DEVICE','SECONDS','COUNT'),
+                        help='offline single-device FreeBSD iostat -x capture from stdin, including boot row')
     args=parser.parse_args()
+    if args.device_window:
+        if any(v is not None and v is not False for k,v in vars(args).items()
+               if k not in ('device_window','compact')):
+            parser.error('Separate device report only')
+        device,seconds,count=args.device_window
+        try:
+            result=device_window(sys.stdin.buffer,device,int(seconds),int(count))
+        except (ValueError,OSError):
+            print(json.dumps(dict(ok=False,error='invalid_device_window')))
+            return 2
+        print(json.dumps(result,allow_nan=False,indent=None if args.compact else 2))
+        return 0
     if args.watch_hours and (not args.expect_commit or args.interval_seconds is not None or
             args.brief or args.compare_intervals or args.resources or args.include_controller):
         parser.error('Watch requires a commit and a separate report')

@@ -573,7 +573,7 @@ class Collector:
         # counter check one tick before the full pair. Bring the entire
         # pair forward instead. Never extend the ten-second endpoint.
         if (load and not align and self.periodic_cli is True and self.compact_poll and
-                self.verified_counters is None and start-self.last_full>=IDLE_RECHECK_SECONDS-1 and
+                self.verified_counters is None and start-self.last_full>=IDLE_RECHECK_SECONDS-1.25 and
                 self.native_light.load_streak>=60 and self.native_light.native_address and
                 self.native_light.bounded_routes() is True and self.native_light.window.long_window and
                 self.native_light.reference_at is not None and
