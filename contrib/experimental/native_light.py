@@ -141,11 +141,12 @@ class RuleWindow:
         self.shaper=ShaperGuard(*inventory) if type(inventory) is tuple else None
         self.reference=None
         self.left=0
+        self.long_window=False
         self.primed=False
         self.until=0.
         self.checked_at=None
 
-    def observe(self,persistent,*,sustained=False,extended=False):
+    def observe(self,persistent,*,sustained=False,extended=False,continuous=False):
         now=self.clock()
         # Extend only a primed full native pair during continuous load.
         # Keep the original timestamp and count cap across mode changes.
@@ -153,6 +154,15 @@ class RuleWindow:
         bound=10
         if sustained and self.shaper is not None and self.primed:
             bound=20 if extended and self.reference is not None else 15
+        # No retroactive extension. Retire a long budget on any downgrade,
+        # even if a burst consumed 20 reads before ten seconds elapsed.
+        eligible=bound==20 and continuous
+        if self.long_window:
+            if eligible:
+                bound=25
+            else:
+                self.left=max(0,self.left-5)
+                self.long_window=False
         check=not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
@@ -186,6 +196,9 @@ class RuleWindow:
             # After a second matching native + CLI reference allow burst
             # reads. The count cap is independent of the time limit.
             self.left=19 if self.shaper is not None and self.reference is not None and self.primed else 9
+            self.long_window=eligible
+            if eligible:
+                self.left+=5
             self.primed=True
             self.checked_at=now
             self.until=now+10
@@ -402,17 +415,20 @@ class Light:
         finally:
             self.account_cpu('echo_cpu_us',start)
 
-    def route_due(self,*,sustained=False):
+    def route_due(self,*,sustained=False,prior=0):
         now=self.counter.clock()
-        limit=(20 if self.load_streak>=16 else 15) if sustained else 10
+        streak=prior or self.load_streak
+        limit=(20 if streak>=16 else 15) if sustained else 10
+        if sustained and streak>=60:
+            limit=25
         return (self.route_reference is None or self.entry_count>=limit-1 or
                 not 0<=now-self.route_reference<limit)
 
-    def boundary_route(self,entry):
+    def boundary_route(self,entry,*,prior=0):
         # Only non-forced, compact, read-only polls. Bound both elapsed
         # time and observation count between independent CLI comparisons.
         self.load_streak=0
-        verify=entry and self.route_due()
+        verify=entry and self.route_due(sustained=prior>=16,prior=prior)
         if not self.load_route(verify):
             return False
         if entry:
@@ -543,8 +559,9 @@ class Light:
             # Gradually reduce netstat calls only after consecutive, fused
             # load observations with a live route reference. Independent
             # ReferenceEndpoint limits and forced parity remain authoritative.
+            max_age=20 if self.load_streak>=60 else 10
             stable=(shared and self.load_count>=3 and not route_check and
-                    self.route_reference is not None and 0<=now-self.route_reference<10)
+                    self.route_reference is not None and 0<=now-self.route_reference<max_age)
             budget=6 if stable else 4
             reference=(not self.sparse or (verify and not shared) or self.since_reference>=budget-1 or
                        self.reference_at is None or not 0<=now-self.reference_at<budget)
@@ -595,7 +612,8 @@ class Light:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
                     self.window.left=0
             live=self.window.observe(reader.measurement_persistent,sustained=self.load_streak>=10,
-                                     extended=self.load_streak>=16 and self.sparse and self.native_address)
+                                     extended=self.load_streak>=16 and self.sparse and self.native_address,
+                                     continuous=self.load_streak>=60)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)
@@ -621,7 +639,7 @@ class Light:
         if not self.load_route():
             return False
         self.last_load_end=self.counter.clock()
-        self.load_streak=min(16,self.load_streak+1)
+        self.load_streak=min(60,self.load_streak+1)
         self.load_count+=1
         if self.stats is not None:
             self.stats['load_rounds']+=1

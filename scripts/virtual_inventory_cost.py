@@ -1,0 +1,60 @@
+"""Measure large XML projection and native scratch allocation without live state."""
+import ctypes
+import json
+from pathlib import Path
+import statistics
+import sys
+import time
+import tracemalloc
+from unittest.mock import Mock
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
+from test_setup import config,Q1,P1
+from test_native_combined import QUEUE_ROW,ROW
+import native_counter_source as native
+import adaptive_sqm as sqm
+
+
+def measure():
+    lib=Mock()
+    lib.asqm_batch_abi.return_value=2
+    def read(down,up,dq,uq,rates,params,fq,scratch,size):
+        if len(scratch)!=size or size!=1048576 or scratch[0] or scratch[-1]:
+            raise ValueError('Invalid scratch mapping')
+        rates[:]=[155000000,30000000]
+        params[:]=QUEUE_ROW*2
+        fq[:]=ROW*2
+        return 0
+    lib.asqm_read_batch=read
+    reader=native.BatchReader(lib)
+    tracemalloc.start()
+    first=reader.collect((10,20),(100,200))
+    _,peak=tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    if first!=reader.collect((10,20),(100,200)):
+        raise ValueError('Unstable batch')
+    result=dict(mode='offline',batch_python_peak_bytes=peak,
+                note='Python allocation peaks exclude mapped pages and kernel memory. Synthetic inputs only.')
+    for key,text in [('blob','a'*1200000),('list','non-reference,'*85000)]:
+        data=config(extra=f'<plugin>{text}, {Q1}, {P1}</plugin>')
+        def check():
+            if sqm.persistent_shaper(data)['external_target_references']!=sorted([P1,Q1]):
+                raise ValueError('Lost external reference')
+        check()
+        tracemalloc.start()
+        check()
+        _,peak=tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        runs=[]
+        for _ in range(9):
+            start=time.process_time_ns()
+            check()
+            runs.append(time.process_time_ns()-start)
+        result[key]=dict(bytes=len(data),python_peak_bytes=peak,
+                         cpu_us=round(statistics.median(runs)/1000,3))
+    return result
+
+
+if __name__=='__main__':
+    print(json.dumps(measure(),sort_keys=True))

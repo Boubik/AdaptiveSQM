@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc18: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc19: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
+import io
 import ipaddress
 import threading
 from collections import deque
@@ -34,7 +35,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc18"
+VERSION = "1.20.0-rc19"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -592,7 +593,12 @@ def _parse_shaper_config(data):
     if len(data)>CONFIG_LIMIT or b'\x00' in data or (b'!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise ValueError('Unsupported or oversized configuration XML')
     try:
-        root=ET.fromstring(data)
+        if len(data)>=1<<20:
+            # Bound parser input buffering without dropping unrelated nodes.
+            with io.BytesIO(data) as stream:
+                root=ET.parse(stream).getroot()
+        else:
+            root=ET.fromstring(data)
     except ET.ParseError as exc:
         raise ValueError('Invalid configuration XML') from exc
     if root.tag!='opnsense':
@@ -603,6 +609,27 @@ def _parse_shaper_config(data):
 def persistent_shaper(data):
     """Project only the TrafficShaper fields needed for setup. Never export XML."""
     return _persistent_shaper_tree(_parse_shaper_config(data))
+
+
+def _reference_fields(text):
+    # Split large plugin lists at whole field boundaries. Scan a long
+    # single value once, never split a UUID or its surrounding whitespace.
+    start=0
+    size=len(text)
+    while start<size:
+        stop=start+16384
+        if stop>=size:
+            stop=size
+        else:
+            edge=text.rfind(',',start,stop)
+            if edge<0:
+                edge=text.find(',',stop)
+            stop=edge if edge>=0 else size
+        if text.find('-',start,stop)>=0:
+            for field in text[start:stop].split(','):
+                if len(field)>=36:
+                    yield field.strip()
+        start=stop+1
 
 
 def _persistent_shaper_tree(root):
@@ -670,8 +697,7 @@ def _persistent_shaper_tree(root):
                 if len(candidate)==36 and candidate.lower() in targets:
                     external.add(candidate.lower())
                 continue
-            for part in text.split(','):
-                candidate=part.strip()
+            for candidate in _reference_fields(text):
                 if len(candidate)==36:
                     value=candidate.lower()
                     if value in targets:

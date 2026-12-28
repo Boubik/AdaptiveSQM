@@ -195,6 +195,7 @@ def fallback_summary(events):
     reasons={}
     from datetime import datetime
     transports={}
+    phases={}
     durations={}
     pending={}
     unmatched=0
@@ -225,13 +226,15 @@ def fallback_summary(events):
         if reason=='transport':
             kind=safe.get('transport_kind','unspecified')
             transports[kind]=transports.get(kind,0)+1
+            phase=safe.get('transport_phase','unspecified')
+            phases[phase]=phases.get(phase,0)+1
     timing={}
     for reason,count in reasons.items():
         samples=durations.get(reason,[])
         timing[reason]=dict(paired=len(samples),unpaired=count-len(samples),
             total_seconds=round(sum(samples),3) if samples else None,
             longest_seconds=round(max(samples),3) if samples else None)
-    return dict(counts=reasons,transport_kinds=transports,timing=timing,unmatched_recoveries=unmatched,
+    return dict(counts=reasons,transport_kinds=transports,transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
                 scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 
@@ -1096,6 +1099,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs['tracked_scope']='Broker payload plus supervisor atomic JSON and both emit streams. Logical bytes only.'
     if all(k in totals for k in COMMANDS):
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
+        costs['command_calls_per_1000_samples']={k:round(totals[k]*1000/samples,3) for k in COMMANDS}
         costs['command_calls_per_minute']={k:round(totals[k]*60/elapsed,3) for k in COMMANDS}
         costs['most_frequent_command']=max(COMMANDS,key=totals.get) if any(totals[k] for k in COMMANDS) else None
     for direction,suffix in (('input','_inblock'),('output','_oublock')):
@@ -1275,6 +1279,12 @@ def compare_watches(first,second):
             if type(v) not in (int,float) or not 0<=v<=100:
                 raise ValueError('Invalid probe mix')
             values['native_probe_percent']=v
+        if 'command_calls_per_1000_samples' in costs:
+            calls=costs['command_calls_per_1000_samples']
+            if type(calls) is not dict or set(calls)!=set(COMMANDS):
+                raise ValueError('Invalid normalized command counts')
+            for name in COMMANDS:
+                values[name+'_calls_per_1000_samples']=calls[name]
         if 'command_calls_per_minute' in costs:
             calls=costs['command_calls_per_minute']
             if type(calls) is not dict or set(calls)!=set(COMMANDS):
@@ -1320,6 +1330,10 @@ def compare_watches(first,second):
     if workload=='similar':
         if 'native_probe_percent' in a and 'native_probe_percent' in b and a['native_probe_percent']-b['native_probe_percent']>10:
             regressions.append('native_probe_percent')
+        for name in ('route','ipfw','ping'):
+            key=name+'_calls_per_1000_samples'
+            if key in a and key in b and b[key]-a[key]>max(50,.2*a[key]):
+                regressions.append(key)
         for metric in ('route_calls_per_minute','ipfw_calls_per_minute','ping_calls_per_minute'):
             if metric in a and metric in b and b[metric]-a[metric]>max(3,.2*a[metric]):
                 regressions.append(metric)
@@ -1330,7 +1344,7 @@ def compare_watches(first,second):
               'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour',
               'broker_bytes_per_sample','output_blocks_per_1000_samples',
               'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')+tuple(
-                  name+'_calls_per_minute' for name in COMMANDS)
+                  name+suffix for name in COMMANDS for suffix in ('_calls_per_minute','_calls_per_1000_samples'))
              if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         savings_percent=savings,

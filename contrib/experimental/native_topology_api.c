@@ -66,6 +66,21 @@ static int
 flow_run(const unsigned char *buf,size_t len,size_t *offset)
 {
     size_t off=*offset;
+    /* Check four complete flow headers per iteration. A different type
+     * could start a new scheduler, so leave the whole group to the scalar
+     * decoder on any mismatch. No aligned loads from kernel storage. */
+    const size_t stride=sizeof(struct dn_flow);
+    while (len-off>=4*stride) {
+        struct dn_id a,b,c,d;
+        memcpy(&a,buf+off,sizeof(a));
+        memcpy(&b,buf+off+stride,sizeof(b));
+        memcpy(&c,buf+off+2*stride,sizeof(c));
+        memcpy(&d,buf+off+3*stride,sizeof(d));
+        if ((a.type^DN_FLOW)|(b.type^DN_FLOW)|(c.type^DN_FLOW)|(d.type^DN_FLOW)|
+            (a.len^stride)|(b.len^stride)|(c.len^stride)|(d.len^stride))
+            break;
+        off+=4*stride;
+    }
     while (off<len) {
         struct dn_id h;
         if (len-off<sizeof(h))

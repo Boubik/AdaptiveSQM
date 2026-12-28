@@ -685,10 +685,15 @@ class ShaperReader:
             # ctypes releases the GIL during kernel reads. Never share scratch.
             scratch=getattr(self.local,'scratch',None)
             if scratch is None:
-                scratch=self.local.scratch=(ctypes.c_ubyte*(1<<20))()
+                size=1<<20
+                # Anonymous zero pages, resident only as the kernel fills
+                # the dump. Keep the mapping alive through the ctypes view.
+                scratch=(ctypes.c_ubyte*size).from_buffer(
+                    mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
                 self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14)(),
                                     ((ctypes.c_uint64*12)(),scratch,len(scratch)))
                 self.local.decoded=None
+                self.local.scratch=scratch
             rates,parameters,extra=self.local.outputs
         else:
             rates=(ctypes.c_uint64*2)()

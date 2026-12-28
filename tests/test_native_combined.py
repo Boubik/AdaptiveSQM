@@ -89,7 +89,12 @@ class CombinedTests(unittest.TestCase):
         from virtual_native_load import replay
         row=replay(count=400,sparse=True)
         self.assertEqual((row['controller_frames'],row['fallbacks'],row['route_sets']),(399,0,738))
-        self.assertLess(row['simulated_cli_route_calls'],90)
+        self.assertLess(row['simulated_cli_route_calls'],60)
+        self.assertLessEqual(row['netstat_calls'],76)
+        self.assertEqual(row['max_cli_route_gap'],25)
+        for fault in ('gateway','index','quorum'):
+            drift=replay(fault,count=240,sparse=True)
+            self.assertEqual((drift['fallbacks'],drift['discarded']),(1,2))
         rules,shaper,fq=Mock(),Mock(),Mock()
         rules.inventory=(shaper,fq)
         rules.collect.return_value=RULE_ROWS
@@ -123,6 +128,25 @@ class CombinedTests(unittest.TestCase):
             for _ in range(20):
                 window.observe(None,sustained=True,extended=True)
             self.assertEqual(ref.call_count,10)
+            window.left=0
+            hot=dict(sustained=True,extended=True,continuous=True)
+            for _ in range(25):
+                window.observe(None,**hot)
+            self.assertEqual(ref.call_count,11)
+            window.observe(None,**hot)
+            self.assertEqual(ref.call_count,12)
+            for _ in range(19):
+                window.observe(None,**hot)
+            # Downgrade expires the extra count even without a clock tick.
+            window.observe(None,sustained=True,extended=True)
+            self.assertEqual(ref.call_count,13)
+            t+=20
+            window.observe(None,**hot)
+            self.assertEqual(ref.call_count,14)
+            t+=25
+            window.observe(None,**hot)
+            self.assertEqual(ref.call_count,15)
+            self.assertEqual(shaper.collect.call_count,rules.collect.call_count)
 
     def test_hot_routes_expire_on_time_count_or_streak_loss(self):
         import native_light as light
@@ -134,6 +158,16 @@ class CombinedTests(unittest.TestCase):
         self.assertTrue(due())
         adapter.entry_count=1
         adapter.counter.clock.return_value=21.
+        self.assertTrue(due())
+        adapter.counter.clock.return_value=16.
+        adapter.load_streak=60
+        adapter.entry_count=23
+        adapter.counter.clock.return_value=25.99
+        self.assertFalse(due())
+        adapter.entry_count=24
+        self.assertTrue(due())
+        adapter.entry_count=1
+        adapter.counter.clock.return_value=26.
         self.assertTrue(due())
         adapter.counter.clock.return_value=16.
         adapter.load_streak=15
@@ -407,6 +441,11 @@ class BatchTests(unittest.TestCase):
         lib.asqm_read_batch=read
         reader=combined.BatchReader(lib)
         guard=ShaperGuard(reader,None)
+        with patch('native_counter_source.mmap.mmap',side_effect=OSError('unavailable')):
+            with self.assertRaises(OSError):
+                guard.check(LIVE,True)
+        self.assertIsNone(guard.anchor)
+        self.assertFalse(hasattr(reader.local,'scratch'))
         guard.check(LIVE,True)
         guard.check(LIVE,False)
         rates[0]+=1

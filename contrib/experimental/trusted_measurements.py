@@ -544,7 +544,20 @@ class Collector:
             and adapter.load_enabled is True and adapter.address_anchor is not None
             and adapter.route_reference is not None and rates==rates_before
             and self.last_full is not None)
+        # A periodic two-snapshot check interrupts the fast path even
+        # under continuous demand. Carry only the streak count, never an
+        # observation or an expiry. Restore after a complete healthy poll.
+        carry=0
+        if load and rates!=rates_before:
+            adapter.load_streak=0
         if adapter is not None and not load:
+            if (native_boundary and not self.native_tail and not self.was_idle and
+                    not self.was_low_demand and previous_bracketed and
+                    start-self.last_full>=IDLE_RECHECK_SECONDS and
+                    adapter.load_streak>=16 and not adapter.force_parity and
+                    adapter.last_load_end is not None and
+                    0<=start-adapter.last_load_end<=2.5):
+                carry=adapter.load_streak
             adapter.load_streak=0
         mixed_exit=native_boundary and self.transition_ready()
         if not light:
@@ -558,7 +571,7 @@ class Collector:
                 if native_boundary:
                     if self.reader.sources()!=self.reader.source:
                         raise ValueError('Measurement source changed before observation')
-                    if not adapter.boundary_route(True):
+                    if not adapter.boundary_route(True,prior=carry):
                         return self.reject_load(rates,old)
                 # This mixed interval is discarded before controller dispatch.
                 # Still require fresh entry and exit, with bounded CLI parity.
@@ -734,6 +747,10 @@ class Collector:
                              (light or self.low_demand_traffic(traffic,rates)))
         if not light and not single:
             self.last_full=end
+            if (carry and ready and quality and not idle and not self.was_low_demand and
+                    not adapter.closed and adapter.sparse and not adapter.force_parity):
+                adapter.load_streak=carry
+                adapter.last_load_end=end
         kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)

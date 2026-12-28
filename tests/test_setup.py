@@ -122,6 +122,22 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(expected,{Q1,P1})
         self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],sorted(expected))
 
+    def test_reference_fields_preserve_edges_and_long_fields(self):
+        for size in (16383,16384,16385,50000):
+            text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])
+            expected=[part.strip() for part in text.split(',') if len(part)>=36 and '-' in part]
+            self.assertEqual(list(sqm._reference_fields(text)),expected)
+
+    def test_large_plugin_lists_keep_only_exact_external_uuid_fields(self):
+        blob='not-a-reference,'*70000
+        extra=f'<plugin>{blob}prefix{Q2}, {P2}tail, {P1.upper()},,\u2003{Q1}\t,{P1}</plugin>'
+        data=config(extra=extra)
+        self.assertGreater(len(data),1<<20)
+        self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],sorted([P1,Q1]))
+        for bad in (data+b'<trailing/>',data[:-10],b'<!DOCTYPE opnsense>'+data):
+            with self.assertRaises(ValueError):
+                sqm.persistent_shaper(bad)
+
     def test_shared_queue_ref_even_disabled(self):
         extra=f'<rule uuid="77777777-7777-4777-8777-777777777777"><enabled>0</enabled><target>{Q1}</target></rule>'
         p=sqm.persistent_shaper(config(transform=lambda s:s.replace('</rules>',extra+'</rules>')))

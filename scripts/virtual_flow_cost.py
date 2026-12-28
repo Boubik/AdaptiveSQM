@@ -60,9 +60,9 @@ def references():
             light.sqm,'_measurement_reference',return_value=listings) as ref,patch.object(
             light.sqm,'_revalidate_measurement',return_value=LIVE):
         for t in range(3500):
-            if window.observe(None,sustained=t>=10,extended=t>=16)!=LIVE:
+            if window.observe(None,sustained=t>=10,extended=t>=16,continuous=t>=60)!=LIVE:
                 raise ValueError('Unexpected observation')
-        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=176:
+        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=142:
             raise ValueError('Changed sustained reference budget')
         return dict(native_checks=3500,cli_triplets=ref.call_count)
 
@@ -71,7 +71,12 @@ if __name__=='__main__':
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
+    if (route['max_cli_route_gap']>25 or route['simulated_cli_route_calls']>450 or
+            route['controller_frames']!=3499 or route['fallbacks']):
+        raise ValueError('Changed sustained route coverage')
     print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
+        max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],
+        native_route_sets=route['route_sets'],frames=route['controller_frames'],
         note='Separate synthetic cases. CPU includes Python call overhead. No kernel I/O.')))

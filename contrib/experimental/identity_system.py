@@ -458,7 +458,7 @@ class System:
             raise IdentitySourceError('config_changed')
         # Production runtime can share one validated local tree across both
         # checks. Nothing from this tree is retained after the read bracket.
-        scope_input=before
+        scope_input=before if changed else None
         if changed and self.scope_from_tree:
             scope_input=source_step('config_parse',parse_config,before)
             configured=source_step('config_parse',configured_ids_tree,scope_input)
@@ -468,6 +468,8 @@ class System:
         scope,projection=self.scope,self.projection
         if changed and self.configuration_scope is not None:
             scope,projection=source_step('runtime_scope',self.configuration_scope,scope_input)
+            # Drop the parsed tree before NSS and the second locked read.
+            del scope_input
             if (type(scope) is not str or len(scope)!=64 or
                     any(c not in '0123456789abcdef' for c in scope) or type(projection) is not dict):
                 raise IdentitySourceError('runtime_scope_invalid')
@@ -478,6 +480,10 @@ class System:
         # pre-dispatch read-only sample, with identical account bytes and
         # a freshly locked, identical config snapshot. All write, launch,
         # recovery and provisioning calls remain outside this scope.
+        if not changed:
+            # Equal bytes were checked above. Keep one copy alive during
+            # account reconciliation and the independent post-check.
+            before=self.config
         key=(source,before_stamp) if self._observing else None
         cached=self._account_observation
         if key is not None and cached is not None and cached[0]==key and not changed:

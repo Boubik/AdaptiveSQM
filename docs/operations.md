@@ -656,6 +656,37 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc19 sustained load and inventory trial
+
+Keep a running watch on its matching source. After it completes, repeat
+the stopped checks on the target OS before enabling the new fast policy.
+The topology source digest changes. FreeBSD headers and kernel observations
+must agree with the CLI inventories on that appliance.
+
+The fast reader still checks all native paths and selected topology on each
+eligible load observation. A steady series can reach a 25-second comparison
+window after 60 eligible rounds. A maximum of 24 intermediate reads applies
+even with a stationary clock. A periodic full check can preserve the count
+after a successful bracket, without refreshing the CLI reference timestamp.
+The initial comparisons, forced checks, transaction guards and recovery
+remain separate. Counter comparisons still have a six-round maximum.
+A mismatch visible only to CLI may now take up to five extra seconds to
+detect during continuous load. Check fallback history and CPU together.
+
+Run `python3 -B scripts/virtual_flow_cost.py` for separate route replay,
+rule reference and C flow decoding fixtures. Run
+`python3 -B scripts/virtual_inventory_cost.py` for large XML and scratch
+allocation fixtures. Python heap measurements exclude mapped pages. The
+private Dummynet buffer retains its 1 MiB capacity and full clearing on
+read failure. Assess real memory use with the broker RSS trend.
+
+The trial report groups transport failures by acquisition phase. These
+counts can span sessions in the bounded log tail. Watch comparisons include
+per-command invocations per 1,000 samples when both reports supply them.
+For similar mean traffic, increases above both 20 percent and 50 calls per
+1,000 samples flag route, ipfw or ping for review. Older reports leave
+these comparisons absent. They remain usable for common metrics.
+
 ### 1.20.0-rc18 route and history trial
 
 Leave any running watch on the matching checkout until it completes. On a

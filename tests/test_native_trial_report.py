@@ -808,6 +808,7 @@ class TrialReportTests(unittest.TestCase):
         reverse=trial.fallback_summary([dict(end,outcome='fallback'),dict(row,outcome='recovered')])
         self.assertIsNone(reverse['timing']['transport']['longest_seconds'])
         self.assertEqual(out['counts'],dict(transport=2))
+        self.assertEqual(out['transport_phases'],dict(probe=1,unspecified=1))
         self.assertEqual(out['transport_kinds'],dict(network=1,unspecified=1))
         self.assertNotIn('private',str(out))
 
@@ -914,6 +915,15 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(comparison['delta']['broker_rss_peak_kib'],0)
         self.assertEqual(comparison['delta']['ipfw_calls_per_minute'],0)
         self.assertEqual(comparison['before']['route_calls_per_minute'],60)
+        self.assertEqual(comparison['before']['route_calls_per_1000_samples'],1000)
+        changed=dict(costs['command_calls_per_1000_samples'],ipfw=1250,route=500)
+        def compare_counts(values):
+            return trial.compare_watches(out,dict(out,watch_costs=dict(costs,command_calls_per_1000_samples=values)))
+        self.assertIn('ipfw_calls_per_1000_samples',compare_counts(changed)['regressions'])
+        self.assertEqual(compare_counts(changed)['savings_percent']['route_calls_per_1000_samples'],50)
+        for bad in ({},dict(changed,route=True),dict(changed,ipfw=-1)):
+            with self.assertRaises(ValueError):
+                compare_counts(bad)
         self.assertEqual(comparison['delta']['broker_bytes_per_sample'],0)
         with self.assertRaises(ValueError):
             trial.compare_watches(out,dict(out,watch_costs=dict(costs,command_calls_per_minute={'route':1})))

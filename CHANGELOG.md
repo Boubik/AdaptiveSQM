@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc19 — development candidate
+
+* After 60 consecutive healthy load rounds, bound independent CLI comparisons by 25 seconds and 24 intervening observations on the opt-in fast path. Preserve full periodic checks, native reads, failover and write verification.
+* Validate Dummynet flow headers four at a time with a scalar tail. Use a private demand-paged mapping for each thread's batch buffer.
+* Bound temporary XML list allocations, release parsed configuration earlier and avoid keeping duplicate identical bytes during account checks.
+* Break down transport fallbacks by phase and compare command counts per thousand samples in matched watches. Add offline inventory and memory fixtures.
+
 ## 1.20.0-rc18 — development candidate
 
 * Build one stack-local RTM_GET template per socket. Keep all per-target kernel reads, reply checks and deadlines. Test the request and response path together with simulated syscalls.

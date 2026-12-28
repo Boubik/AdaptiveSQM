@@ -33,7 +33,10 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
             return cfg.interface,'192.0.2.2',7
         return cfg.interface,'192.0.2.1',7
     link.routes.collect_set.side_effect=lambda hosts:tuple(lookup(h) for h in hosts)
+    route_ticks=[]
     def cli_reference(*args):
+        if args[0]=='/sbin/route' and (not route_ticks or route_ticks[-1]!=link.now):
+            route_ticks.append(link.now)
         return 'interface: pppoe0\ngateway: 192.0.2.1\n'
     with tempfile.TemporaryDirectory() as tmp, \
             patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',cfg.targets), \
@@ -45,6 +48,7 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
             patch.object(light,'EchoRounds',side_effect=lambda *a:rounds(*a,clock=lambda:wire.now)):
         v=Virtual(tmp,route=light.sqm.route_from_observation(observation))
         cli.reset_mock()
+        route_ticks.clear()
         c=v.collector
         c.lean_idle=c.lean_demand=c.compact_poll=True
         adapter=light.Light(link,cfg,v.route,stats)
@@ -117,6 +121,7 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                 stats['adapter_snapshots']=adapter.measurement_snapshot.call_count
             return dict(stats,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
+                max_cli_route_gap=max((b-a for a,b in zip(route_ticks,route_ticks[1:]+[count])),default=0),
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)
         finally:
