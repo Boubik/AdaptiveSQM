@@ -641,7 +641,7 @@ def brief_report(row):
     return out
 
 
-def interval_snapshot(state=STATE,metadata=METADATA,now=None):
+def interval_snapshot(state=STATE,metadata=METADATA,now=None,*,watch=False):
     """Private in-memory identity plus a fresh, validated metrics snapshot."""
     live_clock=now is None
     now=time.time() if live_clock else now
@@ -665,17 +665,20 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None):
     # Keep the three-second freshness requirement. Only a live
     # endpoint may wait for publication. Never cross a session boundary.
     if live_clock:
-        for _ in range(18):
+        # A quarter-hour watch can wait through a complete 20s GUI
+        # publication cycle. Short interval comparisons retain their
+        # tighter timing budget. Never count the old snapshot itself.
+        for _ in range(21 if watch else 18):
             if type(metrics) is not dict:
                 break
             obs=metrics.get('observation')
             seconds=age(metrics.get('updated_at'),now)
-            if (seconds is None or not 3<seconds<=13 or type(obs) is not dict or
+            if (seconds is None or not 3<seconds<=(24 if watch else 13) or type(obs) is not dict or
                     type(obs.get('last_full')) is not bool or type(obs.get('last_low_demand',False)) is not bool or
-                    (obs['last_full'] and (seconds>7 or obs.get('last_low_demand') or
+                    (obs['last_full'] and ((not watch and seconds>7) or obs.get('last_low_demand') or
                      metrics.get('probe_quorum') is not True))):
                 break
-            time.sleep(.5)
+            time.sleep(1. if watch else .5)
             if identity()!=key:
                 raise ValueError('Session changed during publication wait')
             now=time.time()
@@ -1043,10 +1046,37 @@ def rss_long_growth(hourly):
                 sustained_growth=delta>=4096 and 4*rising>=3*(len(hourly)-1))
 
 
-def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monotonic,sleep=time.sleep):
+def watch_progress(expected,slot,missed,points,counters,degraded):
+    """Numeric partial evidence only. Never a completed watch or a resume token."""
+    span,cpu,count=(b-a for a,b in zip(points[0][0],points[-1][0]))
+    def delta(name):
+        # Do not interpolate absent accounting or carry a total across a gap.
+        if missed or any(row[name] is None for row in counters):
+            return None
+        return counters[-1][name]-counters[0][name]
+    return dict(schema=1,kind='watch_progress',partial=True,installed_commit=expected,
+                scheduled_minutes=slot*15,observations=len(points),missed=missed,
+                elapsed_seconds=round(span,2),samples=count,
+                cpu_percent_one_core=round(100*cpu/span,3) if span else None,
+                samples_per_minute=round(count*60/span,2) if span else None,
+                broker_rss_kib=points[-1][1]['broker']['rss_kib'],
+                native_degraded_observations=sum(degraded),
+                changes={k:delta(k) for k in ('ipfw','route','netstat','fallbacks','recoveries',
+                                              'metrics_replacements','heartbeat_replacements')})
+
+
+def emit_progress(row):
+    print(json.dumps(row,separators=(',',':'),allow_nan=False),file=sys.stderr,flush=True)
+
+
+def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time.sleep,
+                   progress=None):
     """Fixed quarter-hour observations. Hold only bounded numeric data in RAM."""
     if type(hours) is not int or hours not in (1,24,48,72,168) or not re.fullmatch('[a-f0-9]{40}',expected or ''):
         raise ValueError('Invalid watch')
+    if capture is None:
+        def capture():
+            return resource_snapshot(capture=lambda:interval_snapshot(watch=True),expected=expected)
     start=clock()
     first=None
     points=[]
@@ -1107,6 +1137,9 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             if 'native_review' not in alerts:
                 alerts.append('native_review')
         points.append((values,resources))
+        # Reuse successful scheduled reads, without new kernel calls or timers.
+        if progress is not None and (i==1 or i%4==0):
+            progress(watch_progress(expected,i,missed,points,counters,degraded))
         if i in (96,192,288,672):
             span,used,count=(b-a for a,b in zip(points[0][0],values))
             milestones.append(dict(hours=i//4,elapsed_seconds=round(span,2),missed=missed,
@@ -1661,11 +1694,15 @@ def main():
                         help='opt-in selected broker/supervisor RSS, VSZ and numeric descriptor observation')
     parser.add_argument('--include-controller',action='store_true',
                         help='also select a unique dedicated-UID direct controller child')
+    parser.add_argument('--watch-progress',action='store_true',
+                        help='flush partial JSON lines to stderr at start, 15 minutes and hourly')
     parser.add_argument('--watch-hours',type=int,choices=(1,24,48,72,168),
                         help='foreground resource trend, one read per 15 min, requires --expect-commit')
     parser.add_argument('--device-window',nargs=3,metavar=('DEVICE','SECONDS','COUNT'),
                         help='offline single-device FreeBSD iostat -x capture from stdin, including boot row')
     args=parser.parse_args()
+    if args.watch_progress and not args.watch_hours:
+        parser.error('Progress requires --watch-hours')
     if args.restart_review and (not args.expect_commit or any(
             v is not None and v is not False for k,v in vars(args).items()
             if k not in ('restart_review','expect_commit','compact'))):
@@ -1710,7 +1747,8 @@ def main():
     try:
         if args.watch_hours or args.resources or args.interval_seconds is not None:
             if args.watch_hours:
-                row=resource_watch(args.watch_hours,args.expect_commit)
+                row=resource_watch(args.watch_hours,args.expect_commit,
+                                   progress=emit_progress if args.watch_progress else None)
             elif args.resources:
                 def observe(key):
                     return process_resources(key,worker_receipt=worker_identity_receipt if args.include_controller else None)

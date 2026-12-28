@@ -664,7 +664,28 @@ From RC24 onward the matching source can also show advisory state:
 
     python3 -B scripts/native_trial_report.py --restart-review --expect-commit `git rev-parse HEAD`
 
-The command reads the local rc fragment and binding, never evaluates shell
+For a new trial after installation and confirmed readiness, use
+`--watch-progress` with `--watch-hours`. Keep stdout and stderr separate.
+For example, in a POSIX shell in the matching checkout, with a private
+results directory and fresh output names:
+
+    umask 077
+    set -C
+    nohup /usr/local/bin/python3 -B scripts/native_trial_report.py --watch-hours 72 --watch-progress --expect-commit "$(git rev-parse HEAD)" > ~/adaptivesqm-results/rc24-72h.json 2> ~/adaptivesqm-results/rc24-progress.jsonl </dev/null &
+
+The watch may wait up to 21 one-second retries per endpoint through a
+quiet publication cycle. It still requires a sample at most three seconds
+old from the same session. Short interval comparisons retain their own
+wait limits.
+
+The progress stream uses only existing successful observations at start,
+15 minutes and hourly. No additional polling is required. A missing slot
+suppresses accounting deltas. A reboot ends the observer. Preserve partial
+lines separately and start a fresh watch with new filenames. Only a
+complete stdout report is eligible for comparison. Flushing does not
+guarantee physical persistence on power loss.
+
+The restart review command reads the local rc fragment and binding, never evaluates shell
 code, and omits policy hashes. A configured Stop can save stable limits and
 reload IPFW. The rc fragment alone cannot prove effective system startup
 settings. Check service status separately. Exit 2 indicates a refused report

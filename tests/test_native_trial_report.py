@@ -725,6 +725,17 @@ class TrialReportTests(unittest.TestCase):
                     self.assertEqual(trial.interval_snapshot(state,meta)[1],fresh)
                     self.assertEqual(sleep.call_count,17)
                 sleep.reset_mock()
+                for previous in (old,full):
+                    stale=dict(previous,updated_at=982.)
+                    with patch.object(sqm,'load_metrics',side_effect=[stale,fresh]):
+                        self.assertEqual(trial.interval_snapshot(state,meta,watch=True)[1],fresh)
+                        sleep.assert_called_once_with(1.)
+                    sleep.reset_mock()
+                with patch.object(sqm,'load_metrics',return_value=full):
+                    with self.assertRaises(ValueError):
+                        trial.interval_snapshot(state,meta,watch=True)
+                    self.assertEqual(sleep.call_count,21)
+                sleep.reset_mock()
                 with patch.object(sqm,'load_metrics',return_value=old):
                     with self.assertRaises(ValueError):
                         trial.interval_snapshot(state,meta)
@@ -988,6 +999,44 @@ class TrialReportTests(unittest.TestCase):
         for values in ([1]*22+[9000],[1]*12+[9000]*11,[5000]*23):
             self.assertFalse(trial.rss_long_growth(values)['sustained_growth'])
         self.assertTrue(trial.rss_long_growth([10000+300*i for i in range(23)])['sustained_growth'])
+
+    def test_partial_watch_progress_is_separate_and_never_resumes(self):
+        from unittest.mock import Mock
+        import io,json
+        def point(i,session='private'):
+            key=(session,10,11,'c'*40,'1.21.0-rc24')
+            row=dict(worker_elapsed_seconds=i*900,worker_cpu_seconds=i*18,samples_total=i*900,
+                     subprocess_calls_total=dict(ipfw=i*45+100),native_light=dict(state='active',fallbacks=1))
+            resources=dict(rss_kib=10000,vsz_kib=50000,open_descriptors=5)
+            return ((key,row),('hidden',),dict(broker=resources,supervisor=resources))
+        def run(rows,progress=None):
+            clock=[0.]
+            return trial.resource_watch(1,'c'*40,capture=Mock(side_effect=rows),progress=progress,
+                sleep=lambda s:clock.__setitem__(0,clock[0]+s),clock=lambda:clock[0])
+        rows=[point(i) for i in range(5)]
+        with patch.object(sys,'stderr',io.StringIO()) as err,patch.object(sys,'stdout',io.StringIO()) as out:
+            result=run(rows,trial.emit_progress)
+            self.assertEqual(out.getvalue(),'')
+            raw=err.getvalue()
+        self.assertEqual(result,run(rows))
+        self.assertNotIn('private',raw)
+        self.assertNotIn('hidden',raw)
+        lines=[json.loads(line) for line in raw.splitlines()]
+        self.assertEqual([x['scheduled_minutes'] for x in lines],[0,15,60])
+        self.assertIsNone(lines[0]['cpu_percent_one_core'])
+        self.assertEqual(lines[-1]['cpu_percent_one_core'],2)
+        self.assertEqual(lines[-1]['changes']['ipfw'],180)
+        self.assertIsNone(lines[-1]['changes']['route'])
+        with self.assertRaises(ValueError):
+            trial.compare_watches(lines[-1],result)
+        partial=[]
+        run([*rows[:2],ValueError(),*rows[3:]],partial.append)
+        self.assertEqual(partial[-1]['missed'],1)
+        self.assertIsNone(partial[-1]['changes']['ipfw'])
+        partial=[]
+        with self.assertRaisesRegex(ValueError,'session changed'):
+            run([*rows[:4],point(4,'other')],partial.append)
+        self.assertEqual(partial,lines[:2])
 
     def test_watch_growth_gap_and_session(self):
         from unittest.mock import Mock

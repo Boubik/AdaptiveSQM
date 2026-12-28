@@ -2,6 +2,9 @@
 
 ## 1.21.0-rc24 — development candidate
 
+- Allow the long watch to wait through a 20-second publication cycle without accepting stale data.
+- Optionally flush bounded partial watch evidence to stderr. Keep completed JSON separate and reject cross-session continuation.
+
 - Pair a fresh CLI entry with the third mixed reference after a one-poll dip. Require a recent verified route, expire remaining credit and reject drift at either edge.
 - Stop scanning flow tails on complete Dummynet record boundaries. Preserve validation of the next scheduler and queue. Handle bounded indentation in repeated plugin UUID lists.
 - Reduce disposable GUI updates during extended low-latency WAN fallback. Retain immediate publication on recovery, lost replies and changed limits.
