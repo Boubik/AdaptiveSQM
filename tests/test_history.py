@@ -340,6 +340,21 @@ class HistoryTests(unittest.TestCase):
             self.assertFalse(old.exists())
             self.assertTrue(sqm.archive_path(d,2).exists())
 
+    def test_compact_archive_preserves_dashboard_and_recent_identity(self):
+        import overview
+        with tempfile.TemporaryDirectory() as d:
+            a=sqm.HistoryAggregate()
+            a.add([1.,2.],[200.,41.])
+            row=dict(sample(100),aggregate=a.summary(),raw_excess_rtt_ms=0.)
+            sqm.append_archive(d,row)
+            stored=sqm.read_archive(d,'day',now=101)[0]
+            self.assertNotIn('version',stored)
+            self.assertNotIn('excess_rtt_ms',stored)
+            self.assertEqual(stored['raw_excess_rtt_ms'],0.)
+            recent=sqm.history_record(row)
+            self.assertEqual(recent['version'],sqm.VERSION)
+            self.assertEqual(overview.project(stored),overview.project(dict(recent,bucket_start=0)))
+
     def test_archive_projects_one_sample_for_both_resolutions(self):
         with tempfile.TemporaryDirectory() as d:
             a=sqm.HistoryAggregate()

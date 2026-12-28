@@ -162,6 +162,14 @@ class TopologyTests(unittest.TestCase):
             busy=dump(3,a+run+b+run)
             loaded=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
             combined(busy,loaded,0)
+            # A matching last lane cannot authorize a damaged earlier lane.
+            for pos in range(7):
+                group8=[flow]*8
+                group8[pos]=record(8,bytes(7))
+                combined(dump(3,a+group8+b),good_q,-1)
+                combined(good_s,dump(2,[fs(100,10)]+group8+[fs(200,20)]),-1)
+            for extra in ([record(7)]*2,[fs(300,30)]*2):
+                combined(dump(3,a+foreign[:1]+extra+foreign[1:]+b),other,-1)
             for pos in range(4):
                 for bad in (record(8,bytes(7)),record(129,bytes(8))):
                     tail=[flow]*pos+[bad]+[flow]*(3-pos)

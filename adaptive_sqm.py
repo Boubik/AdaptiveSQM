@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc3"
+VERSION = "1.21.0-rc4"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2719,6 +2719,14 @@ def _append_archive_day(state,day,observations):
         # history for same-session checks and omit it from new archive rows.
         projected.pop("worker_pid",None)
         projected.pop("supervisor_pid",None)
+        # The long-range API projects neither executable version nor PIDs.
+        # Recent session history retains these. Never omit a measured zero.
+        projected.pop("version",None)
+        for key in ('raw_excess_rtt_ms','excess_rtt_ms'):
+            if projected.get(key) is None:
+                projected.pop(key,None)
+        if projected.get('probe_stats')=={}:
+            projected.pop('probe_stats')
         activity=projected.get('activity_window')
         resources=projected.get('resource_window')
         # When both tiers opened on the same minute, they share the

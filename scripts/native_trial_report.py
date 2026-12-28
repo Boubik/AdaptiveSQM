@@ -983,6 +983,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     missed=0
     alerts=[]
     counters=[]
+    degraded=[]
     milestones=[]
     for i in range(4*hours+1):
         due=start+i*900
@@ -1030,6 +1031,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
                                       previous is not None and value<previous):
                 raise ValueError('Invalid watch accounting')
         counters.append(current)
+        degraded.append(native.get('state')!='active' or bool(native.get('shaper_cli') or native.get('echo_cli')))
         if (native.get('state')!='active' or native.get('shaper_cli') or native.get('echo_cli')
                 or native.get('fallbacks')!=counters[0]['fallbacks']):
             if 'native_review' not in alerts:
@@ -1080,6 +1082,24 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     costs=dict(deltas=totals,prior_fallbacks=counters[0]['fallbacks'],
                cpu_ms_per_sample=round(cpu*1000/samples,3),
                note='Observed interval only. Replacements count metrics and heartbeat files, not physical disk writes.')
+    if not missed and 'fallbacks' in totals and 'recoveries' in totals:
+        # Keep whole adjacent intervals. No interpolation through missed
+        # captures or attribution of CPU seconds to individual faults.
+        groups={}
+        for i in range(1,len(points)):
+            changed=any(counters[i][k]!=counters[i-1][k] for k in ('fallbacks','recoveries'))
+            key='affected' if changed or degraded[i-1] or degraded[i] else 'quiet'
+            bucket=groups.setdefault(key,[0,0.,0.,0,0])
+            bucket[0]+=1
+            for j,(a,b) in enumerate(zip(points[i-1][0],points[i][0]),1):
+                bucket[j]+=b-a
+            if all(k in totals for k in COMMANDS):
+                bucket[4]+=sum(counters[i][k]-counters[i-1][k] for k in COMMANDS)
+        costs['fallback_windows']={key:dict(intervals=n,seconds=round(span,3),samples=count,
+            cpu_percent_one_core=round(100*used/span,3),cpu_ms_per_sample=round(1000*used/count,3),
+            commands_per_sample=round(calls/count,3) if all(k in totals for k in COMMANDS) else None)
+            for key,(n,span,used,count,calls) in groups.items()}
+        costs['fallback_scope']='Quarter-hour windows with a counter change or degraded endpoint. Includes unrelated work and traffic.'
     if 'full_samples' in totals:
         if totals['full_samples']>samples:
             raise ValueError('Invalid full observation count')

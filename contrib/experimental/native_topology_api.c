@@ -124,6 +124,24 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
         if (!(((first^expected)|(second^expected))&mask))
             off+=2*stride;
     }
+    if (packed) {
+        while (len-off>=sizeof(struct dn_id)) {
+            uint32_t word;
+            memcpy(&word,buf+off,sizeof(word));
+            if ((word^expected)&mask) {
+                if (buf[off+offsetof(struct dn_id,type)]==DN_FLOW)
+                    return -1;
+                break;
+            }
+            if (len-off<stride)
+                return -1;
+            off+=stride;
+        }
+        if (off!=len && len-off<sizeof(struct dn_id))
+            return -1;
+        *offset=off;
+        return 0;
+    }
     while (off<len) {
         struct dn_id h;
         if (len-off<sizeof(h))
@@ -151,7 +169,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     uint64_t found[2]={0};
     uint32_t current=0;
     int i=-1;
-    int phase=0;
+    int phase=0,profile_seen=0,internal_seen=0;
     for (size_t off=sizeof(struct dn_id);off<len;) {
         struct dn_id h;
         if (next(buf,len,off,&h)!=0)
@@ -174,15 +192,16 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                     return -1;
                 found[i]=link.bandwidth;
             }
+            profile_seen=internal_seen=0;
             phase=1;
             break;
         }
         case DN_PROFILE:
-            if (phase!=1 || i>=0)
+            if (phase!=1 || i>=0 || profile_seen++)
                 return -1;
             break;
         case DN_FS:
-            if (phase!=1 || h.len!=sizeof(struct dn_fs))
+            if (phase!=1 || h.len!=sizeof(struct dn_fs) || internal_seen++)
                 return -1;
             break;
         case DN_SCH: {
@@ -280,6 +299,8 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 memcpy(&fs.flags,buf+off+offsetof(struct dn_fs,flags),sizeof(fs.flags));
                 memcpy(&fs.qsize,buf+off+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
                 memcpy(&fs.buckets,buf+off+offsetof(struct dn_fs,buckets),sizeof(fs.buckets));
+                _Static_assert(sizeof(fs.par)>=3*sizeof(fs.par[0]),"short queue parameters");
+                _Static_assert(sizeof(fs.plr)>=4*sizeof(fs.plr[0]),"short loss profile");
                 memcpy(&fs.par,buf+off+offsetof(struct dn_fs,par),3*sizeof(fs.par[0]));
                 memcpy(&fs.plr,buf+off+offsetof(struct dn_fs,plr),4*sizeof(fs.plr[0]));
                 if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||

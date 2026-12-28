@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc4 — development candidate
+
+* Avoid a redundant ipfw triplet on the first observation after a discarded, CLI-verified transition. Still check both native boundaries. Bring forward a counter bracket when route evidence expires.
+* Narrow the Dummynet flow tail decoder and refuse duplicate profile or internal flowset records. Compare it to a scalar decoder under address and undefined behavior sanitizers.
+* Stream revision metadata review and reduce archive payload. Separate fallback-affected and quiet quarter hours in complete watches.
+
 ## 1.21.0-rc3 — development candidate
 
 * Read selected Dummynet link and queue fields by ABI offset. Exercise late corrupt flow headers and each packet loss field.

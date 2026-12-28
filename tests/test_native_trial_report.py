@@ -923,6 +923,21 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['fallback_windows']['quiet']['intervals'],4)
+        self.assertNotIn('affected',costs['fallback_windows'])
+        import copy
+        burst=copy.deepcopy(rows)
+        for entry in burst[2:]:
+            m=entry[0][1]
+            m['native_light'].update(fallbacks=4,recoveries=4)
+            m['worker_cpu_seconds']+=9
+        windows=run(burst)['watch_costs']['fallback_windows']
+        self.assertEqual(windows['affected']['intervals'],1)
+        self.assertEqual(windows['affected']['cpu_percent_one_core'],3)
+        self.assertEqual(windows['quiet']['cpu_percent_one_core'],2)
+        self.assertEqual(windows['affected']['commands_per_sample'],5)
+        burst[1]=ValueError('missed')
+        self.assertNotIn('fallback_windows',run(burst)['watch_costs'])
         self.assertEqual(costs['heartbeat_refreshes_per_hour'],240)
         self.assertEqual(costs['full_sample_percent'],20)
         mixed=trial.compare_watches(out,dict(out,watch_costs=dict(costs,full_sample_percent=31)))

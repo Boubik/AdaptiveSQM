@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc4 transition checks and fallback accounting
+
+The next compact poll may use native shaper reads at both boundaries only when the discarded transition completed two checked native observations and acquired a new independent CLI reference. The reference must match the primed window, be at most 2.5 seconds old and have at least two reads remaining. The transition marker expires on the very next poll. Changed rates, forced checks, pending recovery and stale evidence cannot use this shortcut. Transaction, write and rollback validation remain independent. Unsupported layouts use the existing fallback.
+
+After four CLI route matches and full shaper parity, light observations may space comparisons to 27 seconds. If the last actual CLI route comparison reaches 30 seconds, the next light read forces a counter bracket. Both the counter and route checks still use fresh evidence. Extra netstat calls can offset some of the savings. A pause can extend wall time between polls.
+
+Run scripts/virtual_flow_cost.py offline. For the extended mixed replay use PYTHONPATH=tests:scripts python3 -B -c 'from virtual_flow_cost import periodic; print(periodic(3500,mixed=True))'. RC3 and RC4 delivered 3396 frames, discarded 104 transitions and performed 1673 shaper and 2830 route observations. CLI shaper triplets changed from 276 to 206, route calls from 522 to 471 and adapter netstat references from 454 to 471. Sustained load alone saved one triplet in 3500 cycles. Fixtures cannot predict CPU on a busy FreeBSD router.
+
+The offline revision reviewer feeds Expat in 64 KiB pieces. Only the revision element needs character events. The comparison still covers every byte outside the selected metadata. New long-range rows omit the version, empty probe statistics and absent delays. Recent session records keep their version. Existing archive rows remain readable. Measure logical bytes with scripts/virtual_history_cost.py and check actual device activity separately.
+
+For complete watches with both counters, watch_costs.fallback_windows groups adjacent observations by counter changes or degraded endpoints and reports time-weighted CPU and per-sample costs. Prior incidents do not mark later quiet windows. Missing intervals suppress this comparison. The groups include other work and can have different traffic. Keep native_review alerts even after recovery. Finish the RC26 watch before changing the appliance checkout.
+
 ### 1.21.0-rc3 WAN cost and bounded configuration reads
 
 In sparse mode, after four matching route references, compare the pinned interface with ifconfig again after 30 seconds or 60 address observations, whichever comes first. Both bracket ends count. Each observation still checks a new address row, index, mask, peer and broadcast. Clock reversal forces comparison. The route CLI schedule remains separate. After 60 consecutive load exits, a primed shaper with a fused WAN read and four route matches may retain the nine-second counter budget while route evidence is under 27 seconds old. Forced parity and independent counter deadlines still take precedence. No extension of write authority.

@@ -236,7 +236,7 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(174,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (21,649,675,59,0))
+                         (21,649,675,58,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -264,11 +264,34 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['adapter_ifconfig'],33)
-        self.assertLessEqual(row['cli_triplets'],101)
-        self.assertLessEqual(row['route_commands'],222)
+        self.assertLessEqual(row['cli_triplets'],81)
+        self.assertLessEqual(row['route_commands'],210)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
                 self.assertEqual(periodic(400,mixed=True,fault=cause)['fallbacks'],1)
+
+    def test_immediate_transition_requires_current_checked_window(self):
+        import native_light as light
+        w=Mock(primed=True,left=2,checked_at=10.)
+        w.clock.return_value=12.5
+        a=Mock(transition_reference=10.,window=w,sparse=True,force_parity=False,recovery=None)
+        test=lambda:light.Light.fresh_transition_reference(a,11.)
+        self.assertTrue(test())
+        for obj,key,bad in ((a,'force_parity',True),(a,'transition_reference',9.),
+                            (a,'recovery',Mock(stage='shaper')),(a,'sparse',False),
+                            (w,'reference',None),(w,'left',1),(w,'primed',False)):
+            with patch.object(obj,key,bad):
+                self.assertFalse(test())
+        for bad in (10.99,12.501):
+            w.clock.return_value=bad
+            self.assertFalse(test())
+
+    def test_followup_drift_never_dispatches_affected_round(self):
+        from virtual_flow_cost import periodic
+        row=periodic(200,mixed=True,fault='follow_shaper')
+        self.assertEqual(row['fallbacks'],1)
+        self.assertEqual(row['frames']+row['discarded'],200)
+        self.assertGreaterEqual(row['discarded'],3)
 
     def test_hot_routes_expire_on_time_count_or_streak_loss(self):
         import native_light as light

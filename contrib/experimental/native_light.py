@@ -344,6 +344,7 @@ class Light:
         self.address_reader=getattr(reader,'addresses',None)
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
+        self.transition_reference=None
         self.address_at=None
         self.address_count=0
         self.path_key=None
@@ -552,6 +553,12 @@ class Light:
             self.disable('wan',stage)
             return False
 
+    def bounded_routes(self):
+        return (self.sparse and self.route_matches==4 and self.window is not None and
+                self.window.primed is True and self.window.shaper is not None and
+                self.window.reference is not None and not self.force_parity and
+                (self.recovery is None or self.recovery.stage is None))
+
     def verify_light_path(self):
         self.load_streak=0
         # Only telemetry from a bracketed counter read reaches this path.
@@ -567,6 +574,8 @@ class Light:
         # The elapsed time is always measured from real CLI evidence.
         warm=self.sparse and self.native_address and self.route_matches in (3,4)
         horizon=(21 if self.route_matches==4 else 22) if warm else 30
+        if warm and self.bounded_routes() is True:
+            horizon=27
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
                    not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover
@@ -664,6 +673,14 @@ class Light:
         w=self.window
         return (w is not None and w.shaper is not None and w.anchor is not None
                 and w.reference is not None and w.primed and w.until-10<=w.clock())
+
+    def fresh_transition_reference(self,end):
+        w=self.window
+        return (self.transition_reference is not None and not self.force_parity and
+                self.sparse and w is not None and w.reference is not None and
+                w.primed and w.left>=2 and w.checked_at==self.transition_reference and
+                (self.recovery is None or self.recovery.stage is None) and
+                w.checked_at<=end<=w.clock()<=w.checked_at+2.5)
 
     def anchored_shaper(self):
         # Only a complete, still current topology reference is eligible.
@@ -777,6 +794,13 @@ class Light:
             # outstanding WAN validation with THIS endpoint, never reuse
             # the abandoned bracket or bypass verify_light_path().
             pending=self.load_enabled and self.validate
+            # A quiet counter interval must not overrun the CLI route budget.
+            # Bring parity forward, with the same fresh bracket as any other
+            # light validation. Never reuse a previous counter endpoint.
+            if (not verify and not pending and self.fuse_next is None and
+                    self.route_reference is not None and self.bounded_routes() and
+                    not 0<=self.counter.clock()-self.route_reference<30):
+                verify=True
             values=self.counter.read(verify=verify or self.force_parity or pending)
             if self.force_parity:
                 self.address_at=None

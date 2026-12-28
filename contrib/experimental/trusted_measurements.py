@@ -589,6 +589,7 @@ class Collector:
             adapter.load_streak=0
         renew=0
         mixed_exit=native_boundary and self.transition_ready()
+        prior_reference=adapter.window.checked_at if mixed_exit and adapter.window is not None else None
         if not light:
             # Re-read counters inside the route/source bracket on load.
             if single:
@@ -611,6 +612,11 @@ class Collector:
                     and not adapter.window.primed and adapter.window.anchor is None
                     and adapter.window.left==0 and (adapter.recovery is None or adapter.recovery.stage is None))
                 fast_entry=mixed_exit and (prime_pair or adapter.anchored_shaper() or adapter.renewable_shaper())
+                # A discarded transition may already have done the mandatory
+                # CLI triplet plus two native reads. Only its immediate successor
+                # may bracket fresh verified counters with two new native reads.
+                if follow and native_boundary and adapter.fresh_transition_reference(transition_end):
+                    fast_entry=True
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.
@@ -733,11 +739,13 @@ class Collector:
             self.reset_interval()
             self.previous=(at,counters,rates)
             # Only a discarded mixed interval with two verified native
-            # shaper reads may qualify. The next entry still reads CLI
-            # rules, queues, schedulers and verified counters independently.
+            # shaper reads may qualify. Store the timestamp of a CLI check
+            # only if it was acquired during this discarded bracket.
             if (mixed_exit and fast_entry and fast_exit and adapter.window is not None and previous_bracketed
                     and not adapter.force_parity and adapter.anchored_shaper()):
                 self.transition_end=end
+                adapter.transition_reference=(adapter.window.checked_at
+                    if adapter.window.checked_at!=prior_reference else None)
             return LIGHT_REPRIMED
         self.native_tail=light and native is not None
         if not light and not previous_bracketed:

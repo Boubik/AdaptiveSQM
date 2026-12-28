@@ -125,6 +125,15 @@ def periodic(count=650,*,mixed=False,fault=None):
         adapter.window.shaper=Mock()
         if fault=='cold_shaper':
             adapter.window.shaper.check.side_effect=ValueError('cold topology mismatch')
+        if fault=='follow_shaper':
+            eligible=adapter.fresh_transition_reference
+            def inject(end):
+                ok=eligible(end)
+                if ok and link.now>100:
+                    adapter.window.shaper.check.side_effect=ValueError('follow-up topology drift')
+                    return True
+                return ok
+            adapter.fresh_transition_reference=inject
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
@@ -156,7 +165,7 @@ if __name__=='__main__':
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
     if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=675 or
-            boundary['paired']!=21 or boundary['cli_triplets']!=59):
+            boundary['paired']!=21 or boundary['cli_triplets']!=58):
         raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')

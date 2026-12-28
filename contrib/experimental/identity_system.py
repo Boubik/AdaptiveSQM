@@ -110,11 +110,16 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
             # First read of a new observation still checks EVERY byte.
             # Only unchanged content may borrow the previous immutable object.
             for offset in range(0,st.st_size,131072):
-                size=min(131072,st.st_size-offset)
+                # FileIO can return a short read even on a regular file.
+                # Request the exact tail so growth cannot hide behind EOF.
+                size=st.st_size-offset
+                if size>131072:
+                    size=131072
                 block=stream.read(size)
                 if len(block)!=size:
                     raise IdentitySourceError('source_changed')
                 if not compare.startswith(block,offset):
+                    del block
                     stream.seek(0)
                     data=stream.read(st.st_size+1)
                     break
@@ -263,6 +268,7 @@ def _revision_span(data):
             if seen!=1 or data[index:index+10]!=b'<revision>':
                 refuse()
             span.append(index+10)
+            parser.CharacterDataHandler=text
         elif len(path)==3:
             if name not in ('time','username','description') or name in fields:
                 refuse()
@@ -275,6 +281,7 @@ def _revision_span(data):
             if data[index:index+11]!=b'</revision>' or fields!={'time','username','description'}:
                 refuse()
             span.append(index)
+            parser.CharacterDataHandler=None
         path.pop()
     def text(value):
         if inside() and len(path)==2 and value.strip():
@@ -284,7 +291,6 @@ def _revision_span(data):
             refuse()
     parser.StartElementHandler=start
     parser.EndElementHandler=end
-    parser.CharacterDataHandler=text
     parser.CommentHandler=markup
     parser.ProcessingInstructionHandler=markup
     parser.StartCdataSectionHandler=markup
@@ -292,13 +298,17 @@ def _revision_span(data):
     parser.EntityDeclHandler=refuse
     parser.ExternalEntityRefHandler=refuse
     try:
-        parser.Parse(data,True)
+        # No character callbacks for unrelated plugin payloads. Feed bytes
+        # through a bounded view while preserving Expat absolute offsets.
+        view=memoryview(data)
+        for offset in range(0,len(data),65536):
+            parser.Parse(view[offset:offset+65536],offset+65536>=len(data))
     except expat.ExpatError as exc:
         raise ValueError('Unsupported revision document') from exc
     finally:
         # Break parser -> handlers -> parser without waiting for cyclic GC.
         # The handlers close over the complete private configuration.
-        parser.StartElementHandler=parser.EndElementHandler=None
+        parser.StartElementHandler=parser.EndElementHandler=parser.CharacterDataHandler=None
     if seen!=1 or len(span)!=2 or span[1]<span[0]:
         refuse()
     return span
