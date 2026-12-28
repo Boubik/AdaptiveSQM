@@ -444,11 +444,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
                 self.assertLessEqual(self.clock-p.last_metrics,12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,7)
+            self.assertEqual(p.metrics_replacements,6)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,8)
+            self.assertEqual(p.metrics_replacements,7)
             self.assertEqual(p.steady_samples,0)
 
     def test_mild_telemetry_budget_and_wakeup(self):
@@ -464,7 +464,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=29 else 10 if i>=11 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=15 else 10 if i>=9 else 6)
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements

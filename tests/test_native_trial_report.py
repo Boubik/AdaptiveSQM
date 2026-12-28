@@ -921,6 +921,13 @@ class TrialReportTests(unittest.TestCase):
             return trial.compare_watches(out,dict(out,watch_costs=dict(costs,command_calls_per_1000_samples=values)))
         self.assertIn('ipfw_calls_per_1000_samples',compare_counts(changed)['regressions'])
         self.assertEqual(compare_counts(changed)['savings_percent']['route_calls_per_1000_samples'],50)
+        for name in ('netstat','ifconfig'):
+            base=costs['command_calls_per_1000_samples']
+            high=dict(base,**{name:base[name]*2+51})
+            key=name+'_calls_per_1000_samples'
+            self.assertIn(key,compare_counts(high)['regressions'])
+            other=dict(out,watch_costs=dict(costs,mean_mbps=[90.,10.],command_calls_per_1000_samples=high))
+            self.assertNotIn(key,trial.compare_watches(out,other)['regressions'])
         for bad in ({},dict(changed,route=True),dict(changed,ipfw=-1)):
             with self.assertRaises(ValueError):
                 compare_counts(bad)

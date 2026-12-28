@@ -1330,11 +1330,11 @@ def compare_watches(first,second):
     if workload=='similar':
         if 'native_probe_percent' in a and 'native_probe_percent' in b and a['native_probe_percent']-b['native_probe_percent']>10:
             regressions.append('native_probe_percent')
-        for name in ('route','ipfw','ping'):
+        for name in COMMANDS:
             key=name+'_calls_per_1000_samples'
             if key in a and key in b and b[key]-a[key]>max(50,.2*a[key]):
                 regressions.append(key)
-        for metric in ('route_calls_per_minute','ipfw_calls_per_minute','ping_calls_per_minute'):
+            metric=name+'_calls_per_minute'
             if metric in a and metric in b and b[metric]-a[metric]>max(3,.2*a[metric]):
                 regressions.append(metric)
     if b['samples_per_minute']<.9*a['samples_per_minute']:

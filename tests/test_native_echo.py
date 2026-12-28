@@ -68,6 +68,20 @@ class EchoTests(unittest.TestCase):
                 words=(words&65535)+(words>>16)
             self.assertEqual(echo.checksum(data),65535-words)
 
+    def test_request_wire_equivalence_with_carries_and_options(self):
+        for ident,seq in ((0,0),(65535,65535),(0xf7ff,0),(1,65535)):
+            for payload in (bytes(56),bytes([255])*56,bytes(range(56))):
+                request=echo.echo_request(ident,seq,payload)
+                body=struct.pack('!BBHHH',8,0,0,ident,seq)+payload
+                total=sum(struct.unpack('!32H',body))
+                while total>65535:
+                    total=(total>>16)+(total&65535)
+                self.assertEqual(request,body[:2]+struct.pack('!H',65535-total)+body[4:])
+                packet=response(request,TARGETS[0],options=bytes(40))
+                args=(LOCAL,TARGETS[0],ident,seq,payload)
+                self.assertTrue(echo.echo_reply(packet,*args))
+                self.assertFalse(echo.echo_reply(packet[:62]+bytes([packet[62]^1])+packet[63:],*args))
+
     def test_checksum_and_exact_reply(self):
         self.assertEqual(echo.checksum(bytes.fromhex('0001f203f4f5f6f7')),0x220d)
         payload=b'x'*56

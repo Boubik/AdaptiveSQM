@@ -314,10 +314,10 @@ class Publisher:
                 not row['gain_confirmed'] and view_state==self.last_metrics_state and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
-        wake=wake or (self.steady_samples>=6 and not steady)
+        wake=wake or (self.steady_samples>=4 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
-        if self.steady_samples>=6:
-            interval=12 if self.steady_samples>=10 else 6
+        if self.steady_samples>=4:
+            interval=12 if self.steady_samples>=8 else 6
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -564,9 +564,9 @@ class Publisher:
 
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
-        if self.mild_samples>=20:
+        if self.mild_samples>=16:
             return 12
-        return 10 if self.mild_samples>=12 else 6
+        return 10 if self.mild_samples>=10 else 6
 
     def progress(self):
         self.selected()
@@ -574,8 +574,10 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.steady_samples>=10 or max(self.quiet_samples,self.light_samples)==3:
+        if self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
             spacing=12
+        elif self.steady_samples>=4:
+            spacing=6
         elif self.mild_samples>=4:
             spacing=self.mild_spacing()
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:

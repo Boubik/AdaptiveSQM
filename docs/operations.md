@@ -656,6 +656,35 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc20 counter and publication trial
+
+Keep an existing watch on its matching source. Repeat stopped native checks
+and candidate acceptance on FreeBSD before testing the changed C reader.
+The fast load path may now space netstat comparisons by eight rounds or
+eight seconds after 60 continuous eligible exits with a route reference
+younger than 20 seconds. A discrepancy visible only to netstat can take
+longer to detect. Gaps over 2.5 seconds reset the streak. The independent
+ten-second counter guard, route boundaries and write checks remain in force.
+The replay reports the largest gap between CLI comparisons across modes,
+including startup and the final tail. It is not a wall-clock SLA.
+
+Run `python3 -B scripts/virtual_flow_cost.py` and compare against RC19.
+The sustained fixture uses 559 vs 696 netstat calls for 3,499 frames.
+The separate IPFW and route fixtures keep the previous reference counts.
+Flow timing includes the Python call and excludes kernel I/O.
+
+Run `python3 -B scripts/virtual_publication_soak.py --hours 72` with and
+without `--compound`. Steady full samples enter six-second GUI spacing at
+four observations and twelve seconds at eight. Mild telemetry reaches ten
+seconds at ten and twelve at sixteen. Loss, latency spikes and changes
+still wake the GUI publisher. Count replacements and serialized bytes
+separately from physical device writes. Compare watches with similar
+traffic and inspect full observation share, retries and CPU together.
+For similar mean traffic, netstat and ifconfig now use the same regression
+thresholds as route, ping and ipfw. A rise must exceed both 20 percent
+and three calls per minute or both 20 percent and 50 calls per 1,000
+samples. Missing command counters are not treated as zeros.
+
 ### 1.20.0-rc19 sustained load and inventory trial
 
 Keep a running watch on its matching source. After it completes, repeat

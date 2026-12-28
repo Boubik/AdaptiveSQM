@@ -72,11 +72,13 @@ if __name__=='__main__':
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
     if (route['max_cli_route_gap']>25 or route['simulated_cli_route_calls']>450 or
+            not 0<route['netstat_calls']<=570 or route['max_counter_gap']>10 or
             route['controller_frames']!=3499 or route['fallbacks']):
         raise ValueError('Changed sustained route coverage')
     print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],
+        max_counter_gap_seconds=route['max_counter_gap'],
         native_route_sets=route['route_sets'],frames=route['controller_frames'],
         note='Separate synthetic cases. CPU includes Python call overhead. No kernel I/O.')))

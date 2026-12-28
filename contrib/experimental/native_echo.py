@@ -47,12 +47,17 @@ _IPV4=struct.Struct('!2xH2xH4x4s4s')
 _REPLY=struct.Struct('!HHHH56s')
 _CHALLENGES=struct.Struct('!H56s56s56s')
 _REQUEST=struct.Struct('!BBHHH56s')
+_PAYLOAD_WORDS=struct.Struct('!14I')
 
 
 def checksum(data):
     if len(data)%2:
         data+=b'\0'
     total=sum(_WORDS.unpack(data) if len(data)==64 else struct.unpack('!%dH'%(len(data)//2),data))
+    return _fold(total)
+
+
+def _fold(total):
     # Folding the high half of each 32-bit pair into the low half
     # after addition is equivalent to summing network-order 16-bit words.
     while total>>16:
@@ -63,8 +68,10 @@ def checksum(data):
 def echo_request(identifier,sequence,payload):
     if not u16(identifier) or not u16(sequence) or type(payload) is not bytes or len(payload)!=PAYLOAD_BYTES:
         raise ValueError('Invalid echo request')
-    body=_REQUEST.pack(8,0,0,identifier,sequence,payload)
-    return _REQUEST.pack(8,0,checksum(body),identifier,sequence,payload)
+    # Add the network-order type/code and identity words directly.
+    # This avoids packing a second, temporary zero-checksum packet.
+    value=_fold(0x0800+identifier+sequence+sum(_PAYLOAD_WORDS.unpack(payload)))
+    return _REQUEST.pack(8,0,value,identifier,sequence,payload)
 
 
 def echo_reply(packet,local,target,identifier,sequence,payload):
@@ -80,7 +87,7 @@ def echo_reply(packet,local,target,identifier,sequence,payload):
     kind,_,ident,seq,challenge=_REPLY.unpack_from(packet,ihl)
     if kind or ident!=identifier or seq!=sequence or not hmac.compare_digest(challenge,payload):
         return False
-    return checksum(packet[ihl:])==0
+    return _fold(sum(_WORDS.unpack_from(packet,ihl)))==0
 
 
 def tick(clock):
@@ -126,7 +133,9 @@ class EchoRounds:
                 identifier=int.from_bytes(identifier_bytes,'big')
                 payloads=tuple(self.random_bytes(PAYLOAD_BYTES) for _ in range(3))
                 a,b,c=payloads
-            requests=tuple(echo_request(identifier,self.sequence,p) for p in payloads)
+            requests=(echo_request(identifier,self.sequence,a),
+                      echo_request(identifier,self.sequence,b),
+                      echo_request(identifier,self.sequence,c))
             if a==b or a==c or b==c:
                 raise ValueError('Duplicate echo challenges')
             sent=[]

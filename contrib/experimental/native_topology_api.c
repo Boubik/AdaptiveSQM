@@ -70,14 +70,23 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
      * could start a new scheduler, so leave the whole group to the scalar
      * decoder on any mismatch. No aligned loads from kernel storage. */
     const size_t stride=sizeof(struct dn_flow);
-    while (len-off>=4*stride) {
-        struct dn_id a,b,c,d;
+    /* Build host-order constants from the ABI itself. Ignore subtype
+     * and id as in the scalar decoder. Other layouts stay scalar. */
+    const int packed=offsetof(struct dn_id,len)==0 &&
+        offsetof(struct dn_id,type)==2 && sizeof(((struct dn_id *)0)->len)==2 &&
+        sizeof(((struct dn_id *)0)->type)==1 && sizeof(struct dn_id)>=4;
+    struct dn_id pattern={.len=sizeof(struct dn_flow),.type=DN_FLOW};
+    struct dn_id fields={.len=UINT16_MAX,.type=UINT8_MAX};
+    uint32_t expected,mask;
+    memcpy(&expected,&pattern,sizeof(expected));
+    memcpy(&mask,&fields,sizeof(mask));
+    while (packed && len-off>=4*stride) {
+        uint32_t a,b,c,d;
         memcpy(&a,buf+off,sizeof(a));
         memcpy(&b,buf+off+stride,sizeof(b));
         memcpy(&c,buf+off+2*stride,sizeof(c));
         memcpy(&d,buf+off+3*stride,sizeof(d));
-        if ((a.type^DN_FLOW)|(b.type^DN_FLOW)|(c.type^DN_FLOW)|(d.type^DN_FLOW)|
-            (a.len^stride)|(b.len^stride)|(c.len^stride)|(d.len^stride))
+        if (((a^expected)|(b^expected)|(c^expected)|(d^expected))&mask)
             break;
         off+=4*stride;
     }

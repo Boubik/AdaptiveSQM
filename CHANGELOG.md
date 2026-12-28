@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc20 — development candidate
+
+* Space netstat comparisons on continuous verified load. Exercise interrupted streaks, counter regression and reference deadlines.
+* Encode each ICMP challenge in one pack and checksum replies in place. Compare four Dummynet flow prefixes using ABI-derived masks and retain scalar verification for tails and unfamiliar layouts.
+* Reach bounded GUI and heartbeat spacing earlier during healthy steady observations. Keep history and recovery writes independent.
+* Include netstat and ifconfig in matched-workload watch regression checks.
+
 ## 1.20.0-rc19 — development candidate
 
 * After 60 consecutive healthy load rounds, bound independent CLI comparisons by 25 seconds and 24 intervening observations on the opt-in fast path. Preserve full periodic checks, native reads, failover and write verification.

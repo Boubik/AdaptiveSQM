@@ -145,7 +145,7 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
             flow=record(8,bytes(8))
-            run=[flow]*2048
+            run=[record(8,bytes(8),subtype=255,ident=0xffffffff)]*2048
             busy=dump(3,a+run+b+run)
             loaded=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
             combined(busy,loaded,0)

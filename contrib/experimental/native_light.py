@@ -559,10 +559,16 @@ class Light:
             # Gradually reduce netstat calls only after consecutive, fused
             # load observations with a live route reference. Independent
             # ReferenceEndpoint limits and forced parity remain authoritative.
-            max_age=20 if self.load_streak>=60 else 10
-            stable=(shared and self.load_count>=3 and not route_check and
-                    self.route_reference is not None and 0<=now-self.route_reference<max_age)
-            budget=6 if stable else 4
+            # load_count restarts on short verification boundaries. Use
+            # consecutive successful exits for the longest tier only.
+            continuous=self.load_streak>=60
+            budget=4
+            if shared and not route_check and self.route_reference is not None:
+                age=now-self.route_reference
+                if continuous and 0<=age<20:
+                    budget=8
+                elif self.load_count>=3 and 0<=age<10:
+                    budget=6
             reference=(not self.sparse or (verify and not shared) or self.since_reference>=budget-1 or
                        self.reference_at is None or not 0<=now-self.reference_at<budget)
             values=self.read(minimum,verify=reference)

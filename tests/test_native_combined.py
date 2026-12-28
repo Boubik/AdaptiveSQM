@@ -84,15 +84,36 @@ class CombinedTests(unittest.TestCase):
         mgr.close()
         self.assertTrue(a.closed)
 
+    def test_counter_budget_requires_continuity_and_recent_route(self):
+        import native_light as light
+        for changes,verify in (
+                ({},False),({'load_streak':59},True),({'last_load_end':97.49},True),
+                ({'force_parity':True},True),({'route_reference':80.},True),
+                ({'since_reference':7},True),({'reference_at':92.},True),
+                ({'reference_at':101.},True),({'sparse':False},True)):
+            with self.subTest(changes=changes):
+                adapter=Mock(sparse=True,native_address=True,force_parity=False,
+                    load_streak=60,last_load_end=99.,load_at=99.,load_count=0,
+                    route_reference=81.,reference_at=94.,since_reference=5,
+                    window=None,entry_count=0,route_index=7)
+                adapter.configure_mock(**changes)
+                adapter.route_due.return_value=False
+                adapter.counter.index=7
+                adapter.counter.last_bracketed=verify
+                adapter.read.return_value=(100,100)
+                self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
+                adapter.read.assert_called_once_with(None,verify=verify)
+
     def test_sustained_native_rechecks(self):
         import native_light as light
         from virtual_native_load import replay
         row=replay(count=400,sparse=True)
         self.assertEqual((row['controller_frames'],row['fallbacks'],row['route_sets']),(399,0,738))
         self.assertLess(row['simulated_cli_route_calls'],60)
-        self.assertLessEqual(row['netstat_calls'],76)
+        self.assertTrue(0<row['netstat_calls']<=65)
+        self.assertEqual(row['max_counter_gap'],10)
         self.assertEqual(row['max_cli_route_gap'],25)
-        for fault in ('gateway','index','quorum'):
+        for fault in ('gateway','index','quorum','regression'):
             drift=replay(fault,count=240,sparse=True)
             self.assertEqual((drift['fallbacks'],drift['discarded']),(1,2))
         rules,shaper,fq=Mock(),Mock(),Mock()
