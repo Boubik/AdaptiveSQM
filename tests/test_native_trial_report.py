@@ -864,6 +864,13 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(savings['archive_mib_per_hour'],20)
         self.assertEqual(savings['broker_output_ops_per_1000_samples'],20)
         self.assertNotIn('children_output_ops_per_1000_samples',savings)
+        for baseline,candidate,expected in ((10,60,False),(10,61,True),(500,600,False),(500,601,True)):
+            result=trial.compare_watches(measured(baseline),measured(candidate))
+            self.assertEqual('shaper_cpu_us_per_sample' in result['regressions'],expected)
+            self.assertEqual(result['review_required'],expected)
+        other=measured(800)
+        other['watch_costs']['mean_mbps']=[1,1]
+        self.assertNotIn('shaper_cpu_us_per_sample',trial.compare_watches(measured(1),other)['regressions'])
         comparison=trial.compare_watches(measured(10),measured(7))
         self.assertEqual(comparison['savings_percent']['shaper_cpu_us_per_sample'],30)
         for key in ('broker_bytes_per_sample','output_blocks_per_1000_samples'):

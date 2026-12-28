@@ -1420,6 +1420,11 @@ def compare_watches(first,second):
         if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
             regressions.append(key)
     if workload=='similar':
+        # Only paired counters on comparable workloads. Avoid raising
+        # review on small absolute fluctuations or absent adapter data.
+        for key in ('route_cpu_us_per_sample','shaper_cpu_us_per_sample','echo_cpu_us_per_sample'):
+            if key in a and key in b and b[key]-a[key]>max(50,.20*a[key]):
+                regressions.append(key)
         if 'native_probe_percent' in a and 'native_probe_percent' in b and a['native_probe_percent']-b['native_probe_percent']>10:
             regressions.append('native_probe_percent')
         if 'native_io_percent' in a and 'native_io_percent' in b and a['native_io_percent']-b['native_io_percent']>10:

@@ -391,6 +391,20 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.publisher.metrics_replacements,6)
         self.assertEqual(self.publisher.light_samples,0)
 
+    def test_projection_does_not_retain_mutable_rate_inputs(self):
+        projection=telemetry.Projection()
+        for seq in (1,2):
+            row=sample(sequence=seq,observed_rates_kbit=[200000,40000],
+                       verified_rates_kbit=[200000,40000])
+            projection.advance(row,now=seq)
+            row['observed_rates_kbit'][0]=100000
+            row['verified_rates_kbit'][1]=80000
+            self.assertEqual(projection.previous,[200000,40000])
+        with self.assertRaises(ValueError):
+            projection.advance(sample(sequence=3,observed_rates_kbit=[100000,40000],
+                verified_rates_kbit=[100000,40000]),now=3)
+        self.assertEqual(projection.sequence,2)
+
     def test_native_fallback_and_recovery_publish_even_without_state_change(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -472,7 +486,7 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
-                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=40 else 18 if p.stable_view>=30 else 15 if p.stable_view>=18 else 12)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=20 else 15 if p.stable_view>=7 else 12)
             self.assertEqual(p.steady_samples,30)
             self.assertEqual(p.metrics_replacements,5)
             self.assertEqual(p.projector.sequence,60)
@@ -494,7 +508,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=40 else 18 if p.stable_view>=30 else 15 if p.stable_view>=18 else 12 if i>=15 else 10 if i>=9 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=20 else 15 if p.stable_view>=7 else 12 if i>=15 else 10 if i>=9 else 6)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements

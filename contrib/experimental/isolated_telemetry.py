@@ -151,28 +151,35 @@ class Projection:
         rollback=row.get('verified_rollback',False)
         before,after=row['observed_rates_kbit'],row['verified_rates_kbit']
         if (type(rollback) is not bool or (rollback and (not row['committed'] or
-                not any(a>b for a,b in zip(before,after))))):
+                before[0]<=after[0] and before[1]<=after[1]))):
             raise ValueError('Invalid verified rollback telemetry')
         changed=(before[0]!=after[0])+(before[1]!=after[1])
-        if (changed!=int(row['committed']) or (self.previous is not None and before!=self.previous) or
+        if (changed!=row['committed'] or (self.previous is not None and before!=self.previous) or
                 (row['gain_confirmed'] and row['committed'])):
             raise ValueError('Inconsistent verified rate projection')
         now=time.time() if now is None else now
         if not number(now,2**53):
             raise ValueError('Invalid publication time')
         self.sequence=row['sequence']
-        self.previous=after.copy()
-        self.writes+=int(row['committed'])
-        self.gains+=int(row['gain_confirmed'])
-        self.full_observations+=int(full)
-        self.low_demand_observations+=int(low)
+        # Continuity and both integer pairs were checked above. Keep the
+        # detached pair until a real change, never retain a caller list.
+        if self.previous is None or changed:
+            self.previous=after.copy()
+        if changed:
+            self.writes+=1
+        if row['gain_confirmed']:
+            self.gains+=1
+        if full:
+            self.full_observations+=1
+        elif low:
+            self.low_demand_observations+=1
         if self.traffic_sample_sums is not None:
             down,up=row['traffic_mbps']
             # Published sums are detached below. Keep the accumulator local.
             sums=self.traffic_sample_sums
             sums[0]+=round(down*1000)
             sums[1]+=round(up*1000)
-            if max(sums)>2**53-1:
+            if sums[0]>=2**53 or sums[1]>=2**53:
                 self.traffic_sample_sums=None
         return now
 
@@ -263,7 +270,8 @@ class Publisher:
 
     @staticmethod
     def command_counts():
-        return Publisher.command_snapshot()[0]
+        with sqm.COMMAND_LOCK:
+            return {name:sqm.COMMAND_COUNTS.get(name,0) for name in sqm.NATIVE_COMMANDS}
 
     @staticmethod
     def command_wall_seconds():
@@ -359,10 +367,10 @@ class Publisher:
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
         self.stable_view=min(60,self.stable_view+1) if stable else 0
-        if self.stable_view>=18:
+        if self.stable_view>=7:
             # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=20 if self.stable_view>=40 else 18 if self.stable_view>=30 else 15
+            interval=20 if self.stable_view>=20 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -385,8 +393,12 @@ class Publisher:
             elapsed=at-self.started
             sampled_cpu=self.cpu_time(own,child)
             cpu=sampled_cpu-self.cpu_start
-            commands,wall=self.command_snapshot()
-            durations={name:wall[name]-self.command_wall_start[name] for name in wall}
+            # History needs counts but never stores cumulative wait times.
+            if due:
+                commands,wall=self.command_snapshot()
+                durations={name:wall[name]-self.command_wall_start[name] for name in wall}
+            else:
+                commands=self.command_counts()
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
                            probe_replies=3-replies.count(None),
@@ -394,7 +406,7 @@ class Publisher:
                            worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
                            worker_cpu_seconds=cpu if number(cpu,10**10) else None,
                            snapshot_interval_seconds=1)
-            if all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
+            if due and all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
                 metrics['subprocess_wall_seconds_total']=durations
         # Continue processing every measurement, gain, probe and history

@@ -1,7 +1,86 @@
 /* Exercise the same decode path with deliberately unaligned input. */
+/* Run the production pair reader against deterministic local I/O. */
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <assert.h>
+#include <stdint.h>
+static int fake_open(int,int,int);
+static int fake_get(int,int,int,void *,socklen_t *);
+static int fake_close(int);
+#define socket fake_open
+#define getsockopt fake_get
+#define close fake_close
+#ifndef IP_DUMMYNET3
+#define IP_DUMMYNET3 777
+#endif
+#define ASQM_FQ_IO_FIXTURE
 #define ASQM_FQ_FIXTURE
 #include "../../contrib/experimental/native_fq_api.c"
 #include <assert.h>
+
+#undef socket
+#undef getsockopt
+#undef close
+
+static unsigned opens,reads,closes,fail_at,fault;
+static int fake_open(int family,int type,int proto)
+{
+    assert(family==AF_INET && type==(SOCK_RAW|SOCK_CLOEXEC) && proto==IPPROTO_RAW);
+    ++opens;
+    return fault==5 ? -1 : 42;
+}
+static int fake_close(int fd)
+{
+    assert(fd==42);
+    ++closes;
+    return 0;
+}
+static int fake_get(int fd,int level,int option,void *buffer,socklen_t *length)
+{
+    struct dn_extra_parms *ep=buffer;
+    assert(fd==42 && level==IPPROTO_IP && option==IP_DUMMYNET3 && *length==sizeof(*ep));
+    assert(ep->oid.len==sizeof(*ep) && ep->oid.type==DN_CMD_GET);
+    assert(ep->oid.subtype==DN_SCH_PARAMS && ep->oid.id==DN_API_VERSION);
+    assert(reads<2 && ep->nr==10000+reads && !ep->name[0]);
+    for (unsigned j=0;j<6;++j) assert(ep->par[j]==0);
+    ++reads;
+    memcpy(ep->name,"FQ_CODEL",sizeof("FQ_CODEL"));
+    ep->par[0]=5000+reads;
+    ep->par[1]=100000;
+    ep->par[2]=1;
+    ep->par[3]=1492;
+    ep->par[4]=ep->par[5]=1024;
+    if (reads==fail_at) {
+        if (fault==1) return -1;
+        if (fault==2) --*length;
+        if (fault==3) ep->nr^=1;
+        if (fault==4) ep->par[5]=65537;
+    }
+    return 0;
+}
+static void pair_checks(void)
+{
+    uint64_t out[12];
+    assert(asqm_read_fq(1,1,out)!=0 && asqm_read_fq(0,2,out)!=0);
+    assert(asqm_read_fq(1,DN_MAX_ID,out)!=0 && asqm_read_fq(1,2,NULL)!=0);
+    assert(opens==0);
+    for (fail_at=1;fail_at<=2;++fail_at) {
+        for (fault=0;fault<=5;++fault) {
+            opens=reads=closes=0;
+            memset(out,0xff,sizeof(out));
+            assert((asqm_read_fq(10000,10001,out)==0)==(fault==0));
+            assert(opens==1 && closes==(fault!=5));
+            assert(reads==(fault==5 ? 0 : fault ? fail_at : 2));
+            if (fault) {
+                for (unsigned i=0;i<12;++i) assert(out[i]==UINT64_MAX);
+            } else {
+                assert(out[0]==5001 && out[6]==5002 && out[11]==1024);
+            }
+        }
+    }
+}
 
 static void check(struct dn_extra_parms ep,size_t length,uint32_t id,int valid)
 {
@@ -16,6 +95,7 @@ static void check(struct dn_extra_parms ep,size_t length,uint32_t id,int valid)
 
 int main(void)
 {
+    pair_checks();
     const struct dn_extra_parms good={
         .oid={sizeof(good),DN_CMD_GET,DN_SCH_PARAMS,DN_API_VERSION},
         .nr=10000,.name="FQ_CODEL",.par={5000,100000,1,1492,1024,1024}

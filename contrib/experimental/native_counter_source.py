@@ -2,7 +2,6 @@
 
 Only a caller-pinned, preloaded library is accepted. No fallback or write authority.
 """
-from decimal import Decimal
 import ctypes
 import mmap
 import threading
@@ -627,22 +626,35 @@ def fq_checked(row):
     return tuple(row)
 
 
+_FQ_TIME=re.compile(r'([0-9]{1,9})(?:\.([0-9]{1,6}))?(us|ms|fs)')
+_FQ_SCALE={'us':1,'ms':1000,'fs':1000000}
+_FQ_TEXT=re.compile(r'target (\S+) interval (\S+) quantum ([0-9]{1,5}) limit ([0-9]{1,5}) flows ([0-9]{1,5}) (ECN|NoECN)')
+
+
 def micros(value):
-    match=re.fullmatch(r'([0-9]{1,9}(?:\.[0-9]{1,6})?)(us|ms|fs)',value)
+    match=_FQ_TIME.fullmatch(value)
     if not match:
         raise ValueError('Unsupported FQ-CoDel time representation')
     # Target ipfw us_to_time() prints the literal suffix "fs" for seconds.
-    n=Decimal(match[1])*{'us':1,'ms':1000,'fs':1000000}[match[2]]
-    if n!=n.to_integral_value():
+    scale=_FQ_SCALE[match[3]]
+    whole=int(match[1])*scale
+    fraction=match[2]
+    if not fraction:
+        return whole
+    extra,rem=divmod(int(fraction)*scale,10**len(fraction))
+    if rem:
         raise ValueError('Nonintegral FQ-CoDel time')
-    return int(n)
+    return whole+extra
 
 
 def fq_parameters(live):
     rows=[]
     for signature in live[2]:
         # snapshot_from_text captures the text after the FQ_CODEL prefix.
-        match=re.fullmatch(r'target (\S+) interval (\S+) quantum (\d{1,5}) limit (\d{1,5}) flows (\d{1,5}) (ECN|NoECN)',signature[0])
+        if len(rows)==1 and signature[0]==live[2][0][0]:
+            rows.append(rows[0])
+            continue
+        match=_FQ_TEXT.fullmatch(signature[0])
         if not match:
             raise ValueError('Unsupported FQ-CoDel CLI parameters')
         rows.append(fq_checked((micros(match[1]),micros(match[2]),int(match[6]=='ECN'),
@@ -660,6 +672,7 @@ class FqReader:
         abi.restype=ctypes.c_uint32
         if abi()!=1:
             raise ValueError('FQ-CoDel ABI mismatch')
+        self.local=threading.local()
         self.read=library.asqm_read_fq
         self.read.argtypes=[ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64)]
         self.read.restype=ctypes.c_int
@@ -667,10 +680,22 @@ class FqReader:
     def collect(self,ids):
         if not valid_pair(ids):
             raise ValueError('Invalid selected schedulers')
-        out=(ctypes.c_uint64*12)()
-        if self.read(*ids,out)!=0:
+        # Reuse only private storage. Recheck IDs and query both schedulers
+        # on every call, even when both sets of parameters are identical.
+        local=self.local
+        if not hasattr(local,'out'):
+            local.out=(ctypes.c_uint64*12)()
+            local.view=memoryview(local.out).cast("B")
+            local.last=None
+        out=local.out
+        if self.read(ids[0],ids[1],out)!=0:
             raise ValueError('Native FQ-CoDel read refused')
-        return fq_checked(out[:6]),fq_checked(out[6:])
+        last=local.last
+        if last is not None and local.view==last[0]:
+            return last[1]
+        rows=fq_checked(out[:6]),fq_checked(out[6:])
+        local.last=(bytes(local.view),rows)
+        return rows
 
 
 def queue_parameters(live):
@@ -751,8 +776,10 @@ class ShaperReader:
             rates=(ctypes.c_uint64*2)()
             parameters=(ctypes.c_int64*14)()
             result=self.read(*ids,*queues,rates,parameters)
-        if (result!=0 or
-                not 0<rates[0]<2**32 or not 0<rates[1]<2**32):
+        if result!=0:
+            raise ValueError('Combined shaper observation refused')
+        down,up=rates[0],rates[1]
+        if not 0<down<2**32 or not 0<up<2**32:
             raise ValueError('Combined shaper observation refused')
         # The C ABI commits all outputs together on success. Never skip
         # a dump, a parameter query or the comparison to live rates.
@@ -765,11 +792,18 @@ class ShaperReader:
             if previous is None or previous[0]!=block:
                 queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
                 fq=(fq_checked(extra[0][:6]),fq_checked(extra[0][6:]))
-                self.local.decoded=(memoryview(bytes(block)).cast("Q"),queues,fq)
+                frozen=memoryview(bytes(block)).cast("Q")
             else:
-                _,queues,fq=previous
+                frozen,queues,fq,pair=previous
+                # Reuse the immutable projection only after a successful
+                # batch and equality of all 26 words and both fresh rates.
+                if _pair_only and down==pair[0][0] and up==pair[0][1]:
+                    return pair
+            pair=((down,up),queues,fq)
+            if previous is None or frozen is not previous[0] or pair!=previous[3]:
+                self.local.decoded=(frozen,queues,fq,pair)
             if _pair_only:
-                return (rates[0],rates[1]),queues,fq
+                return pair
             return dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),queues,fq
         result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
                 (queue_checked(parameters[:7]),queue_checked(parameters[7:])))

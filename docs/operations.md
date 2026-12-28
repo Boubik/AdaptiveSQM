@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc10 FQ-CoDel parity and steady load
+
+Keep the RC26 trial running. No installation, runtime switch or service restart is needed to review this branch. Before any future switch repeat stopped acceptance, combined shadow parity, the FQ shadow and WAN load checks with the target FreeBSD headers and ABI. Reject partial data or mismatches.
+
+The combined path retains both inventory dumps and both FQ-CoDel queries. The C fixture exercises the standalone pair reader without opening a socket. A failed operation cannot publish the first scheduler alone. CLI parsing accepts exact integer microseconds, including fractional milliseconds that convert without rounding. The kernel pair and the standalone comparison are separate benchmarks. Run scripts/virtual_inventory_cost.py for synthetic Python CPU costs. Neither benchmark predicts whole-appliance CPU.
+
+At a periodic entry with at least 24 continuous load rounds and three prior route matches, a primed native pair can bring forward the fourth CLI comparison. Only successful parity permits the existing long tier. No additional read credit or elapsed time is granted. In scripts/virtual_flow_cost.py the 650-cycle replay needs 54 CLI ipfw triplets instead of 55, retaining 674 observations and 649 frames. At 3500 steady cycles it saves the same single triplet. The mixed 1000-cycle fixture stays at 72.
+
+A healthy stable native view reaches 15-second GUI spacing after seven qualifying samples and 20 seconds after twenty. An event or departure from the stable class wakes the view. The heartbeat is independent. A 72-hour scripts/virtual_publication_soak.py simulation gave 13464 GUI replacements versus 13824. With --compound it gave 14184 versus 14544. These are synthetic logical replacements, not physical block writes.
+
+Watch comparisons check each adapter CPU cost in microseconds per sample only when traffic is similar and both counters exist. Increases must exceed both 20 percent and 50 microseconds per sample to flag review. These thresholds are diagnostic heuristics and never authorize a rate change.
+
 ### 1.21.0-rc9 short bursts and resource history
 
 Keep RC26 running during development. For offline comparisons run scripts/virtual_flow_cost.py, scripts/virtual_inventory_cost.py and scripts/virtual_publication_soak.py --hours 72 with and without --compound. Before any changeover repeat stopped candidate acceptance, combined shadow parity and WAN load checks on the target FreeBSD build. Stop on mismatch. The native reader has no new write authority. The general decoder still handles flow records and extra queues.

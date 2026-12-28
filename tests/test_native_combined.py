@@ -265,6 +265,24 @@ class CombinedTests(unittest.TestCase):
         adapter.sparse=False
         self.assertTrue(light.Light.route_due(adapter))
 
+    def test_fourth_route_comparison_must_succeed_before_renewal(self):
+        import native_light as light
+        w=Mock(primed=True)
+        a=Mock(window=w,route_matches=3,sparse=True,force_parity=False,recovery=None,
+               native_address=True,stats=None,entry_count=10)
+        a.route_due.return_value=False
+        a.load_route.return_value=False
+        self.assertFalse(light.Light.boundary_route(a,True,prior=24))
+        a.load_route.assert_called_once_with(True)
+        self.assertEqual(a.entry_count,10)
+        a.load_route.return_value=True
+        for obj,key,value in ((w,'primed',False),(w,'reference',None),(w,'shaper',None),
+                              (a,'native_address',False),(a,'route_matches',2),
+                              (a,'recovery',Mock(stage='wan'))):
+            with patch.object(obj,key,value):
+                self.assertTrue(light.Light.boundary_route(a,True,prior=24))
+                a.load_route.assert_called_with(False)
+
     def test_steady_reference_counts_and_sparse_expiry(self):
         from virtual_flow_cost import periodic,references
         self.assertEqual(references(True,3)['cli_triplets'],35)
@@ -274,7 +292,7 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (20,649,674,55,0))
+                         (20,649,674,54,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -713,6 +731,32 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             reader.collect((True,20),queues)
         self.assertEqual(len(seen),4)
+
+    def test_pair_only_projection_reused_only_after_all_fields_match(self):
+        lib=Mock()
+        lib.asqm_batch_abi.return_value=2
+        rates=[155000000,30000000]
+        fq=list(ROW*2)
+        def read(a,b,c,d,r,q,f,*rest):
+            r[:]=rates
+            q[:]=QUEUE_ROW*2
+            f[:]=fq
+            return 0
+        lib.asqm_read_batch=read
+        reader=combined.BatchReader(lib)
+        def poll():
+            return reader.collect((10,20),(100,200),_pair_only=True)
+        pair=poll()
+        self.assertIs(poll(),pair)
+        for i in (0,1):
+            rates[i]+=1
+            self.assertEqual(poll()[0],tuple(rates))
+            self.assertEqual(pair[0],(155000000,30000000))
+        fq[6]+=1
+        self.assertEqual(poll()[2][1][0],5001)
+        rates[0]=0
+        with self.assertRaises(ValueError):
+            poll()
 
     def test_batch_guard_checks_each_fresh_result(self):
         from native_counter_source import ShaperGuard

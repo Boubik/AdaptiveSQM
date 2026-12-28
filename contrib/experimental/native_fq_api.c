@@ -37,8 +37,14 @@ fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6]
         ep->par[4]<1 || ep->par[4]>20480 ||
         ep->par[5]<1 || ep->par[5]>65536)
         return -1;
-    for (unsigned i=0;i<6;++i)
-        out[i]=(uint64_t)ep->par[i];
+    /* Positive bounded values have the same object representation in
+     * signed and unsigned 64-bit slots. Avoid a field conversion loop
+     * on that ABI, retaining the conversion for narrower kernel slots. */
+    if (sizeof(ep->par[0])==sizeof(*out))
+        memcpy(out,ep->par,6*sizeof(*out));
+    else
+        for (unsigned i=0;i<6;++i)
+            out[i]=(uint64_t)ep->par[i];
     return 0;
 }
 
@@ -53,12 +59,17 @@ EXPORT int fixture_fq(const unsigned char *buf,size_t len,uint32_t id,uint64_t o
     memcpy(&ep,buf,sizeof(ep));
     return fq_decode(&ep,len,id,out);
 }
-#else
+#endif
+#if !defined(ASQM_FQ_FIXTURE) || defined(ASQM_FQ_IO_FIXTURE)
+static inline int fq_pair_valid(uint32_t first,uint32_t second)
+{
+    return first && second && first!=second && first<DN_MAX_ID && second<DN_MAX_ID;
+}
+
 /* Caller owns staging. Never expose a partial pair. */
 static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
 {
-    if (!out || !first || !second || first==second ||
-        first>=DN_MAX_ID || second>=DN_MAX_ID)
+    if (fd<0 || !out || !fq_pair_valid(first,second))
         return -1;
     uint32_t ids[2]={first,second};
     for (unsigned i=0;i<2;++i) {
@@ -78,11 +89,13 @@ static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
 
 EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
 {
+    if (!out || !fq_pair_valid(first,second))
+        return -1;
     int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
     if (fd<0)
         return -1;
     uint64_t rows[12];
-    int result=out ? read_fq_fd(fd,first,second,rows) : -1;
+    int result=read_fq_fd(fd,first,second,rows);
     if (!result)
         memcpy(out,rows,sizeof(rows));
     close(fd);

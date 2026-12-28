@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
 from test_setup import config,Q1,P1,Q2,P2
 from test_native_combined import QUEUE_ROW,ROW
+from test_native_fq import LIVE as FQ_LIVE
 import native_counter_source as native
 import adaptive_sqm as sqm
 
@@ -48,6 +49,20 @@ def measure():
     runs=timeit.repeat(hot_read,number=20000,repeat=7,timer=time.process_time)
     result['warm_dummynet']=dict(cpu_us=round(statistics.median(runs)*50,3),
                                  retained_bytes=retained,peak_bytes=peak)
+    # Exercise exact CLI parsing and warm pair decoding independently.
+    # No socket or kernel wait is included in these CPU observations.
+    def fq_read(a,b,out):
+        out[:]=ROW*2
+        return 0
+    lib.asqm_fq_abi.return_value=1
+    lib.asqm_read_fq=fq_read
+    adapter=native.FqReader(lib)
+    for name,fn in [('fq_cli',lambda:native.fq_parameters(FQ_LIVE)),
+                    ('fq_fixture',lambda:adapter.collect((10,20)))]:
+        if fn()!=(ROW,ROW):
+            raise ValueError('Invalid FQ fixture')
+        runs=timeit.repeat(fn,number=5000,repeat=7,timer=time.process_time)
+        result[name+'_us']=round(statistics.median(runs)*200,3)
     for key,text in [('blob','a'*1200000),('list','non-reference,'*85000)]:
         data=config(extra=f'<plugin>{text}, {Q1}, {P1}</plugin>')
         def check():

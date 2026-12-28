@@ -33,6 +33,39 @@ class FqTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fq.cli_parameters((LIVE[0],LIVE[1],((text,'100'),(TEXT,'200'))))
 
+    def test_exact_fractional_units_and_asymmetric_queues(self):
+        for value,expected in [('1.000001fs',1000001),('5.001000ms',5001),('9.000000us',9)]:
+            self.assertEqual(fq.micros(value),expected)
+        for value in ('0.000001ms','1.000001us','1.ms','1.0ms '):
+            with self.assertRaises(ValueError):
+                fq.micros(value)
+        other=TEXT.replace('5ms','5.001ms').replace('ECN','NoECN')
+        self.assertEqual(fq.cli_parameters((*LIVE[:2],((TEXT,'100'),(other,'200')))),
+                         (ROW,(5001,100000,0,1492,1024,1024)))
+
+    def test_cached_decode_still_observes_every_change_and_io_failure(self):
+        lib=Mock()
+        lib.asqm_fq_abi.return_value=1
+        values=list(ROW+ROW)
+        def read(first,second,out):
+            out[:]=values
+            return 0
+        lib.asqm_read_fq.side_effect=read
+        reader=fq.FqReader(lib)
+        before=reader.collect((10,20))
+        self.assertIs(reader.collect((10,20)),before)
+        for i in range(12):
+            values[i]=fq.BOUNDS[i%6][1]+1
+            with self.assertRaises(ValueError):
+                reader.collect((10,20))
+            values[i]=ROW[i%6]
+        values[6]+=1
+        self.assertEqual(reader.collect((10,20))[1][0],5001)
+        lib.asqm_read_fq.side_effect=lambda *args:-1
+        with self.assertRaises(ValueError):
+            reader.collect((10,20))
+        self.assertEqual(lib.asqm_read_fq.call_count,16)
+
     def test_wrapper_and_pair_validation(self):
         lib=Mock()
         lib.asqm_fq_abi.return_value=1

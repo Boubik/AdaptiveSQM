@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc10 — development candidate
+
+* Validate the FQ-CoDel pair before opening a raw descriptor. Exercise both kernel reply positions, short replies, wrong schedulers, failed queries and descriptor cleanup with a socket-free C fixture. Keep exact integer microseconds for CLI verification.
+* Reuse an immutable batch projection only after the fresh two rates and 26 parameter words match. Move the fourth CLI route check to an eligible periodic entry during sustained load. Preserve the independent rule, route and transaction deadlines.
+* Coalesce stable GUI reports earlier within the same 20-second ceiling. Avoid redundant rate copies and cumulative wait-time maps on history-only samples. Keep every accepted sample and preserve heartbeat, archive and recovery schedules.
+* Flag material increases in per-sample CPU for native route, shaper and echo adapters on comparable watches.
+
 ## 1.21.0-rc9 — development candidate
 
 * Decode exact two-flowset Dummynet replies with the same bounded record checks as general dumps. Reuse invocation arguments per thread and selected pair. Query the kernel every time.

@@ -182,7 +182,7 @@ if __name__=='__main__':
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
     if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=674 or
-            boundary['paired']!=20 or boundary['cli_triplets']!=55):
+            boundary['paired']!=20 or boundary['cli_triplets']!=54):
         raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
