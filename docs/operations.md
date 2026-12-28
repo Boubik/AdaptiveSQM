@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc14 sustained trial
+
+Use the stopped compatibility and candidate checks below only after the existing watch ends.
+On the fast native path, ten continuous load rounds allow a CLI reference age below 15 seconds instead of ten.
+The route budget then permits 14 intervening entries. The shaper still permits at most 19 intermediate reads after warmup.
+Fresh native route, address, rule, queue, rate and scheduler verification continues. This increases the time before
+a CLI-only discrepancy can be detected. Mode changes, gaps and quorum loss reset warmup. Write and recovery checks stay strict.
+Check the overview for combined route and IPFW calls per minute and their share of all external commands.
+Compare matched watches with --compare-watches on stdin. Broker p95 RSS growth over 15 percent now triggers review.
+
+After six healthy telemetry-only samples of the same demand class with raw excess below 6 ms and filtered excess below 3 ms,
+the intermediate publication interval is six seconds. Quieter samples use the existing twelve-second policy.
+A class change, lost response or threshold crossing wakes the intermediate publisher. The control loop still receives every valid sample.
+The offline publication fixture spends long stretches at 4 ms raw and 2 ms filtered. Its savings do not predict device writes.
+Run scripts/virtual_native_load.py and scripts/virtual_publication_soak.py --hours 72 for offline coverage.
+
 ### 1.20.0-rc13 measurement trial
 
 Use the stopped compatibility check below after the existing watch ends. Inspect combined reads before enabling native measurements.

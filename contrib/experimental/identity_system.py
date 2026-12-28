@@ -148,7 +148,7 @@ def parse_config(data):
     # Shared bounded parser for trusted local configuration. No DTD or entity
     # expansion, and no config contents in diagnostics.
     if (type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data or
-            b'<!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
+            b'!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise IdentitySourceError('xml_unsupported')
     try:
         # Feed large documents in bounded chunks through ElementTree.

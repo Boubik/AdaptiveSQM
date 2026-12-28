@@ -143,10 +143,15 @@ class RuleWindow:
         self.left=0
         self.primed=False
         self.until=0.
+        self.checked_at=None
 
-    def observe(self,persistent):
+    def observe(self,persistent,*,sustained=False):
         now=self.clock()
-        check=not self.left or not 0<self.until-now<=10
+        # Extend only a primed full native pair during continuous load.
+        # Keep the original timestamp and count cap across mode changes.
+        age=now-self.checked_at if self.checked_at is not None else -1
+        bound=15 if sustained and self.shaper is not None and self.primed else 10
+        check=not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
         if check:
@@ -177,9 +182,10 @@ class RuleWindow:
             # Store only selected CLI lines. No unrelated firewall text.
             self.anchor=(live,refs,rows,'\n'.join(shaping))
             # After a second matching native + CLI reference allow burst
-            # reads inside the SAME ten-second bound. No time extension.
+            # reads. The count cap is independent of the time limit.
             self.left=19 if self.shaper is not None and self.reference is not None and self.primed else 9
             self.primed=True
+            self.checked_at=now
             self.until=now+10
         else:
             if self.shaper is None:
@@ -312,6 +318,8 @@ class Light:
         self.address_anchor=None
         self.path_key=None
         self.route_reference=None
+        self.load_streak=0
+        self.last_load_end=None
         self.parsed_address=None
         self.entry_count=0
         self.fuse_next=None
@@ -392,14 +400,16 @@ class Light:
         finally:
             self.account_cpu('echo_cpu_us',start)
 
-    def route_due(self):
+    def route_due(self,*,sustained=False):
         now=self.counter.clock()
-        return (self.route_reference is None or self.entry_count>=9 or
-                not 0<=now-self.route_reference<10)
+        limit=15 if sustained else 10
+        return (self.route_reference is None or self.entry_count>=limit-1 or
+                not 0<=now-self.route_reference<limit)
 
     def boundary_route(self,entry):
         # Only non-forced, compact, read-only polls. Bound both elapsed
         # time and observation count between independent CLI comparisons.
+        self.load_streak=0
         verify=entry and self.route_due()
         if not self.load_route(verify):
             return False
@@ -478,6 +488,7 @@ class Light:
             return False
 
     def verify_light_path(self):
+        self.load_streak=0
         # Only telemetry from a bracketed counter read reaches this path.
         # Always query every destination. Only the CLI cross-check is spaced.
         now=self.counter.last_read_at
@@ -512,7 +523,10 @@ class Light:
         # A recent CLI comparison of the same paths in another mode
         # can cover this entry. Counter cadence remains independent.
         shared=self.sparse and self.native_address
-        route_check=self.force_parity or (self.route_due() if shared else verify)
+        if (not shared or self.force_parity or self.last_load_end is None or
+                not 0<=now-self.last_load_end<=2.5):
+            self.load_streak=0
+        route_check=self.force_parity or (self.route_due(sustained=self.load_streak>=10) if shared else verify)
         # On reference rounds CLI follows route verification and the
         # upper guard is a new read. Fast intermediate rounds use the
         # fused counter directly, with both route boundaries still required.
@@ -576,7 +590,7 @@ class Light:
             if rates is not None and self.window.anchor is not None:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
                     self.window.left=0
-            live=self.window.observe(reader.measurement_persistent)
+            live=self.window.observe(reader.measurement_persistent,sustained=self.load_streak>=10)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)
@@ -601,6 +615,8 @@ class Light:
     def finish_load(self):
         if not self.load_route():
             return False
+        self.last_load_end=self.counter.clock()
+        self.load_streak=min(10,self.load_streak+1)
         self.load_count+=1
         if self.stats is not None:
             self.stats['load_rounds']+=1

@@ -110,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr><th>Route + IPFW calls/min (session)</th><td id="asqm-pair-minute">—</td><th>Share of external calls</th><td id="asqm-pair-share">—</td></tr>
                     <tr id="asqm-coverage" hidden><th>Native shaper reads without CLI (%)</th><td id="asqm-coverage-shaper">—</td><th>Boundary route sets without CLI (%)</th><td id="asqm-coverage-route">—</td></tr>
                     <tr id="asqm-boundary-detail" hidden><th>Boundary route commands avoided</th><td id="asqm-boundary-saved">—</td><th>IPFW commands avoided vs full CLI</th><td id="asqm-shaper-saved">—</td></tr>
                     <tr id="asqm-byte-detail" hidden><th>Broker JSON + history (MiB/h)</th><td id="asqm-byte-rate">—</td><th>Largest payload source (session)</th><td id="asqm-byte-source">—</td></tr>
@@ -459,6 +460,11 @@ $(function () {
         var rates=d.command_rates, names=["ping","netstat","route","ifconfig","ipfw"];
         $("#asqm-command-rates").text(rates && names.every(function(k){return numeric(rates[k]) && rates[k]>=0;}) ?
             names.map(function(k){return k+" "+fmt(rates[k]);}).join(" · ") : "—");
+        var validRates=rates && names.every(function(k){return numeric(rates[k]) && rates[k]>=0;});
+        var pair=validRates ? rates.route+rates.ipfw : 0;
+        var total=validRates ? names.reduce(function(sum,k){return sum+rates[k];},0) : 0;
+        $("#asqm-pair-minute").text(validRates ? fmt(pair*60) : "—");
+        $("#asqm-pair-share").text(total>0 ? fmt(100*pair/total)+"%" : "—");
         var times=d.command_mean_ms;
         $("#asqm-command-time").text(times && names.some(function(k){return numeric(times[k]);}) ?
             names.map(function(k){return k+" "+fmt(times[k]);}).join(" · ") : "—");
@@ -490,13 +496,15 @@ $(function () {
         var pathOk=loadOk && Number.isSafeInteger(shared) && shared>=0 && Number.isSafeInteger(light.light_route_sets) && Number.isSafeInteger(light.light_cli_sets) &&
             light.light_cli_sets>=0 && light.light_cli_sets<=light.light_route_sets &&
             light.light_route_sets<=light.checks && shared+light.light_cli_sets<=light.light_route_sets &&
-            light.light_route_sets<=3*(light.light_cli_sets+shared);
+            light.light_route_sets<=3*(light.light_cli_sets+shared)+
+                (Number.isSafeInteger(light.address_reads)?2*Math.max(0,light.light_cli_sets+shared-1):0);
         var addressOk=pathOk && Number.isSafeInteger(light.address_reads) && Number.isSafeInteger(light.address_references) &&
             light.address_references>=0 && light.address_references<=light.address_reads;
         var fusedOk=addressOk && Number.isSafeInteger(light.fused_reads) && light.fused_reads>=0 &&
             light.fused_reads<=Math.min(light.address_reads,light.reads);
         var fastOk=fusedOk && Number.isSafeInteger(light.rule_reads) && Number.isSafeInteger(light.rule_checks) &&
-            light.rule_checks>=0 && light.rule_checks<=light.rule_reads && light.rule_reads<=10*light.rule_checks &&
+            light.rule_checks>=0 && light.rule_checks<=light.rule_reads && light.rule_reads<=10*light.rule_checks+
+                Math.min(Number.isSafeInteger(light.shaper_fast_reads)?light.shaper_fast_reads:0,10*Math.max(0,light.rule_checks-1)) &&
             Number.isSafeInteger(light.load_references) && light.load_references>=0 && light.load_references<=light.checks;
         var boundaries=fastOk && ["route_entries","route_exits","route_entry_checks","shaper_fast_reads"].every(function(k){
             return Number.isSafeInteger(light[k]) && light[k]>=0;

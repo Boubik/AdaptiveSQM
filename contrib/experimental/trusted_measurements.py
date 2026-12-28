@@ -544,6 +544,8 @@ class Collector:
             and adapter.load_enabled is True and adapter.address_anchor is not None
             and adapter.route_reference is not None and rates==rates_before
             and self.last_full is not None)
+        if adapter is not None and not load:
+            adapter.load_streak=0
         mixed_exit=native_boundary and self.transition_ready()
         if not light:
             # Re-read counters inside the route/source bracket on load.
@@ -636,10 +638,14 @@ class Collector:
             elif self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed during idle observation')
         elif load:
+            if not quorum:
+                self.native_light.load_streak=0
             if self._state(rates,route_before=False,route_after=False,load_adapter=self.native_light) is False:
                 return self.reject_load(rates,old)
             if not self.native_light.finish_load():
                 return self.reject_load(rates,old)
+            if not quorum:
+                self.native_light.load_streak=0
             if self.reader.sources()!=self.reader.source:
                 raise ValueError('Measurement source changed after native observation')
         elif single or self.compact_poll:

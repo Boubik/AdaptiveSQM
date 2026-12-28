@@ -435,6 +435,26 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(p.metrics_replacements,10)
             self.assertEqual(p.steady_samples,0)
 
+    def test_mild_telemetry_budget_and_wakeup(self):
+        for change in (dict(raw_excess_ms=6.),dict(excess_ms=3.),dict(low_demand_observation=True),
+                       dict(full_observation=True),dict(probe_replies_ms=[10.,None,12.])):
+            self.clock=0.
+            p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            p.light_stats['state']='active'
+            for i in range(60):
+                self.clock=float(i)
+                row=sample(sequence=i+1,full_observation=False,probe_replies_ms=[10.,11.,12.],
+                           raw_excess_ms=4.,excess_ms=2.)
+                self.publish(row)
+                p.progress()
+                self.assertLessEqual(self.clock-p.last_metrics,6)
+            self.assertLessEqual(p.metrics_replacements,13)
+            before=p.metrics_replacements
+            self.clock+=.1
+            self.publish(dict(row,sequence=61,**change))
+            self.assertEqual(p.metrics_replacements,before+1)
+
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):
             row=sample(sequence=seq,traffic_mbps=[.1,.1],full_observation=False,

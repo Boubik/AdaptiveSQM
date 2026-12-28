@@ -84,6 +84,43 @@ class CombinedTests(unittest.TestCase):
         mgr.close()
         self.assertTrue(a.closed)
 
+    def test_sustained_native_rechecks(self):
+        import native_light as light
+        from virtual_native_load import replay
+        row=replay(count=400,sparse=True)
+        self.assertEqual((row['controller_frames'],row['fallbacks'],row['route_sets']),(399,0,738))
+        self.assertLess(row['simulated_cli_route_calls'],114)
+        rules,shaper,fq=Mock(),Mock(),Mock()
+        rules.inventory=(shaper,fq)
+        rules.collect.return_value=RULE_ROWS
+        data=native(0,0)
+        shaper.collect.return_value=(data['rates'],data['queues'])
+        fq.collect.return_value=data['fq']
+        window=light.RuleWindow(rules,IFACE,None,lambda:t)
+        listings=(LIVE,DOWN+chr(10)+UP,({},LIVE))
+        with patch.object(light.sqm,'BINDING',{}), patch.object(light.sqm,'IFACE',IFACE), patch.object(
+                light.sqm,'_measurement_reference',return_value=listings) as ref, patch.object(
+                light.sqm,'_revalidate_measurement',return_value=LIVE):
+            for t in range(60):
+                self.assertEqual(window.observe(None,sustained=t>=10),LIVE)
+            self.assertEqual((ref.call_count,rules.collect.call_count,shaper.collect.call_count),(5,60,60))
+            t=65
+            window.observe(None,sustained=False)
+            self.assertEqual(ref.call_count,6)
+            t=58
+            window.observe(None,sustained=True)
+            self.assertEqual(ref.call_count,7)
+
+    def test_reference_projection_accepts_warm_series_only(self):
+        import native_light as light
+        row=dict(rounds=10,reads=20,checks=10,fallbacks=0,state='active',load_rounds=0,
+                 route_sets=0,light_route_sets=8,light_cli_sets=2,address_reads=10,address_references=2)
+        def project(**diff):
+            return light.sqm.project_native_light(dict(native_light=dict(row,**diff)))
+        self.assertIsNotNone(project())
+        self.assertIsNone(project(light_route_sets=9))
+        self.assertIsNone(project(light_cli_sets=1,light_route_sets=4))
+
     def test_light_reference_limits_and_clock_reset(self):
         import native_light as light
         adapter=Mock(sparse=True,native_address=True,light_verified=0,light_reference_at=None,

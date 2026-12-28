@@ -883,6 +883,8 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(costs['output_blocks_per_hour'],60)
         self.assertEqual(costs['output_blocks_per_1000_samples'],16.667)
         comparison=trial.compare_watches(out,out)
+        self.assertEqual(comparison['before']['broker_rss_p95_kib'],10000)
+        self.assertEqual(comparison['delta']['broker_rss_peak_kib'],0)
         self.assertEqual(comparison['delta']['ipfw_calls_per_minute'],0)
         self.assertEqual(comparison['before']['route_calls_per_minute'],60)
         self.assertEqual(comparison['delta']['broker_bytes_per_sample'],0)

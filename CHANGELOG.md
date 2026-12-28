@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc14 — development candidate
+
+* Space redundant CLI comparisons under sustained native load. Retain every native lookup, the full write path, forced checks and fallback.
+* Align GUI and Python diagnostics with warm shaper and light path budgets. Show combined route/IPFW call rates and command share.
+* Coalesce mildly elevated stable telemetry, keep immediate wakeups and retain minute history. Compare watch RSS peaks and p95.
+* Share bounded XML parsing for setup and shaper verification. Avoid unnecessary declaration searches and UUID splitting.
+
 ## 1.20.0-rc13 — development candidate
 
 * Reuse thread-local Dummynet output arrays and immutable decoded parameters on exact equality. Keep all four native queries and fresh rates.

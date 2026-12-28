@@ -1205,6 +1205,20 @@ def compare_watches(first,second):
         costs=row.get('watch_costs',{})
         if type(costs) is not dict:
             raise ValueError('Invalid watch costs')
+        resources=row.get('resources',{})
+        if type(resources) is not dict:
+            raise ValueError('Invalid resource summary')
+        for role in ('broker','supervisor'):
+            resource=resources.get(role,{})
+            if type(resource) is not dict:
+                raise ValueError('Invalid process summary')
+            if 'rss_kib' in resource:
+                rss=resource['rss_kib']
+                if type(rss) is not dict:
+                    raise ValueError('Invalid RSS summary')
+                for field in ('p95_kib','peak'):
+                    if field in rss:
+                        values[role+'_rss_'+('peak_kib' if field=='peak' else field)]=rss[field]
         if 'command_calls_per_minute' in costs:
             calls=costs['command_calls_per_minute']
             if type(calls) is not dict or set(calls)!=set(COMMANDS):
@@ -1244,7 +1258,7 @@ def compare_watches(first,second):
         abs(x-y)>max(1,.15*max(x,y)) for x,y in zip(*workloads)) else 'similar')
     regressions=[]
     for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
-                'broker_payload_mib_per_hour','tracked_mib_per_hour'):
+                'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib'):
         if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
             regressions.append(key)
     if b['samples_per_minute']<.9*a['samples_per_minute']:

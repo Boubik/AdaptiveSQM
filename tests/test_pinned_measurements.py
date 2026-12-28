@@ -252,6 +252,15 @@ class ScopedProjectionTests(unittest.TestCase):
             sqm.runtime_shaper_scope(self.base,None)
 
 
+    def test_external_uuid_and_declaration_checks(self):
+        key=self.projection['pipes'][0]['uuid']
+        for text in ('  '+key.upper()+' ', 'other, '+key+', end'):
+            data=self.base.replace(b'<system/>',('<system><ref>'+text+'</ref></system>').encode())
+            self.assertIn(key,sqm.persistent_shaper(data)['external_target_references'])
+        for bad in (b'<!DOCTYPE opnsense>',b'<!ENTITY foo "x">',b'\x00'):
+            with self.assertRaisesRegex(ValueError,'Unsupported'):
+                sqm.persistent_shaper(bad+self.base)
+
     def test_scoped_projection_parses_xml_once(self):
         with patch.object(sqm.ET,'fromstring',wraps=sqm.ET.fromstring) as parser:
             digest,projection=sqm.runtime_shaper_scope(self.base,self.binding)

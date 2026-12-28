@@ -210,7 +210,8 @@ class Publisher:
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
-        self.steady_samples=self.quiet_samples=self.light_samples=0
+        self.mild_kind=None
+        self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
         self.light_stats=dict(state='cli',rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
         self.recovery_noted=False
 
@@ -279,6 +280,20 @@ class Publisher:
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
         interval=12 if max(self.quiet_samples,self.light_samples)==3 else self.metrics_interval
+        # Moderately elevated but stable telemetry still needs a faster
+        # refresh than idle. Never defer loss, transitions or a spike.
+        mild=(not calm and not low and self.metrics_interval==2 and healthy and
+              row['probe_quality'] and row['baseline_ready'] and row.get('full_observation') is False and
+              self.light_stats['state']=='active' and row['raw_excess_ms'] is not None and
+              row['raw_excess_ms']<6 and row['excess_ms'] is not None and row['excess_ms']<3)
+        kind=row.get('low_demand_observation',False) if mild else None
+        wake=wake or (self.mild_samples==6 and self.mild_kind!=kind)
+        if self.mild_kind!=kind:
+            self.mild_samples=0
+        self.mild_kind=kind
+        self.mild_samples=min(6,self.mild_samples+1) if mild else 0
+        if self.mild_samples==6:
+            interval=6
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -470,7 +485,7 @@ class Publisher:
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
-            self.steady_samples=self.quiet_samples=self.light_samples=0
+            self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
             self.last_metrics=-math.inf
         else:
             raise ValueError('Invalid pause outcome')
@@ -515,7 +530,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
-        self.steady_samples=self.quiet_samples=self.light_samples=0
+        self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         if self.paused:
@@ -534,7 +549,7 @@ class Publisher:
         now=self.clock()
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=12 if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3 else 5
+        spacing=12 if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3 else (6 if self.mild_samples==6 else 5)
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

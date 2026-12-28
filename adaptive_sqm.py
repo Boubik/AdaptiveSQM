@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc13: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc14: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc13"
+VERSION = "1.20.0-rc14"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -589,7 +589,7 @@ CONFIG_LIMIT = 32 * 1024 * 1024
 
 def _parse_shaper_config(data):
     """Parse bounded configuration once, rejecting unsupported XML."""
-    if len(data)>CONFIG_LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
+    if len(data)>CONFIG_LIMIT or b'\x00' in data or (b'!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
         raise ValueError('Unsupported or oversized configuration XML')
     try:
         root=ET.fromstring(data)
@@ -658,14 +658,17 @@ def _persistent_shaper_tree(root):
     if not targets:
         result['external_target_references']=[]
         return result
-    internal={id(n) for n in model.iter()}
+    internal=set(model.iter())
     external=set()
     for node in root.iter():
         # UUIDs have hyphens and exactly 36 characters. Avoid splitting and
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
-        if text and len(text)>=36 and '-' in text and id(node) not in internal:
-            if ',' not in text and len(text.strip())!=36:
+        if text and len(text)>=36 and '-' in text and node not in internal:
+            if ',' not in text:
+                candidate=text.strip()
+                if len(candidate)==36 and candidate.lower() in targets:
+                    external.add(candidate.lower())
                 continue
             for part in text.split(','):
                 candidate=part.strip()
@@ -827,14 +830,7 @@ def read_persistent(config_path='/conf/config.xml'):
 
 def creation_context(data, logical, physical):
     """Conservative blank-firewall check. No raw config is returned."""
-    if len(data)>CONFIG_LIMIT or b'\x00' in data or re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I):
-        raise ValueError('Unsupported or oversized configuration XML')
-    try:
-        root=ET.fromstring(data)
-    except ET.ParseError as exc:
-        raise ValueError('Invalid configuration XML') from exc
-    if root.tag!='opnsense':
-        raise ValueError('Not an OPNsense configuration')
+    root=_parse_shaper_config(data)
     if not re.fullmatch(r'[A-Za-z0-9_]{1,32}',logical) or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',physical):
         raise ValueError('Invalid interface identity')
     models=root.findall('./OPNsense/TrafficShaper')
@@ -2843,7 +2839,9 @@ def project_native_light(row):
             'light_shared_sets' in value and value['light_shared_sets']>min(
                 value.get('light_route_sets',0)-value.get('light_cli_sets',0),
                 value.get('address_references',0)-value.get('light_cli_sets',0)) or
-            3*(value.get('light_cli_sets',0)+value.get('light_shared_sets',0))<value.get('light_route_sets',0) or
+            value.get('light_route_sets',0)>3*(value.get('light_cli_sets',0)+value.get('light_shared_sets',0))+
+                (2*max(0,value.get('light_cli_sets',0)+value.get('light_shared_sets',0)-1)
+                 if 'address_reads' in value else 0) or
             value.get('load_rounds',0)>value['rounds'] or
             value.get('load_rounds',0)*2>value.get('route_sets',0) or
             value['checks']*2>value['reads'] or value['rounds']>value['reads'] or
