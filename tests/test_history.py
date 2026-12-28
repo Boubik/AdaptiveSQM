@@ -14,6 +14,16 @@ def sample(ts=1):
         subprocess_calls_total={'ipfw':12},secret='not stored')
 
 class HistoryTests(unittest.TestCase):
+    def test_read_history_shares_only_immutable_tags_within_read(self):
+        with tempfile.TemporaryDirectory() as state:
+            for n in range(3):
+                sqm.append_history(state,sample(n))
+            rows=sqm.read_history(state,3)
+            self.assertIs(rows[0]['profile'],rows[1]['profile'])
+            rows[0]['limit_mbps'][0]=1
+            self.assertEqual(rows[1]['limit_mbps'],[200,41])
+            self.assertEqual(sqm.read_history(state,3)[0]['limit_mbps'],[200,41])
+
     def test_atomic_cleanup_only_on_unsuccessful_replace(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'data.json'

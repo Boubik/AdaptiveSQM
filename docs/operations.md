@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc11 Dummynet and archive costs
+
+Keep the RC26 trial and checkout unchanged. This branch is for offline review. Before deployment repeat stopped acceptance and native parity checks on the target. The flow benchmark uses a synthetic record size, so 32768 fixture flows do not imply that many FreeBSD records fit in the bounded kernel reply. The C reader keeps the same inventory limits, queue ownership and FQ checks. A different record type returns control to the enclosing parser. There is no new write authority or extension of CLI reference deadlines.
+
+Run scripts/virtual_inventory_cost.py to exercise a late distinct target after 20000 duplicates. Only complete consecutive comma-delimited duplicates are skipped during set projection. The XML still undergoes complete parsing. The history tag pool is private to one read and capped at 32 short strings.
+
+Run scripts/virtual_history_cost.py for a synthetic day. RC10 wrote 2098166 logical archive bytes in 32 replacements. RC11 wrote 1580074 in 24, with the same final size and coverage. Continuous isolated operation now holds up to 59 pending minute records between batches instead of 44. This increases pending memory and potential long-range gaps on abrupt termination. Day changes and verified clean stops flush pending history. Recent minute records and recovery persistence are unchanged.
+
+Run scripts/virtual_publication_soak.py --hours 72 alone, with --compound, and with --recoveries. The latter injects adapter state changes after overlapping WAN, lock and reload pauses and checks immediate publication. It exercises the publisher, not kernel recovery. Regular and compound runs preserved 4248 and 3888 archived minutes respectively. For similar workloads the watch comparison flags increases above both 20 percent and 0.25 MiB/hour per broker sink or 10 output operations per 1000 samples per role. Missing counters are excluded. Neither measure represents physical device bytes.
+
 ### 1.21.0-rc10 FQ-CoDel parity and steady load
 
 Keep the RC26 trial running. No installation, runtime switch or service restart is needed to review this branch. Before any future switch repeat stopped acceptance, combined shadow parity, the FQ shadow and WAN load checks with the target FreeBSD headers and ABI. Reject partial data or mismatches.

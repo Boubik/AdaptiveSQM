@@ -64,6 +64,23 @@ next(const unsigned char *buf,size_t len,size_t off,struct dn_id *h)
  * Leave the first non-flow record to the normal bounded decoder. */
 _Static_assert(sizeof(struct dn_flow)<=UINT16_MAX,"flow too large for dn_id");
 _Static_assert(sizeof(struct dn_flow)>=sizeof(struct dn_id),"short flow header");
+static inline uint32_t
+flow_diff8(const unsigned char *p,uint32_t expected)
+{
+    const size_t stride=sizeof(struct dn_flow);
+    uint32_t a,b,c,d,e,f,g,h;
+    memcpy(&a,p,sizeof(a));
+    memcpy(&b,p+stride,sizeof(b));
+    memcpy(&c,p+2*stride,sizeof(c));
+    memcpy(&d,p+3*stride,sizeof(d));
+    memcpy(&e,p+4*stride,sizeof(e));
+    memcpy(&f,p+5*stride,sizeof(f));
+    memcpy(&g,p+6*stride,sizeof(g));
+    memcpy(&h,p+7*stride,sizeof(h));
+    return (a^expected)|(b^expected)|(c^expected)|(d^expected)|
+           (e^expected)|(f^expected)|(g^expected)|(h^expected);
+}
+
 static int
 flow_run(const unsigned char *buf,size_t len,size_t *offset)
 {
@@ -77,7 +94,7 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     if (buf[off+offsetof(struct dn_id,type)]!=DN_FLOW &&
         sizeof(((struct dn_id *)0)->type)==1)
         return 0;
-    /* Check eight complete flow headers per iteration. A different type
+    /* Check sixteen complete flow headers per iteration. A different type
      * could start a new scheduler, so leave the whole group to the scalar
      * decoder on any mismatch. No aligned loads from kernel storage. */
     const size_t stride=sizeof(struct dn_flow);
@@ -91,42 +108,18 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     uint32_t expected,mask;
     memcpy(&expected,&pattern,sizeof(expected));
     memcpy(&mask,&fields,sizeof(mask));
-    while (packed && len-off>=8*stride) {
-        uint32_t a,b,c,d,e,f,g,h;
-        memcpy(&a,buf+off,sizeof(a));
-        memcpy(&b,buf+off+stride,sizeof(b));
-        memcpy(&c,buf+off+2*stride,sizeof(c));
-        memcpy(&d,buf+off+3*stride,sizeof(d));
-        memcpy(&e,buf+off+4*stride,sizeof(e));
-        memcpy(&f,buf+off+5*stride,sizeof(f));
-        memcpy(&g,buf+off+6*stride,sizeof(g));
-        memcpy(&h,buf+off+7*stride,sizeof(h));
-        if (((a^expected)|(b^expected)|(c^expected)|(d^expected)|
-             (e^expected)|(f^expected)|(g^expected)|(h^expected))&mask)
-            break;
-        off+=8*stride;
-    }
-    /* Short runs and the remainder of an eight-row group. Recheck
-     * scalarly on any mismatch, including a valid new object boundary. */
-    if (packed && len-off>=4*stride) {
-        uint32_t a,b,c,d;
-        memcpy(&a,buf+off,sizeof(a));
-        memcpy(&b,buf+off+stride,sizeof(b));
-        memcpy(&c,buf+off+2*stride,sizeof(c));
-        memcpy(&d,buf+off+3*stride,sizeof(d));
-        if (!(((a^expected)|(b^expected)|(c^expected)|(d^expected))&mask))
-            off+=4*stride;
-    }
-    /* A short pair is common after removing the full groups. Check both
-     * only inside complete strides, and retain scalar boundary validation. */
-    if (packed && len-off>=2*stride) {
-        uint32_t first,second;
-        memcpy(&first,buf+off,sizeof(first));
-        memcpy(&second,buf+off+stride,sizeof(second));
-        if (!(((first^expected)|(second^expected))&mask))
-            off+=2*stride;
-    }
     if (packed) {
+        while (len-off>=16*stride) {
+            uint32_t first=flow_diff8(buf+off,expected);
+            uint32_t second=flow_diff8(buf+off+8*stride,expected);
+            if ((first|second)&mask)
+                break;
+            off+=16*stride;
+        }
+        /* At a group boundary, only consume a complete matching prefix.
+         * Leave the first different type to the enclosing parser. */
+        if (len-off>=8*stride && !(flow_diff8(buf+off,expected)&mask))
+            off+=8*stride;
         while (len-off>=sizeof(struct dn_id)) {
             uint32_t word;
             memcpy(&word,buf+off,sizeof(word));

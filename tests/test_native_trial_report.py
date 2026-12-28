@@ -860,6 +860,17 @@ class TrialReportTests(unittest.TestCase):
             return dict(a,watch_costs=dict(mean_mbps=[50,2],
                         broker_mib_per_hour_by_sink=dict.fromkeys(trial.sqm.WRITE_BYTES,n),
                         output_ops_per_1000_by_role=dict(broker=n,children=0,supervisor=n)))
+        for previous,current,expected in ((0,.25,False),(0,.251,True),(5,6,False),(5,6.1,True)):
+            candidate=disk(previous)
+            candidate['watch_costs']['broker_mib_per_hour_by_sink']['archive']=current
+            self.assertEqual(trial.compare_watches(disk(previous),candidate)['regressions'],
+                             ['archive_mib_per_hour'] if expected else [])
+        candidate=disk(1)
+        candidate['watch_costs']['output_ops_per_1000_by_role']['children']=11
+        self.assertEqual(trial.compare_watches(disk(1),candidate)['regressions'],
+                         ['children_output_ops_per_1000_samples'])
+        candidate['watch_costs']['mean_mbps']=[0,0]
+        self.assertEqual(trial.compare_watches(disk(1),candidate)['regressions'],[])
         savings=trial.compare_watches(disk(10),disk(8))['savings_percent']
         self.assertEqual(savings['archive_mib_per_hour'],20)
         self.assertEqual(savings['broker_output_ops_per_1000_samples'],20)

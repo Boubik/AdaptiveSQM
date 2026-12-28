@@ -152,6 +152,13 @@ class SetupTests(unittest.TestCase):
         expected=[v.strip() for v in fields if sqm.UUID_RE.fullmatch(v.strip())]
         self.assertEqual(list(sqm._reference_fields(','.join(fields),uuid_only=True)),expected)
 
+    def test_reference_runs_only_skip_whole_exact_fields(self):
+        for count in (1,2,31,32,33,64,20000):
+            for tail in (Q1, ' '+Q1+' ', Q1+'x', 'x'+Q1, P1+Q1, Q1.upper()):
+                text=(P1+',')*count+tail
+                expected=set(sqm._reference_fields(text,uuid_only=True))
+                self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),expected)
+
     def test_reference_fields_preserve_edges_and_long_fields(self):
         for size in (16383,16384,16385,50000):
             text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])

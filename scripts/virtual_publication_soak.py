@@ -12,7 +12,7 @@ import adaptive_sqm as sqm
 import isolated_telemetry as telemetry
 
 
-def replay(hours,stress=False,compound=False):
+def replay(hours,stress=False,compound=False,recoveries=False):
     now=sequence=minutes=archived=interruptions=0
     batches=[]
     peak_pending=0
@@ -55,6 +55,12 @@ def replay(hours,stress=False,compound=False):
                 if phase not in (wan+30,reload_at+60):
                     continue
                 pub.rebase()
+            if recoveries and phase in (wan+35,wan+65):
+                # Simulate adapter state transitions after the overlap.
+                failed=phase==wan+35
+                pub.light_stats['state']='wan' if failed else 'active'
+                key='fallbacks' if failed else 'recoveries'
+                pub.light_stats[key]=pub.light_stats.get(key,0)+1
             full=600<=t<2400
             sequence+=1
             row=dict(sequence=sequence,observed_rates_kbit=[206600,35300],
@@ -64,7 +70,8 @@ def replay(hours,stress=False,compound=False):
                      probe_replies_ms=[10.,11.,12.],committed=False,gain_confirmed=False)
             pub.publish(row,now=1700000000+now)
             pub.progress()
-            if compound and phase in (wan+30,wan+34,reload_at+60) and pub.last_metrics!=now:
+            if pub.last_metrics!=now and ((compound and phase in (wan+30,wan+34,reload_at+60)) or
+                                          (recoveries and phase in (wan+35,wan+65))):
                 raise ValueError('Stale publication after recovery')
             peak_pending=max(peak_pending,len(pub.archive_pending))
             if peak_pending>=sqm.ARCHIVE_BATCH:
@@ -76,7 +83,7 @@ def replay(hours,stress=False,compound=False):
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):
             raise ValueError('Incomplete publication replay')
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
-                    simulated_json_bytes=payload,archive_batches=len(batches),
+                    simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=len(batches),
                     peak_pending=peak_pending,largest_batch=max(batches),
                     archived_minutes=archived,metrics=pub.metrics_replacements,heartbeats=pub.heartbeat_replacements+pub.heartbeat_refreshes,
                     heartbeat_refreshes=pub.heartbeat_refreshes,
@@ -88,5 +95,7 @@ if __name__=='__main__':
     parser.add_argument('--hours',type=int,choices=(1,24,72),default=1)
     parser.add_argument('--stress',action='store_true')
     parser.add_argument('--compound',action='store_true')
+    parser.add_argument('--recoveries',action='store_true',help='Include compound pauses and simulated native adapter recovery')
     args=parser.parse_args()
-    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound),sort_keys=True))
+    args.compound=args.compound or args.recoveries
+    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound,args.recoveries),sort_keys=True))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc10"
+VERSION = "1.21.0-rc11"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -620,13 +620,15 @@ def persistent_shaper(data):
 _UUID_MIDDLE=re.compile(r'-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-')
 _XML_SPACE=re.compile(r'\s*')
 
-def _reference_fields(text,*,uuid_only=False):
+def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
     # Split large plugin lists at whole field boundaries. Scan a long
     # single value once, never split a UUID or its surrounding whitespace.
     if uuid_only:
         # Locate a complete UUID by its fixed middle. Bound whitespace
         # validation to the same field. Never copy a large plugin value.
-        for marker in _UUID_MIDDLE.finditer(text):
+        cursor=0
+        while (marker:=_UUID_MIDDLE.search(text,cursor)) is not None:
+            cursor=marker.end()
             left=marker.start()-8
             right=marker.end()+12
             if left<0 or right>len(text) or not UUID_RE.fullmatch(text,left,right):
@@ -640,7 +642,19 @@ def _reference_fields(text,*,uuid_only=False):
                 continue
             end=_XML_SPACE.match(text,right).end()
             if end==len(text) or text[end]==',':
-                yield text[left:right]
+                candidate=text[left:right]
+                yield candidate
+                # Set projection only. Skip exact whole duplicate fields in
+                # bounded blocks. Resume normal parsing at the first other
+                # field, including whitespace, case changes or a partial ID.
+                if collapse_runs and end==right and text.startswith(candidate+',',end+1):
+                    token=candidate+','
+                    block=token*32
+                    cursor=end+1
+                    while text.startswith(block,cursor):
+                        cursor+=len(block)
+                    while text.startswith(token,cursor):
+                        cursor+=len(token)
         return
     start=0
     size=len(text)
@@ -742,7 +756,7 @@ def _persistent_shaper_tree(root):
                         if len(external)==len(targets):
                             break
                 continue
-            for candidate in _reference_fields(text,uuid_only=True):
+            for candidate in _reference_fields(text,uuid_only=True,collapse_runs=True):
                 if len(candidate)==36:
                     value=candidate.lower()
                     if value in targets:
@@ -2514,6 +2528,9 @@ def read_history(state, limit):
     # Share common field names across decoded minutes, never across reads.
     # Bound the pool even with arbitrary nested keys in corrupted history.
     keys={}
+    # Reuse only short immutable tags within this bounded read. Do not
+    # intern arbitrary journal strings or share mutable measurements.
+    tags={}
     def unique(pairs):
         result={}
         for key,value in pairs:
@@ -2545,6 +2562,10 @@ def read_history(state, limit):
                     row=decode(line.decode(json.detect_encoding(line),'surrogatepass'))
                     ts=row.get('updated_at') if type(row) is dict else None
                     if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
+                        for field in ('version','mode','profile'):
+                            tag=row.get(field)
+                            if type(tag) is str and len(tag)<=48 and len(tags)<32:
+                                row[field]=tags.setdefault(tag,tag)
                         records.append(row)
                 except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
                     pass
@@ -2599,7 +2620,7 @@ class HistoryAggregate:
 
 # One bounded daily document, with 15-minute and hourly summaries.
 # Separate from the existing short history: no migration or extra probe I/O.
-ARCHIVE_BATCH = 45
+ARCHIVE_BATCH = 60
 ARCHIVE_DAYS = 31
 ARCHIVE_BYTES = 256 * 1024
 ARCHIVE_STEPS = (900,3600)
@@ -2687,7 +2708,7 @@ def append_archive(state,row):
 
 
 def append_archive_batch(state,observations):
-    """Commit at most thirty minute records with one replacement per UTC day run."""
+    """Commit one bounded batch of minute records with one replacement per UTC day run."""
     if type(observations) not in (list,tuple) or not 1<=len(observations)<=ARCHIVE_BATCH:
         raise ValueError('Invalid archive batch')
     groups=[]

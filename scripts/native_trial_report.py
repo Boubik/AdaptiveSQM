@@ -1422,6 +1422,17 @@ def compare_watches(first,second):
     if workload=='similar':
         # Only paired counters on comparable workloads. Avoid raising
         # review on small absolute fluctuations or absent adapter data.
+        # A drop in one sink can hide a regression in another. Keep
+        # logical bytes and OS block operations in their original units.
+        for name in sqm.WRITE_BYTES:
+            key=name+'_mib_per_hour'
+            if key in a and key in b and b[key]-a[key]>max(.25,.20*a[key]):
+                regressions.append(key)
+        for field in sqm.IO_FIELDS:
+            if field.endswith('_oublock'):
+                key=field.removesuffix('_oublock')+'_output_ops_per_1000_samples'
+                if key in a and key in b and b[key]-a[key]>max(10,.20*a[key]):
+                    regressions.append(key)
         for key in ('route_cpu_us_per_sample','shaper_cpu_us_per_sample','echo_cpu_us_per_sample'):
             if key in a and key in b and b[key]-a[key]>max(50,.20*a[key]):
                 regressions.append(key)

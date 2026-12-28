@@ -147,6 +147,28 @@ int main(void)
     queue_bounds();
     const struct dn_id h={.len=sizeof(struct dn_flow),.type=DN_FLOW};
     const size_t stride=sizeof(struct dn_flow);
+    const size_t count=32768,bytes=count*stride;
+    unsigned char *large=malloc(bytes+1);
+    assert(large);
+    memset(large,0xff,bytes+1);
+    for (size_t j=0;j<count;++j)
+        memcpy(large+1+j*stride,&h,sizeof(h));
+    compare(large,bytes+1,1);
+    compare(large,bytes,1);
+    const size_t indices[]={0,7,8,15,16,31,32,4095,8192,count-2,count-1};
+    for (size_t j=0;j<sizeof(indices)/sizeof(indices[0]);++j) {
+        unsigned char *pos=large+1+indices[j]*stride;
+        struct dn_id bad=h;
+        bad.len--;
+        memcpy(pos,&bad,sizeof(bad));
+        compare(large,bytes+1,1);
+        bad=h;
+        bad.type=DN_SCH;
+        memcpy(pos,&bad,sizeof(bad));
+        compare(large,bytes+1,1);
+        memcpy(pos,&h,sizeof(h));
+    }
+    free(large);
     for (size_t shift=0;shift<8;++shift) {
         size_t end=shift+129*stride;
         unsigned char *p=calloc(1,end);

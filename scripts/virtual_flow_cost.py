@@ -46,7 +46,7 @@ def decode_cost():
         fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
                      c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
         result={}
-        for size in (0,2,32,2048):
+        for size in (0,2,32,2048,8192):
             run=[record(8,bytes(8))]*size
             sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
             queues=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)

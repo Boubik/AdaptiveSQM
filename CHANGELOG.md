@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc11 — development candidate
+
+* Group Dummynet flow headers in blocks of sixteen with bounded unaligned reads and scalar boundary validation. Extend differential checks to 32768 synthetic records.
+* Collapse repeated complete UUID fields during XML target set projection. Share short immutable labels within one history read.
+* Batch up to 60 observed minutes for long-range archives. A crash can lose up to 59 queued minutes from these archives. Recent history remains independent.
+* Compare logical writes by sink and block operations by process role. Exercise immediate GUI updates for simulated native fallback and recovery after overlapping WAN and reload pauses.
+
 ## 1.21.0-rc10 — development candidate
 
 * Validate the FQ-CoDel pair before opening a raw descriptor. Exercise both kernel reply positions, short replies, wrong schedulers, failed queries and descriptor cleanup with a socket-free C fixture. Keep exact integer microseconds for CLI verification.
