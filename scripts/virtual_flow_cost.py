@@ -252,6 +252,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
+        seven_step_cost=periodic(650,pulse=7),
         warm_seven=warm_cost(1000,7),warm_load=warm_cost(),warm_bursts=warm_cost(1000,6),
         warm_delayed=warm_cost(1200),warm_address=warm_cost(1050),
         strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),
