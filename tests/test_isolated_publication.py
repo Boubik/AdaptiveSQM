@@ -403,10 +403,11 @@ class PublicationTests(unittest.TestCase):
         before=p.metrics_replacements
         self.clock=60.
         p.light_stats.update(echo_sent=135)
-        with patch.dict(sqm.COMMAND_COUNTS,ping=p.command_start['ping']+15):
+        with patch.dict(sqm.COMMAND_COUNTS,ping=p.command_start['ping']+15,
+                route=p.command_start['route']+7,ipfw=p.command_start['ipfw']+33):
             self.publish(sample(sequence=3,probe_replies_ms=[10.,11.,12.]))
         self.assertEqual(p.metrics_replacements,before)
-        self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15])
+        self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15,7,33])
 
     def test_activity_delta_and_supervisor_io(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
@@ -443,11 +444,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
                 self.assertLessEqual(self.clock-p.last_metrics,12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,8)
+            self.assertEqual(p.metrics_replacements,7)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,9)
+            self.assertEqual(p.metrics_replacements,8)
             self.assertEqual(p.steady_samples,0)
 
     def test_mild_telemetry_budget_and_wakeup(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc17: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc18: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc17"
+VERSION = "1.20.0-rc18"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2273,9 +2273,9 @@ def history_file(path, flags):
 
 def activity_window(row):
     # Measured milliseconds, broker+reaped block input/output, falls, returns.
-    # Optional native rounds, load, rule and fast reads, native sends and CLI ping calls.
+    # Optional native rounds, load, rule and fast reads, native sends and CLI ping calls, route and ipfw calls.
     v=row.get('activity_window')
-    if (type(v) is list and len(v) in (5,9,11) and all(type(n) is int and 0<=n<2**53 for n in v)
+    if (type(v) is list and len(v) in (5,9,11,13) and all(type(n) is int and 0<=n<2**53 for n in v)
             and 0<v[0]<=3700000):
         return v.copy()
 
@@ -2291,14 +2291,18 @@ def resource_window(row):
 
 
 def merge_resources(previous,item):
-    old,new=activity_window(previous),activity_window(item)
+    _merge_windows(activity_window(previous),activity_window(item),
+                   resource_window(previous),resource_window(item),item)
+
+
+def _merge_windows(old,new,a,b,item):
+    # Inputs have passed projection. Never mutate the shared minute arrays.
     if old:
         # Mixed generations retain common counters without diluting coverage.
         total=[a+b for a,b in zip(old,new)] if new else old
         item.pop('activity_window',None)
         if activity_window({'activity_window':total}):
             item['activity_window']=total
-    a,b=resource_window(previous),resource_window(item)
     if a is None:
         return
     if b is None:
@@ -2548,8 +2552,7 @@ def combine_aggregates(a,b):
     if type(n) is not int or type(m) is not int or n<=0 or m<=0:
         raise ValueError('Invalid aggregate sample count')
     def extrema(x,y,fn):
-        values=[v for v in (x,y) if v is not None]
-        return fn(values) if values else None
+        return y if x is None else x if y is None else fn(x,y)
     result=dict(samples=n+m,delay_samples=a['delay_samples']+b['delay_samples'])
     result['traffic_mean_mbps']=[(x*n+y*m)/(n+m) for x,y in zip(a['traffic_mean_mbps'],b['traffic_mean_mbps'])]
     for key,fn in (('traffic_peak_mbps',max),('limit_min_mbps',min),('limit_max_mbps',max)):
@@ -2592,21 +2595,40 @@ def _append_archive_day(state,day,observations):
     latest=doc['tiers']['900']
     # Preserve arrival order and ignore repeated/backward wall-clock records.
     changed=False
+    tiers=[(step,doc['tiers'][str(step)]) for step in ARCHIVE_STEPS]
+    # Only the existing tails can participate in a merge. Check them once
+    # without changing stored rows if the batch starts in a later bucket.
+    tails=[(activity_window(rows[-1]),resource_window(rows[-1])) if rows else (None,None)
+           for _,rows in tiers]
     for row in observations:
         ts=row['updated_at']
         if latest and ts<=latest[-1]['updated_at']:
             continue
         projected=history_record(row)
-        for step in ARCHIVE_STEPS:
-            rows=doc['tiers'][str(step)]
+        # Long-range charts never use process identity. Keep it in recent
+        # history for same-session checks and omit it from new archive rows.
+        projected.pop("worker_pid",None)
+        projected.pop("supervisor_pid",None)
+        activity=projected.get('activity_window')
+        resources=projected.get('resource_window')
+        # When both tiers opened on the same minute, they share the
+        # exact same aggregate until the next quarter-hour boundary.
+        prior=combined=None
+        for i,(step,rows) in enumerate(tiers):
             bucket=int(ts//step)*step
             item=dict(projected,bucket_start=bucket)
             if rows and rows[-1]['bucket_start']==bucket:
-                merge_resources(rows[-1],item)
-                item['aggregate']=combine_aggregates(rows[-1]['aggregate'],item['aggregate'])
+                old_activity,old_resources=tails[i]
+                _merge_windows(old_activity,activity,old_resources,resources,item)
+                source=rows[-1]['aggregate']
+                if combined is None or source is not prior:
+                    prior=source
+                    combined=combine_aggregates(source,item['aggregate'])
+                item['aggregate']=combined
                 rows[-1]=item
             else:
                 rows.append(item)
+            tails[i]=item.get('activity_window'),item.get('resource_window')
         changed=True
     if not changed:
         return

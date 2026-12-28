@@ -44,17 +44,31 @@ void fixture_batch(unsigned mode) {
 unsigned fixture_counts(void) { return opens*100 + closes*10 + requests; }
 static int open_route(void) { ++opens; return failure == 1 ? -1 : 42; }
 static void close_route(int fd) { if (fd == 42) ++closes; }
-static int lookup_fd(int fd, const unsigned char *target, uint32_t *index,
-    uint8_t *has, unsigned char *gw) {
+/* Intercept only the syscall boundary. Echo the requested address as
+ * a synthetic gateway so callers can verify order and target replacement. */
+#include <unistd.h>
+#include <string.h>
+static struct rt_msghdr sent;
+static struct sockaddr_in dst;
+static struct sockaddr_dl link_addr;
+static ssize_t fixture_write(int fd, const void *buf, size_t n) {
+    const unsigned char *p=buf;
+    struct rt_msghdr h;
     ++requests;
-    if (fd != 42 || (failure == 2 && requests == 2))
-        return -1;
-    *index = failure == 3 && requests == 3 ? 9 : 7;
-    *has = 1;
-    for (unsigned j = 0; j < 4; ++j)
-        gw[j] = target[j];
-    return 0;
+    if(fd!=42 || n!=sizeof(h)+sizeof(dst)+sizeof(link_addr)) return -1;
+    memcpy(&h,p,sizeof(h));
+    memcpy(&dst,p+sizeof(h),sizeof(dst));
+    memcpy(&link_addr,p+sizeof(h)+sizeof(dst),sizeof(link_addr));
+    if(h.rtm_type!=RTM_GET || h.rtm_version!=RTM_VERSION ||
+       h.rtm_pid!=getpid() || h.rtm_seq<=0 || h.rtm_seq==sent.rtm_seq ||
+       h.rtm_addrs!=(RTA_DST|RTA_IFP) || h.rtm_msglen!=n ||
+       dst.sin_family!=AF_INET || dst.sin_len!=sizeof(dst) || dst.sin_port ||
+       link_addr.sdl_len!=sizeof(link_addr) || link_addr.sdl_family!=AF_LINK ||
+       link_addr.sdl_index) return -1;
+    sent=h;
+    return failure==2 && requests==2 ? (ssize_t)n-1 : (ssize_t)n;
 }
+#define write fixture_write
 
 /* Exercise the same deadline and nonblocking receive code as the live reader. */
 #include <unistd.h>
@@ -68,6 +82,23 @@ static ssize_t fixture_recv(int fd, struct fixture_msghdr *msg, int flags) {
     ++rx_calls;
     if (fd!=42 || flags || msg->msg_iovlen!=1 || msg->msg_iov->iov_len!=8192)
         return 0;
+    if (requests) {
+        struct rt_msghdr h=sent;
+        unsigned char *p=msg->msg_iov->iov_base;
+        h.rtm_flags=RTF_UP|RTF_GATEWAY;
+        h.rtm_addrs|=RTA_GATEWAY;
+        h.rtm_msglen+=sizeof(dst);
+        h.rtm_index=link_addr.sdl_index=(failure==3 && requests==3 ? 9 : 7);
+        link_addr.sdl_nlen=1;
+        link_addr.sdl_data[0]='p';
+        if(failure==4) h.rtm_seq=0;
+        if(failure==5) h.rtm_errno=1;
+        memcpy(p,&h,sizeof(h));
+        memcpy(p+sizeof(h),&dst,sizeof(dst));
+        memcpy(p+sizeof(h)+sizeof(dst),&dst,sizeof(dst));
+        memcpy(p+sizeof(h)+2*sizeof(dst),&link_addr,sizeof(link_addr));
+        return h.rtm_msglen;
+    }
     if (rx_mode==3) msg->msg_flags=8;
     if ((rx_mode==1 || rx_mode==2 || rx_mode==5) && rx_calls==1) {
         errno=EAGAIN;

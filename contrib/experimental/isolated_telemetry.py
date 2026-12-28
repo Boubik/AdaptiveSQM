@@ -23,8 +23,10 @@ def number(v,maximum):
 
 
 def rates(v):
-    return type(v) is list and len(v)==2 and all(
-        type(x) is int and 1<=x<=round(sqm.TECH_MAX*1000) for x in v)
+    maximum=round(sqm.TECH_MAX*1000)
+    return (type(v) is list and len(v)==2 and
+            type(v[0]) is int and 1<=v[0]<=maximum and
+            type(v[1]) is int and 1<=v[1]<=maximum)
 
 
 class PublicationProbeWindow:
@@ -49,10 +51,14 @@ class PublicationProbeWindow:
                 any(v is not None and (type(v) not in (int,float) or not 0<=v<=60000)
                     for v in replies)):
             raise ValueError('Invalid local publication probe window')
+        self._add_checked(replies)
+
+    def _add_checked(self,replies):
+        # Publisher already validated the triplet through Projector.
         row=tuple(replies)
         if len(self._rows)==120:
             first=self._rows.popleft()
-            self._missing-=sum(v is None for v in first)
+            self._missing-=first.count(None)
             for delta in self.differences(first,self._rows[0]):
                 i=bisect_left(self._ordered,delta)
                 if i==len(self._ordered) or self._ordered[i]!=delta:
@@ -105,7 +111,7 @@ class Projection:
         self.traffic_sample_sums=[0,0]
 
     def project(self,row,now=None):
-        if (type(row) is not dict or not KEYS<=row.keys()<=ALLOWED or
+        if (type(row) is not dict or not KEYS.issubset(row) or not ALLOWED.issuperset(row) or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -121,7 +127,7 @@ class Projection:
         replies=row.get('probe_replies_ms')
         if replies is not None and (type(replies) is not list or len(replies)!=3 or
                 any(v is not None and not number(v,60000) for v in replies) or
-                sum(v is not None for v in replies)<2):
+                replies.count(None)>1):
             raise ValueError('Invalid trusted probe telemetry')
         full=row.get('full_observation',True)
         low=row.get('low_demand_observation',False)
@@ -133,7 +139,7 @@ class Projection:
         if (type(rollback) is not bool or (rollback and (not row['committed'] or
                 not any(a>b for a,b in zip(before,after))))):
             raise ValueError('Invalid verified rollback telemetry')
-        changed=sum(a!=b for a,b in zip(before,after))
+        changed=(before[0]!=after[0])+(before[1]!=after[1])
         if (changed!=int(row['committed']) or (self.previous is not None and before!=self.previous) or
                 (row['gain_confirmed'] and row['committed'])):
             raise ValueError('Inconsistent verified rate projection')
@@ -268,7 +274,7 @@ class Publisher:
         metrics=self.projector.project(row,now=now)
         replies=row.get('probe_replies_ms')
         if replies is not None:
-            self.probes.add(replies)
+            self.probes._add_checked(replies)
         at=self.clock()
         # Slow only the disposable GUI snapshot. A full sample, a lost
         # reply or a latency spike ends quiet mode on that very sample.
@@ -290,12 +296,12 @@ class Publisher:
               self.light_stats['state']=='active' and row['raw_excess_ms'] is not None and
               row['raw_excess_ms']<6 and row['excess_ms'] is not None and row['excess_ms']<3)
         kind=row.get('low_demand_observation',False) if mild else None
-        wake=wake or (self.mild_samples>=6 and self.mild_kind!=kind)
+        wake=wake or (self.mild_samples>=4 and self.mild_kind!=kind)
         if self.mild_kind!=kind:
             self.mild_samples=0
         self.mild_kind=kind
         self.mild_samples=min(60,self.mild_samples+1) if mild else 0
-        if self.mild_samples>=6:
+        if self.mild_samples>=4:
             interval=self.mild_spacing()
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
@@ -308,10 +314,10 @@ class Publisher:
                 not row['gain_confirmed'] and view_state==self.last_metrics_state and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
-        wake=wake or (self.steady_samples>=8 and not steady)
+        wake=wake or (self.steady_samples>=6 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
-        if self.steady_samples>=8:
-            interval=12 if self.steady_samples>=14 else 6
+        if self.steady_samples>=6:
+            interval=12 if self.steady_samples>=10 else 6
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -330,7 +336,7 @@ class Publisher:
             durations={name:wall[name]-self.command_wall_start[name] for name in wall}
             metrics.update(subprocess_calls_total={name:commands[name]-self.command_start[name]
                                                    for name in commands},
-                           probe_replies=sum(v is not None for v in replies),
+                           probe_replies=3-replies.count(None),
                            probe_stats=self.probes.summary(quality=row['probe_quality']),
                            worker_elapsed_seconds=elapsed if number(elapsed,10**10) and elapsed>0 else None,
                            worker_cpu_seconds=cpu if number(cpu,10**10) else None,
@@ -422,9 +428,14 @@ class Publisher:
                     activity.extend(self.light_stats.get(k,0) for k in
                                     ('rounds','load_rounds','rule_reads','shaper_fast_reads'))
                     if 'ping' in history['subprocess_calls_total']:
-                        activity.extend((self.light_stats['echo_sent'],history['subprocess_calls_total']['ping']))
+                        calls=history['subprocess_calls_total']
+                        activity.extend((self.light_stats['echo_sent'],calls['ping']))
+                        if 'route' in calls and 'ipfw' in calls:
+                            activity.extend((calls['route'],calls['ipfw']))
                 if self.activity_point is not None:
                     diff=[b-a for a,b in zip(self.activity_point,activity)]
+                    if min(diff[11:],default=0)<0:
+                        diff=diff[:11]
                     if min(diff[9:],default=0)<0:
                         diff=diff[:9]
                     if min(diff[5:],default=0)<0:
@@ -553,7 +564,7 @@ class Publisher:
 
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
-        if self.mild_samples>=30:
+        if self.mild_samples>=20:
             return 12
         return 10 if self.mild_samples>=12 else 6
 
@@ -563,9 +574,9 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.steady_samples>=14 or max(self.quiet_samples,self.light_samples)==3:
+        if self.steady_samples>=10 or max(self.quiet_samples,self.light_samples)==3:
             spacing=12
-        elif self.mild_samples>=6:
+        elif self.mild_samples>=4:
             spacing=self.mild_spacing()
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return

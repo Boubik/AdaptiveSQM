@@ -159,7 +159,7 @@ class RouteShadowTests(unittest.TestCase):
             batch=handle.asqm_route_batch
             batch.argtypes=[ctypes.c_void_p]*4
             targets=bytes(range(12))
-            for mode,counts in enumerate((113,100,112,113)):
+            for mode,counts in enumerate((113,100,112,113,111,111)):
                 handle.fixture_batch(mode)
                 index=ctypes.c_uint32(99)
                 flags=(ctypes.c_uint8*3)(99,99,99)

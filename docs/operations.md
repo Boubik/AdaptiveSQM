@@ -656,6 +656,38 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc18 route and history trial
+
+Leave any running watch on the matching checkout until it completes. On a
+separate test system or after the current trial, run the stopped native
+route, combined shaper, WAN load and candidate checks before enabling fast
+mode again. The route source digest changes. Check the installed policy
+against the new bundle. Kernel ABI compatibility needs target testing.
+
+Each observation still queries all three paths on a fresh socket. The
+request shares only invariant bytes. A short write, malformed matching
+reply, inconsistent index or expired deadline fails the batch. The C
+fixture intercepts transport calls and exercises the production encoder.
+CLI cross-check limits and write authority have not changed.
+
+Advanced history shows route and ipfw commands per second over measured
+time. Native reads are excluded. Monitor the adapter CPU and command
+charts together. Counter resets and mixed older intervals can leave gaps.
+Existing days remain readable. New archive buckets omit process IDs while
+recent history retains them for session checks. The 30-minute batch cap,
+UTC boundaries, atomic replacement and durability rules still apply.
+
+Full stable native observations qualify for six-second publication spacing
+after six consecutive eligible cycles and twelve seconds after ten. Mild
+telemetry starts at four and reaches twelve seconds after twenty. Loss,
+guard changes and verified writes still wake live publication. The 30-second
+supervisor deadline and measurement cadence are unchanged.
+
+Run `python3 -B scripts/virtual_history_cost.py` offline to replay 1,440
+minutes into both tiers and time 20,000 sample projections. Replacement
+bytes are serialized file lengths. They exclude physical storage overhead,
+logs and other files. Compare repeated process CPU timings on the same host.
+
 ### 1.20.0-rc17 probe and resource trial
 
 Keep an ongoing watch on its matching source revision until it finishes. Before a live trial,

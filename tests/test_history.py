@@ -203,6 +203,45 @@ class HistoryTests(unittest.TestCase):
         sqm.merge_resources(dict(activity_window=[60000,1,1,0,0]),new)
         self.assertNotIn('load',overview.activity_rates(new))
 
+    def test_command_deltas_share_only_common_coverage(self):
+        import overview
+        v=[30000,1,2,0,0,25,10,9,7,90,10,0,15]
+        row=dict(activity_window=v)
+        self.assertEqual(overview.activity_rates(row)['ipfw_calls'],.5)
+        self.assertEqual(overview.activity_rates(row)['route_calls'],0)
+        sqm.merge_resources(dict(activity_window=v[:11]),row)
+        self.assertNotIn('route_calls',overview.activity_rates(row))
+        self.assertEqual(overview.activity_rates(row)['native_pct'],90)
+        self.assertIsNone(overview.activity_rates(dict(activity_window=v[:-1])))
+        self.assertIsNone(overview.activity_rates(dict(activity_window=v[:-1]+[False])))
+
+    def test_batched_window_boundaries_and_partial_coverage(self):
+        with tempfile.TemporaryDirectory() as state:
+            rows=[]
+            for i in range(30):
+                a=sqm.HistoryAggregate()
+                a.add([i,2],[200,41])
+                row=dict(sample(i*60),aggregate=a.summary(),
+                         activity_window=[60000,1,2,0,0,30,10,9,7,90,10,i,60],
+                         resource_window=[60000,1,i,100+i,1,2,3])
+                if i==15:
+                    del row['resource_window']
+                rows.append(row)
+            before=json.dumps(rows)
+            with patch.object(sqm,'combine_aggregates',wraps=sqm.combine_aggregates) as merge:
+                sqm.append_archive_batch(state,rows)
+                self.assertEqual(merge.call_count,43)
+            self.assertEqual(json.dumps(rows),before)
+            tiers=sqm.archive_document(sqm.archive_path(state,0),0)['tiers']
+            self.assertEqual([r['aggregate']['traffic_mean_mbps'][0] for r in tiers['900']],[7,22])
+            hour=tiers['3600'][0]
+            self.assertNotIn("worker_pid",hour)
+            self.assertNotIn("supervisor_pid",hour)
+            self.assertEqual(sqm.history_record(rows[0])["worker_pid"],10)
+            self.assertEqual(hour['aggregate']['traffic_mean_mbps'][0],14.5)
+            self.assertEqual(hour['activity_window'][-2:], [435,1800])
+            self.assertEqual(hour['resource_window'][:4],[1740000,29,420,129])
+
     def test_archive_batch_matches_individual_observations_and_reduces_syncs(self):
         with tempfile.TemporaryDirectory() as batched, tempfile.TemporaryDirectory() as individual:
             observations=[]

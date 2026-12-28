@@ -157,7 +157,6 @@ fixture_decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
     return decode(buf, len, pid, seq, index, has_gateway, gateway);
 }
 #else
-static _Atomic uint32_t sequence = 0;
 
 static int64_t
 millis(void)
@@ -168,43 +167,52 @@ millis(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* Fixed single-host lookup, in the calling process's FIB. No caching.
- * AF_ROUTE write is a GET request, not a routing-table mutation. */
+#endif
+
+static _Atomic uint32_t sequence = 0;
+
+/* One stack-local wire template per socket. Use explicit aligned slots
+ * rather than relying on padding between sockaddr fields in a C struct. */
+#define ASQM_SLOT(t) ((sizeof(t)+sizeof(long)-1) & ~(sizeof(long)-1))
+struct route_query {
+    struct rt_msghdr header;
+    unsigned char dst[ASQM_SLOT(struct sockaddr_in)];
+    unsigned char ifp[ASQM_SLOT(struct sockaddr_dl)];
+};
+#define ASQM_WIRE_SIZE (offsetof(struct route_query, ifp)+sizeof(((struct route_query *)0)->ifp))
+_Static_assert(offsetof(struct route_query,dst)==sizeof(struct rt_msghdr), "route layout");
+_Static_assert(ASQM_WIRE_SIZE<=sizeof(struct rt_msghdr)+128, "route request too large");
+
+static void
+prepare_query(struct route_query *q)
+{
+    struct sockaddr_dl link;
+    memset(q,0,sizeof(*q));
+    memset(&link,0,sizeof(link));
+    q->header.rtm_msglen=ASQM_WIRE_SIZE;
+    q->header.rtm_type=RTM_GET;
+    q->header.rtm_version=RTM_VERSION;
+    q->header.rtm_addrs=RTA_DST | RTA_IFP;
+    q->header.rtm_pid=getpid();
+    q->dst[offsetof(struct sockaddr_in,sin_len)]=sizeof(struct sockaddr_in);
+    q->dst[offsetof(struct sockaddr_in,sin_family)]=AF_INET;
+    link.sdl_len=sizeof(link);
+    link.sdl_family=AF_LINK;
+    memcpy(q->ifp,&link,sizeof(link));
+}
+
 static int
-lookup_fd(int fd, const unsigned char target[4], uint32_t *index,
-    uint8_t *has_gateway, unsigned char gateway[4])
+lookup_fd(int fd, struct route_query *q, const unsigned char target[4],
+    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
 {
     if (!target || !index || !has_gateway || !gateway)
         return -1;
-    struct {
-        struct rt_msghdr h;
-        struct sockaddr_in dst;
-        struct sockaddr_dl ifp;
-    } request;
-    memset(&request, 0, sizeof(request));
-    size_t dstlen = (sizeof(request.dst)+sizeof(long)-1) & ~(sizeof(long)-1);
-    size_t ifplen = (sizeof(request.ifp)+sizeof(long)-1) & ~(sizeof(long)-1);
-    unsigned char message[sizeof(struct rt_msghdr)+128] = {0};
-    size_t length = sizeof(request.h)+dstlen+ifplen;
-    if (length > sizeof(message))
-        return -1;
-    request.h.rtm_msglen = (unsigned short)length;
-    request.h.rtm_version = RTM_VERSION;
-    request.h.rtm_type = RTM_GET;
-    request.h.rtm_addrs = RTA_DST | RTA_IFP;
-    request.h.rtm_pid = getpid();
-    request.h.rtm_seq = (int32_t)(atomic_fetch_add(&sequence, 1) % INT32_MAX + 1);
-    request.dst.sin_len = sizeof(request.dst);
-    request.dst.sin_family = AF_INET;
-    memcpy(&request.dst.sin_addr, target, 4);
-    request.ifp.sdl_len = sizeof(request.ifp);
-    request.ifp.sdl_family = AF_LINK;
-    memcpy(message, &request.h, sizeof(request.h));
-    memcpy(message+sizeof(request.h), &request.dst, sizeof(request.dst));
-    memcpy(message+sizeof(request.h)+dstlen, &request.ifp, sizeof(request.ifp));
+    q->header.rtm_seq=(int32_t)(atomic_fetch_add_explicit(&sequence,1,
+        memory_order_relaxed) % INT32_MAX + 1);
+    memcpy(q->dst+offsetof(struct sockaddr_in,sin_addr),target,4);
     int result = -1;
     int64_t start = millis();
-    if (start < 0 || write(fd, message, length) != (ssize_t)length)
+    if (start < 0 || write(fd, q, ASQM_WIRE_SIZE) != (ssize_t)ASQM_WIRE_SIZE)
         goto done;
     for (unsigned attempt=0; attempt<64; ++attempt) {
         int64_t now=millis();
@@ -214,7 +222,7 @@ lookup_fd(int fd, const unsigned char target[4], uint32_t *index,
         ssize_t n=receive_route(fd,response,start);
         if (n <= 0)
             break;
-        int parsed=decode(response,(size_t)n,request.h.rtm_pid,request.h.rtm_seq,index,has_gateway,gateway);
+        int parsed=decode(response,(size_t)n,q->header.rtm_pid,q->header.rtm_seq,index,has_gateway,gateway);
         if (parsed==0) {
             result=0;
             break;
@@ -226,6 +234,7 @@ done:
     return result;
 }
 
+#ifndef ASQM_ROUTE_FIXTURE
 static int
 open_route(void)
 {
@@ -237,19 +246,21 @@ close_route(int fd)
 {
     close(fd);
 }
+#endif
 
 EXPORT int
 asqm_route_lookup(const unsigned char target[4], uint32_t *index,
     uint8_t *has_gateway, unsigned char gateway[4])
 {
+    struct route_query query;
+    prepare_query(&query);
     int fd = open_route();
     if (fd < 0)
         return -1;
-    int result = lookup_fd(fd, target, index, has_gateway, gateway);
+    int result = lookup_fd(fd, &query, target, index, has_gateway, gateway);
     close_route(fd);
     return result;
 }
-#endif
 
 /* One short-lived socket per observation boundary, never across samples.
  * Each GET retains its own sequence, deadline and unrelated-message budget. */
@@ -262,12 +273,14 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
     unsigned char addresses[12];
     if (!targets || !index || !has || !gateways)
         return -1;
+    struct route_query query;
+    prepare_query(&query);
     int fd = open_route();
     if (fd < 0)
         return -1;
     for (unsigned i = 0; i < 3; ++i) {
         uint32_t current = 0;
-        if (lookup_fd(fd, targets+4*i, &current, &flags[i], addresses+4*i) ||
+        if (lookup_fd(fd, &query, targets+4*i, &current, &flags[i], addresses+4*i) ||
             !current || (i && current != selected)) {
             close_route(fd);
             return -1;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc18 — development candidate
+
+* Build one stack-local RTM_GET template per socket. Keep all per-target kernel reads, reply checks and deadlines. Test the request and response path together with simulated syscalls.
+* Avoid duplicate probe validation in the broker publication path. Enter bounded coalescing earlier during sustained healthy observations.
+* Share exact aggregate prefixes between archive tiers and validate existing window tails once per batch. Keep process identifiers in recent history only for new records.
+* Plot measured route and IPFW CLI rates separately from native adapter CPU. Add a one-day archive cost and coverage replay.
+
 ## 1.20.0-rc17 — development candidate
 
 * Decode native echo triplets with fixed layouts. Preserve fresh per-target challenges, full ICMP checksums, deadlines and reply identity checks.
