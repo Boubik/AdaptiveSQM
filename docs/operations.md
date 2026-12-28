@@ -656,6 +656,29 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc22 connected ICMP trial
+
+Leave active trials and their checkouts untouched. After the trial, with the
+service stopped, run the matching candidate checks, combined shaper shadow
+and `python3 -B scripts/native_counter_shadow.py --wan-load --samples 20`.
+On a clean run expect 20 each for `echo_io_rounds` and `echo_c_rounds`.
+Inspect replies and fallbacks separately. A completed exchange can include
+timeouts. Revalidate the opt-in after installation because both pins change.
+
+Only the load and fast adapters use the C transport. The broker binds and
+connects three nonblocking sockets, selects fresh entropy and retains ownership.
+The shared 850 ms budget starts before entropy generation. The receive loop
+caps reads at 96 and discards partial quorum on exhaustion. No extra probes
+are sent on failure. Existing retry and CLI recovery policy still applies.
+Run `python3 -B scripts/virtual_probe_cost.py` for synthetic costs. The I/O
+fixture includes synthetic reply generation, with no live socket timings.
+Verify real RTT and error behavior on FreeBSD before wider rollout.
+
+Under healthy progress, periodic status publication drops from six to four
+per minute. This does not predict physical disk writes. Status freshness
+remains 30 seconds. Metrics, heartbeat checks, stop and journal semantics
+are unchanged. Dummynet and route reference deadlines are unchanged.
+
 ### 1.20.0-rc21 native echo and heartbeat trial
 
 Keep an ongoing watch on its matching checkout. After the trial, use

@@ -658,7 +658,7 @@ class LightIntegrationTests(unittest.TestCase):
             bundle.return_value={'native_counter_api':(selector.entry.BASE/path,(ROOT/path).read_bytes())}
             self.assertEqual(selector.change(True)['requested'],'light')
             import native_combined_shadow
-            for key in ('native_address_api','native_route_api','native_rule_api','native_topology_api','native_fq_api'):
+            for key in ('native_echo_api','native_address_api','native_route_api','native_rule_api','native_topology_api','native_fq_api'):
                 file=path.with_name(key+'.c')
                 bundle.return_value[key]=(selector.entry.BASE/file,(ROOT/file).read_bytes())
             with patch.object(native_combined_shadow,'collect') as check:

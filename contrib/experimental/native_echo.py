@@ -110,6 +110,7 @@ class EchoRounds:
     def __init__(self,local,targets,*,clock=time.monotonic,random_bytes=None):
         scope(local,targets)
         self.local,self.targets=local,targets
+        self.wire_scope=local+b''.join(targets)
         self.clock,self.random_bytes=clock,random_bytes
         self.sequence=0
         self.closed=False
@@ -117,11 +118,41 @@ class EchoRounds:
         self.accounting=None
         self.codec=None
 
+    def _exchange(self,transport,entropy,start):
+        transport.require_open()
+        transport.pending.clear()
+        code,out=self.codec.exchange(tuple(s.fileno() for s in transport.sockets),
+                                     self.wire_scope,entropy,self.sequence,start,transport.next_read)
+        sent,matched,cursor,*times=out
+        if not (0<=matched<=sent<=3 and 0<=cursor<3):
+            raise ValueError('Invalid echo accounting')
+        stats=self.accounting
+        if stats is not None:
+            stats['echo_sent']+=sent
+            stats['echo_matched']+=matched
+        if code==errno.ENOBUFS:
+            raise ProbeBufferFault()
+        if code:
+            raise OSError(code,'Native echo exchange failed')
+        end=tick(self.clock)
+        if (end<self.last_start or sent!=3 or any(t< -1 or t>=850000000 for t in times)
+                or 3-times.count(-1) not in (0,matched)):
+            raise ValueError('Invalid native echo response')
+        transport.next_read=cursor
+        self.last_end=end
+        if stats is not None:
+            for key in ('echo_c_rounds','echo_io_rounds'):
+                stats[key]=stats.get(key,0)+1
+        return tuple(None if t==-1 else t/1000000 for t in times)
+
     def collect(self,transport):
         if self.closed:
             raise ValueError('Echo rounds invalidated')
         try:
-            start=tick(self.clock)
+            native=(type(transport) is ConnectedEchoTransport and self.codec is not None
+                    and self.random_bytes is None and self.clock is time.monotonic)
+            start_ns=time.monotonic_ns() if native else None
+            start=start_ns/1e9 if native else tick(self.clock)
             if self.last_end is not None and (start<self.last_end or start-self.last_start<.5):
                 raise ValueError('Echo round timing violation')
             self.last_start=start
@@ -133,6 +164,8 @@ class EchoRounds:
                 entropy=secrets.token_bytes(size)
                 if type(entropy) is not bytes or len(entropy)!=size:
                     raise ValueError('Invalid echo randomness')
+                if native:
+                    return self._exchange(transport,entropy,start_ns)
                 identifier,a,b,c=_CHALLENGES.unpack(entropy)
                 payloads=(a,b,c)
             else:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0-rc22 — development candidate
+
+* Run three connected ICMP sends, bounded polling, reply validation and RTT timing in the pinned C library in load and fast modes. Keep socket ownership and recovery in the broker. Expose completed transport rounds in the dashboard and interval reports.
+* Decode Dummynet flow runs eight headers at a time with scalar fallback. Skip splitting XML plugin lists without a possible UUID middle segment.
+* Refresh running status every 15 seconds with recent heartbeat progress. Preserve lifecycle writes, watchdog timing and recovery durability.
+
 ## 1.20.0-rc21 — development candidate
 
 * Build three ICMP requests and exact reply templates together in the pinned C WAN library. Check a known triplet before use. Keep the existing transport, timing, nonce generation and loss handling.

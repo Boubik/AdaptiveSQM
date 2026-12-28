@@ -66,7 +66,7 @@ static int
 flow_run(const unsigned char *buf,size_t len,size_t *offset)
 {
     size_t off=*offset;
-    /* Check four complete flow headers per iteration. A different type
+    /* Check eight complete flow headers per iteration. A different type
      * could start a new scheduler, so leave the whole group to the scalar
      * decoder on any mismatch. No aligned loads from kernel storage. */
     const size_t stride=sizeof(struct dn_flow);
@@ -80,15 +80,20 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     uint32_t expected,mask;
     memcpy(&expected,&pattern,sizeof(expected));
     memcpy(&mask,&fields,sizeof(mask));
-    while (packed && len-off>=4*stride) {
-        uint32_t a,b,c,d;
+    while (packed && len-off>=8*stride) {
+        uint32_t a,b,c,d,e,f,g,h;
         memcpy(&a,buf+off,sizeof(a));
         memcpy(&b,buf+off+stride,sizeof(b));
         memcpy(&c,buf+off+2*stride,sizeof(c));
         memcpy(&d,buf+off+3*stride,sizeof(d));
-        if (((a^expected)|(b^expected)|(c^expected)|(d^expected))&mask)
+        memcpy(&e,buf+off+4*stride,sizeof(e));
+        memcpy(&f,buf+off+5*stride,sizeof(f));
+        memcpy(&g,buf+off+6*stride,sizeof(g));
+        memcpy(&h,buf+off+7*stride,sizeof(h));
+        if (((a^expected)|(b^expected)|(c^expected)|(d^expected)|
+             (e^expected)|(f^expected)|(g^expected)|(h^expected))&mask)
             break;
-        off+=4*stride;
+        off+=8*stride;
     }
     while (off<len) {
         struct dn_id h;

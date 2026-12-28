@@ -48,6 +48,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.status.call_args.args,('stopped',))
         self.child.terminate.assert_not_called()
 
+    def test_healthy_status_refresh_and_stalled_watchdog(self):
+        times=[]
+        self.status.side_effect=lambda phase,**kw: times.append(self.now) if phase=='running' else None
+        with patch.object(supervise,'isolated_heartbeat',side_effect=lambda *a:min(self.now,46)):
+            self.assertEqual(self.run_monitor(),1)
+        self.assertEqual(times,[0,15,30,45,56,66,76])
+        self.assertLess(self.now,77)
+
     def test_user_stop_waits_for_child(self):
         def sleep(seconds):
             self.advance(seconds)

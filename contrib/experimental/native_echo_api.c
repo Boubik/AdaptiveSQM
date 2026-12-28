@@ -1,0 +1,167 @@
+/* Broker-only ICMP. No socket creation, binding, target selection or writes
+ * outside a single three-target echo round on borrowed connected sockets. */
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <stdint.h>
+#include <string.h>
+#include <errno.h>
+#include <time.h>
+#include <poll.h>
+#define EXPORT __attribute__((visibility("default")))
+
+/* Pure ICMP codec in the pinned WAN library. No descriptor or receive
+ * buffer crosses this ABI. Each 64-byte reply template contains the
+ * entire expected ICMP message, including the independent challenge. */
+static void
+echo_sum(unsigned char *dst, uint32_t sum)
+{
+    while (sum >> 16)
+        sum = (sum & 65535u) + (sum >> 16);
+    dst[0] = (unsigned char)((~sum) >> 8);
+    dst[1] = (unsigned char)~sum;
+}
+
+EXPORT int
+asqm_echo_triplet_v1(const unsigned char *seed, size_t seed_len, uint16_t seq,
+    unsigned char *out, size_t out_len)
+{
+    if (!seed || !out || seed_len != 170 || out_len != 384)
+        return -1;
+    const uint32_t base = ((uint32_t)seed[0] << 8) + seed[1] + seq;
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned char *req = out + i * 64;
+        unsigned char *reply = req + 192;
+        req[0] = 8;
+        req[1] = 0;
+        req[4] = seed[0];
+        req[5] = seed[1];
+        req[6] = (unsigned char)(seq >> 8);
+        req[7] = (unsigned char)seq;
+        memcpy(req + 8, seed + 2 + i * 56, 56);
+        uint32_t sum = base;
+        for (unsigned k = 8; k < 64; k += 2)
+            sum += ((uint32_t)req[k] << 8) + req[k + 1];
+        echo_sum(req + 2, sum + 0x0800u);
+        memcpy(reply, req, 64);
+        reply[0] = 0;
+        echo_sum(reply + 2, sum);
+    }
+    return 0;
+}
+
+#define ECHO_NS INT64_C(850000000)
+
+static int64_t
+echo_tick(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0 ||
+        ts.tv_sec >= INT64_MAX / 1000000000)
+        return -1;
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static int
+echo_matches(const unsigned char *p, size_t n, const unsigned char *local,
+    const unsigned char *peer, const unsigned char *expected)
+{
+    if (n < 84 || n > 124 || (p[0] >> 4) != 4 || p[9] != 1)
+        return 0;
+    size_t off = (p[0] & 15u) * 4;
+    if (off < 20 || off + 64 != n || p[2] || p[3] != n ||
+        (p[6] & 0xbf) || p[7] || memcmp(p+12,peer,4) || memcmp(p+16,local,4))
+        return 0;
+    p += off;
+    /* Include every identity and payload byte. Allow the equivalent
+     * negative zero checksum only when the expected checksum is zero. */
+    unsigned diff = 0;
+    for (unsigned j = 0; j < 64; ++j)
+        if (j != 2 && j != 3)
+            diff |= p[j] ^ expected[j];
+    return diff == 0 && ((p[2] == expected[2] && p[3] == expected[3]) ||
+        (!expected[2] && !expected[3] && p[2] == 255 && p[3] == 255));
+}
+
+/* Result slots: sends, matches, next round-robin index, three RTTs in ns.
+ * errno on transport failure. A failed or flooded round cannot supply RTTs. */
+EXPORT int
+asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
+    const unsigned char seed[170], uint16_t seq, int64_t start, int64_t out[6])
+{
+    unsigned char wire[384], packet[256];
+    struct pollfd slots[3];
+    int64_t sent[3], last = start, rtt[3] = {-1,-1,-1};
+    if (!fds || !scope || !seed || !out || start < 0 || out[2] < 0 || out[2] > 2)
+        return EINVAL;
+    unsigned cursor = (unsigned)out[2];
+    out[0] = out[1] = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        out[i+3] = -1;
+        if (fds[i] < 0 || fds[i] == fds[(i+1)%3] ||
+            !memcmp(seed+2+i*56,seed+2+((i+1)%3)*56,56))
+            return EINVAL;
+        slots[i] = (struct pollfd){.fd=fds[i],.events=POLLIN};
+    }
+    if (asqm_echo_triplet_v1(seed,170,seq,wire,sizeof(wire)))
+        return EINVAL;
+    for (unsigned i = 0; i < 3; ++i) {
+        sent[i] = echo_tick();
+        if (sent[i] < last || sent[i]-start >= ECHO_NS)
+            return ETIMEDOUT;
+        ssize_t n = send(fds[i],wire+i*64,64,MSG_DONTWAIT);
+        if (n != 64)
+            return n < 0 ? errno : EIO;
+        ++out[0];
+        last = echo_tick();
+        if (last < sent[i] || last-start >= ECHO_NS)
+            return ETIMEDOUT;
+    }
+    unsigned reads = 0, empty = 0;
+    while (reads < 96 && out[1] < 3 && empty < 4) {
+        int64_t now = echo_tick();
+        if (now < last)
+            return EIO;
+        if (now-start >= ECHO_NS)
+            break;
+        last = now;
+        int ms = (int)((ECHO_NS-(now-start)+999999)/1000000);
+        int ready = poll(slots,3,ms);
+        if (ready < 0)
+            return errno;
+        if (!ready)
+            break;
+        unsigned base = cursor;
+        ++empty;
+        for (unsigned k = 0; k < 3 && reads < 96 && out[1] < 3; ++k) {
+            unsigned i = (base+k)%3;
+            if (slots[i].revents & (POLLERR|POLLNVAL|POLLHUP))
+                return EIO;
+            if (!(slots[i].revents & POLLIN))
+                continue;
+            cursor = (i+1)%3;
+            ssize_t n = recv(fds[i],packet,sizeof(packet),MSG_DONTWAIT);
+            if (n < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    continue;
+                return errno;
+            }
+            now = echo_tick();
+            if (now < last)
+                return EIO;
+            if (now-start >= ECHO_NS)
+                goto done;
+            last = now;
+            ++reads;
+            empty = 0;
+            if (rtt[i] < 0 && echo_matches(packet,(size_t)n,scope,scope+4+4*i,wire+192+64*i)) {
+                rtt[i] = now-sent[i];
+                ++out[1];
+            }
+        }
+    }
+done:
+    out[2] = cursor;
+    if (reads < 96 || out[1] == 3)
+        memcpy(out+3,rtt,sizeof(rtt));
+    return 0;
+}

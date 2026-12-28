@@ -262,7 +262,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
             if load:
                 from native_light import combined_source
                 data=combined_source(data,shadow.read_source(SOURCE.with_name('native_route_api.c'))+b'\n'+
-                                     shadow.read_source(SOURCE.with_name('native_address_api.c')))
+                                     shadow.read_source(SOURCE.with_name('native_address_api.c'))+b'\n'+
+                                     shadow.read_source(SOURCE.with_name('native_echo_api.c')))
             scope=CounterScope(lease)
             interface=scope.interface
             stage='compile'

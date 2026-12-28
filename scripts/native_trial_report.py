@@ -734,6 +734,12 @@ def interval_delta(first,second):
                 native['echo_c_rounds']=delta(first_light['echo_c_rounds'],last_light['echo_c_rounds'])
                 if 3*native['echo_c_rounds']>native['echo_sent']:
                     raise ValueError('Invalid native codec count')
+            if 'echo_io_rounds' in first_light or 'echo_io_rounds' in last_light:
+                if 'echo_io_rounds' not in first_light or 'echo_io_rounds' not in last_light:
+                    raise ValueError('Echo transport changed')
+                native['echo_io_rounds']=delta(first_light['echo_io_rounds'],last_light['echo_io_rounds'])
+                if native['echo_io_rounds']>native['echo_c_rounds']:
+                    raise ValueError('Invalid native transport count')
             if 'transition_rounds' in first_light or 'transition_rounds' in last_light:
                 if 'transition_rounds' not in first_light or 'transition_rounds' not in last_light:
                     raise ValueError('Transition accounting changed')
@@ -1006,7 +1012,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements','heartbeat_refreshes')}
         current.update({k:pub.get(k) for k in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
-        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched','echo_c_rounds','long_rule_checks')})
+        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched','echo_c_rounds','echo_io_rounds','long_rule_checks')})
         current.update({k:native.get(k) for k in ('route_cpu_us','shaper_cpu_us','echo_cpu_us',
                                                   'rule_reads','shaper_fast_reads')})
         observation=m.get('observation')

@@ -290,6 +290,10 @@ class EchoCodec:
         self.encode.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_uint16,
                               ctypes.c_void_p,ctypes.c_size_t]
         self.encode.restype=ctypes.c_int
+        self.run=library.asqm_echo_run_v1
+        self.run.argtypes=[ctypes.POINTER(ctypes.c_int),ctypes.c_char_p,ctypes.c_char_p,
+                           ctypes.c_uint16,ctypes.c_int64,ctypes.POINTER(ctypes.c_int64)]
+        self.run.restype=ctypes.c_int
         # Reject a mismatched pinned build before opening probe sockets.
         from native_echo import checksum,echo_request
         seed=bytes(range(170))
@@ -300,6 +304,18 @@ class EchoCodec:
             if (raw[i*64:64+i*64]!=req or reply[:2]!=bytes(2) or
                     reply[4:]!=req[4:] or checksum(reply)!=0):
                 raise ValueError('Native echo self-check failed')
+
+    def exchange(self,fds,scope,seed,sequence,start,cursor):
+        if (type(fds) is not tuple or len(fds)!=3 or
+                any(not integer(fd,0,2147483647) for fd in fds) or
+                type(scope) is not bytes or len(scope)!=16 or
+                type(seed) is not bytes or len(seed)!=170 or
+                not integer(sequence,0,65535) or not integer(start,0,2**63-1) or
+                not integer(cursor,0,2)):
+            raise ValueError('Invalid native echo round')
+        out=(ctypes.c_int64*6)(0,0,cursor,-1,-1,-1)
+        code=self.run((ctypes.c_int*3)(*fds),scope,seed,sequence,start,out)
+        return code,out
 
     def triplet(self,seed,sequence):
         if type(seed) is not bytes or len(seed)!=170 or not integer(sequence,0,65535):

@@ -456,6 +456,9 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(interval(old,new)['native_light']['boundary_route_commands_avoided'],6)
         burst=dict(new,rule_reads=30,rule_checks=2,shaper_fast_reads=28)
         self.assertIsNotNone(sqm.project_native_light(dict(native_light=burst)))
+        self.assertEqual(interval(dict(old,echo_c_rounds=0,echo_io_rounds=0),
+                                  dict(new,echo_c_rounds=3,echo_io_rounds=2))['native_light']['echo_io_rounds'],2)
+        self.assertIsNone(sqm.project_native_light(dict(native_light=dict(new,echo_c_rounds=3,echo_io_rounds=4))))
         self.assertEqual(interval(dict(old,echo_c_rounds=0),dict(new,echo_c_rounds=3))['native_light']['echo_c_rounds'],3)
         self.assertIsNone(sqm.project_native_light(dict(native_light=dict(new,echo_c_rounds=4))))
         hot=dict(burst,long_rule_checks=1,rule_reads=40,shaper_fast_reads=38)

@@ -375,6 +375,7 @@ class Light:
                 stats.setdefault('transition_rounds',0)
                 if type(getattr(reader,'echo_codec',None)) is EchoCodec:
                     stats.setdefault('echo_c_rounds',0)
+                    stats.setdefault('echo_io_rounds',0)
         if stats is not None:
             stats['state']='waiting'
         self.ip=None

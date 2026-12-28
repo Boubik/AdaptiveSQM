@@ -68,9 +68,32 @@ def measure(call):
 def fixture_codec(directory):
     lib=Path(directory)/'echo.so'
     subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
-        '-DASQM_ROUTE_FIXTURE','-I',str(ROOT/'tests/fixtures'),
-        str(ROOT/'contrib/experimental/native_route_api.c'),'-o',str(lib)],check=True,timeout=30)
+        '-D_POSIX_C_SOURCE=200809L',str(ROOT/'contrib/experimental/native_echo_api.c'),'-o',str(lib)],check=True,timeout=30)
     return EchoCodec(ctypes.CDLL(str(lib)))
+
+
+def transport_cost(directory):
+    # Exercise the real C loop with synthetic descriptors and kernel calls.
+    lib=Path(directory)/'echo_io.so'
+    subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+        '-D_POSIX_C_SOURCE=200809L',str(ROOT/'tests/fixtures/echo_io.c'),'-o',str(lib)],check=True,timeout=30)
+    api=ctypes.CDLL(str(lib))
+    codec=EchoCodec(api)
+    class Descriptor:
+        def __init__(self,index):
+            self.index=index
+        def fileno(self):
+            return self.index
+    transport=echo.ConnectedEchoTransport(tuple(Descriptor(i) for i in range(10,13)))
+    rounds=echo.EchoRounds(LOCAL,TARGETS)
+    rounds.codec=codec
+    def run():
+        api.fixture_reset(0)
+        rounds.last_end=None
+        if None in rounds.collect(transport):
+            raise ValueError('Incomplete simulated exchange')
+    with patch.object(echo.time,'monotonic_ns',lambda:0):
+        return measure(run)
 
 
 if __name__=='__main__':
@@ -84,6 +107,7 @@ if __name__=='__main__':
         with tempfile.TemporaryDirectory() as tmp:
             loop.rounds.codec=fixture_codec(tmp)
             native=measure(loop.run)
+            exchange=transport_cost(tmp)
     library=Mock()
     library.asqm_route_abi.return_value=1
     def batch(buf,index,flags,gateways):
@@ -97,5 +121,5 @@ if __name__=='__main__':
     def route():
         if reader.collect_set(targets)!=(('pppoe0','192.0.2.1',7),)*3:
             raise ValueError('Route fixture changed')
-    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,route=measure(route),
+    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,icmp_c_io_fixture=exchange,route=measure(route),
         scope='Synthetic round CPU and Python allocations. Excludes real entropy, sockets, kernel, NSS and RSS.')))

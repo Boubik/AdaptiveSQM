@@ -45,6 +45,56 @@ class EchoTests(unittest.TestCase):
             random_bytes=lambda n:bytes([next(random)])*n)
         return io,rounds
 
+    def test_compiled_transport_deadlines_and_faults(self):
+        import ctypes
+        import shutil
+        import tempfile
+        import subprocess
+        from native_counter_source import EchoCodec
+        if not shutil.which('cc'):
+            self.skipTest('No C compiler')
+        with tempfile.TemporaryDirectory() as tmp:
+            lib=Path(tmp)/'io.so'
+            subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+                '-D_POSIX_C_SOURCE=200809L',str(Path(__file__).parent/'fixtures/echo_io.c'),
+                '-o',str(lib)],check=True,timeout=30)
+            api=ctypes.CDLL(str(lib))
+            codec=EchoCodec(api)
+            seed=bytes(range(170))
+            scope=LOCAL+b''.join(TARGETS)
+            for args in [((1,2),scope,seed),((1,2,3),scope[:-1],seed),((1,2,3),scope,seed[:-1])]:
+                with self.assertRaises(ValueError):
+                    codec.exchange(*args,1,0,0)
+            for fds,data in [((10,11,10),seed),((10,11,12),bytes(170))]:
+                self.assertEqual(codec.exchange(fds,scope,data,1,0,0)[0],echo.errno.EINVAL)
+            for mode,count in enumerate((3,0,0,1,96,12,6)):
+                api.fixture_reset(mode)
+                sockets=tuple(MagicMock() for i in TARGETS)
+                for i,sock in enumerate(sockets):
+                    sock.fileno.return_value=10+i
+                transport=echo.ConnectedEchoTransport(sockets)
+                rounds=echo.EchoRounds(LOCAL,TARGETS)
+                rounds.codec=codec
+                stats=rounds.accounting=dict(echo_sent=0,echo_matched=0)
+                with patch.object(echo.time,'monotonic_ns',return_value=0), patch.object(
+                        echo.secrets,'token_bytes',return_value=seed):
+                    if mode==1:
+                        with self.assertRaises(echo.ProbeBufferFault):
+                            rounds.collect(transport)
+                        self.assertTrue(rounds.closed)
+                        self.assertEqual(stats,dict(echo_sent=1,echo_matched=0))
+                        continue
+                    result=rounds.collect(transport)
+                self.assertEqual(api.fixture_reads(),count)
+                self.assertEqual(stats['echo_io_rounds'],1)
+                self.assertEqual(stats['echo_matched'],3 if mode in (0,6) else 2 if mode==4 else 0)
+                if mode in (0,6):
+                    self.assertTrue(all(0<x<5 for x in result))
+                else:
+                    self.assertEqual(result,(None,)*3)
+                for sock in sockets:
+                    sock.close.assert_not_called()
+
     def test_compiled_triplet_wire_and_replay(self):
         import ctypes
         import shutil
@@ -56,6 +106,29 @@ class EchoTests(unittest.TestCase):
         from virtual_probe_cost import fixture_codec
         with tempfile.TemporaryDirectory() as tmp:
             codec=fixture_codec(tmp)
+            # Real datagrams on private local descriptors, no network.
+            with ExitStack() as stack:
+                pairs=[echo.socket.socketpair(type=echo.socket.SOCK_DGRAM) for _ in TARGETS]
+                for pair in pairs:
+                    for sock in pair:
+                        stack.enter_context(sock)
+                        sock.setblocking(False)
+                seed=bytes(range(170))
+                expected=[]
+                for i,(_,peer) in enumerate(pairs):
+                    payload=seed[2+i*56:58+i*56]
+                    expected.append(echo.echo_request(1,1,payload))
+                    peer.send(response(echo.echo_request(1,0,payload),TARGETS[i]))
+                    peer.send(response(expected[i],TARGETS[i],fragment=1))
+                    peer.send(response(expected[i],TARGETS[i]))
+                transport=echo.ConnectedEchoTransport(tuple(sock for sock,_ in pairs))
+                live=echo.EchoRounds(LOCAL,TARGETS)
+                live.codec=codec
+                live.accounting=dict(echo_sent=0,echo_matched=0)
+                with patch.object(echo.secrets,'token_bytes',return_value=seed):
+                    self.assertNotIn(None,live.collect(transport))
+                self.assertEqual([peer.recv(256) for _,peer in pairs],expected)
+                self.assertEqual(live.accounting,dict(echo_sent=3,echo_matched=3,echo_c_rounds=1,echo_io_rounds=1))
             guard=ctypes.create_string_buffer(b'x'*384,384)
             for n,m in ((169,384),(170,383),(171,384),(170,385)):
                 self.assertEqual(codec.encode(bytes(170),n,0,guard,m),-1)

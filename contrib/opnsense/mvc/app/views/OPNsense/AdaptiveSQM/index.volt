@@ -118,7 +118,7 @@
                     <tr id="asqm-session-detail" hidden><th>Broker session (hours)</th><td id="asqm-session-hours">—</td><th>Native fallbacks / recoveries</th><td id="asqm-session-retries">—</td></tr>
                     <tr id="asqm-file-detail" hidden><th>Metrics + heartbeat replacements/h</th><td id="asqm-files-hour">—</td><th>Shared WAN checks</th><td id="asqm-shared-wan">—</td></tr>
                     <tr id="asqm-cost-detail" hidden><th>Broker thread CPU, route / shaper / echo (ms total)</th><td id="asqm-cost-cpu">—</td><th>Heartbeat file replacements</th><td id="asqm-heartbeats">—</td></tr>
-                    <tr id="asqm-codec-detail" hidden><th>ICMP rounds encoded in C</th><td id="asqm-echo-c">—</td><th>Heartbeat timestamp refreshes</th><td id="asqm-beat-refresh">—</td></tr>
+                    <tr id="asqm-codec-detail" hidden><th>ICMP rounds in C (encoded / I/O)</th><td id="asqm-echo-c">—</td><th>Heartbeat timestamp refreshes</th><td id="asqm-beat-refresh">—</td></tr>
                     <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
                     <tr id="asqm-fused-detail" hidden><th>Combined WAN reads</th><td id="asqm-fused-reads">—</td><th>Separate address reads</th><td id="asqm-separate-reads">—</td></tr>
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
@@ -549,7 +549,9 @@ $(function () {
         var codecOk=echoOk && Number.isSafeInteger(light.echo_c_rounds) &&
             light.echo_c_rounds>=0 && 3*light.echo_c_rounds<=light.echo_sent;
         $("#asqm-codec-detail").prop("hidden",!codecOk && !refreshOk);
-        $("#asqm-echo-c").text(codecOk?light.echo_c_rounds:"—");
+        var ioOk=codecOk && Number.isSafeInteger(light.echo_io_rounds) &&
+            light.echo_io_rounds>=0 && light.echo_io_rounds<=light.echo_c_rounds;
+        $("#asqm-echo-c").text(codecOk?light.echo_c_rounds+" / "+(ioOk?light.echo_io_rounds:"—"):"—");
         $("#asqm-beat-refresh").text(refreshOk?refreshes:"—");
         $("#asqm-fast-detail").prop("hidden",!fastOk);
         $("#asqm-fast-rules").text(fastOk?light.rule_reads+" / "+light.rule_checks:"—");

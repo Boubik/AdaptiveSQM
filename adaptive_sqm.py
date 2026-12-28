@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc21: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc22: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 import ipaddress
@@ -35,7 +35,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc21"
+VERSION = "1.20.0-rc22"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -611,7 +611,11 @@ def persistent_shaper(data):
     return _persistent_shaper_tree(_parse_shaper_config(data))
 
 
-def _reference_fields(text):
+# Every shaper UUID contains this literal shape. Skip splitting large
+# plugin lists unless at least one complete field could be a UUID.
+_UUID_MIDDLE=re.compile(r'-[0-9a-fA-F]{4}-')
+
+def _reference_fields(text,*,uuid_only=False):
     # Split large plugin lists at whole field boundaries. Scan a long
     # single value once, never split a UUID or its surrounding whitespace.
     start=0
@@ -625,7 +629,7 @@ def _reference_fields(text):
             if edge<0:
                 edge=text.find(',',stop)
             stop=edge if edge>=0 else size
-        if text.find('-',start,stop)>=0:
+        if text.find('-',start,stop)>=0 and (not uuid_only or _UUID_MIDDLE.search(text,start,stop)):
             for field in text[start:stop].split(','):
                 if len(field)>=36:
                     yield field.strip()
@@ -697,7 +701,7 @@ def _persistent_shaper_tree(root):
                 if len(candidate)==36 and candidate.lower() in targets:
                     external.add(candidate.lower())
                 continue
-            for candidate in _reference_fields(text):
+            for candidate in _reference_fields(text,uuid_only=True):
                 if len(candidate)==36:
                     value=candidate.lower()
                     if value in targets:
@@ -2909,12 +2913,15 @@ def project_native_light(row):
         counters+=('echo_sent','echo_matched')
         if 'echo_c_rounds' in value:
             counters+=('echo_c_rounds',)
+            if 'echo_io_rounds' in value:
+                counters+=('echo_io_rounds',)
     if (type(value) is not dict or set(value)!={'state',*counters} or
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value.get('cli_echo_rounds',0)>value['rounds'] or
                 value['echo_sent']<3*(value['rounds']-value.get('cli_echo_rounds',0)+value.get('transition_rounds',0)))) or
+            value.get('echo_io_rounds',0)>value.get('echo_c_rounds',0) or
             3*value.get('echo_c_rounds',0)>value.get('echo_sent',0) or
             value.get('retry_cause',0)>18 or
             value.get('retry_seconds',0)>900 or value.get('shaper_cli',0)+value.get('echo_cli',0)>1 or
