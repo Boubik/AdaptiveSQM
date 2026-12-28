@@ -620,10 +620,18 @@ class Collector:
             if (native_boundary and not follow and not self.native_tail and not self.was_idle and
                     not self.was_low_demand and previous_bracketed and
                     (align or start-self.last_full>=IDLE_RECHECK_SECONDS) and
-                    adapter.load_streak>=16 and not adapter.force_parity and
-                    adapter.last_load_end is not None and
+                    not adapter.force_parity and adapter.last_load_end is not None and
                     0<=start-adapter.last_load_end<=2.5):
-                carry=adapter.load_streak
+                # Slower samples may hit the mandatory 30 s boundary
+                # before sixteen exits. Carry only the successful count
+                # through a fresh paired poll on a fully qualified WAN.
+                if (adapter.load_streak>=16 or
+                        (12<=adapter.load_streak<16 and self.periodic_cli is True and
+                         self.verified_counters is None and adapter.native_address and
+                         adapter.bounded_routes() is True and adapter.renewable_shaper() and
+                         adapter.echo is not None and adapter.ip is not None and
+                         adapter.local==adapter.ip)):
+                    carry=adapter.load_streak
             adapter.load_streak=0
         renew=0
         mixed_follow=False

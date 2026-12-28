@@ -65,8 +65,8 @@ asqm_read_addresses(const char *name, uint32_t *index,
     uint32_t used=0;
     int ok=1;
     for (struct ifaddrs *it=head;it;it=it->ifa_next) {
-        if (!it->ifa_name || strcmp(it->ifa_name,name)!=0 ||
-            !it->ifa_addr || it->ifa_addr->sa_family!=AF_INET)
+        if (!it->ifa_addr || it->ifa_addr->sa_family!=AF_INET ||
+            !it->ifa_name || it->ifa_name[0]!=name[0] || strcmp(it->ifa_name,name)!=0)
             continue;
         if (used>=capacity) {
             ok=0;

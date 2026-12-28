@@ -388,23 +388,24 @@ class RouteReader:
             if tuple(map(str,addresses))!=targets:
                 raise ValueError('Noncanonical route set')
             index=ctypes.c_uint32()
+            output=(ctypes.c_uint8*15)()
             state.buffers=((ctypes.c_uint8*12).from_buffer_copy(b''.join(v.packed for v in addresses)),
-                           index,ctypes.byref(index),(ctypes.c_uint8*3)(),(ctypes.c_uint8*12)())
+                           index,ctypes.byref(index),(ctypes.c_uint8*3).from_buffer(output),
+                           (ctypes.c_uint8*12).from_buffer(output,3),memoryview(output).cast('B'))
             state.previous=None
             state.targets=targets
-        buf,index,pointer,flags,gateways=state.buffers
+        buf,index,pointer,flags,gateways,view=state.buffers
         index.value=0
-        flags[:]=b'\xff'*3
-        gateways[:]=b'\x00'*12
+        view[:]=b'\xff'*3+b'\x00'*12
         if self.batch(buf,pointer,flags,gateways)!=0 or not index.value:
             raise ValueError('Native route batch failed')
         name=self.ifname(index.value)
         if type(name) is not str:
             raise ValueError('Invalid batch interface')
-        key=(index.value,name,bytes(flags),bytes(gateways))
         previous=state.previous
-        if previous is not None and key==previous[0]:
-            return previous[1]
+        if (previous is not None and previous[0]==index.value and
+                previous[1]==name and previous[2]==view):
+            return previous[3]
         if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
             raise ValueError('Invalid batch interface')
         rows=[]
@@ -414,7 +415,7 @@ class RouteReader:
                 raise ValueError('Invalid batch gateway')
             rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',index.value))
         decoded=tuple(rows)
-        state.previous=(key,decoded)
+        state.previous=(index.value,name,bytes(view),decoded)
         return decoded
 
 
@@ -448,7 +449,7 @@ def cli_addresses(output):
 
 
 def checked_rows(rows):
-    if not 1<=len(rows)<=CAPACITY or len(set(rows))!=len(rows):
+    if not 1<=len(rows)<=CAPACITY or (len(rows)>1 and len(set(rows))!=len(rows)):
         raise ValueError('Missing or duplicate IPv4 addresses')
     for row in rows:
         if (len(row)!=WIDTH or row[16] not in (0,1,2) or
@@ -456,7 +457,7 @@ def checked_rows(rows):
                 (row[16]!=2 and any(row[12:16])) or
                 (row[16]==2 and not any(row[12:16]))):
             raise ValueError('Invalid IPv4 address evidence')
-    return tuple(sorted(rows))
+    return tuple(rows) if len(rows)==1 else tuple(sorted(rows))
 
 
 class AddressReader:
@@ -481,7 +482,10 @@ class AddressReader:
         if (self.read(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(count),
                       buf,CAPACITY)!=0 or not index.value or not 1<=count.value<=CAPACITY):
             raise ValueError('Native IPv4 observation failed')
-        data=bytes(buf)
+        # Copy only populated records, even on a single-address WAN.
+        if count.value==1:
+            return index.value,checked_rows((bytes(buf[:WIDTH]),))
+        data=bytes(memoryview(buf).cast('B')[:count.value*WIDTH])
         return index.value,checked_rows([data[i*WIDTH:(i+1)*WIDTH] for i in range(count.value)])
 
 

@@ -74,6 +74,11 @@ getifaddrs(struct ifaddrs **head)
     rows[1]=rows[0];
     rows[1].ifa_next=0;
     if (mode>=10) {
+        if (mode==17) {
+            static unsigned char unaligned[sizeof(data)+1];
+            memcpy(unaligned+1,&data,sizeof(data));
+            rows[0].ifa_data=unaligned+1;
+        }
         ip=(struct sockaddr_in){mode==11 ? 2 : sizeof(ip),AF_INET,0,{192,0,2,1}};
         rows[0].ifa_next=&rows[1];
         rows[1].ifa_addr=(struct sockaddr *)&ip;

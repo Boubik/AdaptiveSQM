@@ -500,6 +500,23 @@ class PublicationTests(unittest.TestCase):
         self.publish(sample(sequence=10,full_observation=True,probe_replies_ms=[10.,11.,12.]))
         self.assertEqual((p.last_metrics,p.steady_samples),(9.,0))
 
+    def test_steady_heartbeat_across_slower_samples(self):
+        self.clock=0.
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(12):
+            self.clock=float(2*i)
+            self.publish(sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.]))
+        self.assertTrue(5<=p.stable_view<11,p.stable_view)
+        last=p.last_heartbeat
+        self.clock=last+14.9
+        p.progress()
+        self.assertEqual(p.last_heartbeat,last)
+        self.clock=last+15
+        p.progress()
+        self.assertEqual(p.last_heartbeat,self.clock)
+
     def test_stable_full_wakes_on_latency_and_loss(self):
         for change in (dict(raw_excess_ms=15.),dict(probe_replies_ms=[None,11.,12.]),
                        dict(full_observation=False),dict(baseline_ready=False)):
@@ -512,7 +529,7 @@ class PublicationTests(unittest.TestCase):
                 row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
+                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=5 else 12)
                 self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=10 else 15 if p.stable_view>=5 else 12)
             self.assertEqual(p.steady_samples,30)
             self.assertEqual(p.metrics_replacements,3)
@@ -536,7 +553,7 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=10 else 15 if p.stable_view>=5 else 12 if i>=7 else 10 if i>=3 else 2)
-                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
+                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=5 else 12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements
             self.clock+=.1
@@ -558,7 +575,7 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 if p.last_metrics!=previous and i:
                     intervals.append(p.last_metrics-previous)
-                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
+                self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=5 else 12)
             self.assertTrue(intervals)
             self.assertTrue(all(gap==20 for gap in intervals))
             self.assertEqual(max(intervals),20)

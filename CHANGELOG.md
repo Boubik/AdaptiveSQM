@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc21 — development candidate
+
+- Preserve a qualified run of 12–15 consecutive load exits across a mandatory full poll on slower links. Pair the independent IPFW reference with fresh native observations and discard failed boundaries.
+- Reject inconsistent route interface names across the three RTM_GET replies. Read WAN link counters with alignment-safe copies and filter unrelated address records early.
+- Reuse thread-local route output storage, copy only populated WAN records and enter the existing 15-second heartbeat cadence after five stable observations.
+- Exercise slow polling, both failed renewal edges, interface renames, malformed names, unaligned counters and the heartbeat deadline offline.
+
 ## 1.21.0-rc20 — development candidate
 
 - Pair a mandatory IPFW reference with a fresh native read when a short dip exhausts the mixed observation budget. Keep both boundaries, the original CLI deadlines and all write checks.

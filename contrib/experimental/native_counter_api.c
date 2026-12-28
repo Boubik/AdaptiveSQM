@@ -65,10 +65,15 @@ observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigne
     if (index == 0 || getifaddrs(&head) != 0)
         return -1;
     for (it = head; it != NULL; it = it->ifa_next) {
-        if (it->ifa_name == NULL || strcmp(it->ifa_name, name) != 0 ||
-            it->ifa_addr == NULL)
+        /* Most rows on a multi-interface host are irrelevant. Still
+         * scan to EOF for duplicate link or IPv4 observations. */
+        if (!it->ifa_addr || !it->ifa_name)
             continue;
-        if (local && it->ifa_addr->sa_family == AF_INET) {
+        unsigned family=it->ifa_addr->sa_family;
+        if ((family!=AF_LINK && !(local && family==AF_INET)) ||
+            it->ifa_name[0]!=name[0] || strcmp(it->ifa_name,name)!=0)
+            continue;
+        if (family==AF_INET) {
             if (++addresses != 1 || copy4(it->ifa_addr,ip))
                 goto invalid;
             if (full) {
@@ -85,24 +90,31 @@ observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigne
                         ip[16]=2;
                 }
             }
-        }
-        if (it->ifa_addr->sa_family != AF_LINK)
             continue;
+        }
         if (it->ifa_data == NULL ||
             it->ifa_addr->sa_len < offsetof(struct sockaddr_dl, sdl_data)) {
             found = 0;
             break;
         }
-        const struct sockaddr_dl *dl = (const void *)it->ifa_addr;
-        const struct if_data *data = it->ifa_data;
-        if (dl->sdl_index != index || data->ifi_datalen < sizeof(*data)) {
+        /* Read only the fields needed from libc. Avoid dereferencing
+         * misaligned link and counter records. */
+        struct sockaddr_dl dl;
+        struct if_data data;
+        const unsigned char *raw=it->ifa_data;
+        memcpy(&dl.sdl_index,(const unsigned char *)it->ifa_addr+
+               offsetof(struct sockaddr_dl,sdl_index),sizeof(dl.sdl_index));
+        memcpy(&data.ifi_datalen,raw+offsetof(struct if_data,ifi_datalen),sizeof(data.ifi_datalen));
+        if (dl.sdl_index != index || data.ifi_datalen < sizeof(data)) {
             found = 0;
             break;
         }
         if (++found != 1)
             break;
-        in = data->ifi_ibytes;
-        out = data->ifi_obytes;
+        memcpy(&data.ifi_ibytes,raw+offsetof(struct if_data,ifi_ibytes),sizeof(data.ifi_ibytes));
+        memcpy(&data.ifi_obytes,raw+offsetof(struct if_data,ifi_obytes),sizeof(data.ifi_obytes));
+        in=data.ifi_ibytes;
+        out=data.ifi_obytes;
     }
     freeifaddrs(head);
     if ((local && addresses != 1) || found != 1 || if_nametoindex(name) != index)

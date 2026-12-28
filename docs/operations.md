@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc21 Slower sustained load
+
+The 30-second reference deadline can arrive before sixteen successful load exits. With bounded native routing, a renewable shaper, native addresses and anchored echo, a scheduled full poll can pair a new CLI reference with native reads after 12–15 exits. The count survives only a successful qualifying poll. Forced checks, writer validation and the recovery journal remain independent. A name change within the route batch invalidates it even if the interface index stays constant.
+
+Run `python3 -B scripts/virtual_flow_cost.py` and inspect `slow_load`. At two seconds per cycle in 450 simulated cycles, RC20 used 106 IPFW triplets and RC21 uses 55. Both deliver 449 frames and model 162 route commands. At one second both use 38 triplets. These fixtures do not measure throughput or FreeBSD CPU. The `route` and `wan` sections of `scripts/virtual_probe_cost.py` measure Python adapters against synthetic responses.
+
+With `python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries`, heartbeat operations fall from 40,489 to 39,480. Only timestamp refreshes decrease. Heartbeat replacements (2,017), metrics replacements (42,336) and archived minutes (9,072) stay constant. Serialized metrics grow slightly. These counts cannot establish physical SSD writes. The heartbeat interval remains capped at 15 seconds with a 30-second watchdog.
+
+Before deployment, verify the target headers and native parity in a stopped lab. Compare similar traffic and sample intervals, inspect fallback causes and verify the live queue hierarchy after reload. Leave an ongoing trial untouched.
+
 ### 1.21.0-rc20 Short dips under load
 
 An isolated low-demand poll can leave zero native reads for the next busy entry. On a qualified mixed WAN, the collector now pairs the required CLI entry with a fresh native inventory. Only an exhausted, verified window is eligible for this additional pairing. An independent exit observation remains mandatory. A failed comparison rejects the poll. No extra credit is assigned to old observations.

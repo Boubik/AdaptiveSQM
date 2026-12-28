@@ -97,6 +97,12 @@ static ssize_t fixture_recv(int fd, struct fixture_msghdr *msg, int flags) {
         if(failure==6 && requests==2) h.rtm_flags|=RTF_BLACKHOLE;
         if(failure==7 && requests==3) h.rtm_flags|=RTF_REJECT;
         if(failure==8 && requests==2) return 8193;
+        if(failure==9 && requests==2) link_addr.sdl_data[0]='q';
+        if(failure==10 && requests==3) link_addr.sdl_data[0]=0;
+        if(failure==11 && requests==3) {
+            link_addr.sdl_nlen=2;
+            link_addr.sdl_data[1]='p';
+        }
         memcpy(p,&h,sizeof(h));
         memcpy(p+sizeof(h),&dst,sizeof(dst));
         memcpy(p+sizeof(h)+sizeof(dst),&dst,sizeof(dst));

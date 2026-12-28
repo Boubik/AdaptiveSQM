@@ -824,6 +824,20 @@ class CombinedTests(unittest.TestCase):
 
 
 class WarmLoadTests(unittest.TestCase):
+    def test_slow_load_and_both_reference_edges(self):
+        from virtual_flow_cost import periodic
+        row=periodic(450,step_ms=2000)
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(449,1,0))
+        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,137))
+        self.assertEqual((row['observations'],row['route_observations']),(482,876))
+        self.assertLessEqual(row['max_cli_gap'],30)
+        self.assertLessEqual(row['max_counter_gap'],12)
+        for fault in ('slow_entry','slow_exit'):
+            with self.subTest(fault=fault):
+                row=periodic(200,step_ms=2000,fault=fault)
+                self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(198,2,1))
+                self.assertEqual(row['paired'],1)
+
     def test_sustained_and_burst_costs(self):
         from virtual_flow_cost import warm_cost
         for row,frames,observations,triplets,counters,routes in (

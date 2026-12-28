@@ -384,7 +384,7 @@ class CounterShadowTests(unittest.TestCase):
             handle.fixture_mode(10)
             self.assertEqual(wan.collect('pppoe0')['counters'],[2**64-1,2**63])
             self.assertEqual(wan.local,bytes([192,0,2,1]))
-            for mode,flag in ((10,1),(15,2)):
+            for mode,flag in ((10,1),(15,2),(17,1)):
                 handle.fixture_mode(mode)
                 sample,(idx,rows)=wan.collect_link('pppoe0')
                 self.assertEqual((idx,sample['counters'],handle.fixture_frees()),(7,[2**64-1,2**63],1))

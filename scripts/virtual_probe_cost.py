@@ -14,7 +14,7 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
 from test_native_echo import LOCAL,TARGETS,echo,response
-from native_counter_source import RouteReader, EchoCodec, ReferenceEndpoint
+from native_counter_source import AddressReader, RouteReader, EchoCodec, ReferenceEndpoint
 
 
 class Loop:
@@ -127,6 +127,18 @@ if __name__=='__main__':
             native=measure(loop.run)
             exchange=transport_cost(tmp)
     library=Mock()
+    library.asqm_address_abi.return_value=1
+    fixed=bytes.fromhex('c0000201 ffffffff 00000000 c0000202 02')
+    def read(interface,index,count,buf,capacity):
+        index._obj.value=7
+        count._obj.value=1
+        buf[:17]=fixed
+        return 0
+    library.asqm_read_addresses=read
+    addresses=AddressReader(library)
+    def wan():
+        if addresses.collect('pppoe0')!=(7,(fixed,)):
+            raise ValueError('WAN fixture changed')
     library.asqm_route_abi.return_value=1
     def batch(buf,index,flags,gateways):
         index._obj.value=7
@@ -139,5 +151,5 @@ if __name__=='__main__':
     def route():
         if reader.collect_set(targets)!=(('pppoe0','192.0.2.1',7),)*3:
             raise ValueError('Route fixture changed')
-    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,icmp_c_io_fixture=exchange,route=measure(route),counter_direct=counter_cost(),
+    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,icmp_c_io_fixture=exchange,route=measure(route),wan=measure(wan),counter_direct=counter_cost(),
         scope='Synthetic round CPU and Python allocations. Excludes real entropy, sockets, kernel, NSS and RSS.')))

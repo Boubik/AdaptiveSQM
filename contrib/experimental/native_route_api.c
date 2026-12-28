@@ -72,11 +72,20 @@ fixture_receive(int mode)
 }
 #endif
 
+/* Index reuse or a rename during the three GETs must invalidate the
+ * entire boundary. Keep this identity local to the current socket. */
+struct route_name {
+    unsigned char bytes[IFNAMSIZ];
+    size_t length;
+};
+_Static_assert(RTAX_MAX>0 && RTAX_MAX<32, "unsupported address bitmap");
+
 /* Return 1 for an unrelated notification, -1 for invalid/unsupported
  * matching reply, 0 for validated output. No partial output on failure. */
 static int
 decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
-    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
+    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4],
+    struct route_name *name)
 {
     struct rt_msghdr h;
     uint32_t ifindex = 0;
@@ -91,7 +100,15 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
         return 1;
     if (len < sizeof(h))
         return -1;
-    memcpy(&h, buf, sizeof(h));
+    /* Skip the trailing metrics block. Only the routing header through
+     * rtm_errno is used below on the supported ABI. */
+    _Static_assert(offsetof(struct rt_msghdr,rtm_errno)>offsetof(struct rt_msghdr,rtm_seq) &&
+                   offsetof(struct rt_msghdr,rtm_errno)>offsetof(struct rt_msghdr,rtm_index) &&
+                   offsetof(struct rt_msghdr,rtm_errno)>offsetof(struct rt_msghdr,rtm_flags) &&
+                   offsetof(struct rt_msghdr,rtm_errno)>offsetof(struct rt_msghdr,rtm_addrs) &&
+                   offsetof(struct rt_msghdr,rtm_errno)>offsetof(struct rt_msghdr,rtm_pid),
+                   "unsupported routing header layout");
+    memcpy(&h,buf,offsetof(struct rt_msghdr,rtm_errno)+sizeof(h.rtm_errno));
     if (h.rtm_msglen != len)
         return -1;
     if (h.rtm_pid != pid || h.rtm_seq != seq)
@@ -103,8 +120,8 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
         !(h.rtm_addrs & RTA_DST) || !(h.rtm_addrs & RTA_IFP))
         return -1;
     size_t off = sizeof(h);
-    for (unsigned i = 0; i < RTAX_MAX; ++i) {
-        if (!(h.rtm_addrs & (1u << i)))
+    for (unsigned i=0, bits=(unsigned)h.rtm_addrs; bits; ++i,bits>>=1) {
+        if (!(bits & 1u))
             continue;
         if (len - off < 2)
             return -1;
@@ -126,6 +143,17 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
                 !dl.sdl_nlen || dl.sdl_nlen >= IFNAMSIZ ||
                 base + dl.sdl_nlen + dl.sdl_alen + dl.sdl_slen > n)
                 return -1;
+            const unsigned char *label=buf+off+base;
+            if (memchr(label,0,dl.sdl_nlen))
+                return -1;
+            if (name) {
+                if (!name->length) {
+                    memcpy(name->bytes,label,dl.sdl_nlen);
+                    name->length=dl.sdl_nlen;
+                } else if (name->length!=dl.sdl_nlen ||
+                           memcmp(name->bytes,label,name->length)!=0)
+                    return -1;
+            }
             ifindex = dl.sdl_index;
         } else if (i == RTAX_GATEWAY && (h.rtm_flags & RTF_GATEWAY)) {
             if (family != AF_INET || n < offsetof(struct sockaddr_in, sin_addr)+4)
@@ -154,7 +182,7 @@ EXPORT int
 fixture_decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
     uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
 {
-    return decode(buf, len, pid, seq, index, has_gateway, gateway);
+    return decode(buf, len, pid, seq, index, has_gateway, gateway,NULL);
 }
 #else
 
@@ -218,7 +246,8 @@ prepare_query(struct route_query *q)
 
 static int
 lookup_fd(int fd, struct route_query *q, const unsigned char target[4],
-    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4])
+    uint32_t *index, uint8_t *has_gateway, unsigned char gateway[4],
+    struct route_name *name)
 {
     if (!target || !index || !has_gateway || !gateway)
         return -1;
@@ -239,7 +268,7 @@ lookup_fd(int fd, struct route_query *q, const unsigned char target[4],
         ssize_t n=receive_route(fd,response,start);
         if (n <= 0)
             break;
-        int parsed=decode(response,(size_t)n,q->header.rtm_pid,q->header.rtm_seq,index,has_gateway,gateway);
+        int parsed=decode(response,(size_t)n,q->header.rtm_pid,q->header.rtm_seq,index,has_gateway,gateway,name);
         if (parsed==0) {
             result=0;
             break;
@@ -274,7 +303,7 @@ asqm_route_lookup(const unsigned char target[4], uint32_t *index,
     int fd = open_route();
     if (fd < 0)
         return -1;
-    int result = lookup_fd(fd, &query, target, index, has_gateway, gateway);
+    int result = lookup_fd(fd, &query, target, index, has_gateway, gateway,NULL);
     close_route(fd);
     return result;
 }
@@ -285,6 +314,7 @@ EXPORT int
 asqm_route_batch(const unsigned char targets[12], uint32_t *index,
     uint8_t has[3], unsigned char gateways[12])
 {
+    struct route_name name={0};
     uint32_t selected = 0;
     uint8_t flags[3];
     unsigned char addresses[12];
@@ -299,7 +329,7 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
         if (i)
             ++query.header.rtm_seq;
         uint32_t current = 0;
-        if (lookup_fd(fd, &query, targets+4*i, &current, &flags[i], addresses+4*i) ||
+        if (lookup_fd(fd, &query, targets+4*i, &current, &flags[i], addresses+4*i,&name) ||
             !current || (i && current != selected)) {
             close_route(fd);
             return -1;
