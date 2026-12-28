@@ -306,6 +306,15 @@ class SystemIdentityTests(unittest.TestCase):
                         b'<!--! --><!DOCTYPE opnsense><opnsense/>'):
                 with self.assertRaises((s.IdentitySourceError,ValueError)): parse(prefix+doc)
 
+    def test_nested_revision_decoys_are_never_metadata(self):
+        decoy=b'<plugin>'*100+b'<revision>keep</revision>'+b'</plugin>'*100
+        rev=b'<revision><time>1</time><username>x</username><description>d</description></revision>'
+        old=b'<opnsense>'+decoy+rev+decoy+b'</opnsense>'
+        new=old.replace(b'<time>1',b'<time>2')
+        self.assertTrue(s.revision_only_change(old,new))
+        self.assertFalse(s.revision_only_change(old,new.replace(b'keep',b'edit',1)))
+        self.assertFalse(s.revision_only_change(old,new.replace(b'</opnsense>',rev+b'</opnsense>')))
+
     def test_revision_only_change_is_exact_outside_known_metadata(self):
         before=(b'<?xml version="1.0"?><opnsense><system/><revision>'
                 b'<time>1</time><username>admin</username><description>old</description>'

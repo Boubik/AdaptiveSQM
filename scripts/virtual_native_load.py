@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False):
+def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False,step_ms=1000):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -120,9 +120,11 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                         quiet=phase>=4
                     else:
                         quiet=n%pulse>=4
-                v.advance((.5,.5) if n<=30 or quiet or (mixed and n%100<65) else (160.,25.))
+                traffic=(.5,.5) if n<=30 or quiet or (mixed and n%100<65) else (160.,25.)
+                v.advance(tuple(speed*step_ms/1000 for speed in traffic))
+                v.now=n*step_ms/1000
                 link.values=v.counts
-                link.now=wire.now=n
+                link.now=wire.now=v.now
                 if fault=='index' and n==count//2:
                     link.index=8
                 if fault=='transport' and n==count//2:
@@ -166,8 +168,8 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 stats['adapter_snapshots']=adapter.measurement_snapshot.call_count
             return dict(stats,strict_counter_reads=c.counters.call_count,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
-                max_counter_gap=max((b-a for a,b in zip(counter_ticks,counter_ticks[1:]+[count])),default=0),
-                max_cli_route_gap=max((b-a for a,b in zip(route_ticks,route_ticks[1:]+[count])),default=0),
+                max_counter_gap=max((b-a for a,b in zip(counter_ticks,counter_ticks[1:]+[v.now])),default=0),
+                max_cli_route_gap=max((b-a for a,b in zip(route_ticks,route_ticks[1:]+[v.now])),default=0),
                 simulated_cli_route_calls=sum(a.args[0]=='/sbin/route' for a in cli.call_args_list),
                 simulated_echo_requests=wire.sent)
         finally:

@@ -656,6 +656,33 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc17 Sustained load and short bursts
+
+Keep the RC26 soak running. Run `python3 -B scripts/virtual_flow_cost.py` and
+`python3 -B scripts/virtual_xml_cost.py` in the candidate checkout only.
+The warm cases subtract the first 170 cycles of a deterministic 650-cycle replay.
+They model calls and do not measure throughput or FreeBSD kernel costs.
+
+| Last 480 cycles | RC16 | RC17 |
+| --- | ---: | ---: |
+| 1.1 s sustained, modeled netstat | 70 | 53 |
+| Sustained, shaper observations / frames | 498 / 480 | 497 / 480 |
+| Four loaded then two quiet, IPFW triplets | 53 | 32 |
+| Same bursts, route commands | 126 | 48 |
+| Same bursts, shaper observations / frames | 560 / 400 | 560 / 400 |
+
+An earlier full pair moves the next deadline. The sustained window contains
+one fewer periodic pair. Both cases keep their controller frame counts and
+two route observations per emitted frame on average. No CLI comparison gains
+time or reads. Compare fallbacks and discarded frames before comparing CPU.
+The largest synthetic topology has 120,000 flow records across two dumps.
+Actual FreeBSD record widths and accepted dump bounds still apply.
+
+After 900 seconds of healthy continuous operation the supervisor targets
+24 seconds between running status publications. A progress lapse resets
+qualification. Count these file replacements separately from heartbeat,
+metrics and physical disk writes. The status freshness limit remains 30 seconds.
+
 ### 1.21.0-rc16 Initial calibration on a verified fast path
 
 Leave RC26 and its matching report source in place during the live test. Run these offline checks in the development checkout.

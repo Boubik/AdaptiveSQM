@@ -46,7 +46,7 @@ def decode_cost():
         fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
                      c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
         result={}
-        for size in (0,2,4,7,12,32,2048,8192):
+        for size in (0,2,4,7,12,32,2048,8192,30000):
             run=[record(8,bytes(8))]*size
             sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
             queues=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
@@ -124,7 +124,7 @@ def availability_cost():
     return results
 
 
-def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False):
+def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False,step_ms=1000):
     """Count all CLI snapshots in the real collector with simulated listings."""
     def install(adapter,link,live):
         rules=Mock(inventory=None)
@@ -176,7 +176,8 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         if fault=='periodic_index':
             endpoint=adapter.periodic_reference
             def change_index(old):
-                link.index=8
+                if step_ms==1000 or link.now>=150:
+                    link.index=8
                 return endpoint(old)
             adapter.periodic_reference=change_index
         original=adapter.measurement_snapshot
@@ -195,7 +196,7 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
         row=replay(fault,count=count,sparse=True,mixed=mixed,pulse=pulse,window_fixture=install,
-                   strict_calibration=strict_calibration)
+                   strict_calibration=strict_calibration,step_ms=step_ms)
     # A strict route_identity also requests one interface listing.
     return dict(modeled_netstat=row['strict_counter_reads']+row['netstat_calls'],
                 modeled_ifconfig=row['strict_routes']+row['address_references'],
@@ -206,6 +207,14 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                 frames=row['controller_frames'],fallbacks=row['fallbacks'],discarded=row['discarded'],
                 strict=row['snapshots'],paired=renewals,cli_triplets=row['snapshots']+ref.call_count,
                 observations=row['snapshots']+row['rule_reads'],references=ref.call_count)
+
+
+def warm_cost(step_ms=1100,pulse=0):
+    """Subtract a deterministic startup prefix from the same replay."""
+    before=periodic(170,pulse=pulse,step_ms=step_ms)
+    end=periodic(650,pulse=pulse,step_ms=step_ms)
+    return {k:end[k]-before[k] for k in ('frames','discarded','observations','route_observations',
+            'cli_triplets','modeled_netstat','modeled_ifconfig','route_commands','fallbacks')}
 
 
 if __name__=='__main__':
@@ -233,6 +242,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
+        warm_load=warm_cost(),warm_bursts=warm_cost(1000,6),
         strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),
         crossing_cost=periodic(600,pulse=12),
         irregular_cost=periodic(1000,pulse=(11,16,12,17,20,13)),

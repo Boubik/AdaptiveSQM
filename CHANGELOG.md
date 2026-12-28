@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc17 — development candidate
+
+- Align expiring WAN counter and route checks with full paired observations on sustained load. Renew short remaining mixed rule budgets earlier after discarded transitions.
+- Reduce high-occupancy Dummynet flow headers in blocks of 32. Compare against scalar decoding with malformed lengths, object boundaries and unaligned buffers.
+- Bound locked XML comparison scratch to 64 KiB and track revision metadata by nesting depth. Retain all checks outside the permitted revision fields.
+- Space continuous supervisor status writes after 15 healthy minutes. Keep heartbeat, watchdog, recovery and rate-write checks unchanged.
+
 ## 1.21.0-rc16 — development candidate
 
 - Pair CLI entry and native exit during the final part of healthy initial calibration on the continuous fast path. Keep independent CLI echo and byte counters. Retire the interval on drift.

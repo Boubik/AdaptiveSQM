@@ -795,6 +795,29 @@ class CombinedTests(unittest.TestCase):
                 wrapper.assert_called_once_with('library')
 
 
+class WarmLoadTests(unittest.TestCase):
+    def test_sustained_and_burst_costs(self):
+        from virtual_flow_cost import warm_cost
+        for row,frames,observations,triplets,counters,routes in (
+                (warm_cost(),480,497,17,53,51),(warm_cost(1000,6),400,560,32,240,48)):
+            self.assertEqual(row['fallbacks'],0)
+            self.assertEqual(row['frames'],frames)
+            self.assertEqual(row['discarded'],480-frames)
+            self.assertEqual(row['observations'],observations)
+            self.assertEqual(row['route_observations'],2*frames)
+            self.assertEqual(row['cli_triplets'],triplets)
+            self.assertEqual(row['modeled_netstat'],counters)
+            self.assertEqual(row['route_commands'],routes)
+
+    def test_renewal_refuses_counter_or_shaper_drift(self):
+        from virtual_flow_cost import periodic
+        for count,row in ((350,periodic(350,step_ms=1100,fault='periodic_index')),
+                          (450,periodic(450,pulse=6,fault='dip_shaper'))):
+            self.assertEqual(row['fallbacks'],1)
+            self.assertGreater(row['discarded'],1)
+            self.assertEqual(row['frames']+row['discarded'],count)
+
+
 class BatchTests(unittest.TestCase):
     def test_reused_call_rebinds_ids_and_never_reuses_a_result(self):
         lib=Mock()

@@ -97,9 +97,9 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     if (buf[off+offsetof(struct dn_id,type)]!=DN_FLOW &&
         sizeof(((struct dn_id *)0)->type)==1)
         return 0;
-    /* Check sixteen complete flow headers per iteration. A different type
-     * could start a new scheduler, so leave the whole group to the scalar
-     * decoder on any mismatch. No aligned loads from kernel storage. */
+    /* Check complete flow groups. A different type can start another
+     * scheduler. Consume only verified prefixes and locate the first
+     * mismatch without aligned loads from kernel storage. */
     const size_t stride=sizeof(struct dn_flow);
     /* Build host-order constants from the ABI itself. Ignore subtype
      * and id as in the scalar decoder. Other layouts stay scalar. */
@@ -112,7 +112,27 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     memcpy(&expected,&pattern,sizeof(expected));
     memcpy(&mask,&fields,sizeof(mask));
     if (packed) {
-        while (len-off>=16*stride) {
+        /* High occupancy. Four independent reductions allow overlapping
+         * header reads. Consume only whole validated groups. The smaller
+         * decoder below still locates the first non-flow or bad header. */
+        while (len-off>=32*stride) {
+            const unsigned char *p=buf+off;
+            uint32_t a=flow_diff8(p,expected);
+            uint32_t b=flow_diff8(p+8*stride,expected);
+            uint32_t c=flow_diff8(p+16*stride,expected);
+            uint32_t d=flow_diff8(p+24*stride,expected);
+            if ((a|b|c|d)&mask) {
+                if (!((a|b)&mask)) {
+                    off+=16*stride;
+                    a=c;
+                }
+                if (!(a&mask))
+                    off+=8*stride;
+                goto tail4;
+            }
+            off+=32*stride;
+        }
+        if (len-off>=16*stride) {
             uint32_t first=flow_diff8(buf+off,expected);
             uint32_t second=flow_diff8(buf+off+8*stride,expected);
             if ((first|second)&mask) {

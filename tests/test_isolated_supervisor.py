@@ -67,6 +67,20 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.run_monitor(tick),0)
         self.assertEqual(times,list(range(0,91,20)))
 
+    def test_long_healthy_status_resets_after_stalled_progress(self):
+        times=[]
+        self.status.side_effect=lambda phase,**kw:times.append(self.now) if phase=='running' else None
+        def stamp(*args):
+            return 985 if 985<=self.now<1005 else self.now
+        def tick(seconds):
+            self.advance(seconds)
+            self.stop=self.now>=1100
+        with patch.object(supervise,'isolated_heartbeat',side_effect=stamp):
+            self.assertEqual(self.run_monitor(tick,count=None),0)
+        gaps=[b-a for a,b in zip(times,times[1:])]
+        self.assertEqual(max(gaps),24)
+        self.assertEqual(gaps[-3:],[20,20,20])
+
     def test_continuous_status_requires_progress_and_resets_on_stall(self):
         times=[]
         self.status.side_effect=lambda phase,**kw:times.append(self.now) if phase=='running' else None

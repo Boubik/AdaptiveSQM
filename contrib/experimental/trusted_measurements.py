@@ -569,6 +569,17 @@ class Collector:
                 self.native_light.renewable_shaper() and not self.native_light.force_parity and
                 (self.recovery is None or self.recovery.stage is None)):
             align=True
+        # A slightly slow clock cadence can place a mandatory indexed
+        # counter check one tick before the full pair. Bring the entire
+        # pair forward instead. Never extend the ten-second endpoint.
+        if (load and not align and self.periodic_cli is True and self.compact_poll and
+                self.verified_counters is None and start-self.last_full>=IDLE_RECHECK_SECONDS-1 and
+                self.native_light.load_streak>=60 and self.native_light.native_address and
+                self.native_light.bounded_routes() is True and self.native_light.window.long_window and
+                self.native_light.reference_at is not None and
+                9.5<=start-self.native_light.reference_at<10 and
+                self.native_light.renewable_shaper() and previous_bracketed):
+            align=True
         if align:
             single=load=False
         # Keep both snapshots. An already anchored fast reader can bracket
@@ -663,7 +674,7 @@ class Collector:
                         adapter.bounded_routes() is True and adapter.window.mixed_matches==3 and
                         not adapter.window.long_window and adapter.window.checked_at is not None and
                         10<=(age:=adapter.window.clock()-adapter.window.checked_at)<25 and
-                        (age>=19.5 or not adapter.anchored_shaper())):
+                        (age>=19.5 or adapter.window.left<=5 or not adapter.anchored_shaper())):
                     adapter.window.left=0
                 # Only the immediate successor of two checked native reads
                 # may reuse a new or twice-matched mixed CLI reference.

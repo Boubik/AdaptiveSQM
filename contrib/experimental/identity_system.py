@@ -112,7 +112,7 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
             # Reuse a single private buffer only within this locked read.
             # startswith compares the full buffer in C. No memoryview of
             # the full XML or mutable content escapes the descriptor.
-            chunk=96*1024
+            chunk=64*1024
             block=bytearray(min(chunk,st.st_size))
             for offset in range(0,st.st_size,chunk):
                 remaining=st.st_size-offset
@@ -257,49 +257,56 @@ def _revision_span(data):
     if type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data:
         raise ValueError('Unsupported revision document')
     parser=expat.ParserCreate()
-    path=[]
+    # Expat validates nesting. Retain only depth and whether the
+    # current root child is the one permitted revision element.
+    depth=0
+    revision=False
     fields=set()
     span=[]
     seen=0
     def refuse(*args):
         raise ValueError('Unsupported revision document')
-    def inside():
-        return len(path)>=2 and path[1]=='revision'  # root checked on entry
     def start(name,attrs):
-        nonlocal seen
-        path.append(name)
-        if len(path)==1 and name!='opnsense':
-            refuse()
-        if not inside():
+        nonlocal seen,depth,revision
+        depth+=1
+        if depth==1:
+            if name!='opnsense':
+                refuse()
+            return
+        if depth==2:
+            revision=name=='revision'
+        if not revision:
             return
         if attrs:
             refuse()
-        if len(path)==2:
+        if depth==2:
             seen+=1
             index=parser.CurrentByteIndex
             if seen!=1 or data[index:index+10]!=b'<revision>':
                 refuse()
             span.append(index+10)
             parser.CharacterDataHandler=text
-        elif len(path)==3:
+        elif depth==3:
             if name not in ('time','username','description') or name in fields:
                 refuse()
             fields.add(name)
         else:
             refuse()
     def end(name):
-        if inside() and len(path)==2:
+        nonlocal depth,revision
+        if revision and depth==2:
             index=parser.CurrentByteIndex
             if data[index:index+11]!=b'</revision>' or fields!={'time','username','description'}:
                 refuse()
             span.append(index)
             parser.CharacterDataHandler=None
-        path.pop()
+            revision=False
+        depth-=1
     def text(value):
-        if inside() and len(path)==2 and value.strip():
+        if depth==2 and value.strip():
             refuse()
     def markup(*args):
-        if inside():
+        if revision:
             refuse()
     parser.StartElementHandler=start
     parser.EndElementHandler=end

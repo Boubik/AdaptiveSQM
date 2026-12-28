@@ -481,6 +481,12 @@ class Light:
         # time and observation count between independent CLI comparisons.
         self.load_streak=0
         verify=entry and self.route_due(sustained=prior>=16,prior=prior)
+        # Align near-expiry route parity with a compulsory long-window
+        # entry. Only move a real comparison earlier, never renew by age.
+        if (entry and not verify and prior>=60 and self.route_reference is not None
+                and self.native_address and self.bounded_routes() is True and self.window.long_window
+                and 29<=self.counter.clock()-self.route_reference<30):
+            verify=True
         # Move the fourth CLI comparison forward to the mandatory full
         # entry. Only actual successful parity can qualify the new epoch.
         if (entry and not verify and prior>=24 and self.route_matches==3
