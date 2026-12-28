@@ -39,6 +39,13 @@ def measure():
                     raise ValueError('Unstable fixture')
                 if i:
                     cpu[mode].append(time.process_time_ns()-start)
+        compared=[]
+        for _ in range(40):
+            start=time.process_time_ns()
+            checked=identity.read_fixed(path,shared_lock=True,snapshot=True,compare=data)
+            if checked[1] is not data or read(checked)!=checked:
+                raise ValueError('Incorrect comparison bracket')
+            compared.append(time.process_time_ns()-start)
         peaks=[]
         for previous in (None,data):
             tracemalloc.start()
@@ -55,7 +62,7 @@ def measure():
         if read(first)[1]==data:
             raise ValueError('Missed replacement')
     return dict(mode='offline',bytes_per_document=len(data),pairs=len(cpu[0]),
-                revision_peak_bytes=revision_peak,
+                compared_pair_us=statistics.median(compared)/1000,revision_peak_bytes=revision_peak,
                 full_read_peak_bytes=peaks[0],compared_read_peak_bytes=peaks[1],
                 strict_median_us=statistics.median(cpu[0])/1000,
                 reused_median_us=statistics.median(cpu[1])/1000,replacement_detected=True,

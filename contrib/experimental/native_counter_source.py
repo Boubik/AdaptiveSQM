@@ -777,17 +777,24 @@ class ShaperGuard:
     def __init__(self,shaper,fq):
         self.shaper,self.fq=shaper,fq
         self.anchor=None
+        self.selected_pair=None
 
     def check(self,live,reference):
         if type(self.shaper) is BatchReader and self.fq is None:
             # collect validates both pairs before entering C. Only the public
             # shadow interface needs a JSON-shaped copy of each result.
             signatures=live[2]
-            if (type(signatures) is not tuple or len(signatures)!=2 or
-                    any(type(sig) is not tuple or len(sig) not in (4,5) or
-                        not all(type(v) is str for v in sig) for sig in signatures)):
-                raise ValueError('Invalid selected topology')
-            selected=(int(signatures[0][1]),int(signatures[1][1]))
+            # Intermediate reads carry the identical immutable CLI tuple.
+            # Only reuse queue IDs derived from an accepted batch. A new
+            # tuple must pass the full shape check before any kernel query.
+            if self.selected_pair is not None and signatures is self.anchor[1]:
+                selected=self.selected_pair
+            else:
+                if (type(signatures) is not tuple or len(signatures)!=2 or
+                        any(type(sig) is not tuple or len(sig) not in (4,5) or
+                            not all(type(v) is str for v in sig) for sig in signatures)):
+                    raise ValueError('Invalid selected topology')
+                selected=(int(signatures[0][1]),int(signatures[1][1]))
             observed,queues,fq=self.shaper.collect(live[0],selected,_pair_only=True)
         else:
             result=self.shaper.collect(live[0],selected_queues(live))
@@ -808,9 +815,12 @@ class ShaperGuard:
             # and checked integers. Identical CLI text has the same parse.
             # Both rates and all native fields were checked again above.
             if self.anchor is not None and type(self.shaper) is BatchReader and self.fq is None:
+                self.anchor=key  # bind to the just-checked immutable tuple
                 return
             if fq!=fq_parameters(live) or tuple(v[:6] for v in queues)!=queue_parameters(live):
                 raise ValueError('Native shaper parity failed')
             self.anchor=key
+            if type(self.shaper) is BatchReader and self.fq is None:
+                self.selected_pair=selected
         elif self.anchor is None:
             raise ValueError('Missing shaper reference')

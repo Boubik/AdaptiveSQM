@@ -279,7 +279,7 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
 {
     if (header(buf,len,DN_FS)!=0)
         return -1;
-    unsigned seen[2]={0};
+    unsigned seen=0;
     for (size_t off=sizeof(struct dn_id);off<len;) {
         struct dn_id h;
         if (next(buf,len,off,&h)!=0)
@@ -296,8 +296,14 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 return -1;
             int q=selected(fs.fs_nr,queues);
             int s=selected(fs.sched_nr,ids);
-            if (q!=s || (q>=0 && ++seen[q]!=1))
+            if (q!=s)
                 return -1;
+            if (q>=0) {
+                unsigned bit=1u<<(unsigned)q;
+                if (seen&bit)
+                    return -1;
+                seen|=bit;
+            }
             if (q>=0 && parameters) {
                 memcpy(&fs.flags,buf+off+offsetof(struct dn_fs,flags),sizeof(fs.flags));
                 memcpy(&fs.qsize,buf+off+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
@@ -309,9 +315,10 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
                     fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
                     return -1;
-                for (unsigned i=0;i<4;++i)
-                    if (fs.plr[i]!=0)
-                        return -1;
+                /* Exact zero in every loss field, without a loop or
+                 * summation that might cancel opposite values. */
+                if (fs.plr[0] || fs.plr[1] || fs.plr[2] || fs.plr[3])
+                    return -1;
                 int64_t *r=parameters+q*QUEUE_WIDTH;
                 r[0]=fs.qsize;
                 r[1]=!!(fs.flags&DN_QSIZE_BYTES);
@@ -327,7 +334,7 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
         if (flow_run(buf,len,&off)!=0)
             return -1;
     }
-    return seen[0]==1 && seen[1]==1 ? 0:-1;
+    return seen==3u ? 0:-1;
 }
 
 static int

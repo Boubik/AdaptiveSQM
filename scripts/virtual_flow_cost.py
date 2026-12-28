@@ -134,6 +134,15 @@ def periodic(count=650,*,mixed=False,fault=None):
                     return True
                 return ok
             adapter.fresh_transition_reference=inject
+        if fault in ('mixed_entry','mixed_exit'):
+            eligible=adapter.mixed_transition_reference
+            def inject_mixed(end):
+                ok=eligible(end)
+                if ok:
+                    drift=ValueError('mixed topology drift')
+                    adapter.window.shaper.check.side_effect=([None,drift] if fault=='mixed_exit' else drift)
+                return ok
+            adapter.mixed_transition_reference=inject_mixed
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals

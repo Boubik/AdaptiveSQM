@@ -19,7 +19,7 @@ class SystemIdentityTests(unittest.TestCase):
                 return s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)[1]
             path.write_bytes(old)
             self.assertIs(read(),old)
-            for i in (0,131071,131072,len(old)-1):
+            for i in (0,65535,65536,98303,98304,131071,131072,len(old)-1):
                 changed=old[:i]+b'b'+old[i+1:]
                 path.write_bytes(changed)
                 self.assertEqual(read(),changed)
@@ -31,6 +31,24 @@ class SystemIdentityTests(unittest.TestCase):
                 read()
             with self.assertRaises(ValueError):
                 s.read_fixed(path,compare=old)
+
+    def test_short_comparison_read_refuses_prior_bytes(self):
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'cfg'
+            old=b'x'*262144
+            path.write_bytes(old)
+            opened=s.os.fdopen
+            def short(fd,*args,**kwargs):
+                stream=opened(fd,*args,**kwargs)
+                wrapped=MagicMock(wraps=stream)
+                wrapped.__enter__.return_value=wrapped
+                wrapped.__exit__.side_effect=stream.__exit__
+                wrapped.readinto.side_effect=lambda block:stream.readinto(memoryview(block)[:-1])
+                return wrapped
+            with patch.object(s.os,'fdopen',side_effect=short),self.assertRaises(s.IdentitySourceError) as error:
+                s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)
+            self.assertEqual(error.exception.code,'source_changed')
 
     def test_large_reconciliation_keeps_aliases_and_membership_order(self):
         users=[('u'+str(i),i) for i in range(70)]

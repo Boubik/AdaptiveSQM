@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc6 mixed loads and availability history
+
+Keep the RC26 watch and checkout unchanged. The new read path is restricted to the existing native opt-in. Before considering a later trial, verify the stopped candidate, the combined shadow and the native WAN load checks on the target. Stop on any discrepancy. The native readers have no write authority.
+
+A second burst may reuse a CLI comparison acquired before the discarded transition only after two mixed matches. The same epoch must survive both checked native observations on the discarded interval. Only its immediate successor can use the shortcut, with unchanged rates, bracketed counters, at least two remaining reads, reference age at most 9.5 seconds and no forced check or pending recovery. The entry and exit still query the kernel. An expired ten-second window at exit requires a strict listing. The original periodic polls and transaction guards are independent.
+
+Run scripts/virtual_flow_cost.py offline. For 3500 cycles use the periodic replay described under RC4. The mixed replay kept 3396 frames, 104 discards, 1673 shaper observations and 471 route commands. CLI ipfw triplets fell from 206 to 172. Steady demand kept 155 triplets and 3499 frames. Test both mixed_entry and mixed_exit faults. Run scripts/virtual_xml_cost.py to compare temporary allocations and timing on a synthetic 1.2 MB document. The first read of each large unchanged observation compares all bytes under lock in a local 96 KiB buffer. Any changed chunk requires a complete reread. File type, path, owner, link count, content and stamp checks remain mandatory.
+
+Only availability.json uses the longer batch. After the first recorded quorum minute and three successful batches of five consecutive healthy observations, flush each eight. Missing quorum, gaps, non-running phases and failed saves reset that progression. Up to seven pending minutes may be unknown in the GUI or lost after a crash. Never backfill them. In the availability_day simulation a full week followed by 1440 consecutive healthy minutes required 182 replacements versus 289 for RC5. Logical JSON payload fell from 2947000 to 1855894 bytes. Measure device writes and session CPU separately. The heartbeat, recovery journal, status and per-minute traffic history retain their existing policies.
+
 ### 1.21.0-rc5 FQ-CoDel verification and publication costs
 
 Keep the RC26 checkout unchanged during an active watch. Use a separate development environment for offline replays. On FreeBSD verify the combined shadow while stopped before considering a controlled trial. Never bypass a refused lease or clear a pending journal to run a comparison.

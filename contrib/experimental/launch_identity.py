@@ -43,9 +43,14 @@ def projection_factory(data):
             and all(type(data[k]) is list and all(type(row) is dict and
                 all(type(v) in (str,int,bool) for v in row.values()) for row in data[k])
                 for k in groups)):
-        return lambda:dict(model_version=data['model_version'],
-            external_target_references=data['external_target_references'].copy(),
-            **{k:[row.copy() for row in data[k]] for k in groups})
+        # Keep the verified projection private. Avoid an intermediate
+        # keyword mapping and a second dictionary on every native check.
+        return lambda:{
+            'model_version':data['model_version'],
+            'external_target_references':data['external_target_references'].copy(),
+            'pipes':[row.copy() for row in data['pipes']],
+            'queues':[row.copy() for row in data['queues']],
+            'rules':[row.copy() for row in data['rules']]}
     return lambda:deepcopy(data)
 
 

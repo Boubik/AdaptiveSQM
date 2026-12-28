@@ -42,9 +42,39 @@ class AvailabilityTests(unittest.TestCase):
             writer.record(300,'Q')
         writer.record(360,'Q')
         self.assertEqual(sqm.availability_document(self.state)['slots'],'Q?????Q')
-        for prior,code in [((8,),'M'),((7,),'Q'),((4,5,6,7,8),'Q'),((8.,),'Q')]:
+        for prior,code in [((8,),'M'),((7,),'Q'),(tuple(range(1,9)),'Q'),((8.,),'Q')]:
             with self.assertRaises(ValueError):
                 sqm.availability_record(self.state,SCOPE,540,code,prior=prior)
+
+    def test_long_quorum_batch_resets_on_gap_loss_and_io_error(self):
+        for failure in (False,True):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as root:
+                writer=supervise.AvailabilityWriter(root,SCOPE)
+                for n in range(23):
+                    writer.record(n*60,'Q')
+                self.assertEqual(writer.pending,list(range(16,23)))
+                self.assertEqual(sqm.availability_document(root)['slots'],'Q'*16)
+                if failure:
+                    with patch.object(sqm,'atomic_json',side_effect=OSError),self.assertRaises(OSError):
+                        writer.record(23*60,'Q')
+                writer.record(24*60,'M')
+                self.assertEqual(writer.clean_batches,0)
+                self.assertEqual(sqm.availability_document(root)['slots'],
+                                 ('Q'*16+'?'*8 if failure else 'Q'*23+'?')+'M')
+                for m in range(25,31):
+                    writer.record(m*60,'Q')
+                self.assertEqual(writer.pending,[])
+                self.assertEqual(writer.clean_batches,1)
+
+    def test_phase_boundary_restarts_even_with_no_pending_minutes(self):
+        writer=supervise.AvailabilityWriter(self.state,SCOPE)
+        for n in range(16):
+            writer.record(n*60,'Q')
+        self.assertEqual(writer.clean_batches,3)
+        writer.boundary()
+        writer.record(16*60,'Q')
+        self.assertEqual(writer.clean_batches,0)
+        self.assertEqual(sqm.availability_document(self.state)['slots'],'Q'*17)
 
     def test_empty_unknown(self):
         self.assertIsNone(sqm.availability_summary(self.state,600))

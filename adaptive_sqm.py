@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc5"
+VERSION = "1.21.0-rc6"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2815,6 +2815,7 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
+AVAILABILITY_BATCH=8
 AVAILABILITY_SLOTS=7*24*60
 AVAILABILITY_CODES=frozenset('QMW?')
 
@@ -2865,7 +2866,7 @@ def availability_record(state,scope,now,code,*,prior=()):
             not isinstance(code,str) or code not in AVAILABILITY_CODES):
         raise ValueError('Invalid availability observation')
     minute=int(now//60)
-    if (type(prior) is not tuple or len(prior)>4 or (prior and code!='Q') or
+    if (type(prior) is not tuple or len(prior)>=AVAILABILITY_BATCH or (prior and code!='Q') or
             any(type(n) is not int or n<0 for n in prior) or
             prior!=tuple(range(minute-len(prior),minute))):
         raise ValueError('Invalid availability batch')
@@ -2879,7 +2880,9 @@ def availability_record(state,scope,now,code,*,prior=()):
     else:
         first=max(first,last+1)
         gap=first-last-1
-        slots=(row['slots']+'?'*min(gap,AVAILABILITY_SLOTS)+code*(minute-first+1))[-AVAILABILITY_SLOTS:]
+        observed=minute-first+1
+        missing=min(gap,AVAILABILITY_SLOTS-observed)
+        slots=(row['slots']+'?'*missing+code*observed)[-AVAILABILITY_SLOTS:]
     atomic_json(Path(state)/'availability.json',
                 dict(schema=1,scope=scope,first_minute=minute-len(slots)+1,slots=slots))
     return True

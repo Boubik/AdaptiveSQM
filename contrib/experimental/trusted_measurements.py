@@ -597,6 +597,7 @@ class Collector:
                 carry=adapter.load_streak
             adapter.load_streak=0
         renew=0
+        mixed_follow=False
         mixed_exit=native_boundary and self.transition_ready()
         prior_reference=adapter.window.checked_at if mixed_exit and adapter.window is not None else None
         if not light:
@@ -621,11 +622,13 @@ class Collector:
                     and not adapter.window.primed and adapter.window.anchor is None
                     and adapter.window.left==0 and (adapter.recovery is None or adapter.recovery.stage is None))
                 fast_entry=mixed_exit and (prime_pair or adapter.anchored_shaper() or adapter.renewable_shaper())
-                # A discarded transition may already have done the mandatory
-                # CLI triplet plus two native reads. Only its immediate successor
-                # may bracket fresh verified counters with two new native reads.
-                if follow and native_boundary and adapter.fresh_transition_reference(transition_end):
-                    fast_entry=True
+                # Only the immediate successor of two checked native reads
+                # may reuse a new or twice-matched mixed CLI reference.
+                # Both boundaries still require fresh kernel observations.
+                if follow and native_boundary:
+                    fresh=adapter.fresh_transition_reference(transition_end)
+                    mixed_follow=not fresh and adapter.mixed_transition_reference(transition_end)
+                    fast_entry=fresh or mixed_follow
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.
@@ -719,8 +722,10 @@ class Collector:
         elif single or self.compact_poll:
             # Keep the independent entry. On a healthy exit read
             # rules, queues and schedulers again via the checked window.
+            # If ICMP waited across the original ten-second boundary,
+            # insist on a strict exit for the reused mixed reference.
             fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
-                adapter.renewable_shaper())
+                (not mixed_follow and adapter.renewable_shaper()))
             if self._state(rates,route_before=False,route_after=not native_boundary,
                            load_adapter=adapter if fast_exit else None,
                            renew_streak=renew if fast_exit else 0,paired_exit=True) is False:
@@ -748,11 +753,12 @@ class Collector:
             self.reset_interval()
             self.previous=(at,counters,rates)
             # Only a discarded mixed interval with two verified native
-            # shaper reads may qualify. Store the timestamp of a CLI check
-            # only if it was acquired during this discarded bracket.
+            # shaper reads may qualify. Distinguish an unchanged prior
+            # reference from a CLI check acquired inside this bracket.
             if (mixed_exit and fast_entry and fast_exit and adapter.window is not None and previous_bracketed
                     and not adapter.force_parity and adapter.anchored_shaper()):
                 self.transition_end=end
+                adapter.transition_epoch=prior_reference
                 adapter.transition_reference=(adapter.window.checked_at
                     if adapter.window.checked_at!=prior_reference else None)
             return LIGHT_REPRIMED

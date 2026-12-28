@@ -109,21 +109,22 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
         elif compare is not None and len(compare)==st.st_size:
             # First read of a new observation still checks EVERY byte.
             # Only unchanged content may borrow the previous immutable object.
-            for offset in range(0,st.st_size,131072):
-                # FileIO can return a short read even on a regular file.
-                # Request the exact tail so growth cannot hide behind EOF.
-                size=st.st_size-offset
-                if size>131072:
-                    size=131072
-                block=stream.read(size)
-                if len(block)!=size:
+            # Reuse a single private buffer only within this locked read.
+            # startswith compares the full buffer in C. No memoryview of
+            # the full XML or mutable content escapes the descriptor.
+            chunk=96*1024
+            block=bytearray(min(chunk,st.st_size))
+            for offset in range(0,st.st_size,chunk):
+                remaining=st.st_size-offset
+                if remaining<len(block):
+                    del block[remaining:]
+                if stream.readinto(block)!=len(block):
                     raise IdentitySourceError('source_changed')
                 if not compare.startswith(block,offset):
                     del block
                     stream.seek(0)
                     data=stream.read(st.st_size+1)
                     break
-                del block
             else:
                 if stream.read(1):
                     raise IdentitySourceError('source_changed')
@@ -500,7 +501,7 @@ class System:
         else:
             local=source_step('local_parse',local_records,master,group)
         if self._observing:
-            if self._observation_cache is None and type(self.config) is bytes and len(self.config)>=1048576:
+            if self._observation_cache is None and type(self.config) is bytes and len(self.config)>=262144:
                 before_stamp,before=source_step('config_read',read_config_snapshot,local,compare=self.config)
             else:
                 before_stamp,before=source_step('config_read',read_config_snapshot,local,self._observation_cache)

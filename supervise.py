@@ -24,24 +24,37 @@ class AvailabilityWriter:
         self.state,self.scope=state,scope
         self.last=None
         self.pending=[]
+        self.clean_batches=0
 
     def flush(self):
         if self.pending:
             batch,self.pending=self.pending,[]
             self.last=None
+            # A failed write, short flush or ignored clock reversal cannot
+            # earn the longer batch. Never synthesize missing observations.
+            prior=self.clean_batches
+            self.clean_batches=0
             if sqm.availability_record(self.state,self.scope,batch[-1]*60,'Q',prior=tuple(batch[:-1])):
                 self.last=batch[-1]
+                if len(batch)==(sqm.AVAILABILITY_BATCH if prior==3 else 5):
+                    self.clean_batches=min(3,prior+1)
+
+    def boundary(self):
+        try:
+            self.flush()
+        finally:
+            self.clean_batches=0
+            self.last=None
 
     def record(self,now,code):
         minute=int(now//60)
         if code=='Q' and self.last==minute-1:
             self.pending.append(minute)
             self.last=minute
-            if len(self.pending)==5:
+            if len(self.pending)==(sqm.AVAILABILITY_BATCH if self.clean_batches==3 else 5):
                 self.flush()
             return
-        self.flush()
-        self.last=None
+        self.boundary()
         if sqm.availability_record(self.state,self.scope,now,code) and code=='Q':
             self.last=minute
 
@@ -471,7 +484,7 @@ def main():
                 reconnect_wait=reconnects.summary(time.monotonic()),**fields))
             if phase!='running':
                 try:
-                    availability.flush()
+                    availability.boundary()
                 except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
                     emit(event='availability_error',error=str(exc))
             if phase in ('running','waiting_wan'):

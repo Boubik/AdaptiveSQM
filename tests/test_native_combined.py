@@ -288,7 +288,7 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(row['adapter_ifconfig'],33)
         self.assertLessEqual(row['adapter_netstat'],120)
         self.assertLessEqual(row['max_counter_gap'],12)
-        self.assertLessEqual(row['cli_triplets'],81)
+        self.assertLessEqual(row['cli_triplets'],72)
         self.assertLessEqual(row['route_commands'],210)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
@@ -309,6 +309,33 @@ class CombinedTests(unittest.TestCase):
         for bad in (10.99,12.501):
             w.clock.return_value=bad
             self.assertFalse(test())
+
+    def test_second_burst_requires_two_matches_and_bounded_age(self):
+        import native_light as light
+        w=Mock(primed=True,left=2,checked_at=10.,mixed_matches=2)
+        w.clock.return_value=19.5
+        a=Mock(transition_reference=None,transition_epoch=10.,window=w,
+               sparse=True,force_parity=False,recovery=None)
+        test=lambda:light.Light.mixed_transition_reference(a,18.)
+        self.assertTrue(test())
+        for obj,key,bad in ((a,'force_parity',True),(a,'transition_reference',10.),
+                            (a,'transition_epoch',9.),(a,'recovery',Mock(stage='shaper')),
+                            (a,'sparse',False),(w,'mixed_matches',1),(w,'anchor',None),
+                            (w,'shaper',None),(w,'reference',None),(w,'left',1),(w,'primed',False)):
+            with patch.object(obj,key,bad):
+                self.assertFalse(test())
+        for bad in (17.99,19.501):
+            w.clock.return_value=bad
+            self.assertFalse(test())
+
+    def test_second_burst_rejects_drift_at_either_boundary(self):
+        from virtual_flow_cost import periodic
+        for cause in ('mixed_entry','mixed_exit'):
+            with self.subTest(cause=cause):
+                result=periodic(400,mixed=True,fault=cause)
+                self.assertEqual(result['fallbacks'],1)
+                self.assertEqual(result['frames']+result['discarded'],400)
+                self.assertGreaterEqual(result['discarded'],3)
 
     def test_followup_drift_never_dispatches_affected_round(self):
         from virtual_flow_cost import periodic
@@ -623,6 +650,11 @@ class BatchTests(unittest.TestCase):
         import native_counter_source as source
         with patch.object(source,'fq_parameters',wraps=source.fq_parameters) as parse:
             guard.check(LIVE,True)
+            self.assertEqual(guard.selected_pair,(1000,2000))
+            changed=(LIVE[2][0],(TEXT,'2001',UP,LIVE[2][1][3]))
+            with self.assertRaisesRegex(ValueError,'drift'):
+                guard.check((*LIVE[:2],changed),False)
+            self.assertEqual(guard.selected_pair,(1000,2000))
             saved=reader.local.decoded
             guard.check(LIVE,True)
             self.assertIs(saved,reader.local.decoded)

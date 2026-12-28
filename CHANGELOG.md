@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc6 — development candidate
+
+* Avoid a redundant ipfw listing triplet on a second closely spaced burst after repeated mixed parity. Require both fresh native boundaries and keep the original expiry. Exercise drift at each boundary.
+* Use a selected queue bitmap in Dummynet and reuse decoded IDs only on the identical frozen CLI tuple. Check partial output isolation, unaligned dumps, duplicate attachments, truncation and nonzero loss under sanitizers.
+* Reuse bounded XML comparison storage within a locked read. Avoid transient mappings when copying verified shaper projections.
+* After three successful full quorum batches allow eight consecutive measured minutes per availability write. Up to seven pending minutes may be unknown after an abrupt exit.
+
 ## 1.21.0-rc5 — development candidate
 
 * Retain a single immutable decoded queue and FQ-CoDel pair per batch reader thread. Compare every fresh field and both bandwidths, reusing CLI parsing only for a matching frozen signature. Test malformed FQ parameters under ASan and UBSan.

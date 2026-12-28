@@ -345,6 +345,7 @@ class Light:
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
         self.transition_reference=None
+        self.transition_epoch=None
         self.address_at=None
         self.address_count=0
         self.path_key=None
@@ -683,6 +684,19 @@ class Light:
                 w.primed and w.left>=2 and w.checked_at==self.transition_reference and
                 (self.recovery is None or self.recovery.stage is None) and
                 w.checked_at<=end<=w.clock()<=w.checked_at+2.5)
+
+    def mixed_transition_reference(self,end):
+        # A second burst can occur inside the original ten-second window.
+        # Require two mixed CLI matches, the same saved epoch and both
+        # discarded native boundaries. Do not refresh any age or read limit.
+        w=self.window
+        return (w is not None and self.sparse and not self.force_parity and
+                self.transition_reference is None and self.transition_epoch is not None and
+                w.checked_at==self.transition_epoch and w.mixed_matches>=2 and
+                w.primed and w.left>=2 and w.shaper is not None and
+                w.reference is not None and w.anchor is not None and
+                (self.recovery is None or self.recovery.stage is None) and
+                w.checked_at<=end<=w.clock()<=w.checked_at+9.5)
 
     def anchored_shaper(self):
         # Only a complete, still current topology reference is eligible.

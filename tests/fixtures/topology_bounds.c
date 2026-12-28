@@ -31,8 +31,73 @@ compare(const unsigned char *p,size_t n,size_t start)
     assert(x==y && a==b);
 }
 
+/* Exercise unaligned queue dumps, including a bad last record after a
+ * complete first queue. No partially validated pair may escape. */
+static void check_queues(const unsigned char *p,size_t n,int valid)
+{
+    const uint32_t ids[2]={10,20},queues[2]={100,200};
+    const uint64_t rates[2]={155000000,30000000};
+    uint64_t out[2]={91,92};
+    int64_t rows[14];
+    for (unsigned j=0;j<14;++j)
+        rows[j]=-99;
+    assert((finish_dump(rates,p,n,ids,queues,out,rows)==0)==valid);
+    if (valid) {
+        assert(out[0]==rates[0] && out[1]==rates[1]);
+        assert(rows[0]==50 && rows[7]==51);
+    } else {
+        assert(out[0]==91 && out[1]==92);
+        for (unsigned j=0;j<14;++j)
+            assert(rows[j]==-99);
+    }
+}
+
+static void queue_bounds(void)
+{
+    const struct dn_fs a={.oid={.len=sizeof(a),.type=DN_FS},
+                          .fs_nr=100,.sched_nr=10,.qsize=50};
+    const struct dn_fs b={.oid={.len=sizeof(b),.type=DN_FS},
+                          .fs_nr=200,.sched_nr=20,.qsize=51};
+    const size_t n=sizeof(struct dn_id)+2*sizeof(a);
+    struct dn_id h={.len=sizeof(h),.type=DN_CMD_GET,.subtype=DN_FS,.id=n};
+    unsigned char storage[1+sizeof(h)+3*sizeof(a)];
+    unsigned char *p=storage+1;
+    memcpy(p,&h,sizeof(h));
+    memcpy(p+sizeof(h),&b,sizeof(b));
+    memcpy(p+sizeof(h)+sizeof(b),&a,sizeof(a));
+    check_queues(p,n,1);
+    for (size_t i=0;i<n;++i) {
+        unsigned char *exact=malloc(i?i:1);
+        assert(exact);
+        memcpy(exact,p,i);
+        check_queues(exact,i,0);
+        free(exact);
+    }
+    h.id=n+sizeof(a);
+    memcpy(p,&h,sizeof(h));
+    for (unsigned i=0;i<4;++i) {
+        struct dn_fs extra=i==0?a:b;
+        if (i==2)
+            extra.fs_nr=300;
+        if (i==3)
+            extra.sched_nr=30;
+        memcpy(p+n,&extra,sizeof(extra));
+        check_queues(p,h.id,0);
+    }
+    h.id=n;
+    memcpy(p,&h,sizeof(h));
+    for (unsigned i=0;i<4;++i) {
+        struct dn_fs bad=a;
+        bad.plr[i]=1;
+        bad.plr[(i+1)%4]=-1;
+        memcpy(p+sizeof(h)+sizeof(b),&bad,sizeof(bad));
+        check_queues(p,n,0);
+    }
+}
+
 int main(void)
 {
+    queue_bounds();
     const struct dn_id h={.len=sizeof(struct dn_flow),.type=DN_FLOW};
     const size_t stride=sizeof(struct dn_flow);
     for (size_t shift=0;shift<8;++shift) {
