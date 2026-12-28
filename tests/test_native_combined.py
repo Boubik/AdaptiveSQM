@@ -363,6 +363,34 @@ class CombinedTests(unittest.TestCase):
 
 
 class BatchTests(unittest.TestCase):
+    def test_batch_guard_checks_each_fresh_result(self):
+        from native_counter_source import ShaperGuard
+        lib=Mock()
+        lib.asqm_batch_abi.return_value=2
+        rates=[155000000,30000000]
+        params=list(QUEUE_ROW*2)
+        def read(a,b,c,d,r,q,f,*rest):
+            r[:]=rates
+            q[:]=params
+            f[:]=ROW*2
+            return 0
+        lib.asqm_read_batch=read
+        reader=combined.BatchReader(lib)
+        guard=ShaperGuard(reader,None)
+        guard.check(LIVE,True)
+        guard.check(LIVE,False)
+        rates[0]+=1
+        with self.assertRaisesRegex(ValueError,'bandwidth'):
+            guard.check(LIVE,False)
+        rates[0]-=1
+        params[0]+=1
+        with self.assertRaises(ValueError):
+            guard.check(LIVE,False)
+        params[0]-=1
+        guard.check(LIVE,False)
+        with self.assertRaises(ValueError):
+            guard.check((LIVE[0],LIVE[1],LIVE[2][:1]),False)
+
     def test_one_socket_four_queries_no_partial_results(self):
         import ctypes as c
         import re, shutil, subprocess, tempfile
@@ -450,6 +478,8 @@ static int query(int fd,void *data,socklen_t *len) {
             value('fail_at').value=0
             rates['bps'][0]=1
             self.assertEqual(reader.collect((10,20),(100,200))[0]['bps'][0],155000000)
+            self.assertEqual(reader.collect((10,20),(100,200),_pair_only=True),
+                             ((155000000,30000000),queues,params))
             original=reader.read
             def corrupt(*args):
                 result=original(*args)

@@ -448,8 +448,8 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,6)
-            self.assertLessEqual(p.metrics_replacements,13)
+                self.assertLessEqual(self.clock-p.last_metrics,10 if i>=19 else 6)
+            self.assertLessEqual(p.metrics_replacements,10)
             before=p.metrics_replacements
             self.clock+=.1
             self.publish(dict(row,sequence=61,**change))

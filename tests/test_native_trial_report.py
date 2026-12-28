@@ -44,6 +44,16 @@ class TrialReportTests(unittest.TestCase):
                        dict(last_sample=dict(sample,native_light=dict(fallbacks=1))),
                        dict(last_sample=dict(sample,age_seconds=16))):
             self.assertEqual(trial.soak_summary(dict(row,**change))['state'],'review')
+        perf['elapsed_seconds']=72*3600
+        native=dict(state='active',fallbacks=4,recoveries=4,retry_seconds=0,shaper_cli=0,echo_cli=0)
+        run=dict(row,last_sample=dict(sample,native_light=native),expected_commit_matches=True)
+        self.assertTrue(trial.soak_summary(run)['ready_for_72h_review'])
+        self.assertEqual(trial.soak_summary(run)['recovered_fallbacks'],4)
+        for override in (dict(recoveries=3),dict(retry_seconds=1),dict(shaper_cli=1),
+                         dict(echo_cli=None),dict(state='wan'),dict(recoveries=4.0)):
+            result=trial.soak_summary(dict(run,last_sample=dict(sample,native_light=dict(native,**override))))
+            self.assertFalse(result['ready_for_72h_review'])
+            self.assertIn('native_fallback',result['alerts'])
         perf['elapsed_seconds']=3600
         self.assertEqual(trial.soak_summary(row)['state'],'collecting')
         perf['average_cpu_percent_of_one_core']=6

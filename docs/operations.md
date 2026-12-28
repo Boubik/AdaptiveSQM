@@ -656,6 +656,32 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc15 cost trial
+
+Leave the existing watch running on its original checkout. After it ends, repeat the stopped
+combined shadow and acceptance checks on the candidate before testing on FreeBSD.
+The batch guard removes intermediate Python lists and a dictionary. It still checks each
+rate against the verified pair, including when the raw queue and scheduler bytes repeat.
+The CLI reference cadence and strict write checks are unchanged.
+
+Run `python3 -B scripts/virtual_publication_soak.py --hours 72` and repeat with
+`--compound` on each revision. Compare heartbeat and metric replacements, JSON bytes,
+archive minutes and pending depth. The mild interval increases from six to ten seconds
+after 20 consecutive eligible observations. A demand change, lost reply or spike wakes
+the display. The supervisor deadline remains 30 seconds.
+
+In Advanced history, recorded payload is the amount for each measured bucket.
+Use MiB/h to compare different window lengths. The day summary weights CPU by
+observed seconds and shows the maximum broker high-water mark. Missing buckets
+contribute no time. JSON payload excludes filesystem overhead and device amplification.
+
+The session report counts historical recoveries separately only when counts agree,
+both native adapters are enabled, state is active and no retry is pending.
+`ready_for_72h_review` requires a matching expected commit and 72 session hours
+within the summary thresholds. Review the independent watch for gaps, restarts,
+new fallbacks and load coverage before drawing conclusions. The summary alone
+cannot certify continuous operation or authorize a release.
+
 ### 1.20.0-rc14 sustained trial
 
 Use the stopped compatibility and candidate checks below only after the existing watch ends.

@@ -287,13 +287,13 @@ class Publisher:
               self.light_stats['state']=='active' and row['raw_excess_ms'] is not None and
               row['raw_excess_ms']<6 and row['excess_ms'] is not None and row['excess_ms']<3)
         kind=row.get('low_demand_observation',False) if mild else None
-        wake=wake or (self.mild_samples==6 and self.mild_kind!=kind)
+        wake=wake or (self.mild_samples>=6 and self.mild_kind!=kind)
         if self.mild_kind!=kind:
             self.mild_samples=0
         self.mild_kind=kind
-        self.mild_samples=min(6,self.mild_samples+1) if mild else 0
-        if self.mild_samples==6:
-            interval=6
+        self.mild_samples=min(20,self.mild_samples+1) if mild else 0
+        if self.mild_samples>=6:
+            interval=10 if self.mild_samples>=20 else 6
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -549,7 +549,11 @@ class Publisher:
         now=self.clock()
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
-        spacing=12 if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3 else (6 if self.mild_samples==6 else 5)
+        spacing=5
+        if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=12
+        elif self.mild_samples>=6:
+            spacing=10 if self.mild_samples>=20 else 6
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

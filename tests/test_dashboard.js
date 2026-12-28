@@ -157,11 +157,12 @@ console.log("Native disclosure affordance and no-extra-request tests passed");
 const dayCosts=harness({"adaptivesqm.range":"1440"});
 dayCosts.nodes.set("asqm-advanced",{open:true});
 const stamp=Date.now()/1000-60;
-const windowRow={updated_at:stamp,diagnostics:{resources:{seconds:900,payload_bytes:1048576}}};
+const windowRow={updated_at:stamp,diagnostics:{resources:{seconds:900,payload_bytes:1048576,cpu:2,peak:70}}};
 dayCosts.requests[0].success({status:"ok",overview:{available:false,history_available:true,history_range:"day",
-    history:[windowRow,windowRow,{updated_at:stamp-900,diagnostics:{}}]}});
+    history:[windowRow,windowRow,{updated_at:stamp-900,diagnostics:{resources:{seconds:300,payload_bytes:0,cpu:6,peak:55}}},{updated_at:stamp-1800,diagnostics:{}}]}});
 dayCosts.requests[0].complete();
-assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.25 measured hours/);
+assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.33 measured hours. Weighted CPU 3.00% over 0.33 h. Peak RSS 70.00 MiB/);
+assert.equal(dayCosts.control("volume-panel").props.hidden,false);
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;

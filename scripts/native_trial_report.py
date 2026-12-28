@@ -495,7 +495,12 @@ def soak_summary(row):
         alerts.append('not_ready')
     if not valid(sample.get('age_seconds')) or sample['age_seconds']>15:
         alerts.append('stale_sample')
-    if native.get('fallbacks',0):
+    failures=native.get('fallbacks',0)
+    active=(native.get('state')=='active' and all(
+        type(native.get(k)) is int and native[k]==0 for k in ('retry_seconds','shaper_cli','echo_cli')))
+    recovered=(active and type(failures) is int and failures>0 and
+               type(native.get('recoveries')) is int and native['recoveries']==failures)
+    if failures and not recovered:
         alerts.append('native_fallback')
     if row.get('promotion_handoff') or (row.get('last_stop') or {}).get('matches_last_reported_session'):
         alerts.append('session_review')
@@ -508,6 +513,10 @@ def soak_summary(row):
     if complete and recent['cpu_percent_one_core']>5:
         alerts.append('recent_cpu_budget')
     return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
+                recovered_fallbacks=failures if recovered else 0,
+                ready_for_72h_review=bool(complete and elapsed>=72*3600 and not alerts and active and
+                    (recovered or type(failures) is int and native.get('fallbacks')==0) and
+                    row.get('expected_commit_matches') is True and row.get('last_fault') is None),
                 reached_hours=[h for h in (24,48,72) if valid(elapsed) and elapsed>=3600*h],
                 alerts=alerts,session_hours=round(elapsed/3600,2) if valid(elapsed) else None,
                 recent_cpu_percent=recent.get('cpu_percent_one_core'),

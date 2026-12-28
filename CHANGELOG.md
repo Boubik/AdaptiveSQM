@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc15 — development candidate
+
+* Compare the two fresh Dummynet rates directly in the batch guard. Retain all kernel reads and the public shadow format.
+* After 20 consecutive mild telemetry observations, space metrics and heartbeat replacements by ten seconds. Preserve minute archives and event wakeups.
+* Plot broker payload per bucket and show weighted CPU and peak RSS for the measured day buckets.
+* Separate fully recovered native incidents from pending fallbacks in the session summary. Keep new watch incidents visible.
+
 ## 1.20.0-rc14 — development candidate
 
 * Space redundant CLI comparisons under sustained native load. Retain every native lookup, the full write path, forced checks and fallback.

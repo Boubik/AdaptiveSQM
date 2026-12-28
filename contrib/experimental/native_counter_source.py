@@ -673,7 +673,7 @@ class ShaperReader:
                                                    ctypes.POINTER(ctypes.c_ubyte),ctypes.c_size_t]
         self.read.restype=ctypes.c_int
 
-    def collect(self,ids,queues):
+    def collect(self,ids,queues,*,_pair_only=False):
         if not valid_pair(ids) or not valid_pair(queues):
             raise ValueError('Invalid selected shaper')
         extra=()
@@ -702,6 +702,8 @@ class ShaperReader:
                 self.local.decoded=(raw,queues,fq)
             else:
                 _,queues,fq=previous
+            if _pair_only:
+                return (rates[0],rates[1]),queues,fq
             return dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),queues,fq
         result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
                 (queue_checked(parameters[:7]),queue_checked(parameters[7:])))
@@ -719,13 +721,24 @@ class ShaperGuard:
         self.anchor=None
 
     def check(self,live,reference):
-        result=self.shaper.collect(live[0],selected_queues(live))
-        if self.fq is None:
-            rates,queues,fq=result
+        if type(self.shaper) is BatchReader and self.fq is None:
+            # collect validates both pairs before entering C. Only the public
+            # shadow interface needs a JSON-shaped copy of each result.
+            signatures=live[2]
+            if len(signatures)!=2:
+                raise ValueError('Invalid selected topology')
+            selected=(int(signatures[0][1]),int(signatures[1][1]))
+            observed,queues,fq=self.shaper.collect(live[0],selected,_pair_only=True)
         else:
-            rates,queues=result
-            fq=self.fq.collect(live[0])
-        if tuple(rates['bps'])!=tuple(round(v*1000000) for v in live[1]):
+            result=self.shaper.collect(live[0],selected_queues(live))
+            if self.fq is None:
+                rates,queues,fq=result
+            else:
+                rates,queues=result
+                fq=self.fq.collect(live[0])
+            observed=tuple(rates['bps'])
+        down,up=live[1]
+        if observed!=(round(down*1000000),round(up*1000000)):
             raise ValueError('Native bandwidth differs from verified rate')
         key=(live[0],live[2],queues,fq)
         if self.anchor is not None and key!=self.anchor:
