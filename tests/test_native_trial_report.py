@@ -843,6 +843,14 @@ class TrialReportTests(unittest.TestCase):
         def measured(cost):
             return dict(a,watch_costs=dict(mean_mbps=[50,2],
                         adapter_cpu_us_per_sample=dict(route=1,echo=2,shaper=cost)))
+        def disk(n):
+            return dict(a,watch_costs=dict(mean_mbps=[50,2],
+                        broker_mib_per_hour_by_sink=dict.fromkeys(trial.sqm.WRITE_BYTES,n),
+                        output_ops_per_1000_by_role=dict(broker=n,children=0,supervisor=n)))
+        savings=trial.compare_watches(disk(10),disk(8))['savings_percent']
+        self.assertEqual(savings['archive_mib_per_hour'],20)
+        self.assertEqual(savings['broker_output_ops_per_1000_samples'],20)
+        self.assertNotIn('children_output_ops_per_1000_samples',savings)
         comparison=trial.compare_watches(measured(10),measured(7))
         self.assertEqual(comparison['savings_percent']['shaper_cpu_us_per_sample'],30)
         for key in ('broker_bytes_per_sample','output_blocks_per_1000_samples'):

@@ -139,7 +139,8 @@ def periodic(count=650,*,mixed=False,fault=None):
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
         row=replay(fault,count=count,sparse=True,mixed=mixed,window_fixture=install)
-    return dict(route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
+    return dict(adapter_ifconfig=row['address_references'],adapter_netstat=row['netstat_calls'],
+                max_counter_gap=row['max_counter_gap'],route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
                 route_observations=row['strict_routes']+row['route_sets'],
                 max_cli_gap=row['max_cli_route_gap'],
                 frames=row['controller_frames'],fallbacks=row['fallbacks'],discarded=row['discarded'],

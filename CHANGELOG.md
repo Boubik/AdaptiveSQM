@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc3 — development candidate
+
+* Read selected Dummynet link and queue fields by ABI offset. Exercise late corrupt flow headers and each packet loss field.
+* Space netstat comparisons on sustained fused loads and track ifconfig parity independently of early route checks. Keep every fresh native address and routing check.
+* Compare large unchanged XML files in bounded chunks during trusted observations. Recheck changed documents independently.
+* Space stable GUI replacements after 120 qualifying samples. Report comparable per-sink byte savings and per-process block operation savings in watch comparisons.
+
 ## 1.21.0-rc2 — development candidate
 
 * Pair a cold shaper reference with an independent CLI triplet during a discarded telemetry transition. Reject incomplete topology before controller dispatch.

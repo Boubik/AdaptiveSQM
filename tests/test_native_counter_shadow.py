@@ -11,6 +11,33 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_warm_sparse_address_deadlines_and_drift(self):
+        import native_light as light
+        initial='inet 192.0.2.1 --> 192.0.2.2 netmask 0xffffffff'
+        rows=light.cli_addresses(initial)
+        a=Mock(native_address=True,route_index=7,address_anchor=None,address_at=None,
+               address_count=0,sparse=True,route_matches=4,recovery=None,force_parity=False,stats=None)
+        def read(at,verify=True):
+            a.counter.clock.return_value=at
+            return light.Light.address_observation(a,verify,(7,rows))
+        with patch.object(light.sqm,'wan_interface_observation',return_value=initial) as cli:
+            self.assertEqual(read(1),initial)
+            self.assertEqual(read(30.99),initial)
+            self.assertEqual(cli.call_count,1)
+            read(31,False)
+            read(30,False)
+            self.assertEqual(cli.call_count,3)
+            for _ in range(59):
+                read(30)
+            self.assertEqual(cli.call_count,3)
+            read(30)
+            self.assertEqual(cli.call_count,4)
+            with self.assertRaises(ValueError):
+                light.Light.address_observation(a,False,(7,light.cli_addresses(initial.replace('.2 ','.3 '))))
+            a.force_parity=True
+            read(31)
+            self.assertEqual(cli.call_count,5)
+
     def test_native_address_reuse_checks_peer_mask_index_and_cli(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

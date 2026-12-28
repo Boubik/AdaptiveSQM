@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc3 WAN cost and bounded configuration reads
+
+In sparse mode, after four matching route references, compare the pinned interface with ifconfig again after 30 seconds or 60 address observations, whichever comes first. Both bracket ends count. Each observation still checks a new address row, index, mask, peer and broadcast. Clock reversal forces comparison. The route CLI schedule remains separate. After 60 consecutive load exits, a primed shaper with a fused WAN read and four route matches may retain the nine-second counter budget while route evidence is under 27 seconds old. Forced parity and independent counter deadlines still take precedence. No extension of write authority.
+
+Run python3 -B scripts/virtual_flow_cost.py for synthetic mixed and sustained counters. For the longer paired case run python3 -B -c 'from scripts.virtual_flow_cost import periodic; print(periodic(3500))' with PYTHONPATH=scripts:tests. The paired adapter counts exclude other CLI polling. RC2 and RC3 produced 3499 controller frames and 157 CLI shaper triplets each. Adapter netstat calls fell from 484 to 425 and ifconfig from 122 to 118. Mixed traffic used 33 instead of 40 address references across 1000 cycles. Confirm appliance totals separately.
+
+The topology decoder reads only selected link and queue fields after validating record sizes. It retains both fresh dumps and the FQ checks. Fixture timings exclude the real kernel ABI. During read-only observations, unchanged XML of at least 1 MiB is compared in 128 KiB chunks under the shared lock. Changed content is read in full. Run scripts/virtual_xml_cost.py to compare Python allocation peaks for one locked read.
+
+After 120 consecutive stable native samples the GUI publication interval reaches 19 seconds. The heartbeat stays capped at 15 seconds. Run scripts/virtual_publication_soak.py --hours 72 with and without --compound to check the publication policy. In the regular simulation metrics replacements fell from 15048 to 14544 with 4248 archived minutes in both cases. Application payload bytes and block operation counts do not measure physical device writes. Compare watches with similar traffic and complete counters. Keep the existing RC26 checkout unchanged until its test ends.
+
 ### 1.21.0-rc2 cold shaper parity and publication
 
 The first discarded mixed interval can now start a new topology window if the native shaper is present and the previous counter was bracketed. It requires fresh CLI rules, queues and schedulers plus native parity. No cold pairing during forced parity, pending recovery or a forced full poll. A mismatch discards the interval before dispatch. The existing independent reference deadlines and strict write path remain in effect.

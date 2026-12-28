@@ -344,6 +344,8 @@ class Light:
         self.address_reader=getattr(reader,'addresses',None)
         self.native_address=isinstance(self.address_reader,AddressReader)
         self.address_anchor=None
+        self.address_at=None
+        self.address_count=0
         self.path_key=None
         self.route_reference=None
         self.route_matches=0
@@ -408,12 +410,25 @@ class Light:
         if self.address_anchor is not None and (index,rows)!=self.address_anchor[:2]:
             raise ValueError('Native address drift')
         self.route_index=index
-        reference=verify or self.address_anchor is None
+        reference=verify or self.address_anchor is None or self.address_at is None
+        # A warm sparse adapter can share an early CLI address comparison.
+        # Every route comparison still runs all three CLI route lookups.
+        # Count both ends of a bracket, never advance time on reuse.
+        now=self.counter.clock()
+        warm=(self.sparse and self.route_matches==4 and not self.force_parity and
+              self.address_at is not None and self.address_anchor is not None and
+              (self.recovery is None or self.recovery.stage is None))
+        if warm:
+            age=now-self.address_at
+            reference=not 0<=age<30 or self.address_count>=59
+        self.address_count=min(60,self.address_count+1)
         if reference:
             observation=sqm.wan_interface_observation()
             if cli_addresses(observation)!=rows:
                 raise ValueError('Address parity failed')
             self.address_anchor=(index,rows,observation)
+            self.address_at=now
+            self.address_count=0
         if self.stats is not None:
             self.stats['address_reads']+=1
             self.stats['address_references']+=int(reference)
@@ -600,7 +615,16 @@ class Light:
             budget=4
             if shared and not route_check and self.route_reference is not None:
                 age=now-self.route_reference
-                if continuous and 0<=age<15:
+                # A warm fused WAN with repeated route matches can retain
+                # nine-second spacing through a whole stable load burst.
+                # Never override the endpoint's independent ten-second cap.
+                warm=(self.route_matches==4 and continuous and
+                      self.fuse_next is False and self.window is not None and
+                      self.window.primed is True and self.window.shaper is not None and
+                      (self.recovery is None or self.recovery.stage is None))
+                if warm and 0<=age<27:
+                    budget=9
+                elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:
                     budget=8
@@ -754,6 +778,8 @@ class Light:
             # the abandoned bracket or bypass verify_light_path().
             pending=self.load_enabled and self.validate
             values=self.counter.read(verify=verify or self.force_parity or pending)
+            if self.force_parity:
+                self.address_at=None
             self.force_parity=False
             if self.counter.last_bracketed:
                 self.validate=True

@@ -61,7 +61,9 @@ def file_stamp(st):
 
 
 def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=False,
-               snapshot=False,cached=None,account_snapshot=False):
+               snapshot=False,cached=None,account_snapshot=False,compare=None):
+    if compare is not None and (not shared_lock or not snapshot or type(compare) is not bytes):
+        raise ValueError('Invalid comparison snapshot')
     # Account snapshots are only for the trusted read-only observation's
     # local bracket; never accept this mode for arbitrary paths or owners.
     if account_snapshot:
@@ -102,7 +104,27 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
         # A cache hit still opens and validates the file and its path.
         # Configuration reads also hold the vendor shared lock; local account
         # files have no cooperating vendor lock and use the full stat bracket.
-        data=cached[1] if cached is not None and cached[0]==stamp else stream.read(st.st_size+1)
+        if cached is not None and cached[0]==stamp:
+            data=cached[1]
+        elif compare is not None and len(compare)==st.st_size:
+            # First read of a new observation still checks EVERY byte.
+            # Only unchanged content may borrow the previous immutable object.
+            for offset in range(0,st.st_size,131072):
+                size=min(131072,st.st_size-offset)
+                block=stream.read(size)
+                if len(block)!=size:
+                    raise IdentitySourceError('source_changed')
+                if not compare.startswith(block,offset):
+                    stream.seek(0)
+                    data=stream.read(st.st_size+1)
+                    break
+                del block
+            else:
+                if stream.read(1):
+                    raise IdentitySourceError('source_changed')
+                data=compare
+        else:
+            data=stream.read(st.st_size+1)
         after=os.fstat(stream.fileno())
         if (len(data)>limit or len(data)!=st.st_size or
                 stamp!=file_stamp(after) or
@@ -145,10 +167,10 @@ def read_config(local):
     return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups),shared_lock=True)
 
 
-def read_config_snapshot(local,cached=None):
+def read_config_snapshot(local,cached=None,*,compare=None):
     users,groups=local
     return read_fixed(CONFIG,owner_check=lambda st:check_config_owner(st,users,groups),
-                      shared_lock=True,snapshot=True,cached=cached)
+                      shared_lock=True,snapshot=True,cached=cached,compare=compare)
 
 
 _XML_DECLARATION=re.compile(br'<!\s*(?:DOCTYPE|ENTITY)\b',re.I)
@@ -468,7 +490,10 @@ class System:
         else:
             local=source_step('local_parse',local_records,master,group)
         if self._observing:
-            before_stamp,before=source_step('config_read',read_config_snapshot,local,self._observation_cache)
+            if self._observation_cache is None and type(self.config) is bytes and len(self.config)>=1048576:
+                before_stamp,before=source_step('config_read',read_config_snapshot,local,compare=self.config)
+            else:
+                before_stamp,before=source_step('config_read',read_config_snapshot,local,self._observation_cache)
         else:
             before=source_step('config_read',read_config,local)
         changed=self.config!=before

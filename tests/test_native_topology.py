@@ -144,6 +144,10 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
+            for index in range(4):
+                invalid=bytearray(fs(100,10))
+                struct.pack_into('=i',invalid,len(invalid)-16+4*index,1)
+                combined(good_s,dump(2,[bytes(invalid),fs(200,20)]),-1)
             # Empty runs surrounded by unselected schedulers still validate
             # every child and the terminator of every scheduler name.
             foreign=[link(30),sch(30),children(300,301,302)]
@@ -163,7 +167,7 @@ class TopologyTests(unittest.TestCase):
                     tail=[flow]*pos+[bad]+[flow]*(3-pos)
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
-            for pos in range(33):
+            for pos in (*range(33),255,1023,2047):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)
                 for bad in (record(8,bytes(7)),record(129,bytes(8))):

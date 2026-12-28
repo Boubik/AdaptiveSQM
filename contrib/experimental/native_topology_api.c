@@ -167,7 +167,9 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             current=(uint32_t)link.link_nr;
             i=selected(current,ids);
             if (i>=0) {
-                memcpy(&link,buf+off,sizeof(link));
+                memcpy(&link.bandwidth,buf+off+offsetof(struct dn_link,bandwidth),sizeof(link.bandwidth));
+                memcpy(&link.delay,buf+off+offsetof(struct dn_link,delay),sizeof(link.delay));
+                memcpy(&link.burst,buf+off+offsetof(struct dn_link,burst),sizeof(link.burst));
                 if (++links[i]!=1 || !link.bandwidth || link.delay || link.burst)
                     return -1;
                 found[i]=link.bandwidth;
@@ -275,7 +277,11 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             if (q!=s || (q>=0 && ++seen[q]!=1))
                 return -1;
             if (q>=0 && parameters) {
-                memcpy(&fs,buf+off,sizeof(fs));
+                memcpy(&fs.flags,buf+off+offsetof(struct dn_fs,flags),sizeof(fs.flags));
+                memcpy(&fs.qsize,buf+off+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
+                memcpy(&fs.buckets,buf+off+offsetof(struct dn_fs,buckets),sizeof(fs.buckets));
+                memcpy(&fs.par,buf+off+offsetof(struct dn_fs,par),3*sizeof(fs.par[0]));
+                memcpy(&fs.plr,buf+off+offsetof(struct dn_fs,plr),4*sizeof(fs.plr[0]));
                 if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
                     fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
                     return -1;

@@ -1407,6 +1407,9 @@ def compare_watches(first,second):
               'broker_rss_p95_kib','supervisor_rss_p95_kib',
               'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')+tuple(
                   name+suffix for name in COMMANDS for suffix in ('_calls_per_minute','_calls_per_1000_samples'))
+             +tuple(name+'_mib_per_hour' for name in sqm.WRITE_BYTES)
+             +tuple(role+'_'+direction+'_ops_per_1000_samples'
+                    for direction in ('input','output') for role in ('broker','children','supervisor'))
              if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         savings_percent=savings,

@@ -232,6 +232,8 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
+        self.assertLessEqual(p["adapter_netstat"],82)
+        self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(174,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
                          (21,649,675,59,0))
@@ -261,6 +263,7 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row['frames'],row['fallbacks']),(971,0))
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
+        self.assertLessEqual(row['adapter_ifconfig'],33)
         self.assertLessEqual(row['cli_triplets'],101)
         self.assertLessEqual(row['route_commands'],222)
         for cause in ('gateway','index','quorum'):

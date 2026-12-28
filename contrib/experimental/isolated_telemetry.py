@@ -347,11 +347,11 @@ class Publisher:
         stable=(interval==12 and not wake and view_state==self.last_metrics_state
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
-        self.stable_view=min(42,self.stable_view+1) if stable else 0
+        self.stable_view=min(120,self.stable_view+1) if stable else 0
         if self.stable_view>=18:
-            # Leave seven seconds of scheduling margin to the GUI's 25s
+            # Leave six seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=18 if self.stable_view>=42 else 15
+            interval=19 if self.stable_view>=120 else 18 if self.stable_view>=42 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or

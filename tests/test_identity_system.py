@@ -11,6 +11,27 @@ import service_identity as i
 
 
 class SystemIdentityTests(unittest.TestCase):
+    def test_locked_content_reuse_requires_every_byte_and_valid_owner_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'cfg'
+            old=b'a'*1048579
+            def read():
+                return s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)[1]
+            path.write_bytes(old)
+            self.assertIs(read(),old)
+            for i in (0,131071,131072,len(old)-1):
+                changed=old[:i]+b'b'+old[i+1:]
+                path.write_bytes(changed)
+                self.assertEqual(read(),changed)
+            path.write_bytes(old[:-1])
+            self.assertEqual(read(),old[:-1])
+            path.write_bytes(old)
+            path.chmod(0o666)
+            with self.assertRaises(s.IdentitySourceError):
+                read()
+            with self.assertRaises(ValueError):
+                s.read_fixed(path,compare=old)
+
     def test_large_reconciliation_keeps_aliases_and_membership_order(self):
         users=[('u'+str(i),i) for i in range(70)]
         groups=[('staff',1,['a','b'])]
