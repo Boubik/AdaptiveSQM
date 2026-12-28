@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None):
+def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -108,6 +108,8 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                 # Short spikes can divert a reference read into strict polling
                 # before the adapter consumes its pending WAN validation.
                 quiet=(burst_period and n<=120 and n%burst_period!=1)
+                if pulse and n>30:
+                    quiet=n%pulse>=4
                 v.advance((.5,.5) if n<=30 or quiet or (mixed and n%100<65) else (160.,25.))
                 link.values=v.counts
                 link.now=wire.now=n

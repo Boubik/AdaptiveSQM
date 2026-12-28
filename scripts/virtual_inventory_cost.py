@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
-from test_setup import config,Q1,P1
+from test_setup import config,Q1,P1,Q2,P2
 from test_native_combined import QUEUE_ROW,ROW
 import native_counter_source as native
 import adaptive_sqm as sqm
@@ -65,6 +65,15 @@ def measure():
             runs.append(time.process_time_ns()-start)
         result[key]=dict(bytes=len(data),python_peak_bytes=peak,
                          cpu_us=round(statistics.median(runs)/1000,3))
+    # Repeated references must not hide a distinct target late in the list.
+    for name,ids in [('early',[P1,Q1,P2,Q2]+[P1]*20000),
+                     ('late',[P1,Q1,P2]+[P1]*20000+[Q2])]:
+        data=config(extra='<plugin>'+','.join(ids)+'</plugin>')
+        def project():
+            if sqm.persistent_shaper(data)['external_target_references']!=sorted([P1,P2,Q1,Q2]):
+                raise ValueError('Lost duplicate-list target')
+        result['references_'+name+'_us']=round(statistics.median(
+            timeit.repeat(project,number=1,repeat=5,timer=time.process_time))*1e6,2)
     return result
 
 

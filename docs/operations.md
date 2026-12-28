@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc9 short bursts and resource history
+
+Keep RC26 running during development. For offline comparisons run scripts/virtual_flow_cost.py, scripts/virtual_inventory_cost.py and scripts/virtual_publication_soak.py --hours 72 with and without --compound. Before any changeover repeat stopped candidate acceptance, combined shadow parity and WAN load checks on the target FreeBSD build. Stop on mismatch. The native reader has no new write authority. The general decoder still handles flow records and extra queues.
+
+A mixed reference can cover a new burst below 15 seconds only after three matched mixed references, four route matches, a primed native pair, native addressing and a route reference less than 30 seconds old. The immediate follow-up requires at least two reads remaining and age at most 14.5 seconds, otherwise the ordinary 9.5-second gate applies. No timestamp, credit or read budget is renewed by reuse. A forced check or recovery disqualifies extension. Both native boundaries remain mandatory for the shortcut.
+
+On 550 synthetic ticks with four busy ticks per eleven after warm-up, RC8 and RC9 emitted 502 frames and discarded 48. CLI ipfw triplets fell from 110 to 92 and route commands from 330 to 276. The largest observed gap between CLI route checks was 31 ticks in both runs, including transitions. This is distinct from the age of a reference eligible for reuse. Other traffic patterns can show no savings. Check injected drift at both ends in tests/test_native_combined.py.
+
+Only consecutive observed quorum minutes qualify for the ten-minute availability batch after three full five-minute and three full eight-minute batches. Gaps, phase changes and loss reset eligibility. Up to nine minutes may be absent after a crash. A day of uninterrupted quorum took 147 replacements versus 182 previously. The compound 72-hour simulation reduced GUI replacements from 14760 to 14544. The ordinary simulation stayed at 13824. Heartbeat and journal policy are unchanged.
+
+Use the advanced chart cursor to compare resource measurements at one timestamp. Missing values remain unavailable. Weighted CPU and time above budget use measured bucket durations. A bucket mean cannot identify individual spikes. JSON totals exclude filesystem overhead and do not measure physical device writes.
+
 ### 1.21.0-rc8 paired checks and history
 
 Keep the RC26 trial running. This candidate only changes the existing native measurement path, reporting and telemetry storage. No new writer or privilege. Before a future switch repeat stopped acceptance, combined shadow parity and WAN load checks on FreeBSD. Refuse mismatches.

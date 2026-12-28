@@ -66,6 +66,26 @@ static void queue_bounds(void)
     memcpy(p+sizeof(h),&b,sizeof(b));
     memcpy(p+sizeof(h)+sizeof(b),&a,sizeof(a));
     check_queues(p,n,1);
+    for (unsigned i=0;i<2;++i) {
+        unsigned char *slot=p+sizeof(h)+i*sizeof(a);
+        struct dn_fs good=i?a:b;
+        for (unsigned t=0;t<5;++t) {
+            struct dn_fs bad=good;
+            if (t==0) bad.oid.len--;
+            if (t==1) bad.oid.len++;
+            if (t==2) bad.oid.type=0;
+            if (t==3) bad.sched_nr=30;
+            if (t==4) bad=i?b:a;
+            memcpy(slot,&bad,sizeof(bad));
+            check_queues(p,n,0);
+        }
+        memcpy(slot,&good,sizeof(good));
+    }
+    memcpy(p+sizeof(h),&a,sizeof(a));
+    memcpy(p+sizeof(h)+sizeof(a),&b,sizeof(b));
+    check_queues(p,n,1);
+    memcpy(p+sizeof(h),&b,sizeof(b));
+    memcpy(p+sizeof(h)+sizeof(b),&a,sizeof(a));
     for (size_t i=0;i<n;++i) {
         unsigned char *exact=malloc(i?i:1);
         assert(exact);

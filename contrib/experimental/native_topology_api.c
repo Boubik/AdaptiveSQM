@@ -296,6 +296,59 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
  * two expected ones. Reject an additional attachment to a selected scheduler. */
 #define QUEUE_WIDTH 7u
 
+/* Callers prove a complete record fits before decoding any fields. */
+static inline int
+queue_record(const unsigned char *record,const uint32_t ids[2],
+    const uint32_t queues[2],int64_t *parameters,unsigned *seen)
+{
+    struct dn_fs fs;
+    struct dn_id h;
+    memcpy(&h,record,sizeof(h));
+    if (h.type!=DN_FS || h.len!=sizeof(fs))
+        return -1;
+    /* Unselected queues need only two fields. Use their actual
+     * ABI offsets and widths even for unaligned dump records. */
+    memcpy(&fs.fs_nr,record+offsetof(struct dn_fs,fs_nr),sizeof(fs.fs_nr));
+    memcpy(&fs.sched_nr,record+offsetof(struct dn_fs,sched_nr),sizeof(fs.sched_nr));
+    if (!fs.fs_nr || fs.fs_nr>=DN_MAX_ID)
+        return -1;
+    int q=selected(fs.fs_nr,queues);
+    int s=selected(fs.sched_nr,ids);
+    if (q!=s)
+        return -1;
+    if (q>=0) {
+        unsigned bit=1u<<(unsigned)q;
+        if (*seen&bit)
+            return -1;
+        *seen|=bit;
+    }
+    if (q>=0 && parameters) {
+        memcpy(&fs.flags,record+offsetof(struct dn_fs,flags),sizeof(fs.flags));
+        memcpy(&fs.qsize,record+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
+        memcpy(&fs.buckets,record+offsetof(struct dn_fs,buckets),sizeof(fs.buckets));
+        _Static_assert(sizeof(fs.par)>=3*sizeof(fs.par[0]),"short queue parameters");
+        _Static_assert(sizeof(fs.plr)>=4*sizeof(fs.plr[0]),"short loss profile");
+        memcpy(&fs.par,record+offsetof(struct dn_fs,par),3*sizeof(fs.par[0]));
+        memcpy(&fs.plr,record+offsetof(struct dn_fs,plr),4*sizeof(fs.plr[0]));
+        if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
+            fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
+            return -1;
+        /* Exact zero in every loss field, without a loop or
+         * summation that might cancel opposite values. */
+        if (fs.plr[0] || fs.plr[1] || fs.plr[2] || fs.plr[3])
+            return -1;
+        int64_t *r=parameters+q*QUEUE_WIDTH;
+        r[0]=fs.qsize;
+        r[1]=!!(fs.flags&DN_QSIZE_BYTES);
+        r[2]=fs.buckets;
+        r[3]=fs.par[0];
+        r[4]=fs.par[1];
+        r[5]=fs.par[2];
+        r[6]=fs.flags;
+    }
+    return 0;
+}
+
 static int
 queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     const uint32_t queues[2],int64_t *parameters)
@@ -303,57 +356,20 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     if (header(buf,len,DN_FS)!=0)
         return -1;
     unsigned seen=0;
+    /* Both selected queues are required. At exactly two record widths
+     * no flow or unrelated record could be part of a valid response. */
+    if (len==sizeof(struct dn_id)+2*sizeof(struct dn_fs)) {
+        const unsigned char *first=buf+sizeof(struct dn_id);
+        if (queue_record(first,ids,queues,parameters,&seen)!=0 ||
+            queue_record(first+sizeof(struct dn_fs),ids,queues,parameters,&seen)!=0)
+            return -1;
+        return seen==3u ? 0:-1;
+    }
     for (size_t off=sizeof(struct dn_id);off<len;) {
-        struct dn_id h;
-        if (next(buf,len,off,&h)!=0)
+        if (len-off<sizeof(struct dn_fs) ||
+            queue_record(buf+off,ids,queues,parameters,&seen)!=0)
             return -1;
-        if (h.type==DN_FS) {
-            struct dn_fs fs;
-            if (h.len!=sizeof(fs))
-                return -1;
-            /* Unselected queues need only two fields. Use their actual
-             * ABI offsets and widths even for unaligned dump records. */
-            memcpy(&fs.fs_nr,buf+off+offsetof(struct dn_fs,fs_nr),sizeof(fs.fs_nr));
-            memcpy(&fs.sched_nr,buf+off+offsetof(struct dn_fs,sched_nr),sizeof(fs.sched_nr));
-            if (!fs.fs_nr || fs.fs_nr>=DN_MAX_ID)
-                return -1;
-            int q=selected(fs.fs_nr,queues);
-            int s=selected(fs.sched_nr,ids);
-            if (q!=s)
-                return -1;
-            if (q>=0) {
-                unsigned bit=1u<<(unsigned)q;
-                if (seen&bit)
-                    return -1;
-                seen|=bit;
-            }
-            if (q>=0 && parameters) {
-                memcpy(&fs.flags,buf+off+offsetof(struct dn_fs,flags),sizeof(fs.flags));
-                memcpy(&fs.qsize,buf+off+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
-                memcpy(&fs.buckets,buf+off+offsetof(struct dn_fs,buckets),sizeof(fs.buckets));
-                _Static_assert(sizeof(fs.par)>=3*sizeof(fs.par[0]),"short queue parameters");
-                _Static_assert(sizeof(fs.plr)>=4*sizeof(fs.plr[0]),"short loss profile");
-                memcpy(&fs.par,buf+off+offsetof(struct dn_fs,par),3*sizeof(fs.par[0]));
-                memcpy(&fs.plr,buf+off+offsetof(struct dn_fs,plr),4*sizeof(fs.plr[0]));
-                if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
-                    fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
-                    return -1;
-                /* Exact zero in every loss field, without a loop or
-                 * summation that might cancel opposite values. */
-                if (fs.plr[0] || fs.plr[1] || fs.plr[2] || fs.plr[3])
-                    return -1;
-                int64_t *r=parameters+q*QUEUE_WIDTH;
-                r[0]=fs.qsize;
-                r[1]=!!(fs.flags&DN_QSIZE_BYTES);
-                r[2]=fs.buckets;
-                r[3]=fs.par[0];
-                r[4]=fs.par[1];
-                r[5]=fs.par[2];
-                r[6]=fs.flags;
-            }
-        } else
-            return -1;
-        off+=h.len;
+        off+=sizeof(struct dn_fs);
         if (flow_run(buf,len,&off)!=0)
             return -1;
     }

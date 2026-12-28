@@ -163,6 +163,17 @@ dayCosts.requests[0].success({status:"ok",overview:{available:false,history_avai
 dayCosts.requests[0].complete();
 assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.33 measured hours \(3.00 MiB\/h\). Weighted CPU 3.00% over 0.33 h. Buckets averaging above 5% CPU cover 5.00 measured min. Peak RSS 70.00 MiB/);
 assert.equal(dayCosts.control("volume-panel").props.hidden,false);
+const resourceKey=key=>dayCosts.control("cost-cpu-chart").events.keydown({key,preventDefault(){}});
+resourceKey("End");
+assert.match(dayCosts.control("volume-chart-inspect").label,/Recorded payload: 1 MiB/);
+assert.match(dayCosts.control("cost-peak-chart-inspect").label,/Broker peak RSS: 70 MiB/);
+resourceKey("ArrowLeft");
+assert.match(dayCosts.control("volume-chart-inspect").label,/Recorded payload: 0 MiB/);
+resourceKey("Home");
+assert.match(dayCosts.control("volume-chart-inspect").label,/Recorded payload: —/);
+resourceKey("Escape");
+assert.equal(dayCosts.control("volume-chart-inspect").label,"");
+assert.equal(dayCosts.requests.length,1);
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;

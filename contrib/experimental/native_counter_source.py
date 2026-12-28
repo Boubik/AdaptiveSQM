@@ -724,7 +724,6 @@ class ShaperReader:
     def collect(self,ids,queues,*,_pair_only=False):
         if not valid_pair(ids) or not valid_pair(queues):
             raise ValueError('Invalid selected shaper')
-        extra=()
         if self.batch:
             # ctypes releases the GIL during kernel reads. Never share scratch.
             scratch=getattr(self.local,'scratch',None)
@@ -742,10 +741,17 @@ class ShaperReader:
                 self.local.decoded=None
                 self.local.scratch=scratch
             rates,parameters,extra,block=self.local.outputs
+            # Reuse only validated immutable arguments and thread-local
+            # output addresses. Every call still reads the kernel.
+            call=getattr(self.local,'call',None)
+            if call is None or call[0]!=ids or call[1]!=queues:
+                call=self.local.call=(ids,queues,(*ids,*queues,rates,parameters,*extra))
+            result=self.read(*call[2])
         else:
             rates=(ctypes.c_uint64*2)()
             parameters=(ctypes.c_int64*14)()
-        if (self.read(*ids,*queues,rates,parameters,*extra)!=0 or
+            result=self.read(*ids,*queues,rates,parameters)
+        if (result!=0 or
                 not 0<rates[0]<2**32 or not 0<rates[1]<2**32):
             raise ValueError('Combined shaper observation refused')
         # The C ABI commits all outputs together on success. Never skip

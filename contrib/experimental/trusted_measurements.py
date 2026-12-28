@@ -722,7 +722,7 @@ class Collector:
         elif single or self.compact_poll:
             # Keep the independent entry. On a healthy exit read
             # rules, queues and schedulers again via the checked window.
-            # If ICMP waited across the original ten-second boundary,
+            # If ICMP waited past the eligible burst deadline,
             # insist on a strict exit for the reused mixed reference.
             fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
                 (not mixed_follow and adapter.renewable_shaper()))

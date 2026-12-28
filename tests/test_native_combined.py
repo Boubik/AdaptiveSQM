@@ -359,6 +359,41 @@ class CombinedTests(unittest.TestCase):
             w.clock.return_value=bad
             self.assertFalse(test())
 
+    def test_extended_burst_requires_fresh_route_and_mature_pair(self):
+        import native_light as light
+        w=Mock(primed=True,left=2,checked_at=10.,mixed_matches=3,long_window=False)
+        w.clock.return_value=24.5
+        a=Mock(transition_reference=None,transition_epoch=10.,window=w,
+               sparse=True,force_parity=False,recovery=None,route_matches=4,
+               route_reference=8.,native_address=True)
+        a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+        a.burst_window.side_effect=lambda now:light.Light.burst_window(a,now)
+        test=lambda:light.Light.mixed_transition_reference(a,23.)
+        self.assertTrue(test())
+        for obj,key,bad in ((a,'force_parity',True),(a,'native_address',False),
+                            (a,'route_reference',-5.5),(a,'route_reference',25.),
+                            (a,'route_matches',3),(a,'recovery',Mock(stage='wan')),
+                            (w,'mixed_matches',2),(w,'long_window',True),(w,'left',1)):
+            with patch.object(obj,key,bad):
+                self.assertFalse(test())
+        w.clock.return_value=24.501
+        self.assertFalse(test())
+        self.assertTrue(light.Light.anchored_shaper(a))
+        w.clock.return_value=25.
+        self.assertFalse(light.Light.anchored_shaper(a))
+
+    def test_repeated_short_bursts_keep_frames_and_detect_drift(self):
+        from virtual_flow_cost import periodic
+        row=periodic(550,pulse=11)
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(502,48,0))
+        self.assertLess(row['cli_triplets'],110)
+        self.assertLess(row['route_commands'],330)
+        for cause in ('burst_entry','burst_exit'):
+            with self.subTest(cause=cause):
+                row=periodic(550,pulse=11,fault=cause)
+                self.assertEqual(row['fallbacks'],1)
+                self.assertEqual(row['frames']+row['discarded'],550)
+
     def test_second_burst_rejects_drift_at_either_boundary(self):
         from virtual_flow_cost import periodic
         for cause in ('mixed_entry','mixed_exit'):
@@ -658,6 +693,27 @@ class CombinedTests(unittest.TestCase):
 
 
 class BatchTests(unittest.TestCase):
+    def test_reused_call_rebinds_ids_and_never_reuses_a_result(self):
+        lib=Mock()
+        lib.asqm_batch_abi.return_value=2
+        seen=[]
+        def read(a,b,c,d,r,q,f,*rest):
+            seen.append((a,b,c,d))
+            r[:]=[155000000,30000000]
+            q[:]=QUEUE_ROW*2
+            f[:]=ROW*2
+            return int(len(seen)==4)
+        lib.asqm_read_batch=read
+        reader=combined.BatchReader(lib)
+        for ids,queues in [((10,20),(100,200)),((10,20),(101,200)),((20,10),(101,200))]:
+            reader.collect(ids,queues)
+            self.assertEqual(seen[-1],ids+queues)
+        with self.assertRaises(ValueError):
+            reader.collect(ids,queues)
+        with self.assertRaises(ValueError):
+            reader.collect((True,20),queues)
+        self.assertEqual(len(seen),4)
+
     def test_batch_guard_checks_each_fresh_result(self):
         from native_counter_source import ShaperGuard
         lib=Mock()

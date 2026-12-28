@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc9: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc8"
+VERSION = "1.21.0-rc9"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -739,12 +739,19 @@ def _persistent_shaper_tree(root):
                     value=candidate.lower()
                     if value in targets:
                         external.add(value)
+                        if len(external)==len(targets):
+                            break
                 continue
             for candidate in _reference_fields(text,uuid_only=True):
                 if len(candidate)==36:
                     value=candidate.lower()
                     if value in targets:
                         external.add(value)
+                        if len(external)==len(targets):
+                            # All targets were found. Parsing and validation
+                            # already consumed the complete XML document.
+                            result['external_target_references']=sorted(external)
+                            return result
     result['external_target_references']=sorted(external)
     return result
 
@@ -2817,7 +2824,7 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
-AVAILABILITY_BATCH=8
+AVAILABILITY_BATCH=10
 AVAILABILITY_SLOTS=7*24*60
 AVAILABILITY_CODES=frozenset('QMW?')
 

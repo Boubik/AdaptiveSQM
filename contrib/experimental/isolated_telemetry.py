@@ -292,9 +292,9 @@ class Publisher:
             raise ValueError('Broker session not selected')
         if not cached or status is not cached[1]:
             self._status_cache=(raw,status)
-        io=status.get('supervisor_io')
-        self.supervisor_io=io.copy() if (type(io) is list and len(io) in (2,4) and
-            all(type(n) is int and 0<=n<2**53 for n in io)) else None
+            io=status.get('supervisor_io')
+            self.supervisor_io=io.copy() if (type(io) is list and len(io) in (2,4) and
+                all(type(n) is int and 0<=n<2**53 for n in io)) else None
         return True
 
     def record_fault(self,row):
@@ -362,7 +362,7 @@ class Publisher:
         if self.stable_view>=18:
             # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=20 if self.stable_view>=60 else 18 if self.stable_view>=30 else 15
+            interval=20 if self.stable_view>=40 else 18 if self.stable_view>=30 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or

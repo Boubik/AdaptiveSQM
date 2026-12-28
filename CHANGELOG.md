@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.21.0-rc9 — development candidate
+
+* Decode exact two-flowset Dummynet replies with the same bounded record checks as general dumps. Reuse invocation arguments per thread and selected pair. Query the kernel every time.
+* Share a verified mixed reference across short bursts only after three matches and fresh route parity. Keep independent kernel observations at both boundaries and strict write checks.
+* Stop searching external XML references when every target has been found after full validation. Cache supervisor counters with identical validated status bytes.
+* Batch up to ten consecutive quorum minutes after six clean batches. An abrupt exit may lose up to nine minutes of availability observations. Reach the existing 20-second GUI publication ceiling after 40 stable views.
+* Link resource charts by exact timestamp, show the 5% CPU budget and summarize measured resources for selected ranges. Clip and sort once per render.
+
 ## 1.21.0-rc8 — development candidate
 
 * Validate unrelated Dummynet child IDs in fixed blocks with a scalar tail. Compare all 26 queue and FQ words in immutable snapshots. Keep all four kernel queries.

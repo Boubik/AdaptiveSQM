@@ -26,6 +26,10 @@ class AvailabilityWriter:
         self.pending=[]
         self.clean_batches=0
 
+    @staticmethod
+    def batch_size(clean):
+        return sqm.AVAILABILITY_BATCH if clean>=6 else 8 if clean>=3 else 5
+
     def flush(self):
         if self.pending:
             batch,self.pending=self.pending,[]
@@ -36,8 +40,8 @@ class AvailabilityWriter:
             self.clean_batches=0
             if sqm.availability_record(self.state,self.scope,batch[-1]*60,'Q',prior=tuple(batch[:-1])):
                 self.last=batch[-1]
-                if len(batch)==(sqm.AVAILABILITY_BATCH if prior==3 else 5):
-                    self.clean_batches=min(3,prior+1)
+                if len(batch)==self.batch_size(prior):
+                    self.clean_batches=min(6,prior+1)
 
     def boundary(self):
         try:
@@ -51,7 +55,7 @@ class AvailabilityWriter:
         if code=='Q' and self.last==minute-1:
             self.pending.append(minute)
             self.last=minute
-            if len(self.pending)==(sqm.AVAILABILITY_BATCH if self.clean_batches==3 else 5):
+            if len(self.pending)==self.batch_size(self.clean_batches):
                 self.flush()
             return
         self.boundary()

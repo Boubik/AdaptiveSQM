@@ -80,7 +80,7 @@
             </select>
         </div>
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived summaries. Older snapshots may show last traffic instead of an average. Gaps are not filled.</p>
-        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. Advanced charts remain independent.</p>
+        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. CPU, payload, memory, command, adapter and block I/O charts share a separate cursor. Missing values stay blank.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
@@ -154,7 +154,7 @@
         <p class="text-muted">Additional diagnostics do not change the main connection charts.</p>
         <div class="row">
             <div class="col-md-6" id="asqm-cost-cpu-panel" hidden><div class="asqm-card">
-                <h4>Interval CPU (%)</h4><p>Broker and reaped children, percent of one core</p>
+                <h4>Interval CPU (%)</h4><p>Broker and reaped children, percent of one core. Dashed line marks the 5% test budget.</p>
                 <svg class="asqm-graph" id="asqm-cost-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Interval CPU" tabindex="0" aria-describedby="asqm-chart-help asqm-cost-cpu-chart-inspect"></svg>
                 <div id="asqm-cost-cpu-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
@@ -284,11 +284,26 @@ $(function () {
     }
     var inspections=Object.create(null);
     var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
-    function linkedGroup(id){return linkedCharts.indexOf(id)>=0?linkedCharts:[id];}
+    var costCharts=["asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart",
+                    "asqm-volume-chart","asqm-commands-chart","asqm-adapter-chart","asqm-block-chart"];
+    function linkedGroup(id){
+        return linkedCharts.indexOf(id)>=0?linkedCharts:costCharts.indexOf(id)>=0?costCharts:[id];
+    }
     function clearInspection(id,announce) {
         var state=inspections[id];
         if(state){state.selected=null;if(state.cursor){state.cursor.setAttribute("visibility","hidden");}}
         $("#"+id+"-inspect").attr("aria-live",announce?"polite":"off").text("");
+    }
+    var stampOptions={year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",
+                      second:"2-digit",hourCycle:"h23",timeZoneName:"short"};
+    var stampFormats=[];
+    function recordedTime(seconds){
+        var stamp=new Date(seconds*1000), precise=stamp.getMilliseconds()?1:0;
+        if(!stampFormats[precise]){
+            stampFormats[precise]=new Intl.DateTimeFormat(undefined,
+                precise?Object.assign({},stampOptions,{fractionalSecondDigits:3}):stampOptions);
+        }
+        return stampFormats[precise].format(stamp);
     }
     function inspect(id,index,announce) {
         var state=inspections[id];
@@ -303,11 +318,7 @@ $(function () {
         state.cursor.setAttribute("x1",pos);
         state.cursor.setAttribute("x2",pos);
         state.cursor.setAttribute("visibility","visible");
-        var stamp=new Date(row.updated_at*1000);
-        var options={year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",
-            second:"2-digit",hourCycle:"h23",timeZoneName:"short"};
-        if(stamp.getMilliseconds()){options.fractionalSecondDigits=3;}
-        var fields=["Recorded "+stamp.toLocaleString(undefined,options)];
+        var fields=["Recorded "+recordedTime(row.updated_at)];
         if(numeric(row.bucket_start) && row.bucket_start>=0 && row.bucket_start<=row.updated_at){
             fields.push("Window starts "+at(row.bucket_start));
         }
@@ -377,8 +388,8 @@ $(function () {
         var svg = document.getElementById(id),old=inspections[id];
         var selected=old&&old.range===range?old.selected:null;
         while (svg.firstChild) { svg.removeChild(svg.firstChild); }
-        var end = Date.now()/1000, start = end-range*60;
-        var points = rows.filter(function (r) { return numeric(r.updated_at)&&r.updated_at>=start&&r.updated_at<=end; }).sort(function(a,b){return a.updated_at-b.updated_at;});
+        // history() validates, clips, deduplicates and sorts once per render.
+        var end = chartEnd, start = end-range*60, points=rows;
         // Fit available data inside the chosen range, rather than leaving a large blank area.
         if(points.length){start=Math.max(start,Math.min(points[0].updated_at,end-60));}
         function x(t) { return 58+(t-start)/(end-start)*640; }
@@ -396,6 +407,11 @@ $(function () {
             return;
         }
         function y(v) { return 175-v/ymax*150; }
+        if(id==="asqm-cost-cpu-chart"){
+            ymax=Math.max(5.5,ymax);
+            svg.appendChild(svgElement("line",{x1:58,x2:698,y1:y(5),y2:y(5),
+                stroke:"#d99030","stroke-dasharray":"6 4","aria-hidden":"true"}));
+        }
         [0,0.5,1].forEach(function (fraction) {
             var h=y(ymax*fraction);
             svg.appendChild(svgElement("line",{x1:58,x2:698,y1:h,y2:h,stroke:"currentColor","stroke-opacity":"0.18"}));
@@ -669,8 +685,10 @@ $(function () {
         else{delete inspections[id];clearInspection(id,false);}
         return present;
     }
+    var chartEnd;
     function history(rows, available, advancedOnly) {
         var now=Date.now()/1000;
+        chartEnd=now;
         // Exact timestamps identify graph points. Keep the last record for
         // a repeated timestamp; distinct fractional seconds remain distinct.
         var unique=new Map();
@@ -688,7 +706,7 @@ $(function () {
         }
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
-        // Sum measured bytes once per distinct archived bucket. No extrapolation.
+        // Sum measured bytes once per distinct measured bucket. No extrapolation.
         var totalBytes=0, measuredSeconds=0, cpuSum=0, cpuSeconds=0, maxPeak=null, aboveBudget=0;
         function payloadMiB(r){
             var v=r.diagnostics && r.diagnostics.resources;
@@ -696,21 +714,19 @@ $(function () {
                !numeric(v.seconds) || v.seconds<=0 || v.seconds>3700){return null;}
             return v.payload_bytes/1048576;
         }
-        if(rangeName()==="day"){
-            rows.forEach(function(r){
-                var v=r.diagnostics && r.diagnostics.resources;
-                if(payloadMiB(r)!==null){
-                    if(numeric(v.cpu) && v.cpu>=0){
-                        cpuSum+=v.cpu*v.seconds;
-                        cpuSeconds+=v.seconds;
-                        if(v.cpu>5){aboveBudget+=v.seconds;}
-                    }
-                    if(numeric(v.peak) && v.peak>=0){maxPeak=Math.max(maxPeak || 0,v.peak);}
-                    totalBytes+=v.payload_bytes;
-                    measuredSeconds+=v.seconds;
+        rows.forEach(function(r){
+            var v=r.diagnostics && r.diagnostics.resources;
+            if(payloadMiB(r)!==null){
+                if(numeric(v.cpu) && v.cpu>=0){
+                    cpuSum+=v.cpu*v.seconds;
+                    cpuSeconds+=v.seconds;
+                    if(v.cpu>5){aboveBudget+=v.seconds;}
                 }
-            });
-        }
+                if(numeric(v.peak) && v.peak>=0){maxPeak=Math.max(maxPeak || 0,v.peak);}
+                totalBytes+=v.payload_bytes;
+                measuredSeconds+=v.seconds;
+            }
+        });
         var showDay=measuredSeconds>0 && Number.isSafeInteger(totalBytes);
         $("#asqm-day-bytes").prop("hidden",!showDay).text(showDay?
             "Broker JSON + history in selected buckets: "+fmt(totalBytes/1048576)+" MiB over "+

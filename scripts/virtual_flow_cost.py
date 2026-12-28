@@ -124,7 +124,7 @@ def availability_cost():
     return results
 
 
-def periodic(count=650,*,mixed=False,fault=None):
+def periodic(count=650,pulse=0,*,mixed=False,fault=None):
     """Count all CLI snapshots in the real collector with simulated listings."""
     def install(adapter,link,live):
         rules=Mock(inventory=None)
@@ -142,13 +142,13 @@ def periodic(count=650,*,mixed=False,fault=None):
                     return True
                 return ok
             adapter.fresh_transition_reference=inject
-        if fault in ('mixed_entry','mixed_exit'):
+        if fault in ('mixed_entry','mixed_exit','burst_entry','burst_exit'):
             eligible=adapter.mixed_transition_reference
             def inject_mixed(end):
                 ok=eligible(end)
-                if ok:
+                if ok and (not fault.startswith('burst_') or link.now-adapter.window.checked_at>=10):
                     drift=ValueError('mixed topology drift')
-                    adapter.window.shaper.check.side_effect=([None,drift] if fault=='mixed_exit' else drift)
+                    adapter.window.shaper.check.side_effect=([None,drift] if fault.endswith('_exit') else drift)
                 return ok
             adapter.mixed_transition_reference=inject_mixed
         original=adapter.measurement_snapshot
@@ -164,7 +164,7 @@ def periodic(count=650,*,mixed=False,fault=None):
     with patch.object(light.sqm,'BINDING',{}), patch.object(light,'parity'), patch.object(
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
-        row=replay(fault,count=count,sparse=True,mixed=mixed,window_fixture=install)
+        row=replay(fault,count=count,sparse=True,mixed=mixed,pulse=pulse,window_fixture=install)
     return dict(adapter_ifconfig=row['address_references'],adapter_netstat=row['netstat_calls'],
                 max_counter_gap=row['max_counter_gap'],route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
                 route_observations=row['strict_routes']+row['route_sets'],
@@ -195,7 +195,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
-        transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
+        burst_cost=periodic(550,pulse=11),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],

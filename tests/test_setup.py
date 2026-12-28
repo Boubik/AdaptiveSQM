@@ -26,6 +26,16 @@ def live():
     return sqm.inventory_from_text(rules,QUEUES,SCHED,'auto',('igc0',)*3)
 
 class SetupTests(unittest.TestCase):
+    def test_all_target_references_can_stop_only_after_full_validation(self):
+        targets=[P1,P2,Q1,Q2]
+        text=','.join(targets*1000)
+        data=config(extra=f'<plugin>{text}</plugin>')
+        self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],targets)
+        with self.assertRaises(ValueError):
+            sqm.persistent_shaper(data+b'<bad>')
+        with self.assertRaises(ValueError):
+            sqm.persistent_shaper(config(extra=f'<plugin>{text}</plugin><OPNsense><TrafficShaper/></OPNsense>'))
+
     def test_creation_and_stage_parse_once(self):
         blank=(b'<opnsense><interfaces><wan><enable>1</enable><if>em0</if></wan></interfaces>'
                b'<OPNsense><TrafficShaper version="1.0.3"/></OPNsense></opnsense>')
