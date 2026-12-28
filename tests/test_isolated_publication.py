@@ -42,6 +42,18 @@ class PublicationTests(unittest.TestCase):
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
+    def test_status_parse_reuse_never_reuses_selection(self):
+        path=self.state/'status.json'
+        with patch.object(sqm,'_decode_private_json',wraps=sqm._decode_private_json) as decode:
+            for n in range(10): self.assertTrue(self.publisher.selected(self.now+n))
+            with self.assertRaises(ValueError): self.publisher.selected(self.now+31)
+            self.assertEqual(decode.call_count,1)
+            sqm.atomic_json(path,dict(self.status,worker_pid=102))
+            with self.assertRaises(ValueError): self.publisher.selected(self.now)
+            self.assertEqual(decode.call_count,2)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError): self.publisher.selected(self.now)
+
     def test_fault_history_is_private_and_session_scoped(self):
         import diagnostics
         row=dict(ts='2026-12-23T03:31:01+00:00',event='isolated_runtime_fault',

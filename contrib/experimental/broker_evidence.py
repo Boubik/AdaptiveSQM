@@ -11,17 +11,20 @@ import time
 from broker_policy import Evidence, EvidenceFreshnessExpired, MAX_KBIT, token, observable_rate_kbit
 
 
+_encode_identity=json.JSONEncoder(sort_keys=True,separators=(',', ':'),allow_nan=False).encode
+
+
 def fingerprint(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
-                                     allow_nan=False).encode('ascii')).hexdigest()
+    return hashlib.sha256(_encode_identity(value).encode('ascii')).hexdigest()
 
 
 def snapshot_fields(live):
     if type(live) is not tuple or len(live) != 3:
         raise ValueError('Invalid trusted snapshot')
     ids, rates, signatures = live
-    if (type(ids) is not tuple or len(ids) != 2 or len(set(ids)) != 2 or
-            any(type(v) is not int or not 1 <= v <= 65535 for v in ids) or
+    if (type(ids) is not tuple or len(ids) != 2 or
+            type(ids[0]) is not int or type(ids[1]) is not int or ids[0]==ids[1] or
+            not 1 <= ids[0] <= 65535 or not 1 <= ids[1] <= 65535 or
             type(rates) is not tuple or len(rates) != 2 or
             type(signatures) is not tuple or len(signatures) != 2):
         raise ValueError('Invalid trusted snapshot shape')

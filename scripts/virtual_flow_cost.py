@@ -77,7 +77,35 @@ def references(mixed=False,spacing=1):
         return dict(native_checks=count,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
 
 
-def periodic(count=650,*,mixed=False):
+def availability_cost():
+    """Model the bytes submitted to atomic_json without touching appliance files."""
+    import supervise
+    sqm=light.sqm
+    results={}
+    scope='a'*64
+    for mode in ('minute','batch'):
+        doc=dict(schema=1,first_minute=0,scope=scope,slots='Q'*10080)
+        totals=dict(replacements=0,json_bytes=0)
+        def save(path,row):
+            nonlocal doc
+            doc=row
+            totals['replacements']+=1
+            totals['json_bytes']+=len(json.dumps(row,separators=(',',':')).encode())
+        with patch.object(sqm,'availability_document',lambda state:doc),patch.object(sqm,'atomic_json',save):
+            writer=supervise.AvailabilityWriter('.',scope)
+            for minute in range(10080,11520):
+                if mode=='minute':
+                    sqm.availability_record('.',scope,minute*60,'Q')
+                else:
+                    writer.record(minute*60,'Q')
+            writer.flush()
+        if doc['slots']!='Q'*10080 or doc['first_minute']!=1440:
+            raise ValueError('Availability coverage changed')
+        results[mode]=totals
+    return results
+
+
+def periodic(count=650,*,mixed=False,fault=None):
     """Count all CLI snapshots in the real collector with simulated listings."""
     def install(adapter,link,live):
         rules=Mock(inventory=None)
@@ -97,8 +125,11 @@ def periodic(count=650,*,mixed=False):
     with patch.object(light.sqm,'BINDING',{}), patch.object(light,'parity'), patch.object(
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
-        row=replay(count=count,sparse=True,mixed=mixed,window_fixture=install)
-    return dict(frames=row['controller_frames'],fallbacks=row['fallbacks'],
+        row=replay(fault,count=count,sparse=True,mixed=mixed,window_fixture=install)
+    return dict(route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
+                route_observations=row['strict_routes']+row['route_sets'],
+                max_cli_gap=row['max_cli_route_gap'],
+                frames=row['controller_frames'],fallbacks=row['fallbacks'],
                 strict=row['snapshots'],paired=renewals,cli_triplets=row['snapshots']+ref.call_count,
                 observations=row['snapshots']+row['rule_reads'],references=ref.call_count)
 
@@ -124,6 +155,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
+        transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],

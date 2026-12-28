@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc1 — development candidate
+
+* After a discarded mixed interval, allow one tightly bounded full poll to use fresh native route checks and a checked shaper exit. Retain the independent CLI shaper entry, counter read and reference deadlines.
+* Reuse the canonical identity encoder and the parsed supervisor document only for byte-identical reads. Recheck file safety, process identity and freshness on every selection.
+* Batch up to five consecutive observed quorum minutes. Flush on discontinuity or phase exit and keep missing or waiting observations immediate.
+* Report mixed transition costs and a simulated day of availability JSON in scripts/virtual_flow_cost.py.
+
 ## 1.20.0-rc26 — development candidate
 
 * Align sustained native reads with periodic IPFW checks. Keep the paired exit inside the verified window and advance the next full poll by up to one second when its read budget runs out.

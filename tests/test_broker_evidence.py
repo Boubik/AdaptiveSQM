@@ -17,6 +17,16 @@ class BrokerEvidenceTests(unittest.TestCase):
                          route or Mock(return_value=ROUTE),
                          online or Mock(),clock or Mock(return_value=10.))
 
+    def test_identity_encoding_compatibility(self):
+        import hashlib
+        import json
+        for value in (LIVE,{'z':1,'a':['č',True,None]}):
+            data=json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False)
+            self.assertEqual(ev.fingerprint(value),hashlib.sha256(data.encode('ascii')).hexdigest())
+        with self.assertRaises(ValueError): ev.fingerprint(float('nan'))
+        for ids in ((1,True),(1,1),(0,1),(1,65536),([],1)):
+            with self.assertRaises(ValueError): ev.snapshot_fields((ids,*LIVE[1:]))
+
     def test_collect_brackets_quorum_and_returns_integer_rates(self):
         events=[]
         def source(): events.append('source'); return SOURCE

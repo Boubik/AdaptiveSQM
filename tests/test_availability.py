@@ -16,6 +16,36 @@ class AvailabilityTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.state=Path(self.tmp.name)
 
+    def test_batch_preserves_observations_and_gaps(self):
+        writer=supervise.AvailabilityWriter(self.state,SCOPE)
+        with patch.object(sqm,'atomic_json',wraps=sqm.atomic_json) as save:
+            for n in range(11):
+                writer.record(n*60,'Q')
+                self.assertLessEqual(len(writer.pending),4)
+            self.assertEqual(save.call_count,3)
+            writer.record(660,'Q')
+            writer.record(780,'Q')
+            writer.record(840,'Q')
+            writer.record(900,'M')
+            writer.record(960,'W')
+            writer.record(900,'Q')
+            self.assertEqual(sqm.availability_document(self.state)['slots'],'Q'*12+'?QQMW')
+            writer.record(1020,'Q')
+            writer.record(1080,'Q')
+            writer.flush()
+            self.assertTrue(sqm.availability_document(self.state)['slots'].endswith('MWQQ'))
+
+    def test_batch_failure_does_not_fabricate_minutes(self):
+        writer=supervise.AvailabilityWriter(self.state,SCOPE)
+        for n in range(5): writer.record(n*60,'Q')
+        with patch.object(sqm,'atomic_json',side_effect=OSError), self.assertRaises(OSError):
+            writer.record(300,'Q')
+        writer.record(360,'Q')
+        self.assertEqual(sqm.availability_document(self.state)['slots'],'Q?????Q')
+        for prior,code in [((8,),'M'),((7,),'Q'),((4,5,6,7,8),'Q'),((8.,),'Q')]:
+            with self.assertRaises(ValueError):
+                sqm.availability_record(self.state,SCOPE,540,code,prior=prior)
+
     def test_empty_unknown(self):
         self.assertIsNone(sqm.availability_summary(self.state,600))
 

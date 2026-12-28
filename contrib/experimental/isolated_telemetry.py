@@ -215,6 +215,7 @@ class Publisher:
         self.last_history=-math.inf
         self.resource_point=None
         self.activity_point=None
+        self._status_cache=None
         self.probes=PublicationProbeWindow()
         self.started=self.clock()
         self.byte_start=sqm.WRITE_BYTES.copy()
@@ -266,7 +267,11 @@ class Publisher:
 
     def selected(self,now=None):
         now=time.time() if now is None else now
-        status=sqm.bounded_private_json(self.state/'status.json',16384)
+        # Always reopen with private-file checks. Reuse parsing only,
+        # never a selection decision, a timestamp or a file descriptor.
+        raw=sqm._bounded_private_bytes(self.state/'status.json',16384)
+        cached=self._status_cache
+        status=cached[1] if cached and cached[0]==raw else sqm._decode_private_json(raw)
         if (status.get('runtime')!='isolated' or status.get('runtime_session')!=self.session or
                 status.get('phase')!='running' or status.get('version')!=sqm.VERSION or
                 status.get('worker_pid')!=self.broker_pid or
@@ -274,8 +279,10 @@ class Publisher:
                 status.get('profile')!=self.profile or
                 not 0<=now-status['updated_at']<=30):
             raise ValueError('Broker session not selected')
+        if not cached or status is not cached[1]:
+            self._status_cache=(raw,status)
         io=status.get('supervisor_io')
-        self.supervisor_io=io if (type(io) is list and len(io) in (2,4) and
+        self.supervisor_io=io.copy() if (type(io) is list and len(io) in (2,4) and
             all(type(n) is int and 0<=n<2**53 for n in io)) else None
         return True
 

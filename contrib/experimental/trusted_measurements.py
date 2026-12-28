@@ -289,6 +289,7 @@ class Collector:
         self.compact_poll=compact_poll
         self.lean_idle=lean_idle
         self.lean_demand=lean_demand
+        self.transition_end=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -332,6 +333,7 @@ class Collector:
         self.require_open()
         self.previous=None
         self.native_tail=False
+        self.transition_end=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -443,6 +445,7 @@ class Collector:
             self.quality.clear()
         self.previous=None
         self.native_tail=False
+        self.transition_end=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -483,6 +486,9 @@ class Collector:
         if self.previous is None:
             raise ValueError('Measurement counter epoch not primed')
         start=self.clock()
+        # One use only, including after any error. This timestamp can
+        # select fresh route brackets, never a single snapshot or delta.
+        transition_end,self.transition_end=self.transition_end,None
         old_at,old,rates_before=self.previous
         if self.recovery is not None and self.recovery.tick(rates,old,
                 not force_full and not self.native_tail and rates==rates_before and previous_bracketed):
@@ -552,11 +558,15 @@ class Collector:
         # Keep both snapshots. An already anchored fast reader can bracket
         # them with new kernel lookups. Prime, forced polls and writes stay CLI.
         adapter=self.native_light
+        follow=(transition_end is not None and not force_full and previous_bracketed and not self.native_tail
+            and self.last_full is None and 0<=start-transition_end<=start-old_at<=2.5
+            and adapter is not None and not adapter.closed and adapter.load_enabled is True
+            and not adapter.force_parity and adapter.anchored_shaper())
         native_boundary=(self.compact_poll and not light and not single and not force_full
             and adapter is not None and not adapter.closed and adapter.sparse is True
             and adapter.load_enabled is True and adapter.address_anchor is not None
             and adapter.route_reference is not None and rates==rates_before
-            and self.last_full is not None)
+            and (self.last_full is not None or follow))
         # A periodic two-snapshot check interrupts the fast path even
         # under continuous demand. Carry only the streak count, never an
         # observation or an expiry. Restore after a complete healthy poll.
@@ -564,7 +574,7 @@ class Collector:
         if load and rates!=rates_before:
             adapter.load_streak=0
         if adapter is not None and not load:
-            if (native_boundary and not self.native_tail and not self.was_idle and
+            if (native_boundary and not follow and not self.native_tail and not self.was_idle and
                     not self.was_low_demand and previous_bracketed and
                     (align or start-self.last_full>=IDLE_RECHECK_SECONDS) and
                     adapter.load_streak>=16 and not adapter.force_parity and
@@ -684,7 +694,7 @@ class Collector:
             # Keep the independent entry. On a healthy exit read
             # rules, queues and schedulers again via the checked window.
             fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
-                (not fast_entry and adapter.renewable_shaper()))
+                adapter.renewable_shaper())
             if self._state(rates,route_before=False,route_after=not native_boundary,
                            load_adapter=adapter if fast_exit else None,
                            renew_streak=renew if fast_exit else 0,paired_exit=True) is False:
@@ -711,6 +721,12 @@ class Collector:
             # The full endpoint has already passed independent state checks.
             self.reset_interval()
             self.previous=(at,counters,rates)
+            # Only a discarded mixed interval with two verified native
+            # shaper reads may qualify. The next entry still reads CLI
+            # rules, queues, schedulers and verified counters independently.
+            if (mixed_exit and fast_entry and fast_exit and adapter.window is not None and previous_bracketed
+                    and not adapter.force_parity and adapter.anchored_shaper()):
+                self.transition_end=end
             return LIGHT_REPRIMED
         self.native_tail=light and native is not None
         if not light and not previous_bracketed:

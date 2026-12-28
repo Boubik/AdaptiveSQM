@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc26: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc26"
+VERSION = "1.21.0-rc1"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2807,11 +2807,19 @@ AVAILABILITY_CODES=frozenset('QMW?')
 
 
 def bounded_private_json(path,limit):
+    return _decode_private_json(_bounded_private_bytes(path,limit))
+
+
+def _bounded_private_bytes(path,limit):
     fd=history_file(path,os.O_RDONLY)
     with os.fdopen(fd,'rb') as stream:
         data=stream.read(limit+1)
     if len(data)>limit:
         raise ValueError('Private JSON exceeds size limit')
+    return data
+
+
+def _decode_private_json(data):
     def unique(pairs):
         result={}
         for key,value in pairs:
@@ -2837,22 +2845,28 @@ def availability_document(state):
     return row
 
 
-def availability_record(state,scope,now,code):
+def availability_record(state,scope,now,code,*,prior=()):
     """Supervisor-only writer. Gaps are unknown, never extrapolated."""
     if (not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope) or
             type(now) not in (float,int) or not math.isfinite(now) or not 0<=now<60*10**10 or
             not isinstance(code,str) or code not in AVAILABILITY_CODES):
         raise ValueError('Invalid availability observation')
     minute=int(now//60)
+    if (type(prior) is not tuple or len(prior)>4 or (prior and code!='Q') or
+            any(type(n) is not int or n<0 for n in prior) or
+            prior!=tuple(range(minute-len(prior),minute))):
+        raise ValueError('Invalid availability batch')
+    first=minute-len(prior)
     row=availability_document(state)
     if row is not None:
         last=row['first_minute']+len(row['slots'])-1
         if minute<=last: return False
     if row is None or row['scope']!=scope:
-        slots=code
+        slots=code*(minute-first+1)
     else:
-        gap=minute-last-1
-        slots=(row['slots']+'?'*min(gap,AVAILABILITY_SLOTS)+code)[-AVAILABILITY_SLOTS:]
+        first=max(first,last+1)
+        gap=first-last-1
+        slots=(row['slots']+'?'*min(gap,AVAILABILITY_SLOTS)+code*(minute-first+1))[-AVAILABILITY_SLOTS:]
     atomic_json(Path(state)/'availability.json',
                 dict(schema=1,scope=scope,first_minute=minute-len(slots)+1,slots=slots))
     return True

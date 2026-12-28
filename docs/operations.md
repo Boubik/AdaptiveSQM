@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc1 transition measurements and availability
+
+The new fast path applies only after discarding a mixed native telemetry interval with a verified pair of shaper reads and a current reference. One subsequent poll may use new native route lookups at both ends and a fresh checked shaper exit. The previous counter endpoint must be at most 2.5 seconds old. A reset, forced poll or rate change cannot use this permission. Both full observations remain mandatory. No change to write authorization, rollback, CLI reference deadlines or the native opt-in policy.
+
+The supervisor records the first healthy quorum minute immediately. Up to four more sampled minutes may appear as unknown until the fifth pending minute or a flush. A gap, clock reversal, loss of quorum, unknown observation or exit from running flushes the batch. A crash can lose buffered observations. Failed writes leave holes, never inferred availability. This only affects availability.json. Recovery journals, heartbeat, rate checkpoints and live metrics retain their write policy.
+
+Run python3 -B scripts/virtual_flow_cost.py offline. Compare transition_cost with identical workload and instrumentation on RC26. Each CLI triplet represents three ipfw listings. The availability_day fixture starts with a full week and flushes at the end of 1,440 healthy minutes. Byte counts cover serialized JSON only, excluding filesystem and device overhead. Confirm performance on the appliance under comparable traffic after stopped-service acceptance. Keep the current soak on its original checkout.
+
 ### 1.20.0-rc26 aligned load checks
 
 Finish the existing watch on the matching checkout. Inspect the stop result

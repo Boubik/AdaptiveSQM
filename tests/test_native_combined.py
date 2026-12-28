@@ -248,6 +248,18 @@ class CombinedTests(unittest.TestCase):
         adapter.counter.clock.return_value=28.
         self.assertTrue(due())
 
+    def test_transition_followup_retains_both_boundaries(self):
+        from virtual_flow_cost import periodic
+        row=periodic(1000,mixed=True)
+        self.assertEqual((row['frames'],row['fallbacks']),(971,0))
+        self.assertEqual((row['route_observations'],row['observations']),(830,498))
+        self.assertLessEqual(row['max_cli_gap'],30)
+        self.assertLessEqual(row['cli_triplets'],106)
+        self.assertLessEqual(row['route_commands'],234)
+        for cause in ('gateway','index','quorum'):
+            with self.subTest(cause=cause):
+                self.assertEqual(periodic(400,mixed=True,fault=cause)['fallbacks'],1)
+
     def test_hot_routes_expire_on_time_count_or_streak_loss(self):
         import native_light as light
         adapter=Mock(route_reference=1.,entry_count=18,load_streak=16)

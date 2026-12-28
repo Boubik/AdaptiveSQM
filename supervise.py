@@ -18,6 +18,34 @@ ISOLATED_STOP_GRACE=30
 ISOLATED_FAULT_GRACE=20
 
 
+class AvailabilityWriter:
+    """Batch only consecutive observed quorum minutes in this supervisor."""
+    def __init__(self,state,scope):
+        self.state,self.scope=state,scope
+        self.last=None
+        self.pending=[]
+
+    def flush(self):
+        if self.pending:
+            batch,self.pending=self.pending,[]
+            self.last=None
+            if sqm.availability_record(self.state,self.scope,batch[-1]*60,'Q',prior=tuple(batch[:-1])):
+                self.last=batch[-1]
+
+    def record(self,now,code):
+        minute=int(now//60)
+        if code=='Q' and self.last==minute-1:
+            self.pending.append(minute)
+            self.last=minute
+            if len(self.pending)==5:
+                self.flush()
+            return
+        self.flush()
+        self.last=None
+        if sqm.availability_record(self.state,self.scope,now,code) and code=='Q':
+            self.last=minute
+
+
 class StatusPublisher:
     """Atomic liveness refreshes; durable identity/phase transitions and checkpoints.
 
@@ -421,6 +449,7 @@ def main():
         last_wait_status=-float('inf')
         availability_minute=None
         scope=sqm.hashlib.sha256(sqm.json.dumps([args.interface,list(sqm.TARGETS),token]).encode()).hexdigest()
+        availability=AvailabilityWriter(state,scope)
         status_writer=StatusPublisher(state)
         def status(phase, **fields):
             nonlocal availability_minute
@@ -437,6 +466,11 @@ def main():
                 severe_by_direction_ms=(thresholds[2]+10,thresholds[2]),
                 supervisor_pid=os.getpid(),updated_at=time.time(),
                 reconnect_wait=reconnects.summary(time.monotonic()),**fields))
+            if phase!='running':
+                try:
+                    availability.flush()
+                except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
+                    emit(event='availability_error',error=str(exc))
             if phase in ('running','waiting_wan'):
                 now=time.time()
                 minute=int(now//60)
@@ -445,7 +479,7 @@ def main():
                     try:
                         sample=sqm.load_metrics(state,now) if phase=='running' else None
                         code='W' if phase=='waiting_wan' else ('Q' if sample and sample.get('probe_quorum') is True else 'M' if sample and sample.get('probe_quorum') is False else '?')
-                        sqm.availability_record(state,scope,now,code)
+                        availability.record(now,code)
                     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError) as exc:
                         emit(event='availability_error',error=str(exc))
         def wait_progress():
