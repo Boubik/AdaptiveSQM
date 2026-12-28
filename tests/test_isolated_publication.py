@@ -140,6 +140,24 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('adaptive_sqm_health up=1i',sqm.influx_metrics(row))
         self.assertIn('adaptive_sqm_up 1',sqm.prometheus_metrics(row))
 
+    def test_coalesced_rows_are_validated_and_counted_without_snapshots(self):
+        self.publisher=p=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        advice=dict(target_kbit=[189300,31000],reason='source_matched_advice',writable=True)
+        with patch.object(p.projector,'_snapshot',wraps=p.projector._snapshot) as snap:
+            self.publish(sample(learned_advice=advice))
+            self.clock=.25
+            self.publish(sample(sequence=2,learned_advice=advice,traffic_mbps=[197.,2.]))
+            self.assertEqual(snap.call_count,1)
+            self.assertEqual(p.aggregate.peaks,[197.,2.])
+            with self.assertRaises(ValueError):
+                self.publish(sample(sequence=3,learned_advice=advice,traffic_mbps=[float('nan'),2.]))
+            advice['target_kbit'][1]=32000
+            self.publish(sample(sequence=3,learned_advice=advice))
+            self.assertEqual(snap.call_count,2)
+            self.assertEqual(p.projector.sequence,3)
+            self.assertEqual(p.aggregate.count,2)
+
     def test_selected_live_advice_is_distinct_and_not_archived(self):
         advice=dict(target_kbit=[189300,31000],reason='source_matched_advice',writable=True)
         self.publish(sample(learned_advice=advice))
@@ -454,7 +472,7 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
-                self.assertLessEqual(self.clock-p.last_metrics,19 if p.stable_view>=120 else 18 if p.stable_view>=42 else 15 if p.stable_view>=18 else 12)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=180 else 19 if p.stable_view>=120 else 18 if p.stable_view>=42 else 15 if p.stable_view>=18 else 12)
             self.assertEqual(p.steady_samples,30)
             self.assertEqual(p.metrics_replacements,5)
             self.assertEqual(p.projector.sequence,60)
@@ -476,7 +494,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,19 if p.stable_view>=120 else 18 if p.stable_view>=42 else 15 if p.stable_view>=18 else 12 if i>=15 else 10 if i>=9 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=180 else 19 if p.stable_view>=120 else 18 if p.stable_view>=42 else 15 if p.stable_view>=18 else 12 if i>=15 else 10 if i>=9 else 6)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements
@@ -491,7 +509,7 @@ class PublicationTests(unittest.TestCase):
                 clock=lambda:self.clock,metrics_interval=2)
             p.light_stats['state']='active'
             intervals=[]
-            for i in range(181):
+            for i in range(245):
                 self.clock=float(i)
                 previous=p.last_metrics
                 row=sample(sequence=i+1,full_observation=full,probe_replies_ms=[10.,11.,12.],
@@ -501,10 +519,10 @@ class PublicationTests(unittest.TestCase):
                     intervals.append(p.last_metrics-previous)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
             self.assertIn(15,intervals)
-            self.assertEqual(max(intervals),19)
-            self.assertEqual(p.stable_view,120)
+            self.assertEqual(max(intervals),20)
+            self.assertEqual(p.stable_view,180)
             self.clock+=.1
-            self.publish(dict(row,sequence=182,probe_replies_ms=[10.,None,12.]))
+            self.publish(dict(row,sequence=246,probe_replies_ms=[10.,None,12.]))
             self.assertEqual((p.last_metrics,p.stable_view),(self.clock,0))
             p.stable_view=42
             p.rebase()

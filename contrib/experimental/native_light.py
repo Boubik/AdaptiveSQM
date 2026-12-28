@@ -627,12 +627,14 @@ class Light:
                 # A warm fused WAN with repeated route matches can retain
                 # nine-second spacing through a whole stable load burst.
                 # Never override the endpoint's independent ten-second cap.
-                warm=(self.route_matches==4 and continuous and
+                warm=(self.route_matches==4 and self.load_streak>=20 and
                       self.fuse_next is False and self.window is not None and
                       self.window.primed is True and self.window.shaper is not None and
                       (self.recovery is None or self.recovery.stage is None))
                 if warm and 0<=age<27:
-                    budget=9
+                    # Keep extra guard time near route renewal. The endpoint
+                    # still refuses a stale or inconsistent counter bracket.
+                    budget=9.5 if continuous and age<14 and self.window.left>3 else 9
                 elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:

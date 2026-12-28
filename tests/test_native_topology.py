@@ -144,6 +144,11 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
+            combined(dump(3,b+a),good_q,0)
+            # A nonzero link alone never proves a complete scheduler group.
+            for partial in (a+b[:1],a+b[:-1],b+a[:1],b+a[:-1],a+b+a,
+                            b+a+b,a[:-1]+b,a+b+b[-1:],a+a[1:]+b):
+                combined(dump(3,partial),good_q,-1)
             for index in range(4):
                 invalid=bytearray(fs(100,10))
                 struct.pack_into('=i',invalid,len(invalid)-16+4*index,1)

@@ -62,6 +62,8 @@ next(const unsigned char *buf,size_t len,size_t off,struct dn_id *h)
  * append many fixed-size accounting rows. Check every header, including
  * short tails, without re-entering the topology parser for each flow.
  * Leave the first non-flow record to the normal bounded decoder. */
+_Static_assert(sizeof(struct dn_flow)<=UINT16_MAX,"flow too large for dn_id");
+_Static_assert(sizeof(struct dn_flow)>=sizeof(struct dn_id),"short flow header");
 static int
 flow_run(const unsigned char *buf,size_t len,size_t *offset)
 {
@@ -165,7 +167,9 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
 {
     if (header(buf,len,DN_SCH)!=0)
         return -1;
-    unsigned links[2]={0},schedulers[2]={0},children[2]={0};
+    /* Zero bandwidth is invalid, so each nonzero slot also marks a
+     * selected link. A link can only be followed by a new link or EOF
+     * after exactly one scheduler and its checked child list (phase 3). */
     uint64_t found[2]={0};
     uint32_t current=0;
     int i=-1;
@@ -188,7 +192,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 memcpy(&link.bandwidth,buf+off+offsetof(struct dn_link,bandwidth),sizeof(link.bandwidth));
                 memcpy(&link.delay,buf+off+offsetof(struct dn_link,delay),sizeof(link.delay));
                 memcpy(&link.burst,buf+off+offsetof(struct dn_link,burst),sizeof(link.burst));
-                if (++links[i]!=1 || !link.bandwidth || link.delay || link.burst)
+                if (found[i]!=0 || !link.bandwidth || link.delay || link.burst)
                     return -1;
                 found[i]=link.bandwidth;
             }
@@ -218,7 +222,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 memcpy(&sch.flags,buf+off+offsetof(struct dn_sch,flags),sizeof(sch.flags));
                 memcpy(&sch.buckets,buf+off+offsetof(struct dn_sch,buckets),sizeof(sch.buckets));
                 /* Exact match already includes the terminating NUL. */
-                if (++schedulers[i]!=1 || sch.flags || sch.buckets ||
+                if (sch.flags || sch.buckets ||
                     sizeof(sch.name)<sizeof("FQ_CODEL") ||
                     memcmp(name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
                     return -1;
@@ -234,7 +238,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             const unsigned char *child=buf+off+sizeof(h);
             if (i>=0) {
                 uint32_t q;
-                if (n!=1 || ++children[i]!=1)
+                if (n!=1)
                     return -1;
                 memcpy(&q,child,sizeof(q));
                 if (q!=queues[i]) /* caller already checked both queue IDs */
@@ -258,8 +262,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
         }
         off+=h.len;
     }
-    if (phase!=3 || links[0]!=1 || links[1]!=1 ||
-        schedulers[0]!=1 || schedulers[1]!=1 || children[0]!=1 || children[1]!=1)
+    if (phase!=3 || !found[0] || !found[1])
         return -1;
     rates[0]=found[0];
     rates[1]=found[1];

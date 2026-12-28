@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc5 — development candidate
+
+* Retain a single immutable decoded queue and FQ-CoDel pair per batch reader thread. Compare every fresh field and both bandwidths, reusing CLI parsing only for a matching frozen signature. Test malformed FQ parameters under ASan and UBSan.
+* Bring compact polls forward on exhausted shaper references close to the periodic boundary. Space netstat checks on uninterrupted fused reads with repeated route parity.
+* Validate and aggregate coalesced samples without building the GUI document. Allow a 20-second publication interval after 180 stable observations and reuse one archive projection per minute.
+
 ## 1.21.0-rc4 — development candidate
 
 * Avoid a redundant ipfw triplet on the first observation after a discarded, CLI-verified transition. Still check both native boundaries. Bring forward a counter bracket when route evidence expires.

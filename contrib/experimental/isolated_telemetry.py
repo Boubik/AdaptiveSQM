@@ -118,6 +118,10 @@ class Projection:
         self.traffic_sample_sums=[0,0]
 
     def project(self,row,now=None):
+        return self._snapshot(row,self.advance(row,now))
+
+    def advance(self,row,now=None):
+        """Validate and account for every observation, including coalesced rows."""
         if (type(row) is not dict or not KEYS.issubset(row) or not ALLOWED.issuperset(row) or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
@@ -170,6 +174,12 @@ class Projection:
             sums[1]+=round(up*1000)
             if max(sums)>2**53-1:
                 self.traffic_sample_sums=None
+        return now
+
+    def _snapshot(self,row,now):
+        after=row['verified_rates_kbit']
+        full=row.get('full_observation',True)
+        low=row.get('low_demand_observation',False)
         result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
                     limit_mbps=[after[0]/1000,after[1]/1000],traffic_mbps=row['traffic_mbps'].copy(),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
@@ -236,6 +246,7 @@ class Publisher:
         self.heartbeat_refreshes=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
+        self.last_limits=None
         self.metrics_replacements=0
         self.mild_kind=None
         self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
@@ -295,7 +306,7 @@ class Publisher:
 
     def publish(self,row,now=None):
         self.selected(now)
-        metrics=self.projector.project(row,now=now)
+        stamp=self.projector.advance(row,now=now)
         replies=row.get('probe_replies_ms')
         if replies is not None:
             self.probes._add_checked(replies)
@@ -327,8 +338,8 @@ class Publisher:
         self.mild_samples=min(60,self.mild_samples+1) if mild else 0
         if self.mild_samples>=4:
             interval=self.mild_spacing()
-        view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
-                    row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
+        view_state=(row['baseline_ready'],row.get('learned_advice'),
+                    row['probe_quality'],self.projector.previous,healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
         # Stable full measurements remain at control cadence. Coalesce only
         # disposable GUI output, and wake immediately on leaving this state.
@@ -347,15 +358,23 @@ class Publisher:
         stable=(interval==12 and not wake and view_state==self.last_metrics_state
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
-        self.stable_view=min(120,self.stable_view+1) if stable else 0
+        self.stable_view=min(180,self.stable_view+1) if stable else 0
         if self.stable_view>=18:
-            # Leave six seconds of scheduling margin to the GUI's 25s
+            # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=19 if self.stable_view>=120 else 18 if self.stable_view>=42 else 15
+            interval=20 if self.stable_view>=180 else 19 if self.stable_view>=120 else 18 if self.stable_view>=42 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
                 view_state!=self.last_metrics_state)
+        # No change or event is pending. Reuse the published limits while
+        # retaining every throughput and latency observation for history.
+        if (not due and not history_due and
+                (replies is None or self.baseline_state==row['baseline_ready'])):
+            limits=self.last_limits
+            self.aggregate.add(row['traffic_mbps'],limits,row['excess_ms'],row['raw_excess_ms'])
+            return
+        metrics=self.projector._snapshot(row,stamp)
         sampled_cpu=None
         # CPU and block counts come from the same two snapshots.
         own=child=None
@@ -404,7 +423,9 @@ class Publisher:
                 probe_quality=row['probe_quality']))
             self.metrics_replacements+=1
             self.last_metrics=at
-            self.last_metrics_state=view_state
+            self.last_limits=metrics['limit_mbps'].copy()
+            # Use only detached values across callbacks.
+            self.last_metrics_state=(view_state[0],metrics.get('learned_advice'),*view_state[2:])
         if replies is not None and metrics['baseline_ready']!=self.baseline_state:
             self.baseline_state=metrics['baseline_ready']
             sqm.emit(event='isolated_baseline',outcome='ready' if self.baseline_state else 'calibrating',
@@ -435,7 +456,8 @@ class Publisher:
                   if row['committed'] else metrics['limit_mbps'])
         self.aggregate.add(row['traffic_mbps'],observed,
                            row['excess_ms'],row['raw_excess_ms'])
-        self.aggregate.limits(metrics['limit_mbps'])
+        if row["committed"]:
+            self.aggregate.limits(metrics['limit_mbps'])
         if history_due:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 profile=self.profile,missed_quorum_total=None,
@@ -589,6 +611,7 @@ class Publisher:
         self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
+        self.last_limits=None
         if self.paused:
             self.pause_notice('completed')
         self.baseline_state=None

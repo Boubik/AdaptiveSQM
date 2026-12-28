@@ -16,6 +16,11 @@
 #include <unistd.h>
 #define EXPORT __attribute__((visibility("default")))
 
+_Static_assert(sizeof(struct dn_extra_parms)<=UINT16_MAX,"FQ reply exceeds dn_id length");
+_Static_assert(sizeof(((struct dn_extra_parms *)0)->name)>=sizeof("FQ_CODEL"),"short FQ name");
+_Static_assert(sizeof(((struct dn_extra_parms *)0)->par)>=
+               6*sizeof(((struct dn_extra_parms *)0)->par[0]),"short FQ parameters");
+
 static int
 fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6])
 {

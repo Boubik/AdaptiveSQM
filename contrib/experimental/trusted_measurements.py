@@ -558,6 +558,15 @@ class Collector:
                and self.native_light.load_streak>=60 and self.native_light.sparse is True
                and self.native_light.window is not None and self.native_light.window.long_window
                and self.native_light.window.left==0)
+        # Bring the periodic pair forward when the independent rule
+        # budget runs out just before a sustained full check. No extra
+        # lifetime or reads are granted to the last reference.
+        if (load and self.compact_poll and start-self.last_full>=IDLE_RECHECK_SECONDS-3 and
+                self.native_light.load_streak>=16 and self.native_light.sparse is True and
+                self.native_light.window is not None and self.native_light.window.left==0 and
+                self.native_light.renewable_shaper() and not self.native_light.force_parity and
+                (self.recovery is None or self.recovery.stage is None)):
+            align=True
         if align:
             single=load=False
         # Keep both snapshots. An already anchored fast reader can bracket

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc4"
+VERSION = "1.21.0-rc5"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2734,7 +2734,9 @@ def _append_archive_day(state,day,observations):
         prior=combined=None
         for i,(step,rows) in enumerate(tiers):
             bucket=int(ts//step)*step
-            item=dict(projected,bucket_start=bucket)
+            # The last tier owns the temporary projection.
+            item=projected if i==len(tiers)-1 else projected.copy()
+            item['bucket_start']=bucket
             if rows and rows[-1]['bucket_start']==bucket:
                 old_activity,old_resources=tails[i]
                 _merge_windows(old_activity,activity,old_resources,resources,item)

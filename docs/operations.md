@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc5 FQ-CoDel verification and publication costs
+
+Keep the RC26 checkout unchanged during an active watch. Use a separate development environment for offline replays. On FreeBSD verify the combined shadow while stopped before considering a controlled trial. Never bypass a refused lease or clear a pending journal to run a comparison.
+
+The batch decoder still reads two inventories and both scheduler parameter blocks. Only complete results are published. A different rate, queue parameter, FQ-CoDel field, CLI signature or binding token cannot use cached parity. The C scheduler decoder uses nonzero bandwidth as the selected-link marker. A new group and the end of the dump both require a complete scheduler and child list. The sanitizer fixtures exercise synthetic layouts only.
+
+A compact full poll may move up to three seconds earlier when its shaper budget is exhausted and the adapter has at least 16 consecutive load observations. No extra reads or reference lifetime are granted. A primed fused reader can space counter comparisons to nine seconds after 20 consecutive load observations and four matching route checks. After 60, the scheduling threshold can reach 9.5 seconds while route age is below 14 seconds and more than three shaper reads remain. The endpoint still enforces its own deadline. Interrupted load, forced parity and expired references retain their independent checks.
+
+Repeat the RC4 periodic replay with mixed=True and mixed=False. In 3500 mixed cycles the adapter used 420 netstat references (formerly 471), 115 ifconfig references (114), 206 CLI shaper triplets and 471 route commands (both unchanged). In steady load the corresponding numbers were 399 (425), 118 (118), 155 (156) and 465 (468). Delivered frames remained 3396 and 3499 respectively. A triplet counts three ipfw commands in the replay. Other paths including writes have separate costs.
+
+Run python3 -B scripts/virtual_publication_soak.py --hours 72 and repeat with --compound. Under stable conditions the replaceable GUI snapshot may wait 20 seconds after 180 qualifying observations. Scheduling delays can consume the five seconds of freshness margin. Heartbeat spacing, per-observation validation, history accounting, event publication and recovery persistence are independent. In the regular replay metric replacements went from 14544 to 14112 and both retained 4248 archived minutes. Under compound interruptions both published 15480 snapshots and retained 3888 minutes. Compare real CPU, block operations and fallback windows on the target before promotion. Serialized bytes are not device writes.
+
 ### 1.21.0-rc4 transition checks and fallback accounting
 
 The next compact poll may use native shaper reads at both boundaries only when the discarded transition completed two checked native observations and acquired a new independent CLI reference. The reference must match the primed window, be at most 2.5 seconds old and have at least two reads remaining. The transition marker expires on the very next poll. Changed rates, forced checks, pending recovery and stale evidence cannot use this shortcut. Transaction, write and rollback validation remain independent. Unsupported layouts use the existing fallback.

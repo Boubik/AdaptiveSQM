@@ -108,6 +108,28 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
 
+    def test_fused_counter_headroom_requires_unbroken_evidence(self):
+        import native_light as light
+        class Fused:
+            def collect_link(self):
+                raise AssertionError
+        for age,left,elapsed,streak,forced,verify in (
+                (13,4,9.49,60,False,False),(13,4,9.5,60,False,True),
+                (14,4,9.,60,False,True),(13,3,9.,60,False,True),
+                (13,4,9.,59,False,True),(13,4,9.,60,True,True),
+                (13,4,8.,20,False,False),(13,4,8.,19,False,True)):
+            adapter=Mock(sparse=True,native_address=True,force_parity=forced,
+                load_streak=streak,last_load_end=99.,load_at=99.,load_count=1,
+                route_reference=100.-age,reference_at=100.-elapsed,since_reference=7,
+                route_matches=4,recovery=None,reader=Fused(),stats=None,
+                window=Mock(primed=True,left=left),entry_count=0,route_index=7)
+            adapter.route_due.return_value=False
+            adapter.counter.index=7
+            adapter.counter.last_bracketed=verify
+            adapter.read.return_value=(100,100)
+            light.Light.begin_load(adapter,None,100.)
+            adapter.read.assert_called_once_with(None,verify=verify)
+
     def test_mixed_regression_on_strict_tick_reaches_native_reader(self):
         from virtual_native_load import replay
         r=replay('regression',count=532,sparse=True,mixed=True)
@@ -232,11 +254,11 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
-        self.assertLessEqual(p["adapter_netstat"],82)
+        self.assertLessEqual(p["adapter_netstat"],77)
         self.assertLessEqual(p["max_counter_gap"],10)
-        self.assertEqual((p["route_commands"],p["route_observations"]),(174,1274))
+        self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (21,649,675,58,0))
+                         (21,649,675,57,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -264,6 +286,8 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['adapter_ifconfig'],33)
+        self.assertLessEqual(row['adapter_netstat'],120)
+        self.assertLessEqual(row['max_counter_gap'],12)
         self.assertLessEqual(row['cli_triplets'],81)
         self.assertLessEqual(row['route_commands'],210)
         for cause in ('gateway','index','quorum'):
@@ -596,8 +620,25 @@ class BatchTests(unittest.TestCase):
                 guard.check(LIVE,True)
         self.assertIsNone(guard.anchor)
         self.assertFalse(hasattr(reader.local,'scratch'))
-        guard.check(LIVE,True)
+        import native_counter_source as source
+        with patch.object(source,'fq_parameters',wraps=source.fq_parameters) as parse:
+            guard.check(LIVE,True)
+            saved=reader.local.decoded
+            guard.check(LIVE,True)
+            self.assertIs(saved,reader.local.decoded)
+            parse.assert_called_once_with(LIVE)
+            with self.assertRaises(ValueError):
+                guard.check((*LIVE[:2],list(LIVE[2])),True)
+            fq_values[2]^=1
+            with self.assertRaises(ValueError):
+                guard.check(LIVE,True)
+            fq_values[2]^=1
         guard.check(LIVE,False)
+        bound=ShaperGuard(reader,None)
+        for token in ('a','a'):
+            bound.check((*LIVE[:2],tuple(sig+(token*64,) for sig in LIVE[2])),True)
+        with self.assertRaises(ValueError):
+            bound.check((*LIVE[:2],tuple(sig+('b'*64,) for sig in LIVE[2])),True)
         rates[0]+=1
         with self.assertRaisesRegex(ValueError,'bandwidth'):
             guard.check(LIVE,False)

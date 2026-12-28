@@ -738,7 +738,7 @@ class ShaperReader:
                 # queue and FQ fields. The rates are read independently.
                 block=(ctypes.c_uint64*26)()
                 self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
-                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),block)
+                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B"))
                 self.local.decoded=None
                 self.local.scratch=scratch
             rates,parameters,extra,block=self.local.outputs
@@ -751,12 +751,13 @@ class ShaperReader:
         # The C ABI commits all outputs together on success. Never skip
         # a dump, a parameter query or the comparison to live rates.
         if self.batch:
-            raw=bytes(block)
             previous=self.local.decoded
-            if previous is None or previous[0]!=raw:
+            # Compare the entire fixed-width buffer without allocating
+            # another bytes object on every poll. Only cache frozen bytes.
+            if previous is None or previous[0]!=block:
                 queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
                 fq=(fq_checked(extra[0][:6]),fq_checked(extra[0][6:]))
-                self.local.decoded=(raw,queues,fq)
+                self.local.decoded=(bytes(block),queues,fq)
             else:
                 _,queues,fq=previous
             if _pair_only:
@@ -782,7 +783,9 @@ class ShaperGuard:
             # collect validates both pairs before entering C. Only the public
             # shadow interface needs a JSON-shaped copy of each result.
             signatures=live[2]
-            if len(signatures)!=2:
+            if (type(signatures) is not tuple or len(signatures)!=2 or
+                    any(type(sig) is not tuple or len(sig) not in (4,5) or
+                        not all(type(v) is str for v in sig) for sig in signatures)):
                 raise ValueError('Invalid selected topology')
             selected=(int(signatures[0][1]),int(signatures[1][1]))
             observed,queues,fq=self.shaper.collect(live[0],selected,_pair_only=True)
@@ -801,6 +804,11 @@ class ShaperGuard:
         if self.anchor is not None and key!=self.anchor:
             raise ValueError('Native scheduler or queue drift')
         if reference:
+            # The batch anchor contains immutable tuples of exact strings
+            # and checked integers. Identical CLI text has the same parse.
+            # Both rates and all native fields were checked again above.
+            if self.anchor is not None and type(self.shaper) is BatchReader and self.fq is None:
+                return
             if fq!=fq_parameters(live) or tuple(v[:6] for v in queues)!=queue_parameters(live):
                 raise ValueError('Native shaper parity failed')
             self.anchor=key
