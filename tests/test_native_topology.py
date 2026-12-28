@@ -200,7 +200,7 @@ class TopologyTests(unittest.TestCase):
                     tail=[flow]*pos+[bad]+[flow]*(3-pos)
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
-            for pos in (*range(33),255,1023,2047):
+            for pos in (*range(33),63,64,65,95,96,97,255,1023,2047):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)
                 for bad in (record(8,bytes(7)),record(129,bytes(8))):

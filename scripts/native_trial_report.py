@@ -1512,8 +1512,15 @@ def compare_watches(first,second):
                       avoided_per_1000=round(old-new,3),
                       savings_percent=round(100*(old-new)/old,3) if old else None,
                       increased=[name for name,k in zip(focus,keys) if b[k]>a[k]])
+    resources=dict(scope='Per 1000 samples, before minus after. Payload and OS block counts are not physical disk bytes.')
+    for source,label,factor in (
+            ('cpu_ms_per_sample','cpu_seconds',1),
+            ('broker_bytes_per_sample','broker_payload_kib',1000/1024),
+            ('output_blocks_per_1000_samples','output_blocks',1)):
+        resources[label]=(round((a[source]-b[source])*factor,4)
+                          if workload=='similar' and source in a and source in b else None)
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
-        command_impact=impact,
+        command_impact=impact,resource_impact=resources,
         savings_percent=savings,
         workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,
         versions=[r['installed_version'] for r in (first,second)],

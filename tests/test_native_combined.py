@@ -306,8 +306,8 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
-        self.assertLessEqual(p["modeled_netstat"],88)
-        self.assertLessEqual(p["adapter_netstat"],68)
+        self.assertLessEqual(p["modeled_netstat"],87)
+        self.assertLessEqual(p["adapter_netstat"],69)
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(141,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
@@ -824,6 +824,17 @@ class CombinedTests(unittest.TestCase):
 
 
 class WarmLoadTests(unittest.TestCase):
+    def test_first_expiry_keeps_both_checks(self):
+        from virtual_flow_cost import periodic
+        row=periodic(260,step_ms=1100)
+        self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(259,272,0))
+        self.assertEqual((row['cli_triplets'],row['modeled_netstat']),(32,49))
+        self.assertLessEqual(row['max_cli_gap'],31)
+        self.assertLessEqual(row['max_counter_gap'],11.01)
+        for fault in ('early_entry','early_exit'):
+            row=periodic(260,step_ms=1100,fault=fault)
+            self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(258,2,1))
+
     def test_slow_load_and_both_reference_edges(self):
         from virtual_flow_cost import periodic
         row=periodic(450,step_ms=2000)

@@ -159,6 +159,13 @@ class SetupTests(unittest.TestCase):
                 expected=set(sqm._reference_fields(text,uuid_only=True))
                 self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),expected)
 
+    def test_spaced_plugin_runs_preserve_distinct_tail(self):
+        for separator in (', ', ',  ', ',\t', ','):
+            for tail in (Q1, Q1+'x', 'x'+Q1, ' '+Q1+' ', P1.upper()+', '+Q1):
+                text=(P1+separator)*1025+tail
+                expected={v.strip() for v in text.split(',') if sqm.UUID_RE.fullmatch(v.strip())}
+                self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),expected)
+
     def test_reference_fields_preserve_edges_and_long_fields(self):
         for size in (16383,16384,16385,50000):
             text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])

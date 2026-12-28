@@ -862,7 +862,7 @@ class TrialReportTests(unittest.TestCase):
                 cpu_percent_one_core=3.,samples_per_minute=56.,
                 watch_costs=dict(mean_mbps=[traffic,2],command_calls_per_1000_samples=counts))
         old=report('1.20.0-rc26',600,300,100)
-        new=report('1.21.0-rc22',300,350,50)
+        new=report('1.21.0-rc23',300,350,50)
         def impact(a,b):
             return trial.compare_watches(a,b)['command_impact']
         result=impact(old,new)
@@ -1055,6 +1055,15 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(costs['output_blocks_per_hour'],60)
         self.assertEqual(costs['output_blocks_per_1000_samples'],16.667)
         comparison=trial.compare_watches(out,out)
+        saved=dict(costs,broker_bytes_per_sample=0,cpu_ms_per_sample=0,output_blocks_per_1000_samples=20)
+        impact=trial.compare_watches(out,dict(out,watch_costs=saved))['resource_impact']
+        self.assertEqual(impact['broker_payload_kib'],round(costs['broker_bytes_per_sample']*1000/1024,4))
+        self.assertEqual(impact['cpu_seconds'],round(costs['cpu_ms_per_sample'],4))
+        self.assertEqual(impact['output_blocks'],-3.333)
+        saved.pop('broker_bytes_per_sample')
+        self.assertIsNone(trial.compare_watches(out,dict(out,watch_costs=saved))['resource_impact']['broker_payload_kib'])
+        saved['mean_mbps']=[900.,100.]
+        self.assertIsNone(trial.compare_watches(out,dict(out,watch_costs=saved))['resource_impact']['cpu_seconds'])
         self.assertEqual(comparison['before']['broker_rss_p95_kib'],10000)
         self.assertEqual(comparison['delta']['broker_rss_peak_kib'],0)
         self.assertEqual(comparison['delta']['ipfw_calls_per_minute'],0)

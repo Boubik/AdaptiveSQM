@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc23 — development candidate
+
+- Bring the first sustained full poll forward at extended reference expiry. Pair its indexed CLI counter with verified native endpoints. Retain both shaper observations and reject drift on either edge.
+- Stop grouped Dummynet flow scanning at a following scheduler boundary. Exercise malformed records around multiple full groups.
+- Collapse exact comma-space UUID runs during XML target projection. Keep every distinct reference and all document checks.
+- Space routine status publication to 25 seconds after one healthy hour. Compare CPU, payload and OS output blocks per thousand samples on similar workloads.
+
 ## 1.21.0-rc22 — development candidate
 
 - Renew a mature mixed IPFW reference on the entry after a short traffic dip if the previous budget cannot cover both edges. Require independent CLI parity, both native reads and all existing write checks.

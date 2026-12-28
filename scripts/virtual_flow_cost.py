@@ -198,6 +198,10 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     adapter.window.mixed_matches==3 and not kw.get('paired_exit')):
                 drift=ValueError('renewal drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='dip_pair_exit' else drift)
+            if (fault in ('early_entry','early_exit') and link.now<65 and
+                    24<=(kw.get('renew_streak') or 0)<30 and not kw.get('paired_exit')):
+                drift=ValueError('first paired boundary drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='early_exit' else drift)
             if (fault in ('slow_entry','slow_exit') and
                     12<=(kw.get('renew_streak') or 0)<16 and not kw.get('paired_exit')):
                 drift=ValueError('slow load drift')
@@ -262,6 +266,7 @@ if __name__=='__main__':
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
         seven_step_cost=periodic(650,pulse=7),
+        first_pair=periodic(260,step_ms=1100),
         warm_seven=warm_cost(1000,7),warm_load=warm_cost(),slow_load=periodic(450,step_ms=2000),warm_bursts=warm_cost(1000,6),
         warm_delayed=warm_cost(1200),warm_address=warm_cost(1050),
         strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),

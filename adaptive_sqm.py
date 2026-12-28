@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc22: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc23: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc22"
+VERSION = "1.21.0-rc23"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -647,8 +647,12 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
                 # Set projection only. Skip exact whole duplicate fields in
                 # bounded blocks. Resume normal parsing at the first other
                 # field, including whitespace, case changes or a partial ID.
-                if collapse_runs and end==right and text.startswith(candidate+',',end+1):
-                    token=candidate+','
+                if collapse_runs and end==right and end<len(text):
+                    # Also cover comma-space lists. Only consume identical
+                    # complete fields including their trailing delimiter.
+                    token=(' ' if text[end+1:end+2]==' ' else '')+candidate+','
+                    if not text.startswith(token,end+1):
+                        continue
                     block=token*32
                     cursor=end+1
                     while text.startswith(block,cursor):

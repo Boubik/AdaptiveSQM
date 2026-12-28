@@ -656,6 +656,27 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc23 Sustained paired checks
+
+Run `python3 -B scripts/virtual_flow_cost.py` offline. The 260-cycle
+`first_pair` fixture advances by 1.1 seconds and should return 259 frames
+with 272 shaper observations and 32 CLI triplets. At exactly one second
+the 650-cycle fixture retains 44 triplets. Neither fixture predicts host CPU.
+Only the established sparse load path can bring the full check forward.
+The same indexed CLI endpoint can now refresh native parity after 24
+consecutive load rounds when the long window has been earned. A bad
+index, counter or shaper result still discards the observation.
+
+After one hour of uninterrupted healthy progress, continuous isolated
+supervision publishes ordinary status every 25 seconds. A stall clears
+the accumulated healthy time. Heartbeat polling, terminal events and
+recovery writes retain their prior deadlines.
+
+In watch comparisons, positive `resource_impact` values indicate savings
+per thousand samples. A missing measurement or incomparable workload gives
+null. Broker payload counts serialized bytes. OS output block counters
+cannot establish SSD wear or physical bytes written.
+
 ### 1.21.0-rc22 One-second traffic dips and WAN fallback
 
 Run `python3 -B scripts/virtual_flow_cost.py` and inspect `dip_cost`. In 450 simulated cycles with a one-second step and a five-cycle traffic pattern, IPFW reference triplets fall from 65 to 59 relative to RC21. Both runs keep 538 shaper observations and 449 controller frames. Constant load at the same cadence retains the existing 38 triplets over 450 cycles. This optimization does not extend an age or read limit. An ineligible budget is discarded before taking a fresh independent reference. Either edge can reject the sample.

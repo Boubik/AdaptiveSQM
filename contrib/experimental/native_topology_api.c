@@ -117,6 +117,12 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
          * decoder below still locates the first non-flow or bad header. */
         while (len-off>=32*stride) {
             const unsigned char *p=buf+off;
+            /* A second busy scheduler may follow an exact group.
+             * Leave its header and validation to the outer decoder. */
+            if (p[offsetof(struct dn_id,type)]!=DN_FLOW) {
+                *offset=off;
+                return 0;
+            }
             uint32_t a=flow_diff8(p,expected);
             uint32_t b=flow_diff8(p+8*stride,expected);
             uint32_t c=flow_diff8(p+16*stride,expected);

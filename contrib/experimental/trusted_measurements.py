@@ -569,6 +569,20 @@ class Collector:
                 self.native_light.renewable_shaper() and not self.native_light.force_parity and
                 (self.recovery is None or self.recovery.stage is None)):
             align=True
+        # Expiry of the first extended reference can precede the
+        # scheduled pair by one or two cycles. Pair at expiry rather
+        # than paying for that CLI triplet and then another one.
+        if (load and not align and self.periodic_cli is True and self.compact_poll and
+                self.verified_counters is None and previous_bracketed and
+                start-self.last_full>=IDLE_RECHECK_SECONDS-3 and
+                self.native_light.load_streak>=24 and self.native_light.sparse is True and
+                self.native_light.native_address and not self.native_light.force_parity and
+                self.native_light.window is not None and not self.native_light.window.long_window and
+                self.native_light.window.checked_at is not None and
+                start-self.native_light.window.checked_at>=20 and
+                self.native_light.route_matches>=3 and self.native_light.renewable_shaper() and
+                (self.recovery is None or self.recovery.stage is None)):
+            align=True
         # A slightly slow clock cadence can place a mandatory indexed
         # counter check one tick before the full pair. Bring the entire
         # pair forward instead. Never extend the ten-second endpoint.
@@ -732,7 +746,7 @@ class Collector:
                 if counters is None:
                     return self.reject_load(rates,old)
             elif (self.periodic_cli is True and self.verified_counters is None and
-                    ((renew>=60 and adapter.window.long_window) or
+                    ((renew>=24 and adapter.window.long_window) or
                      (follow and native_boundary and fast_entry and previous_bracketed and
                       adapter.window is not None and adapter.window.mixed_matches==3 and
                       adapter.anchored_shaper() and adapter.echo is not None and
