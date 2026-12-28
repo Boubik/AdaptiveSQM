@@ -149,6 +149,11 @@ class TopologyTests(unittest.TestCase):
             busy=dump(3,a+run+b+run)
             loaded=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
             combined(busy,loaded,0)
+            for pos in range(4):
+                for bad in (record(8,bytes(7)),record(129,bytes(8))):
+                    tail=[flow]*pos+[bad]+[flow]*(3-pos)
+                    combined(dump(3,a+b+tail),loaded,-1)
+                    combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
             for pos in range(8):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)

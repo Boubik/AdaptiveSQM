@@ -149,7 +149,7 @@ class RuleWindow:
         self.until=0.
         self.checked_at=None
 
-    def observe(self,persistent,*,sustained=False,extended=False,continuous=False):
+    def observe(self,persistent,*,sustained=False,extended=False,continuous=False,force_reference=False):
         now=self.clock()
         # Extend only a primed full native pair during continuous load.
         # Keep the original timestamp and count cap across mode changes.
@@ -168,7 +168,7 @@ class RuleWindow:
             else:
                 self.left=max(0,self.left-10)
                 self.long_window=False
-        check=not self.left or not 0<=age<bound
+        check=force_reference or not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
         if check:
@@ -644,7 +644,7 @@ class Light:
         return (w is not None and w.shaper is not None and w.anchor is not None
                 and w.left>0 and 0<w.until-w.clock()<=10)
 
-    def measurement_snapshot(self,reader,rates=None):
+    def measurement_snapshot(self,reader,rates=None,*,renew_streak=0):
         if not self.window:
             return reader.snapshot()
         start=time.monotonic_ns()
@@ -653,9 +653,13 @@ class Light:
             if rates is not None and self.window.anchor is not None:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
                     self.window.left=0
-            live=self.window.observe(reader.measurement_persistent,sustained=self.load_streak>=10,
-                                     extended=self.load_streak>=16 and self.sparse and self.native_address,
-                                     continuous=self.load_streak>=60)
+            # A scheduled full entry must always read the independent CLI
+            # triplet. Pair it with a new native read to renew the window.
+            # Do not restore the adapter streak until the poll succeeds.
+            streak=renew_streak or self.load_streak
+            live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
+                                     extended=streak>=16 and self.sparse and self.native_address,
+                                     continuous=streak>=60,force_reference=bool(renew_streak))
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)

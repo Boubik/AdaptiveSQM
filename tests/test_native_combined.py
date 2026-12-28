@@ -122,6 +122,26 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(r['fallbacks'],1)
                 self.assertEqual(r['controller_frames']+r['discarded'],570)
 
+    def test_periodic_entry_requires_independent_reference_even_if_warm(self):
+        import native_light as light
+        rules=Mock(inventory=None)
+        rules.collect.return_value=RULE_ROWS
+        window=light.RuleWindow(rules,IFACE,None,lambda:0)
+        window.shaper=Mock()
+        listings=(LIVE,DOWN+chr(10)+UP,({},LIVE))
+        with patch.object(light.sqm,'BINDING',{}), patch.object(light.sqm,'IFACE',IFACE), \
+                patch.object(light.sqm,'_measurement_reference',return_value=listings) as ref, \
+                patch.object(light.sqm,'_revalidate_measurement',return_value=LIVE):
+            window.observe(None)
+            window.observe(None)
+            self.assertEqual(ref.call_count,1)
+            self.assertEqual(window.observe(None,force_reference=True),LIVE)
+            self.assertEqual(ref.call_count,2)
+            ref.side_effect=ValueError('scope changed')
+            with self.assertRaisesRegex(ValueError,'scope changed'):
+                window.observe(None,force_reference=True)
+            self.assertEqual(rules.collect.call_count,3)
+
     def test_sustained_native_rechecks(self):
         import native_light as light
         from virtual_native_load import replay

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc24: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc25: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc24"
+VERSION = "1.20.0-rc25"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -614,11 +614,31 @@ def persistent_shaper(data):
 
 # Every shaper UUID contains this literal shape. Skip splitting large
 # plugin lists unless at least one complete field could be a UUID.
-_UUID_MIDDLE=re.compile(r'-[0-9a-fA-F]{4}-')
+_UUID_MIDDLE=re.compile(r'-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-')
+_XML_SPACE=re.compile(r'\s*')
 
 def _reference_fields(text,*,uuid_only=False):
     # Split large plugin lists at whole field boundaries. Scan a long
     # single value once, never split a UUID or its surrounding whitespace.
+    if uuid_only:
+        # Locate a complete UUID by its fixed middle. Bound whitespace
+        # validation to the same field. Never copy a large plugin value.
+        for marker in _UUID_MIDDLE.finditer(text):
+            left=marker.start()-8
+            right=marker.end()+12
+            if left<0 or right>len(text) or not UUID_RE.fullmatch(text,left,right):
+                continue
+            # Check nearest non-space character on each side. Walking
+            # outward avoids rescanning a long prefix of malformed fields.
+            pos=left
+            while pos and text[pos-1].isspace():
+                pos-=1
+            if pos and text[pos-1]!=',':
+                continue
+            end=_XML_SPACE.match(text,right).end()
+            if end==len(text) or text[end]==',':
+                yield text[left:right]
+        return
     start=0
     size=len(text)
     while start<size:
@@ -630,7 +650,7 @@ def _reference_fields(text,*,uuid_only=False):
             if edge<0:
                 edge=text.find(',',stop)
             stop=edge if edge>=0 else size
-        if text.find('-',start,stop)>=0 and (not uuid_only or _UUID_MIDDLE.search(text,start,stop)):
+        if text.find('-',start,stop)>=0:
             for field in text[start:stop].split(','):
                 if len(field)>=36:
                     yield field.strip()
@@ -710,8 +730,10 @@ def _persistent_shaper_tree(root):
         if text and len(text)>=36 and '-' in text:
             if ',' not in text:
                 candidate=text.strip()
-                if len(candidate)==36 and candidate.lower() in targets:
-                    external.add(candidate.lower())
+                if len(candidate)==36:
+                    value=candidate.lower()
+                    if value in targets:
+                        external.add(value)
                 continue
             for candidate in _reference_fields(text,uuid_only=True):
                 if len(candidate)==36:
@@ -2584,10 +2606,13 @@ def archive_document(path,day):
         fd=history_file(path,os.O_RDONLY)
     except FileNotFoundError:
         return {'schema':1,'day':day,'tiers':{str(step):[] for step in ARCHIVE_STEPS}}
-    with os.fdopen(fd,'rb') as f:
-        data=f.read(ARCHIVE_BYTES+1)
-    if len(data)>ARCHIVE_BYTES:
-        raise ValueError('Archive day exceeds size bound')
+    with os.fdopen(fd,'rb',buffering=0) as f:
+        size=os.fstat(fd).st_size
+        if size>ARCHIVE_BYTES:
+            raise ValueError('Archive day exceeds size bound')
+        data=f.read(size+1)
+    if len(data)!=size:
+        raise ValueError('Archive day changed during read')
     def unique(pairs):
         row={}
         for key,value in pairs:

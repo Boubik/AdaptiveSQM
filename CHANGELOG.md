@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc25 — development candidate
+
+* Pair a periodic CLI inventory with a new native shaper observation on sustained verified load. Keep the independent checks for rate changes.
+* Decode Dummynet flow tails in groups of four and avoid redundant queue and FQ-CoDel copies in private staging. Reject malformed tails before publishing either direction.
+* Scan exact UUID fields in plugin lists, skip unused file buffers and size archive reads to the opened day file. Reduce per-sample projection allocations.
+* Space stable native GUI publications up to 18 seconds after 120 stable observations. Keep the heartbeat, minute history and recovery policy independent.
+
 ## 1.20.0-rc24 — development candidate
 
 * Space redundant netstat comparisons on sustained verified native reads. Add a fourth mixed WAN tier for route and ifconfig, and a third mixed IPFW reference tier. Preserve independent write checks.

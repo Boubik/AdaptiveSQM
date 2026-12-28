@@ -71,7 +71,9 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
     elif (snapshot or cached is not None) and not shared_lock:
         raise ValueError('Configuration snapshot requires shared lock')
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-    with os.fdopen(fd,'rb') as stream:
+    # Single bounded read or a validated snapshot hit. A buffered
+    # reader would allocate an unused read-ahead buffer on every hit.
+    with os.fdopen(fd,'rb',buffering=0) as stream:
         if shared_lock:
             # OPNsense Config::save holds LOCK_EX on this same inode while
             # truncating/writing/flushing/backing up. Never read mid-write.

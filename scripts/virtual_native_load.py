@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False):
+def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -96,6 +96,9 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
         if exit_fixture:
             adapter.anchored_shaper=lambda:True
             adapter.measurement_snapshot=Mock(side_effect=lambda reader,rates:reader.snapshot())
+        if window_fixture is not None:
+            c.reader.measurement_persistent=lambda:None
+            window_fixture(adapter,link,v.live)
         client=LocalClient()
         cycle=v.cycle(client,lambda:None)
         discarded=0

@@ -32,13 +32,23 @@ def history():
     payload=0
     with tempfile.TemporaryDirectory() as state:
         path=sqm.archive_path(state,20000)
+        trace_ns=0
         start=time.process_time_ns()
         for first in range(0,1440,30):
             rows=[dict(minute,updated_at=20000*86400+i*60+.125,samples_total=(i+1)*60,
                        worker_elapsed_seconds=(i+1)*60.) for i in range(first,first+30)]
             sqm.append_archive_batch(state,rows)
             payload+=path.stat().st_size
-        elapsed=time.process_time_ns()-start
+            if first==0:
+                trace_start=time.process_time_ns()
+                tracemalloc.start()
+                try:
+                    sqm.archive_document(path,20000)
+                    early_peak=tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                trace_ns=time.process_time_ns()-trace_start
+        elapsed=time.process_time_ns()-start-trace_ns
         tiers=sqm.archive_document(path,20000)['tiers']
         for step,records in tiers.items():
             if (len(records)!=86400//int(step) or
@@ -47,7 +57,7 @@ def history():
                     sum(r['activity_window'][-1] for r in records)!=1440*32):
                 raise ValueError('History coverage mismatch')
         return dict(archive_process_ms=round(elapsed/1e6,3),day_bytes=path.stat().st_size,
-                    replacement_bytes=payload,replacements=48)
+                    first_batch_read_peak_bytes=early_peak,replacement_bytes=payload,replacements=48)
 
 
 def tail_cost():

@@ -49,14 +49,13 @@ EXPORT int fixture_fq(const unsigned char *buf,size_t len,uint32_t id,uint64_t o
     return fq_decode(&ep,len,id,out);
 }
 #else
+/* Caller owns staging. Never expose a partial pair. */
 static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
 {
     if (!out || !first || !second || first==second ||
         first>=DN_MAX_ID || second>=DN_MAX_ID)
         return -1;
     uint32_t ids[2]={first,second};
-    uint64_t rows[12];
-    int result=-1;
     for (unsigned i=0;i<2;++i) {
         struct dn_extra_parms ep={0};
         ep.oid.len=sizeof(ep);
@@ -66,13 +65,10 @@ static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
         ep.nr=ids[i];
         socklen_t len=sizeof(ep);
         if (getsockopt(fd,IPPROTO_IP,IP_DUMMYNET3,&ep,&len)!=0 ||
-            fq_decode(&ep,len,ids[i],rows+6*i)!=0)
-            goto done;
+            fq_decode(&ep,len,ids[i],out+6*i)!=0)
+            return -1;
     }
-    memcpy(out,rows,sizeof(rows));
-    result=0;
-done:
-    return result;
+    return 0;
 }
 
 EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
@@ -80,7 +76,10 @@ EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
     int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
     if (fd<0)
         return -1;
-    int result=read_fq_fd(fd,first,second,out);
+    uint64_t rows[12];
+    int result=out ? read_fq_fd(fd,first,second,rows) : -1;
+    if (!result)
+        memcpy(out,rows,sizeof(rows));
     close(fd);
     return result;
 }

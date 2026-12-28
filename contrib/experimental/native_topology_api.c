@@ -95,6 +95,17 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             break;
         off+=8*stride;
     }
+    /* Short runs and the remainder of an eight-row group. Recheck
+     * scalarly on any mismatch, including a valid new object boundary. */
+    if (packed && len-off>=4*stride) {
+        uint32_t a,b,c,d;
+        memcpy(&a,buf+off,sizeof(a));
+        memcpy(&b,buf+off+stride,sizeof(b));
+        memcpy(&c,buf+off+2*stride,sizeof(c));
+        memcpy(&d,buf+off+3*stride,sizeof(d));
+        if (!(((a^expected)|(b^expected)|(c^expected)|(d^expected))&mask))
+            off+=4*stride;
+    }
     while (off<len) {
         struct dn_id h;
         if (len-off<sizeof(h))
@@ -121,12 +132,12 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     unsigned links[2]={0},schedulers[2]={0},children[2]={0};
     uint64_t found[2]={0};
     uint32_t current=0;
+    int i=-1;
     int phase=0;
     for (size_t off=sizeof(struct dn_id);off<len;) {
         struct dn_id h;
         if (next(buf,len,off,&h)!=0)
             return -1;
-        int i=selected(current,ids);
         switch (h.type) {
         case DN_LINK: {
             struct dn_link link;
@@ -218,7 +229,10 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             struct dn_fs fs;
             if (h.len!=sizeof(fs))
                 return -1;
-            memcpy(&fs,buf+off,sizeof(fs));
+            /* Unselected queues need only two fields. Use their actual
+             * ABI offsets and widths even for unaligned dump records. */
+            memcpy(&fs.fs_nr,buf+off+offsetof(struct dn_fs,fs_nr),sizeof(fs.fs_nr));
+            memcpy(&fs.sched_nr,buf+off+offsetof(struct dn_fs,sched_nr),sizeof(fs.sched_nr));
             if (!fs.fs_nr || fs.fs_nr>=DN_MAX_ID)
                 return -1;
             int q=selected(fs.fs_nr,queues);
@@ -226,6 +240,7 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             if (q!=s || (q>=0 && ++seen[q]!=1))
                 return -1;
             if (q>=0 && parameters) {
+                memcpy(&fs,buf+off,sizeof(fs));
                 if (fs.flags&~(DN_QSIZE_BYTES|DN_NOERROR|DN_QHT_HASH) ||
                     fs.qsize<=0 || fs.par[0]<-1 || fs.par[1]<-1 || fs.par[2]<-1)
                     return -1;
@@ -331,7 +346,15 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
                 clear=LIMIT;
                 if (get_dump(fd,DN_FS,buf,&len)==0) {
                     clear=len;
-                    result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+                    /* Batch outputs are already private staging arrays.
+                     * Decode into them without a second 14-field copy. */
+                    if (fq) {
+                        result=queue_dump(buf,len,ids,queues,parameters);
+                        if (!result)
+                            memcpy(out,rates,sizeof(rates));
+                    } else {
+                        result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+                    }
                 }
             }
         }

@@ -656,6 +656,31 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc25 periodic shaper comparisons
+
+Keep the running trial and its reporter on their original checkout. After
+the watch ends, use the same checkout for the candidate. With service stopped,
+verify the pinned candidate suite, rule and combined shadows and WAN load
+before renewing fast mode. The C sources changed. Check the installed
+commit and actual native activation after startup. Compare like traffic
+windows and check fallbacks, recoveries, CPU and command counts together.
+
+On sustained load the required periodic CLI triplet can also serve as the
+reference for a fresh native read. This requires at least 16 successful
+load rounds, a recent bracket and an eligible shaper. A failed comparison
+cannot authorize a write. Forced and pre-write checks remain separate.
+The offline virtual_flow_cost.py periodic fixture counts every CLI triplet
+including paired entries. In 650 cycles RC24 used 97 triplets and RC25
+used 77, with 674 observations and 649 controller frames in both runs.
+These counts use simulated kernel data.
+
+Stable GUI publication can move from 15 to 18 seconds after 120 qualifying
+samples. Transitions, verified commits and gains bypass this spacing.
+Heartbeat spacing stays at most 15 seconds. Use virtual_publication_soak.py
+for logical publication counts and virtual_history_cost.py for peak traced
+Python allocations on the first archive batch. Neither measures physical
+device writes or process RSS.
+
 ### 1.20.0-rc24 bounded reference intervals
 
 Leave active trials and their matching reporter checkout alone. After the

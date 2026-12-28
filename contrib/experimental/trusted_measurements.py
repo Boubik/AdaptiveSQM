@@ -372,14 +372,17 @@ class Collector:
         self.require_open()
         return self._state(rates,route_before=True,route_after=True)
 
-    def _state(self,rates,*,route_before,route_after,load_adapter=None):
+    def _state(self,rates,*,route_before,route_after,load_adapter=None,renew_streak=0):
         self.require_open()
         r=self.reader
         if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed')
         if route_before:
             self.check_route()
-        live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r,rates)
+        if renew_streak:
+            live=load_adapter.measurement_snapshot(r,rates,renew_streak=renew_streak)
+        else:
+            live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r,rates)
         if load_adapter is not None and live is None:
             return False
         signature,observed=snapshot_fields(live)
@@ -576,8 +579,13 @@ class Collector:
                 # This mixed interval is discarded before controller dispatch.
                 # Still require fresh entry and exit, with bounded CLI parity.
                 fast_entry=mixed_exit and (adapter.anchored_shaper() or adapter.renewable_shaper())
+                # Combine the mandatory periodic CLI entry and native parity
+                # only after uninterrupted verified load. No extra entry on
+                # prime, mixed telemetry, forced checks or quarantined paths.
+                renew=carry if carry and not mixed_exit and adapter.renewable_shaper() else 0
                 if self._state(rates,route_before=not native_boundary,route_after=False,
-                               load_adapter=adapter if fast_entry else None) is False:
+                               load_adapter=adapter if fast_entry or renew else None,
+                               renew_streak=renew) is False:
                     return self.reject_load(rates,old)
             else:
                 self.state(rates)

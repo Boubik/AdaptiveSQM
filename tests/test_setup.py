@@ -131,6 +131,13 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(sqm._persistent_shaper_tree(root)['external_target_references'],
                          sorted([P1,P2,Q1,Q2]))
 
+    def test_uuid_only_exact_fields_across_large_plugin_values(self):
+        u='abcdef01-2345-6789-abcd-0123456789ab'
+        fields=['prefix'+u, ' '*50000+u+'\u2003', u+u, '', u.upper(),
+                u+' suffix','-aaaa-'*3000, '\t'+u+'\n', u[:-1],u]
+        expected=[v.strip() for v in fields if sqm.UUID_RE.fullmatch(v.strip())]
+        self.assertEqual(list(sqm._reference_fields(','.join(fields),uuid_only=True)),expected)
+
     def test_reference_fields_preserve_edges_and_long_fields(self):
         for size in (16383,16384,16385,50000):
             text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])

@@ -77,12 +77,42 @@ def references(mixed=False):
         return dict(native_checks=count,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
 
 
+def periodic(count=650):
+    """Count all CLI snapshots in the real collector with simulated listings."""
+    def install(adapter,link,live):
+        rules=Mock(inventory=None)
+        rules.collect.return_value=RULE_ROWS
+        adapter.window=light.RuleWindow(rules,IFACE,adapter.stats,lambda:link.now)
+        adapter.window.shaper=Mock()
+        original=adapter.measurement_snapshot
+        def snapshot(reader,rates,**kw):
+            nonlocal renewals
+            if kw.get('renew_streak'):
+                renewals+=1
+            return original(reader,rates,**kw)
+        adapter.measurement_snapshot=snapshot
+        ref.return_value=(live,DOWN+chr(10)+UP,({},live))
+        verify.return_value=live
+    renewals=0
+    with patch.object(light.sqm,'BINDING',{}), patch.object(light,'parity'), patch.object(
+            light.sqm,'_measurement_reference') as ref,patch.object(
+            light.sqm,'_revalidate_measurement') as verify:
+        row=replay(count=count,sparse=True,window_fixture=install)
+    return dict(frames=row['controller_frames'],fallbacks=row['fallbacks'],
+                strict=row['snapshots'],paired=renewals,cli_triplets=row['snapshots']+ref.call_count,
+                observations=row['snapshots']+row['rule_reads'],references=ref.call_count)
+
+
 if __name__=='__main__':
     mixed=replay(count=1000,sparse=True,mixed=True)
     if (mixed['controller_frames']!=971 or mixed['route_sets']!=738 or mixed['fallbacks'] or
             mixed['max_cli_route_gap']>30 or not 0<mixed['simulated_cli_route_calls']<135 or
             not 0<mixed['address_references']<45 or mixed['netstat_calls']>129 or mixed['strict_routes']!=92):
         raise ValueError('Mixed route coverage changed')
+    boundary=periodic()
+    if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=674 or
+            boundary['paired']!=20 or boundary['cli_triplets']!=77):
+        raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
@@ -93,7 +123,7 @@ if __name__=='__main__':
     print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
-        mixed_ipfw=references(mixed=True),
+        mixed_ipfw=references(mixed=True),periodic_ipfw=boundary,
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],

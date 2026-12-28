@@ -22,11 +22,13 @@ def number(v,maximum):
     return type(v) in (int,float) and math.isfinite(v) and 0<=v<=maximum
 
 
+MAX_RATE_KBIT=round(sqm.TECH_MAX*1000)
+
+
 def rates(v):
-    maximum=round(sqm.TECH_MAX*1000)
     return (type(v) is list and len(v)==2 and
-            type(v[0]) is int and 1<=v[0]<=maximum and
-            type(v[1]) is int and 1<=v[1]<=maximum)
+            type(v[0]) is int and 1<=v[0]<=MAX_RATE_KBIT and
+            type(v[1]) is int and 1<=v[1]<=MAX_RATE_KBIT)
 
 
 class PublicationProbeWindow:
@@ -117,11 +119,12 @@ class Projection:
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
                 type(row['traffic_mbps']) is not list or len(row['traffic_mbps'])!=2 or
-                not all(number(v,100000) for v in row['traffic_mbps']) or
-                any(row[k] is not None and not number(row[k],60000)
-                    for k in ('raw_excess_ms','excess_ms')) or
-                any(type(row[k]) is not bool for k in ('baseline_ready','probe_quality',
-                                                       'committed','gain_confirmed'))):
+                not number(row['traffic_mbps'][0],100000) or
+                not number(row['traffic_mbps'][1],100000) or
+                (row['raw_excess_ms'] is not None and not number(row['raw_excess_ms'],60000)) or
+                (row['excess_ms'] is not None and not number(row['excess_ms'],60000)) or
+                type(row['baseline_ready']) is not bool or type(row['probe_quality']) is not bool or
+                type(row['committed']) is not bool or type(row['gain_confirmed']) is not bool):
             raise ValueError('Invalid trusted telemetry projection')
         if 'learned_advice' in row and not sqm.valid_learned_advice(row['learned_advice']):
             raise ValueError('Invalid local learned advice')
@@ -155,9 +158,12 @@ class Projection:
         self.low_demand_observations+=int(low)
         if self.traffic_sample_sums is not None:
             down,up=row['traffic_mbps']
-            sums=[self.traffic_sample_sums[0]+round(down*1000),
-                  self.traffic_sample_sums[1]+round(up*1000)]
-            self.traffic_sample_sums=sums if max(sums)<=2**53-1 else None
+            # Published sums are detached below. Keep the accumulator local.
+            sums=self.traffic_sample_sums
+            sums[0]+=round(down*1000)
+            sums[1]+=round(up*1000)
+            if max(sums)>2**53-1:
+                self.traffic_sample_sums=None
         result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
                     limit_mbps=[after[0]/1000,after[1]/1000],traffic_mbps=row['traffic_mbps'].copy(),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
@@ -328,9 +334,11 @@ class Publisher:
         stable=(interval==12 and not wake and view_state==self.last_metrics_state
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
-        self.stable_view=min(60,self.stable_view+1) if stable else 0
+        self.stable_view=min(120,self.stable_view+1) if stable else 0
         if self.stable_view>=45:
-            interval=15
+            # Leave seven seconds of scheduling margin to the GUI's 25s
+            # freshness limit. Heartbeat remains independently capped at 15s.
+            interval=18 if self.stable_view==120 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -390,12 +398,13 @@ class Publisher:
                      limit_mbps=metrics['limit_mbps'],samples_total=metrics['samples_total'])
         # Only verified broker observations, not worker-supplied reason
         # strings. No extra native calls, probes or per-sample log output.
-        context={}
         if replies is not None and (row['committed'] or row['gain_confirmed']):
             context=dict(samples_total=metrics['samples_total'],
                          traffic_mbps=metrics['traffic_mbps'],
                          excess_rtt_ms=metrics['excess_rtt_ms'],
                          probe_replies=metrics['probe_replies'])
+        elif row['committed'] or row['gain_confirmed']:
+            context={}
         if row['committed']:
             before=row['observed_rates_kbit']
             after=row['verified_rates_kbit']
@@ -590,8 +599,8 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view==60 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=15 if self.stable_view==60 else 12
+        if self.stable_view>=60 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view>=60 else 12
         elif self.steady_samples>=4:
             spacing=6
         elif self.mild_samples>=4:
