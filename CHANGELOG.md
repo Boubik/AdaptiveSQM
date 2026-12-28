@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.21.0-rc2 — development candidate
+
+* Pair a cold shaper reference with an independent CLI triplet during a discarded telemetry transition. Reject incomplete topology before controller dispatch.
+* Decode short Dummynet flow pairs and select only required scheduler fields with unaligned-safe ABI reads. Keep complete rule, queue and FQ-CoDel checks.
+* Reuse only the outer identity digest comparison on matching source, freshly computed signature and expected identity. Verify rates and both source checks every time.
+* Avoid copying whole XML documents for revision comparison and release parser handlers immediately. Keep full XML validation.
+* Refresh healthy isolated status every 20 seconds. Enter existing stable GUI and heartbeat intervals earlier, retaining immediate wakeups and recovery durability.
+
 ## 1.21.0-rc1 — development candidate
 
 * After a discarded mixed interval, allow one tightly bounded full poll to use fresh native route checks and a checked shaper exit. Retain the independent CLI shaper entry, counter read and reference deadlines.

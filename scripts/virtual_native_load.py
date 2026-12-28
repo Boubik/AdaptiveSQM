@@ -130,7 +130,8 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                     (not fault and stats['address_reads']!=link.addresses.collect.call_count+link.fused) or
                     stats['echo_sent']!=wire.sent or
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
-                    not stats['load_rounds'] or (not recover and stats['fallbacks']!=int(bool(fault))) or
+                    (stats['load_rounds']!=0 if fault=='cold_shaper' else not stats['load_rounds']) or
+                    (not recover and stats['fallbacks']!=int(bool(fault))) or
                     adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')

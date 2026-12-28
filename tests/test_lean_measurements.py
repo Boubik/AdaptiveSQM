@@ -34,6 +34,27 @@ class LeanMeasurementTests(unittest.TestCase):
         self.assertTrue(row['baseline_ready'])
         return v,client,cycle
 
+    def test_identity_reuse_keeps_live_sources_rates_and_signatures(self):
+        import trusted_measurements as tm
+        from virtual_regulation_fixture import RATES
+        with tempfile.TemporaryDirectory() as tmp:
+            v=self.fixture(tmp)
+            c=v.collector
+            ids,rates,sig=v.live
+            with patch.object(tm,'fingerprint',wraps=tm.fingerprint) as digest:
+                c.state(RATES)
+                c.state(RATES)
+                self.assertEqual(digest.call_count,1)
+                self.assertEqual(v.reader.snapshot.call_count,2)
+                v.live=(ids,(rates[0]+1,rates[1]),sig)
+                with self.assertRaises(ValueError): c.state(RATES)
+                v.live=(ids,rates,(sig[0],('other',)))
+                with self.assertRaises(ValueError): c.state(RATES)
+                v.live=(ids,rates,sig)
+                c.identity='e'*64
+                with self.assertRaises(ValueError): c.state(RATES)
+                self.assertEqual(digest.call_count,3)
+
     def test_rotating_missing_targets_and_light_to_busy(self):
         with tempfile.TemporaryDirectory() as tmp:
             v,_,_=self.calibrated(tmp)

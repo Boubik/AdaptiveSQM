@@ -232,8 +232,9 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
+        self.assertEqual((p["route_commands"],p["route_observations"]),(174,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (21,649,675,61,0))
+                         (21,649,675,59,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -248,14 +249,20 @@ class CombinedTests(unittest.TestCase):
         adapter.counter.clock.return_value=28.
         self.assertTrue(due())
 
+    def test_cold_topology_mismatch_discards_before_load(self):
+        from virtual_flow_cost import periodic
+        row=periodic(150,fault='cold_shaper')
+        self.assertEqual((row['references'],row['fallbacks']),(1,1))
+        self.assertEqual((row['frames'],row['discarded']),(149,1))
+
     def test_transition_followup_retains_both_boundaries(self):
         from virtual_flow_cost import periodic
         row=periodic(1000,mixed=True)
         self.assertEqual((row['frames'],row['fallbacks']),(971,0))
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
-        self.assertLessEqual(row['cli_triplets'],106)
-        self.assertLessEqual(row['route_commands'],234)
+        self.assertLessEqual(row['cli_triplets'],101)
+        self.assertLessEqual(row['route_commands'],222)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
                 self.assertEqual(periodic(400,mixed=True,fault=cause)['fallbacks'],1)

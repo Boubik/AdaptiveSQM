@@ -24,6 +24,17 @@ def median_us(fn,count):
     return round(statistics.median(runs)*1e6/count,3)
 
 
+def selection_cost():
+    """Warm snapshot validation only. The virtual reader never runs CLI commands."""
+    from virtual_regulation_fixture import Virtual,RATES
+    with tempfile.TemporaryDirectory() as tmp:
+        collector=Virtual(tmp).collector
+        def read():
+            collector._state(RATES,route_before=False,route_after=False)
+        read()
+        return median_us(read,3000)
+
+
 def decode_cost():
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'fixture.so'
@@ -35,7 +46,7 @@ def decode_cost():
         fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
                      c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
         result={}
-        for size in (0,32,2048):
+        for size in (0,2,32,2048):
             run=[record(8,bytes(8))]*size
             sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
             queues=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
@@ -112,6 +123,8 @@ def periodic(count=650,*,mixed=False,fault=None):
         rules.collect.return_value=RULE_ROWS
         adapter.window=light.RuleWindow(rules,IFACE,adapter.stats,lambda:link.now)
         adapter.window.shaper=Mock()
+        if fault=='cold_shaper':
+            adapter.window.shaper.check.side_effect=ValueError('cold topology mismatch')
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
@@ -129,7 +142,7 @@ def periodic(count=650,*,mixed=False,fault=None):
     return dict(route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
                 route_observations=row['strict_routes']+row['route_sets'],
                 max_cli_gap=row['max_cli_route_gap'],
-                frames=row['controller_frames'],fallbacks=row['fallbacks'],
+                frames=row['controller_frames'],fallbacks=row['fallbacks'],discarded=row['discarded'],
                 strict=row['snapshots'],paired=renewals,cli_triplets=row['snapshots']+ref.call_count,
                 observations=row['snapshots']+row['rule_reads'],references=ref.call_count)
 
@@ -142,7 +155,7 @@ if __name__=='__main__':
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
     if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=675 or
-            boundary['paired']!=21 or boundary['cli_triplets']!=61):
+            boundary['paired']!=21 or boundary['cli_triplets']!=59):
         raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
@@ -151,7 +164,7 @@ if __name__=='__main__':
             not 0<route['netstat_calls']<525 or route['max_counter_gap']>10 or
             route['controller_frames']!=3499 or route['fallbacks']):
         raise ValueError('Changed sustained route coverage')
-    print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
+    print(json.dumps(dict(mode='offline',selection_us=selection_cost(),topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,

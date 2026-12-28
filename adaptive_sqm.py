@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc1"
+VERSION = "1.21.0-rc2"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -589,9 +589,12 @@ UUID_RE = re.compile(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', re.I)
 CONFIG_LIMIT = 32 * 1024 * 1024
 
 
+_XML_DECLARATION=re.compile(br'<!\s*(?:DOCTYPE|ENTITY)\b',re.I)
+
+
 def _parse_shaper_config(data):
     """Parse bounded configuration once, rejecting unsupported XML."""
-    if len(data)>CONFIG_LIMIT or b'\x00' in data or (b'!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
+    if len(data)>CONFIG_LIMIT or b'\x00' in data or ((bang:=data.find(b'!'))>=0 and _XML_DECLARATION.search(data,max(0,bang-1))):
         raise ValueError('Unsupported or oversized configuration XML')
     try:
         if len(data)>=1<<20:

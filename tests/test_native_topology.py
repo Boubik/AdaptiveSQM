@@ -163,11 +163,11 @@ class TopologyTests(unittest.TestCase):
                     tail=[flow]*pos+[bad]+[flow]*(3-pos)
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
-            for pos in range(8):
+            for pos in range(33):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)
                 for bad in (record(8,bytes(7)),record(129,bytes(8))):
-                    damaged=prefix+[bad]+[flow]*8
+                    damaged=prefix+[bad]+[flow]*64
                     combined(dump(3,a+damaged+b),loaded,-1)
                     combined(busy,dump(2,[fs(100,10)]+damaged+[fs(200,20)]),-1)
             for bad in (flow[:1],flow[:-1],record(8),record(8,bytes(9)),record(129)):

@@ -347,11 +347,11 @@ class Publisher:
         stable=(interval==12 and not wake and view_state==self.last_metrics_state
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
-        self.stable_view=min(75,self.stable_view+1) if stable else 0
-        if self.stable_view>=45:
+        self.stable_view=min(42,self.stable_view+1) if stable else 0
+        if self.stable_view>=18:
             # Leave seven seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=18 if self.stable_view==75 else 15
+            interval=18 if self.stable_view>=42 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -612,8 +612,8 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=30 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=15 if self.stable_view>=30 else 12
+        if self.stable_view>=18 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view>=18 else 12
         elif self.steady_samples>=4:
             spacing=6
         elif self.mild_samples>=4:

@@ -151,11 +151,14 @@ def read_config_snapshot(local,cached=None):
                       shared_lock=True,snapshot=True,cached=cached)
 
 
+_XML_DECLARATION=re.compile(br'<!\s*(?:DOCTYPE|ENTITY)\b',re.I)
+
+
 def parse_config(data):
     # Shared bounded parser for trusted local configuration. No DTD or entity
     # expansion, and no config contents in diagnostics.
     if (type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data or
-            b'!' in data and re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',data,re.I)):
+            (bang:=data.find(b'!'))>=0 and _XML_DECLARATION.search(data,max(0,bang-1))):
         raise IdentitySourceError('xml_unsupported')
     try:
         # Feed large documents in bounded chunks through ElementTree.
@@ -204,7 +207,7 @@ def configured_ids_tree(root):
     return used
 
 
-def revision_neutral(data):
+def _revision_span(data):
     """Mask only a unique, strictly shaped root revision metadata block.
 
     All other bytes, including whitespace, comments, rules, identities and
@@ -222,7 +225,7 @@ def revision_neutral(data):
     def refuse(*args):
         raise ValueError('Unsupported revision document')
     def inside():
-        return path[:2]==['opnsense','revision']
+        return len(path)>=2 and path[1]=='revision'  # root checked on entry
     def start(name,attrs):
         nonlocal seen
         path.append(name)
@@ -270,14 +273,27 @@ def revision_neutral(data):
         parser.Parse(data,True)
     except expat.ExpatError as exc:
         raise ValueError('Unsupported revision document') from exc
+    finally:
+        # Break parser -> handlers -> parser without waiting for cyclic GC.
+        # The handlers close over the complete private configuration.
+        parser.StartElementHandler=parser.EndElementHandler=None
     if seen!=1 or len(span)!=2 or span[1]<span[0]:
         refuse()
-    return data[:span[0]]+data[span[1]:]
+    return span
+
+
+def revision_neutral(data):
+    start,end=_revision_span(data)
+    return data[:start]+data[end:]
 
 
 def revision_only_change(before,after):
     try:
-        return revision_neutral(before)==revision_neutral(after)
+        a,b=_revision_span(before)
+        c,d=_revision_span(after)
+        # Compare byte ranges without materialising two masked documents.
+        return (a==c and len(before)-b==len(after)-d and
+                before.startswith(memoryview(after)[:c]) and before.endswith(memoryview(after)[d:]))
     except (ValueError,TypeError,OverflowError):
         return False
 

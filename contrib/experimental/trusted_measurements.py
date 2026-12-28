@@ -300,6 +300,7 @@ class Collector:
         self.reader,self.counters,self.probes=reader,counters,probes
         self.identity,self.route,self.floors=identity,route,floors
         self._limits_key=None
+        self._verified_identity=None
         self.clock=reader.clock
         self.previous=None
         self.retired=False
@@ -388,12 +389,16 @@ class Collector:
         if load_adapter is not None and live is None:
             return False
         signature,observed=snapshot_fields(live)
-        if observed!=rates or fingerprint([r.source,signature])!=self.identity:
+        # Recompute the snapshot signature on every read. Only skip the
+        # outer JSON encoding and digest for the exact same three tokens.
+        key=(r.source,signature,self.identity)
+        if observed!=rates or (key!=self._verified_identity and fingerprint([r.source,signature])!=self.identity):
             raise ValueError('Measurement shaper epoch changed')
         if route_after:
             self.check_route()
         if r.sources()!=r.source:
             raise ValueError('Measurement source or route changed during snapshot')
+        self._verified_identity=key
 
     def check_route(self):
         self.require_open()
@@ -599,7 +604,13 @@ class Collector:
                         return self.reject_load(rates,old)
                 # This mixed interval is discarded before controller dispatch.
                 # Still require fresh entry and exit, with bounded CLI parity.
-                fast_entry=mixed_exit and (adapter.anchored_shaper() or adapter.renewable_shaper())
+                # A cold window must start with an independent CLI triplet.
+                # Pair it with native parity on this discarded interval only.
+                prime_pair=(mixed_exit and previous_bracketed and not adapter.force_parity
+                    and adapter.window is not None and adapter.window.shaper is not None
+                    and not adapter.window.primed and adapter.window.anchor is None
+                    and adapter.window.left==0 and (adapter.recovery is None or adapter.recovery.stage is None))
+                fast_entry=mixed_exit and (prime_pair or adapter.anchored_shaper() or adapter.renewable_shaper())
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.

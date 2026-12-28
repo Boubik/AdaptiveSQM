@@ -115,6 +115,15 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
         if (!(((a^expected)|(b^expected)|(c^expected)|(d^expected))&mask))
             off+=4*stride;
     }
+    /* A short pair is common after removing the full groups. Check both
+     * only inside complete strides, and retain scalar boundary validation. */
+    if (packed && len-off>=2*stride) {
+        uint32_t first,second;
+        memcpy(&first,buf+off,sizeof(first));
+        memcpy(&second,buf+off+stride,sizeof(second));
+        if (!(((first^expected)|(second^expected))&mask))
+            off+=2*stride;
+    }
     while (off<len) {
         struct dn_id h;
         if (len-off<sizeof(h))
@@ -178,16 +187,21 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             struct dn_sch sch;
             if (phase!=1 || h.len!=sizeof(sch))
                 return -1;
-            memcpy(&sch,buf+off,sizeof(sch));
+            /* The ABI can include a large flow mask. Read only the
+             * fields we actually validate, including unselected names. */
+            memcpy(&sch.sched_nr,buf+off+offsetof(struct dn_sch,sched_nr),sizeof(sch.sched_nr));
+            const unsigned char *name=buf+off+offsetof(struct dn_sch,name);
             if (sch.sched_nr!=current)
                 return -1;
             if (i>=0) {
+                memcpy(&sch.flags,buf+off+offsetof(struct dn_sch,flags),sizeof(sch.flags));
+                memcpy(&sch.buckets,buf+off+offsetof(struct dn_sch,buckets),sizeof(sch.buckets));
                 /* Exact match already includes the terminating NUL. */
                 if (++schedulers[i]!=1 || sch.flags || sch.buckets ||
                     sizeof(sch.name)<sizeof("FQ_CODEL") ||
-                    memcmp(sch.name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
+                    memcmp(name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
                     return -1;
-            } else if (!memchr(sch.name,0,sizeof(sch.name)))
+            } else if (!memchr(name,0,sizeof(sch.name)))
                 return -1;
             phase=2;
             break;

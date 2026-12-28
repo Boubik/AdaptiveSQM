@@ -53,7 +53,7 @@ class MonitorTests(unittest.TestCase):
         self.status.side_effect=lambda phase,**kw: times.append(self.now) if phase=='running' else None
         with patch.object(supervise,'isolated_heartbeat',side_effect=lambda *a:min(self.now,46)):
             self.assertEqual(self.run_monitor(),1)
-        self.assertEqual(times,[0,15,30,45,60,70])
+        self.assertEqual(times,[0,20,40,60,70])
         self.assertLess(self.now,77)
 
     def test_stable_heartbeat_does_not_accelerate_status(self):
@@ -65,7 +65,7 @@ class MonitorTests(unittest.TestCase):
                 self.child.returncode=0
         with patch.object(supervise,'isolated_heartbeat',side_effect=lambda *a:int(self.now//15)*15):
             self.assertEqual(self.run_monitor(tick),0)
-        self.assertEqual(times,list(range(0,91,15)))
+        self.assertEqual(times,list(range(0,91,20)))
 
     def test_user_stop_waits_for_child(self):
         def sleep(seconds):

@@ -249,6 +249,15 @@ class SystemIdentityTests(unittest.TestCase):
         self.assertIn('not enabled',result.stderr)
 
 
+    def test_large_xml_checks_before_and_after_first_bang(self):
+        import adaptive_sqm as sqm
+        prefix=b' '*1200000
+        for parse in (s.parse_config,sqm._parse_shaper_config):
+            self.assertEqual(parse(prefix+b'<opnsense><note>!</note></opnsense>').tag,'opnsense')
+            for doc in (b'<!DOCTYPE opnsense><opnsense/>',
+                        b'<!--! --><!DOCTYPE opnsense><opnsense/>'):
+                with self.assertRaises((s.IdentitySourceError,ValueError)): parse(prefix+doc)
+
     def test_revision_only_change_is_exact_outside_known_metadata(self):
         before=(b'<?xml version="1.0"?><opnsense><system/><revision>'
                 b'<time>1</time><username>admin</username><description>old</description>'

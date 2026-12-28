@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc2 cold shaper parity and publication
+
+The first discarded mixed interval can now start a new topology window if the native shaper is present and the previous counter was bracketed. It requires fresh CLI rules, queues and schedulers plus native parity. No cold pairing during forced parity, pending recovery or a forced full poll. A mismatch discards the interval before dispatch. The existing independent reference deadlines and strict write path remain in effect.
+
+Run python3 -B scripts/virtual_flow_cost.py offline. With a one-second synthetic cadence, RC1 to RC2 changes the 1,000-cycle mixed scenario from 106 to 101 CLI triplets. The 650-cycle steady case changes from 61 to 59. Each triplet is three ipfw listings. Compare route_commands, observations, frames and fallbacks under the same workload. selection_us covers only warm validation on a synthetic reader. The compiled topology timing uses a fixture ABI and does not measure kernel I/O.
+
+The healthy isolated supervisor now refreshes status every 20 seconds instead of 15, with 10-second refreshes when heartbeat evidence is missing or old. The watchdog and status freshness limits remain 30 seconds. After 18 qualifying stable samples the GUI and heartbeat can use 15 seconds. After 42 the GUI can use 18 seconds. Loss, transition, latency spikes and verified changes still wake publication. Only disposable updates are spaced. Compare actual write counters and CPU on the appliance before drawing conclusions about disk wear or total CPU. Complete the existing soak before switching checkouts.
+
 ### 1.21.0-rc1 transition measurements and availability
 
 The new fast path applies only after discarding a mixed native telemetry interval with a verified pair of shaper reads and a current reference. One subsequent poll may use new native route lookups at both ends and a fresh checked shaper exit. The previous counter endpoint must be at most 2.5 seconds old. A reset, forced poll or rate change cannot use this permission. Both full observations remain mandatory. No change to write authorization, rollback, CLI reference deadlines or the native opt-in policy.
