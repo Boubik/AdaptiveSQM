@@ -338,9 +338,9 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 pub.progress()
         pub.progress()
-        self.assertEqual(pub.heartbeat_replacements,2)
+        self.assertEqual(pub.heartbeat_replacements+pub.heartbeat_refreshes,2)
         pub.rebase()
-        self.assertEqual(pub.heartbeat_replacements,3)
+        self.assertEqual(pub.heartbeat_replacements+pub.heartbeat_refreshes,3)
         sqm.atomic_json(self.state/'status.json',dict(self.status,worker_pid=999))
         with self.assertRaises(ValueError):
             pub.progress()
@@ -354,7 +354,7 @@ class PublicationTests(unittest.TestCase):
                 low_demand_observation=True,probe_replies_ms=[10.,11.,12.],
                 raw_excess_ms=1.,excess_ms=1.))
         self.assertEqual(self.publisher.metrics_replacements,5)
-        self.assertEqual(self.publisher.heartbeat_replacements,5)
+        self.assertEqual(self.publisher.heartbeat_replacements+self.publisher.heartbeat_refreshes,5)
         self.assertEqual(self.publisher.projector.low_demand_observations,60)
         self.publish(sample(sequence=61,full_observation=False,low_demand_observation=True,
             probe_replies_ms=[10.,None,12.],raw_excess_ms=1.,excess_ms=1.))
@@ -678,6 +678,66 @@ class PublicationTests(unittest.TestCase):
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
+
+    def test_refresh_verified_by_supervisor_and_rebase(self):
+        import supervise
+        import os
+        if os.utime not in os.supports_fd or not hasattr(os,'O_NOFOLLOW'):
+            self.skipTest('No descriptor timestamp support')
+        p=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.progress()
+        path=self.state/'heartbeat'
+        os.utime(path,(1,1))
+        stamp=supervise.isolated_heartbeat(self.state,SESSION,101)
+        self.assertIsNotNone(stamp)
+        inode=path.stat().st_ino
+        count=sqm.WRITE_BYTES['heartbeat']
+        self.clock=5.
+        p.progress()
+        self.assertEqual((p.heartbeat_replacements,p.heartbeat_refreshes),(1,1))
+        self.assertEqual(path.stat().st_ino,inode)
+        self.assertEqual(sqm.WRITE_BYTES['heartbeat'],count)
+        current=supervise.isolated_heartbeat(self.state,SESSION,101,stamp)
+        self.assertGreater(current,stamp)
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,SESSION,101,current))
+        self.assertIsNone(supervise.isolated_heartbeat(self.state,SESSION,102))
+        p.rebase()
+        self.assertEqual((p.heartbeat_replacements,p.heartbeat_refreshes),(2,1))
+        with patch.object(os,'supports_fd',set()):
+            self.clock=10.
+            p.progress()
+        self.assertEqual((p.heartbeat_replacements,p.heartbeat_refreshes),(3,1))
+
+    def test_refresh_refuses_aliases_changed_identity_and_unsafe_mode(self):
+        import os
+        row=dict(schema=1,session=SESSION,broker_pid=101)
+        other=self.state/'other'
+        path=self.state/'heartbeat'
+        sqm.atomic_json(other,row)
+        original=other.stat().st_mtime_ns
+        for link in (os.link,os.symlink):
+            link(other,path)
+            self.assertFalse(sqm.publish_ephemeral_json(self.state,'heartbeat',row,refresh=True))
+            self.assertEqual(other.stat().st_mtime_ns,original)
+            self.assertFalse(path.samefile(other))
+            path.unlink()
+        sqm.atomic_json(path,dict(row,broker_pid=102))
+        self.assertFalse(sqm.publish_ephemeral_json(self.state,'heartbeat',row,refresh=True))
+        self.assertEqual(sqm.read_json(path),row)
+        path.chmod(0o644)
+        self.assertFalse(sqm.publish_ephemeral_json(self.state,'heartbeat',row,refresh=True))
+        self.assertEqual(path.stat().st_mode&0o777,0o600)
+
+    def test_mask_rollover_all_five_observation_combinations(self):
+        from itertools import product
+        window=telemetry.PublicationProbeWindow()
+        for series in product(range(8),repeat=5):
+            missing=0
+            for mask in series:
+                missing|=mask
+                window.add([None if mask&bit else 1. for bit in (1,2,4)])
+            self.assertEqual(window.increase_allowed(),missing.bit_count()<=1)
 
     def test_ephemeral_publications_are_atomic_but_not_durable_transactions(self):
         with patch.object(sqm.os,'fsync') as sync:

@@ -42,6 +42,7 @@ def u16(value):
     return type(value) is int and 0<=value<=65535
 
 
+_TRIPLET=struct.Struct('!64s64s64s64s64s64s')
 _WORDS=struct.Struct('!16I')
 _IPV4=struct.Struct('!2xH2xH4x4s4s')
 _REPLY=struct.Struct('!HHHH56s')
@@ -74,7 +75,7 @@ def echo_request(identifier,sequence,payload):
     return _REQUEST.pack(8,0,value,identifier,sequence,payload)
 
 
-def echo_reply(packet,local,target,identifier,sequence,payload):
+def echo_reply(packet,local,target,identifier,sequence,payload,expected=None):
     """Validate FreeBSD raw IPv4 datagram framing and exact echo identity."""
     if (type(packet) is not bytes or not 20+ECHO_BYTES<=len(packet)<=60+ECHO_BYTES or
             packet[0]>>4!=4 or packet[9]!=1):
@@ -84,6 +85,13 @@ def echo_reply(packet,local,target,identifier,sequence,payload):
     if (not 20<=ihl<=60 or ihl+ECHO_BYTES!=len(packet) or length!=len(packet) or
             fragment&0xbfff or source!=target or destination!=local):
         return False
+    if expected is not None:
+        if hmac.compare_digest(packet[ihl:],expected):
+            return True
+        # A checksum of zero may also arrive as negative zero. Let the
+        # independent full verifier decide only that exceptional case.
+        if expected[2:4]!=b'\x00\x00' or packet[ihl+2:ihl+4]!=b'\xff\xff':
+            return False
     kind,_,ident,seq,challenge=_REPLY.unpack_from(packet,ihl)
     if kind or ident!=identifier or seq!=sequence or not hmac.compare_digest(challenge,payload):
         return False
@@ -107,6 +115,7 @@ class EchoRounds:
         self.closed=False
         self.last_end=None
         self.accounting=None
+        self.codec=None
 
     def collect(self,transport):
         if self.closed:
@@ -133,11 +142,16 @@ class EchoRounds:
                 identifier=int.from_bytes(identifier_bytes,'big')
                 payloads=tuple(self.random_bytes(PAYLOAD_BYTES) for _ in range(3))
                 a,b,c=payloads
-            requests=(echo_request(identifier,self.sequence,a),
-                      echo_request(identifier,self.sequence,b),
-                      echo_request(identifier,self.sequence,c))
             if a==b or a==c or b==c:
                 raise ValueError('Duplicate echo challenges')
+            expected=None
+            if self.codec is not None and entropy is not None:
+                expected=_TRIPLET.unpack(self.codec.triplet(entropy,self.sequence))
+                requests=expected[:3]
+            else:
+                requests=(echo_request(identifier,self.sequence,a),
+                          echo_request(identifier,self.sequence,b),
+                          echo_request(identifier,self.sequence,c))
             sent=[]
             previous=start
             for i,request in enumerate(requests):
@@ -184,7 +198,7 @@ class EchoRounds:
                     raise ValueError('Invalid echo transport record')
                 i,packet=received
                 if replies[i] is None and echo_reply(packet,self.local,self.targets[i],
-                        identifier,self.sequence,payloads[i]):
+                        identifier,self.sequence,payloads[i],None if expected is None else expected[i+3]):
                     replies[i]=(at-sent[i])*1000
                     if self.accounting is not None:
                         self.accounting['echo_matched']+=1
@@ -196,6 +210,8 @@ class EchoRounds:
             end=tick(self.clock)
             if end<previous:
                 raise ValueError('Echo clock regressed')
+            if self.accounting is not None and expected is not None:
+                self.accounting['echo_c_rounds']=self.accounting.get('echo_c_rounds',0)+1
             self.last_end=end
             return tuple(replies)
         except BaseException:

@@ -456,6 +456,13 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(interval(old,new)['native_light']['boundary_route_commands_avoided'],6)
         burst=dict(new,rule_reads=30,rule_checks=2,shaper_fast_reads=28)
         self.assertIsNotNone(sqm.project_native_light(dict(native_light=burst)))
+        self.assertEqual(interval(dict(old,echo_c_rounds=0),dict(new,echo_c_rounds=3))['native_light']['echo_c_rounds'],3)
+        self.assertIsNone(sqm.project_native_light(dict(native_light=dict(new,echo_c_rounds=4))))
+        hot=dict(burst,long_rule_checks=1,rule_reads=40,shaper_fast_reads=38)
+        self.assertIsNotNone(sqm.project_native_light(dict(native_light=hot)))
+        for bad in (dict(hot,long_rule_checks=True),dict(hot,long_rule_checks=2),
+                    dict(hot,rule_reads=41,shaper_fast_reads=39),dict(hot,long_rule_checks=0)):
+            self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         for bad in (dict(burst,rule_reads=31),dict(burst,rule_checks=1),dict(burst,shaper_fast_reads=0)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         costs=trial.sample_projection(dict(native_light=new),0)['load_costs']
@@ -891,7 +898,8 @@ class TrialReportTests(unittest.TestCase):
             m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,echo_sent=i*1800,
                                      route_cpu_us=i*1800,shaper_cpu_us=i*900,echo_cpu_us=i*2700)
             m['traffic_sample_sum_milli_mbps']=[9000000*i,900000*i]
-            m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
+            m['observation']=dict(full_samples=i*180)
+            m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,heartbeat_refreshes=i*60,
                                   minimum_interval_seconds=2)
             m['publication'].update(dict.fromkeys(sqm.IO_FIELDS,i*5))
             m['publication'].update(emit_bytes=i*1048576,supervisor_atomic_bytes=i*1048576,
@@ -902,6 +910,13 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['heartbeat_refreshes_per_hour'],240)
+        self.assertEqual(costs['full_sample_percent'],20)
+        mixed=trial.compare_watches(out,dict(out,watch_costs=dict(costs,full_sample_percent=31)))
+        self.assertEqual(mixed['full_sample_delta_points'],11)
+        self.assertEqual(mixed['workload'],'different')
+        self.assertFalse(mixed['savings_percent'])
+        self.assertTrue(mixed['review_required'])
         self.assertEqual(costs['native_probe_percent'],66.667)
         self.assertEqual(costs['output_ops_per_1000_by_role']['broker'],5.556)
         lower=dict(out,watch_costs=dict(costs,native_probe_percent=50))

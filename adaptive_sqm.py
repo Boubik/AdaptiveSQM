@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc20: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc21: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 import ipaddress
@@ -35,7 +35,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc20"
+VERSION = "1.20.0-rc21"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -1851,7 +1851,33 @@ def atomic_json(path, value):
     _atomic_json(path,value,durable=True)
 
 
-def publish_ephemeral_json(state,name,value):
+def _refresh_heartbeat(path,data):
+    """Refresh only an identical private heartbeat through its checked fd."""
+    if os.utime not in os.supports_fd or not hasattr(os,'O_NOFOLLOW'):
+        return False
+    try:
+        before=path.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            return False
+        fd=os.open(path,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+        try:
+            current=os.fstat(fd)
+            if (not os.path.samestat(current,before) or not stat.S_ISREG(current.st_mode)
+                    or current.st_uid!=os.geteuid() or stat.S_IMODE(current.st_mode)!=0o600
+                    or current.st_nlink!=1 or current.st_size!=len(data)
+                    or os.read(fd,len(data)+1)!=data):
+                return False
+            os.utime(fd,None)
+            after=path.lstat()
+            return (os.path.samestat(current,after) and after.st_nlink==1 and
+                    after.st_mtime_ns>current.st_mtime_ns)
+        finally:
+            os.close(fd)
+    except (OSError,NotImplementedError):
+        return False
+
+
+def publish_ephemeral_json(state,name,value,*,refresh=False):
     """Atomic session-scoped metrics/heartbeat only; no power-loss durability.
 
     These two publications are not recovery authority. Readers verify current
@@ -1863,7 +1889,14 @@ def publish_ephemeral_json(state,name,value):
     info=state.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
         raise ValueError('Unsafe ephemeral publication directory')
-    _atomic_json(state/name,value,durable=False)
+    if refresh and name=='heartbeat':
+        data=_history_encode(value).encode('utf-8')
+        if len(data)<=4096 and _refresh_heartbeat(state/name,data):
+            return True
+        _atomic_json_bytes(state/name,data,durable=False)
+    else:
+        _atomic_json(state/name,value,durable=False)
+    return False
 
 
 def read_json(path):
@@ -2866,18 +2899,23 @@ def project_native_light(row):
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
             return None
         counters+=('shaper_fast_reads','transition_exits')
+        if 'long_rule_checks' in value:
+            counters+=('long_rule_checks',)
     if type(value) is dict and 'transition_rounds' in value:
         if 'echo_sent' not in value or 'load_rounds' not in value:
             return None
         counters+=('transition_rounds',)
     if type(value) is dict and 'echo_sent' in value:
         counters+=('echo_sent','echo_matched')
+        if 'echo_c_rounds' in value:
+            counters+=('echo_c_rounds',)
     if (type(value) is not dict or set(value)!={'state',*counters} or
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
             ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value.get('cli_echo_rounds',0)>value['rounds'] or
                 value['echo_sent']<3*(value['rounds']-value.get('cli_echo_rounds',0)+value.get('transition_rounds',0)))) or
+            3*value.get('echo_c_rounds',0)>value.get('echo_sent',0) or
             value.get('retry_cause',0)>18 or
             value.get('retry_seconds',0)>900 or value.get('shaper_cli',0)+value.get('echo_cli',0)>1 or
             value.get('recoveries',0)>value.get('retry_attempts',0) or
@@ -2886,8 +2924,9 @@ def project_native_light(row):
             value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
             value.get('transition_exits',0)>value.get('transition_rounds',0) or
             value.get('rule_checks',0)>value.get('rule_reads',0) or
+            value.get('long_rule_checks',0)>max(0,value.get('rule_checks',0)-1) or
             value.get('rule_reads',0)>10*value.get('rule_checks',0)+min(
-                value.get('shaper_fast_reads',0),10*max(0,value.get('rule_checks',0)-1)) or
+                value.get('shaper_fast_reads',0),10*(max(0,value.get('rule_checks',0)-1)+value.get('long_rule_checks',0))) or
             value.get('load_references',0)>value['checks'] or
             value.get('fused_reads',0)>min(value.get('address_reads',0),value['reads']) or
             value.get('address_references',0)>value.get('address_reads',0) or
@@ -2915,7 +2954,9 @@ IO_FIELDS=('broker_inblock','broker_oublock','children_inblock','children_oubloc
 
 def project_publication(row):
     value=row.get('publication')
-    if (type(value) is not dict or set(value)-set(IO_FIELDS)-{'heartbeat_replacements','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
+    if (type(value) is not dict or set(value)-set(IO_FIELDS)-{'heartbeat_replacements','heartbeat_refreshes','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
+            ('heartbeat_refreshes' in value and ('heartbeat_replacements' not in value or
+                type(value['heartbeat_refreshes']) is not int or not 0<=value['heartbeat_refreshes']<2**53)) or
             type(value.get('heartbeat_replacements',0)) is not int or
             not 0<=value.get('heartbeat_replacements',0)<2**53 or
             type(value['metrics_replacements']) is not int or type(row.get('samples_total')) is not int or

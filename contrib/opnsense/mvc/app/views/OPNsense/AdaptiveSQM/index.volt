@@ -118,6 +118,7 @@
                     <tr id="asqm-session-detail" hidden><th>Broker session (hours)</th><td id="asqm-session-hours">—</td><th>Native fallbacks / recoveries</th><td id="asqm-session-retries">—</td></tr>
                     <tr id="asqm-file-detail" hidden><th>Metrics + heartbeat replacements/h</th><td id="asqm-files-hour">—</td><th>Shared WAN checks</th><td id="asqm-shared-wan">—</td></tr>
                     <tr id="asqm-cost-detail" hidden><th>Broker thread CPU, route / shaper / echo (ms total)</th><td id="asqm-cost-cpu">—</td><th>Heartbeat file replacements</th><td id="asqm-heartbeats">—</td></tr>
+                    <tr id="asqm-codec-detail" hidden><th>ICMP rounds encoded in C</th><td id="asqm-echo-c">—</td><th>Heartbeat timestamp refreshes</th><td id="asqm-beat-refresh">—</td></tr>
                     <tr id="asqm-fast-detail" hidden><th>Native IPFW reads / CLI checks</th><td id="asqm-fast-rules">—</td><th>Load netstat references</th><td id="asqm-fast-refs">—</td></tr>
                     <tr id="asqm-fused-detail" hidden><th>Combined WAN reads</th><td id="asqm-fused-reads">—</td><th>Separate address reads</th><td id="asqm-separate-reads">—</td></tr>
                     <tr id="asqm-address-detail" hidden><th>Native WAN address reads</th><td id="asqm-address-reads">—</td><th>ifconfig cross-checks</th><td id="asqm-address-refs">—</td></tr>
@@ -519,9 +520,11 @@ $(function () {
             light.address_references>=0 && light.address_references<=light.address_reads;
         var fusedOk=addressOk && Number.isSafeInteger(light.fused_reads) && light.fused_reads>=0 &&
             light.fused_reads<=Math.min(light.address_reads,light.reads);
-        var fastOk=fusedOk && Number.isSafeInteger(light.rule_reads) && Number.isSafeInteger(light.rule_checks) &&
+        var longChecks=light && light.long_rule_checks!==undefined?light.long_rule_checks:0;
+        var fastOk=fusedOk && Number.isSafeInteger(longChecks) && longChecks>=0 &&
+            longChecks<=Math.max(0,light.rule_checks-1) && Number.isSafeInteger(light.rule_reads) && Number.isSafeInteger(light.rule_checks) &&
             light.rule_checks>=0 && light.rule_checks<=light.rule_reads && light.rule_reads<=10*light.rule_checks+
-                Math.min(Number.isSafeInteger(light.shaper_fast_reads)?light.shaper_fast_reads:0,10*Math.max(0,light.rule_checks-1)) &&
+                Math.min(Number.isSafeInteger(light.shaper_fast_reads)?light.shaper_fast_reads:0,10*(Math.max(0,light.rule_checks-1)+longChecks)) &&
             Number.isSafeInteger(light.load_references) && light.load_references>=0 && light.load_references<=light.checks;
         var boundaries=fastOk && ["route_entries","route_exits","route_entry_checks","shaper_fast_reads"].every(function(k){
             return Number.isSafeInteger(light[k]) && light[k]>=0;
@@ -541,6 +544,13 @@ $(function () {
         $("#asqm-cost-detail").prop("hidden",!measured && !beatsOk);
         $("#asqm-cost-cpu").text(measured?cpuFields.map(function(k){return fmt(light[k]/1000);}).join(" / "):"—");
         $("#asqm-heartbeats").text(beatsOk?beats:"—");
+        var refreshes=d.publication && d.publication.heartbeat_refreshes;
+        var refreshOk=beatsOk && Number.isSafeInteger(refreshes) && refreshes>=0;
+        var codecOk=echoOk && Number.isSafeInteger(light.echo_c_rounds) &&
+            light.echo_c_rounds>=0 && 3*light.echo_c_rounds<=light.echo_sent;
+        $("#asqm-codec-detail").prop("hidden",!codecOk && !refreshOk);
+        $("#asqm-echo-c").text(codecOk?light.echo_c_rounds:"—");
+        $("#asqm-beat-refresh").text(refreshOk?refreshes:"—");
         $("#asqm-fast-detail").prop("hidden",!fastOk);
         $("#asqm-fast-rules").text(fastOk?light.rule_reads+" / "+light.rule_checks:"—");
         $("#asqm-fast-refs").text(fastOk?light.load_references:"—");

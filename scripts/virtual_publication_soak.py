@@ -17,7 +17,10 @@ def replay(hours,stress=False,compound=False):
     batches=[]
     peak_pending=0
     payload={'heartbeat':0,'isolated-metrics.json':0}
-    def sink(state,name,value):
+    def sink(state,name,value,*,refresh=False):
+        # Model the supported private-fd path with unchanged session bytes.
+        if refresh and name=='heartbeat' and payload[name]:
+            return True
         if name=='isolated-metrics.json':
             if value['metrics']['probe_stats']['increase_allowed'] is not value['probe_quality']:
                 raise ValueError('Inconsistent published probe guard')
@@ -74,7 +77,9 @@ def replay(hours,stress=False,compound=False):
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
                     simulated_json_bytes=payload,archive_batches=len(batches),
                     peak_pending=peak_pending,largest_batch=max(batches),
-                    archived_minutes=archived,metrics=pub.metrics_replacements,heartbeats=pub.heartbeat_replacements)
+                    archived_minutes=archived,metrics=pub.metrics_replacements,heartbeats=pub.heartbeat_replacements+pub.heartbeat_refreshes,
+                    heartbeat_refreshes=pub.heartbeat_refreshes,
+                    heartbeat_replacements=pub.heartbeat_replacements)
 
 
 if __name__=='__main__':

@@ -656,6 +656,48 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc21 native echo and heartbeat trial
+
+Keep an ongoing watch on its matching checkout. After the trial, use
+the stopped checks on the target machine before opting in again. The
+pinned WAN source digest changes. For the stopped load check run
+`python3 -B scripts/native_counter_shadow.py --wan-load --samples 20`.
+Expect 20 completed `echo_c_rounds` on a clean run. Verify the selected
+shaper separately with the combined shadow and run candidate acceptance.
+
+The load and fast modes use a single C call to prepare three requests and
+the corresponding complete echo reply bodies. Entropy, address checks,
+fragment refusal, timeouts, sequence ownership and socket handling remain
+in the broker. The codec has no sockets. A failed initialization refuses
+native setup. Run `python3 -B scripts/virtual_probe_cost.py` for wire-checked
+offline timings including the foreign call and Python transport fixture.
+
+After 60 consecutive eligible load exits the maximum comparison interval
+increases from 25 to 30 seconds. A mismatch visible only to CLI can take
+five more seconds to detect. Native observations, transaction guards and
+recovery checks still run separately. A gap above 2.5 seconds resets the
+streak. Counter spacing remains bounded by eight on eligible rounds with
+a route reference younger than 25 seconds. The independent ten-second
+counter guard remains enabled. The extended inventory count is explicitly
+tracked because the old projection could hide metrics beyond 20 reads
+per warm check. Run `python3 -B scripts/virtual_flow_cost.py` to validate
+all 3,500 inventory projections and replay the separate route scenario.
+
+The continuous publisher can refresh an unchanged private heartbeat
+using descriptor timestamps. It checks the selected session, directory,
+file type, owner, mode, link count, inode and exact content. First writes,
+rebases, long gaps, unsupported platforms and failed refreshes use atomic
+replacement. The supervisor still checks identity and advancing timestamps.
+Refreshes can generate filesystem metadata writes. Replacements, refreshes,
+payload bytes and physical storage I/O are different quantities.
+The publication replay models successful timestamp updates.
+
+Watch comparisons flag a difference above ten percentage points in the
+share of full observations and suppress savings in that case. Older
+reports without both shares retain the traffic-based comparison.
+Inspect CLI rates, fallback events and sample cadence before interpreting
+any savings.
+
 ### 1.20.0-rc20 counter and publication trial
 
 Keep an existing watch on its matching source. Repeat stopped native checks

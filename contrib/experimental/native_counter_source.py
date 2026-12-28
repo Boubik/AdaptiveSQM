@@ -283,6 +283,33 @@ class ReferenceEndpoint(PinnedCounter):
             raise
 
 
+class EchoCodec:
+    """One bounded foreign call per round on the pinned load library."""
+    def __init__(self,library):
+        self.encode=library.asqm_echo_triplet_v1
+        self.encode.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_uint16,
+                              ctypes.c_void_p,ctypes.c_size_t]
+        self.encode.restype=ctypes.c_int
+        # Reject a mismatched pinned build before opening probe sockets.
+        from native_echo import checksum,echo_request
+        seed=bytes(range(170))
+        raw=self.triplet(seed,65535).raw
+        for i in range(3):
+            req=echo_request(1,65535,seed[2+i*56:58+i*56])
+            reply=raw[192+i*64:256+i*64]
+            if (raw[i*64:64+i*64]!=req or reply[:2]!=bytes(2) or
+                    reply[4:]!=req[4:] or checksum(reply)!=0):
+                raise ValueError('Native echo self-check failed')
+
+    def triplet(self,seed,sequence):
+        if type(seed) is not bytes or len(seed)!=170 or not integer(sequence,0,65535):
+            raise ValueError('Invalid native echo parameters')
+        output=ctypes.create_string_buffer(384)
+        if self.encode(seed,170,sequence,output,384)!=0:
+            raise ValueError('Native echo codec failed')
+        return output
+
+
 class RouteReader:
     def __init__(self,library,ifname=socket.if_indextoname):
         self.library=library

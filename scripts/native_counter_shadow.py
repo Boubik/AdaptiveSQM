@@ -203,6 +203,8 @@ def wan_trial(reader,scope,count,*,load=False):
     from native_light import Light
     cfg=SimpleNamespace(interface=scope.interface,targets=scope.names)
     stats=dict(rounds=0,reads=0,checks=0,fallbacks=0)
+    if load:
+        stats.update(echo_sent=0,echo_matched=0)
     adapter=Light(reader,cfg,scope.route,stats,log=lambda *args,**kwargs:None)
     minimum=(0,0)
     times=[]
@@ -273,6 +275,8 @@ def collect(count,*,sparse=False,epochs=1,reference_endpoint=False,compare=False
                         from native_counter_source import RouteReader, AddressReader
                         reader.addresses=AddressReader(library)
                         reader.routes=RouteReader(library)
+                        from native_counter_source import EchoCodec
+                        reader.echo_codec=EchoCodec(library)
                 else:
                     reader=CounterReader(library)
                 if wan:

@@ -131,6 +131,8 @@ def sample_projection(row,now):
             rule_snapshot_wall_ms=round(fast['rule_wall_us']/1000,3),
             counter_and_route_wall_ms=round(fast['counter_wall_us']/1000,3),
             note='Cumulative load-path wall time, including failed attempts and command waits.')
+        if 'long_rule_checks' in fast:
+            result['load_costs']['long_rule_checks']=fast['long_rule_checks']
         if 'shaper_fast_reads' in fast:
             result['load_costs'].update(
                 ipfw_commands_avoided=fast['rule_reads']-fast['rule_checks']+2*fast['shaper_fast_reads'],
@@ -143,6 +145,8 @@ def sample_projection(row,now):
     if 'publication' in result:
         pub=result['publication']
         elapsed=result['performance']['elapsed_seconds']
+        if elapsed and 'heartbeat_refreshes' in pub:
+            pub['heartbeat_refreshes_per_minute']=round(60*pub['heartbeat_refreshes']/elapsed,2)
         if elapsed and 'heartbeat_replacements' in pub:
             pub['metrics_replacements_per_minute']=round(60*pub['metrics_replacements']/elapsed,2)
             pub['combined_replacements_per_hour']=round(3600*(pub['metrics_replacements']+
@@ -724,6 +728,12 @@ def interval_delta(first,second):
                 raise ValueError('Echo accounting changed')
             for k in ('echo_sent','echo_matched'):
                 native[k]=delta(first_light[k],last_light[k])
+            if 'echo_c_rounds' in first_light or 'echo_c_rounds' in last_light:
+                if 'echo_c_rounds' not in first_light or 'echo_c_rounds' not in last_light:
+                    raise ValueError('Echo codec changed')
+                native['echo_c_rounds']=delta(first_light['echo_c_rounds'],last_light['echo_c_rounds'])
+                if 3*native['echo_c_rounds']>native['echo_sent']:
+                    raise ValueError('Invalid native codec count')
             if 'transition_rounds' in first_light or 'transition_rounds' in last_light:
                 if 'transition_rounds' not in first_light or 'transition_rounds' not in last_light:
                     raise ValueError('Transition accounting changed')
@@ -751,6 +761,10 @@ def interval_delta(first,second):
             if 'heartbeat_replacements' not in va or 'heartbeat_replacements' not in vb:
                 raise ValueError('Heartbeat accounting changed')
             publications['heartbeat_replacements']=delta(va['heartbeat_replacements'],vb['heartbeat_replacements'])
+        if 'heartbeat_refreshes' in va or 'heartbeat_refreshes' in vb:
+            if 'heartbeat_refreshes' not in va or 'heartbeat_refreshes' not in vb:
+                raise ValueError('Heartbeat refresh accounting changed')
+            publications['heartbeat_refreshes']=delta(va['heartbeat_refreshes'],vb['heartbeat_refreshes'])
         for field in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'):
             if field in va and field in vb:
                 publications[field]=delta(va[field],vb[field])
@@ -989,12 +1003,14 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         native=m.get('native_light') or {}
         pub=sqm.project_publication(m) or {}
         commands=m.get('subprocess_calls_total') or {}
-        current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
+        current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements','heartbeat_refreshes')}
         current.update({k:pub.get(k) for k in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
-        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched')})
+        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched','echo_c_rounds','long_rule_checks')})
         current.update({k:native.get(k) for k in ('route_cpu_us','shaper_cpu_us','echo_cpu_us',
                                                   'rule_reads','shaper_fast_reads')})
+        observation=m.get('observation')
+        current['full_samples']=observation.get('full_samples') if type(observation) is dict else None
         sums=m.get('traffic_sample_sum_milli_mbps')
         if sums is not None and (type(sums) is not list or len(sums)!=2 or
                 any(type(x) is not int or not 0<=x<=values[2]*100000000 for x in sums)):
@@ -1057,6 +1073,10 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     costs=dict(deltas=totals,prior_fallbacks=counters[0]['fallbacks'],
                cpu_ms_per_sample=round(cpu*1000/samples,3),
                note='Observed interval only. Replacements count metrics and heartbeat files, not physical disk writes.')
+    if 'full_samples' in totals:
+        if totals['full_samples']>samples:
+            raise ValueError('Invalid full observation count')
+        costs['full_sample_percent']=round(totals['full_samples']*100/samples,3)
     if 'traffic_down' in totals and 'traffic_up' in totals:
         traffic=[totals[k] for k in ('traffic_down','traffic_up')]
         if max(traffic)>samples*100000000:
@@ -1077,6 +1097,8 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
     if 'rounds' in totals and 'load_rounds' in totals and totals['rounds']>0:
         if totals['load_rounds']<=totals['rounds']:
             costs['native_load_share_percent']=round(totals['load_rounds']*100/totals['rounds'],2)
+    if 'heartbeat_refreshes' in totals:
+        costs['heartbeat_refreshes_per_hour']=round(3600*totals['heartbeat_refreshes']/elapsed,2)
     if {'metrics_replacements','heartbeat_replacements'}<=totals.keys():
         costs['combined_replacements_per_hour']=round(3600*(
             totals['metrics_replacements']+totals['heartbeat_replacements'])/elapsed,2)
@@ -1274,6 +1296,11 @@ def compare_watches(first,second):
                     raise ValueError('Invalid block operation breakdown')
                 for role,n in roles.items():
                     values[role+'_'+direction+'_ops_per_1000_samples']=n
+        if 'full_sample_percent' in costs:
+            v=costs['full_sample_percent']
+            if type(v) not in (int,float) or not 0<=v<=100:
+                raise ValueError('Invalid full observation share')
+            values['full_sample_percent']=v
         if 'native_probe_percent' in costs:
             v=costs['native_probe_percent']
             if type(v) not in (int,float) or not 0<=v<=100:
@@ -1303,7 +1330,7 @@ def compare_watches(first,second):
                 raise ValueError('Invalid adapter costs')
             for name in ('echo','route','shaper'):
                 values[name+'_cpu_us_per_sample']=adapters[name]
-        for k in ('cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour','output_blocks_per_hour',
+        for k in ('heartbeat_refreshes_per_hour','cpu_ms_per_sample','commands_per_sample','combined_replacements_per_hour','output_blocks_per_hour',
                   'broker_bytes_per_sample','output_blocks_per_1000_samples',
                   'broker_payload_mib_per_hour','tracked_mib_per_hour')+tuple(
                       field+'_per_hour' for field in sqm.IO_FIELDS+('fallbacks','recoveries')):
@@ -1322,6 +1349,10 @@ def compare_watches(first,second):
             raise ValueError('Invalid watch workload')
     workload='unknown' if None in workloads else ('different' if any(
         abs(x-y)>max(1,.15*max(x,y)) for x,y in zip(*workloads)) else 'similar')
+    mix_delta=(round(b['full_sample_percent']-a['full_sample_percent'],3)
+               if 'full_sample_percent' in a and 'full_sample_percent' in b else None)
+    if mix_delta is not None and abs(mix_delta)>10:
+        workload='different'
     regressions=[]
     for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
                 'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib','broker_bytes_per_sample','output_blocks_per_1000_samples'):
@@ -1348,7 +1379,7 @@ def compare_watches(first,second):
              if workload=='similar' and k in a and k in b and a[k]>0}
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         savings_percent=savings,
-        workload=workload,mean_mbps=workloads,
+        workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,
         versions=[r['installed_version'] for r in (first,second)],
         review_required=workload=='different' or bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
         commits=[r['installed_commit'] for r in (first,second)],

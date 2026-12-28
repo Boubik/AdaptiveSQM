@@ -45,6 +45,61 @@ class EchoTests(unittest.TestCase):
             random_bytes=lambda n:bytes([next(random)])*n)
         return io,rounds
 
+    def test_compiled_triplet_wire_and_replay(self):
+        import ctypes
+        import shutil
+        import tempfile
+        if not shutil.which('cc'):
+            self.skipTest('No C compiler')
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        self.addCleanup(sys.path.pop,0)
+        from virtual_probe_cost import fixture_codec
+        with tempfile.TemporaryDirectory() as tmp:
+            codec=fixture_codec(tmp)
+            guard=ctypes.create_string_buffer(b'x'*384,384)
+            for n,m in ((169,384),(170,383),(171,384),(170,385)):
+                self.assertEqual(codec.encode(bytes(170),n,0,guard,m),-1)
+                self.assertEqual(guard.raw,b'x'*384)
+            for bad in (None,bytes(169),bytearray(170)):
+                with self.assertRaises(ValueError):
+                    codec.triplet(bad,0)
+            for seq in (0,1,255,256,65535):
+                for seed in (bytes(range(170)),bytes(170),bytes([255])*170):
+                    items=echo._TRIPLET.unpack(codec.triplet(seed,seq))
+                    ident=int.from_bytes(seed[:2],'big')
+                    for i,target in enumerate(TARGETS):
+                        payload=seed[2+i*56:58+i*56]
+                        request=echo.echo_request(ident,seq,payload)
+                        self.assertEqual(items[i],request)
+                        packet=response(request,target,options=bytes(40))
+                        self.assertEqual(items[i+3],packet[60:])
+                        args=(LOCAL,target,ident,seq,payload,items[i+3])
+                        self.assertTrue(echo.echo_reply(packet,*args))
+                        for pos in (0,1,2,3,4,6,8,63):
+                            bad=bytearray(packet)
+                            bad[60+pos]^=1
+                            self.assertFalse(echo.echo_reply(bytes(bad),*args))
+                        self.assertFalse(echo.echo_reply(response(request,target,fragment=1),*args))
+                        if items[i+3][2:4]==bytes(2):
+                            self.assertTrue(echo.echo_reply(packet[:62]+bytes([255])*2+packet[64:],*args))
+            io=Fake()
+            rounds=echo.EchoRounds(LOCAL,TARGETS,clock=lambda:io.now)
+            rounds.codec=codec
+            rounds.accounting=dict(echo_sent=0,echo_matched=0)
+            rounds.sequence=65535
+            with patch.object(echo.secrets,'token_bytes',return_value=bytes(range(170))):
+                self.assertNotIn(None,rounds.collect(io))
+                io.now=1.
+                io.queue=[(i,response(p,TARGETS[i])) for i,p in io.sent]
+                self.assertEqual(tuple(round(x) for x in rounds.collect(io)),(40,50,60))
+            self.assertEqual(rounds.accounting,dict(echo_sent=6,echo_matched=6,echo_c_rounds=2))
+            io.now=2.
+            with patch.object(echo.secrets,'token_bytes',return_value=bytes(170)):
+                with self.assertRaises(ValueError):
+                    rounds.collect(io)
+            self.assertTrue(rounds.closed)
+            self.assertEqual(len(io.sent),6)
+
     def test_system_draw_and_challenge_separation(self):
         for raw in (bytes(range(170)),bytes(170),bytes(169)):
             io=Fake()

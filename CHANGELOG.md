@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc21 — development candidate
+
+* Build three ICMP requests and exact reply templates together in the pinned C WAN library. Check a known triplet before use. Keep the existing transport, timing, nonce generation and loss handling.
+* Bound continuous fast IPFW and route comparisons by 30 seconds or 29 intervening observations. Account for extended inventory windows in the broker and GUI to prevent missing metrics on sustained load.
+* Refresh identical private heartbeat timestamps by descriptor. Preserve atomic publication for new epochs and fallback. Report refreshes separately from replacements.
+* Pack the five-sample probe guard into 15 bits. Check the full observation mix before reporting watch savings. Add wire, dashboard, watchdog and sustained projection tests.
+
 ## 1.20.0-rc20 — development candidate
 
 * Space netstat comparisons on continuous verified load. Exercise interrupted streaks, counter regression and reference deadlines.

@@ -293,3 +293,43 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
     memcpy(gateways, addresses, sizeof(addresses));
     return 0;
 }
+
+/* Pure ICMP codec in the pinned WAN library. No descriptor or receive
+ * buffer crosses this ABI. Each 64-byte reply template contains the
+ * entire expected ICMP message, including the independent challenge. */
+static void
+echo_sum(unsigned char *dst, uint32_t sum)
+{
+    while (sum >> 16)
+        sum = (sum & 65535u) + (sum >> 16);
+    dst[0] = (unsigned char)((~sum) >> 8);
+    dst[1] = (unsigned char)~sum;
+}
+
+EXPORT int
+asqm_echo_triplet_v1(const unsigned char *seed, size_t seed_len, uint16_t seq,
+    unsigned char *out, size_t out_len)
+{
+    if (!seed || !out || seed_len != 170 || out_len != 384)
+        return -1;
+    const uint32_t base = ((uint32_t)seed[0] << 8) + seed[1] + seq;
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned char *req = out + i * 64;
+        unsigned char *reply = req + 192;
+        req[0] = 8;
+        req[1] = 0;
+        req[4] = seed[0];
+        req[5] = seed[1];
+        req[6] = (unsigned char)(seq >> 8);
+        req[7] = (unsigned char)seq;
+        memcpy(req + 8, seed + 2 + i * 56, 56);
+        uint32_t sum = base;
+        for (unsigned k = 8; k < 64; k += 2)
+            sum += ((uint32_t)req[k] << 8) + req[k + 1];
+        echo_sum(req + 2, sum + 0x0800u);
+        memcpy(reply, req, 64);
+        reply[0] = 0;
+        echo_sum(reply + 2, sum);
+    }
+    return 0;
+}

@@ -88,7 +88,7 @@ class CombinedTests(unittest.TestCase):
         import native_light as light
         for changes,verify in (
                 ({},False),({'load_streak':59},True),({'last_load_end':97.49},True),
-                ({'force_parity':True},True),({'route_reference':80.},True),
+                ({'force_parity':True},True),({'route_reference':75.},True),
                 ({'since_reference':7},True),({'reference_at':92.},True),
                 ({'reference_at':101.},True),({'sparse':False},True)):
             with self.subTest(changes=changes):
@@ -112,7 +112,7 @@ class CombinedTests(unittest.TestCase):
         self.assertLess(row['simulated_cli_route_calls'],60)
         self.assertTrue(0<row['netstat_calls']<=65)
         self.assertEqual(row['max_counter_gap'],10)
-        self.assertEqual(row['max_cli_route_gap'],25)
+        self.assertEqual(row['max_cli_route_gap'],30)
         for fault in ('gateway','index','quorum','regression'):
             drift=replay(fault,count=240,sparse=True)
             self.assertEqual((drift['fallbacks'],drift['discarded']),(1,2))
@@ -151,7 +151,7 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual(ref.call_count,10)
             window.left=0
             hot=dict(sustained=True,extended=True,continuous=True)
-            for _ in range(25):
+            for _ in range(30):
                 window.observe(None,**hot)
             self.assertEqual(ref.call_count,11)
             window.observe(None,**hot)
@@ -164,7 +164,7 @@ class CombinedTests(unittest.TestCase):
             t+=20
             window.observe(None,**hot)
             self.assertEqual(ref.call_count,14)
-            t+=25
+            t+=30
             window.observe(None,**hot)
             self.assertEqual(ref.call_count,15)
             self.assertEqual(shaper.collect.call_count,rules.collect.call_count)
@@ -182,13 +182,13 @@ class CombinedTests(unittest.TestCase):
         self.assertTrue(due())
         adapter.counter.clock.return_value=16.
         adapter.load_streak=60
-        adapter.entry_count=23
-        adapter.counter.clock.return_value=25.99
+        adapter.entry_count=28
+        adapter.counter.clock.return_value=30.99
         self.assertFalse(due())
-        adapter.entry_count=24
+        adapter.entry_count=29
         self.assertTrue(due())
         adapter.entry_count=1
-        adapter.counter.clock.return_value=26.
+        adapter.counter.clock.return_value=31.
         self.assertTrue(due())
         adapter.counter.clock.return_value=16.
         adapter.load_streak=15

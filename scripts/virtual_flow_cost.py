@@ -54,7 +54,12 @@ def references():
     data=native(0,0)
     shaper.collect.return_value=(data['rates'],data['queues'])
     fq.collect.return_value=data['fq']
-    window=light.RuleWindow(rules,IFACE,None,lambda:t)
+    stats=dict(state='active',rounds=1,reads=2,checks=1,fallbacks=0,
+        load_rounds=0,route_sets=0,light_route_sets=0,light_cli_sets=0,address_reads=0,
+        address_references=0,fused_reads=0,rule_reads=0,rule_checks=0,load_references=0,
+        rule_wall_us=0,counter_wall_us=0,shaper_fast_reads=0,transition_exits=0,
+        transition_rounds=0,echo_sent=3,echo_matched=3,long_rule_checks=0)
+    window=light.RuleWindow(rules,IFACE,stats,lambda:t)
     listings=(LIVE,DOWN+chr(10)+UP,({},LIVE))
     with patch.object(light.sqm,'BINDING',{}),patch.object(light.sqm,'IFACE',IFACE),patch.object(
             light.sqm,'_measurement_reference',return_value=listings) as ref,patch.object(
@@ -62,16 +67,18 @@ def references():
         for t in range(3500):
             if window.observe(None,sustained=t>=10,extended=t>=16,continuous=t>=60)!=LIVE:
                 raise ValueError('Unexpected observation')
-        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=142:
+            if light.sqm.project_native_light(dict(native_light=stats)) is None:
+                raise ValueError('Live projection rejected warm inventory')
+        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=119:
             raise ValueError('Changed sustained reference budget')
-        return dict(native_checks=3500,cli_triplets=ref.call_count)
+        return dict(native_checks=3500,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
 
 
 if __name__=='__main__':
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
-    if (route['max_cli_route_gap']>25 or route['simulated_cli_route_calls']>450 or
+    if (route['max_cli_route_gap']>30 or route['simulated_cli_route_calls']>375 or
             not 0<route['netstat_calls']<=570 or route['max_counter_gap']>10 or
             route['controller_frames']!=3499 or route['fallbacks']):
         raise ValueError('Changed sustained route coverage')

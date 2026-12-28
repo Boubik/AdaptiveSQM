@@ -11,7 +11,7 @@ import json
 import subprocess
 
 import adaptive_sqm as sqm
-from native_counter_source import AddressReader, cli_addresses, WanReader, ReferenceEndpoint, RouteReader
+from native_counter_source import EchoCodec, AddressReader, cli_addresses, WanReader, ReferenceEndpoint, RouteReader
 from native_echo import EchoRounds, EchoSource, freebsd_echo_transport
 from native_library import counter_library, digest
 
@@ -101,7 +101,9 @@ def prepare(source,config,state,guard,stats=None,route_source=None,rule_source=N
                     library=stack.enter_context(counter_library(source,digest(source),guard,continuous=True))
                     routes=RouteReader(library) if mode=='load' else None
                     addresses=AddressReader(library) if mode=='load' else None
+                    codec=EchoCodec(library) if routes is not None else None
                     reader=WanReader(library)
+                    reader.echo_codec=codec
                     reader.rules=rules
                     reader.addresses=addresses
                     reader.routes=routes
@@ -159,9 +161,9 @@ class RuleWindow:
         eligible=bound==20 and continuous
         if self.long_window:
             if eligible:
-                bound=25
+                bound=30
             else:
-                self.left=max(0,self.left-5)
+                self.left=max(0,self.left-10)
                 self.long_window=False
         check=not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
@@ -198,7 +200,7 @@ class RuleWindow:
             self.left=19 if self.shaper is not None and self.reference is not None and self.primed else 9
             self.long_window=eligible
             if eligible:
-                self.left+=5
+                self.left+=10
             self.primed=True
             self.checked_at=now
             self.until=now+10
@@ -215,6 +217,8 @@ class RuleWindow:
         if self.stats is not None:
             self.stats['rule_reads']+=1
             self.stats['rule_checks']+=int(check)
+            if check and self.long_window:
+                self.stats['long_rule_checks']=self.stats.get('long_rule_checks',0)+1
             if self.shaper is not None:
                 self.stats['shaper_fast_reads']+=int(not check)
         return live
@@ -345,6 +349,7 @@ class Light:
         self.since_reference=0
         if self.window and self.window.shaper is not None and stats is not None:
             stats.setdefault('shaper_fast_reads',0)
+            stats.setdefault('long_rule_checks',0)
             stats.setdefault('transition_exits',0)
             for k in ('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us'):
                 stats.setdefault(k,0)
@@ -368,6 +373,8 @@ class Light:
             stats.setdefault('light_cli_sets',0)
             if 'echo_sent' in stats:
                 stats.setdefault('transition_rounds',0)
+                if type(getattr(reader,'echo_codec',None)) is EchoCodec:
+                    stats.setdefault('echo_c_rounds',0)
         if stats is not None:
             stats['state']='waiting'
         self.ip=None
@@ -420,7 +427,7 @@ class Light:
         streak=prior or self.load_streak
         limit=(20 if streak>=16 else 15) if sustained else 10
         if sustained and streak>=60:
-            limit=25
+            limit=30
         return (self.route_reference is None or self.entry_count>=limit-1 or
                 not 0<=now-self.route_reference<limit)
 
@@ -565,7 +572,7 @@ class Light:
             budget=4
             if shared and not route_check and self.route_reference is not None:
                 age=now-self.route_reference
-                if continuous and 0<=age<20:
+                if continuous and 0<=age<25:
                     budget=8
                 elif self.load_count>=3 and 0<=age<10:
                     budget=6
@@ -793,6 +800,9 @@ class Light:
                 self.local=local
                 transport=self.stack.enter_context(freebsd_echo_transport(local,self.targets))
                 rounds=EchoRounds(local,self.targets)
+                codec=getattr(self.reader,'echo_codec',None)
+                if type(codec) is EchoCodec:
+                    rounds.codec=codec
                 if self.stats is not None and 'echo_sent' in self.stats:
                     rounds.accounting=self.stats
                 self.echo=EchoSource(rounds,transport)

@@ -40,7 +40,7 @@ class PublicationProbeWindow:
         self._rows=deque()
         self._ordered=[]
         self._missing=0
-        self._recent_masks=deque(maxlen=5)
+        self._recent_masks=0
 
     @staticmethod
     def differences(a,b):
@@ -71,16 +71,17 @@ class PublicationProbeWindow:
         # A bit per missing target. The five-cycle guard permits misses
         # only for a single target, even across different observations.
         mask=(row[0] is None) | ((row[1] is None)<<1) | ((row[2] is None)<<2)
-        self._recent_masks.append(mask)
+        # Five three-bit masks, newest in the low bits.
+        self._recent_masks=((self._recent_masks<<3)|mask)&0x7fff
         self._missing+=mask.bit_count()
 
     def increase_allowed(self):
-        if len(self._recent_masks)<5:
+        if len(self._rows)<5:
             return False
-        missing=0
-        for mask in self._recent_masks:
-            missing|=mask
-        return missing.bit_count()<=1
+        missing=self._recent_masks
+        missing|=missing>>6
+        missing|=missing>>6
+        return ((missing|(missing>>3))&7).bit_count()<=1
 
     def summary(self,*,quality=None):
         # The collector can reset its five-cycle guard independently of
@@ -153,10 +154,12 @@ class Projection:
         self.full_observations+=int(full)
         self.low_demand_observations+=int(low)
         if self.traffic_sample_sums is not None:
-            sums=[a+round(v*1000) for a,v in zip(self.traffic_sample_sums,row['traffic_mbps'])]
+            down,up=row['traffic_mbps']
+            sums=[self.traffic_sample_sums[0]+round(down*1000),
+                  self.traffic_sample_sums[1]+round(up*1000)]
             self.traffic_sample_sums=sums if max(sums)<=2**53-1 else None
         result=dict(schema=1,version=sqm.VERSION,updated_at=now,mode='apply_service',
-                    limit_mbps=[v/1000 for v in after],traffic_mbps=list(row['traffic_mbps']),
+                    limit_mbps=[after[0]/1000,after[1]/1000],traffic_mbps=row['traffic_mbps'].copy(),
                     excess_rtt_ms=row['excess_ms'],raw_excess_rtt_ms=row['raw_excess_ms'],
                     baseline_ready=row['baseline_ready'],probe_quorum=True,
                     samples_total=self.sequence,writes_total=self.writes+self.resume_writes+self.recovery_writes,
@@ -216,6 +219,7 @@ class Publisher:
         self.metrics_interval=metrics_interval
         self.last_heartbeat=-math.inf
         self.heartbeat_replacements=0
+        self.heartbeat_refreshes=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
         self.metrics_replacements=0
@@ -361,6 +365,7 @@ class Publisher:
                     metrics['publication'].update(supervisor_atomic_bytes=self.supervisor_io[0],
                                                   supervisor_emit_bytes=self.supervisor_io[1])
                 metrics['publication']['heartbeat_replacements']=self.heartbeat_replacements
+                metrics['publication']['heartbeat_refreshes']=self.heartbeat_refreshes
                 metrics['publication']['write_bytes']={k:n-self.byte_start[k]
                     for k,n in sqm.WRITE_BYTES.items()}
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
@@ -582,7 +587,13 @@ class Publisher:
             spacing=self.mild_spacing()
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
-        sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,
-                                                    broker_pid=self.broker_pid))
+        # First publication and rebase always replace. Refresh only after
+        # selected() and a completed heartbeat in this continuous epoch.
+        refreshed=sqm.publish_ephemeral_json(self.state,'heartbeat',
+            dict(schema=1,session=self.session,broker_pid=self.broker_pid),
+            refresh=self.metrics_interval==2 and 0<=now-self.last_heartbeat<30)
         self.last_heartbeat=now
-        self.heartbeat_replacements+=1
+        if refreshed is True:
+            self.heartbeat_refreshes+=1
+        else:
+            self.heartbeat_replacements+=1

@@ -1,4 +1,7 @@
 """Offline triplet and route rendering costs. No privileges or sockets."""
+import ctypes
+import subprocess
+import tempfile
 import json
 from pathlib import Path
 import statistics
@@ -11,7 +14,7 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
 from test_native_echo import LOCAL,TARGETS,echo,response
-from native_counter_source import RouteReader
+from native_counter_source import RouteReader, EchoCodec
 
 
 class Loop:
@@ -62,6 +65,14 @@ def measure(call):
                 traced_end_bytes=current,traced_peak_bytes=peak)
 
 
+def fixture_codec(directory):
+    lib=Path(directory)/'echo.so'
+    subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+        '-DASQM_ROUTE_FIXTURE','-I',str(ROOT/'tests/fixtures'),
+        str(ROOT/'contrib/experimental/native_route_api.c'),'-o',str(lib)],check=True,timeout=30)
+    return EchoCodec(ctypes.CDLL(str(lib)))
+
+
 if __name__=='__main__':
     loop=Loop()
     def entropy(n):
@@ -70,6 +81,9 @@ if __name__=='__main__':
         return loop.payload
     with patch.object(echo.secrets,'token_bytes',entropy):
         triplet=measure(loop.run)
+        with tempfile.TemporaryDirectory() as tmp:
+            loop.rounds.codec=fixture_codec(tmp)
+            native=measure(loop.run)
     library=Mock()
     library.asqm_route_abi.return_value=1
     def batch(buf,index,flags,gateways):
@@ -83,5 +97,5 @@ if __name__=='__main__':
     def route():
         if reader.collect_set(targets)!=(('pppoe0','192.0.2.1',7),)*3:
             raise ValueError('Route fixture changed')
-    print(json.dumps(dict(mode='offline',icmp=triplet,route=measure(route),
-        scope='Synthetic Python CPU and traced allocations. Excludes real entropy, sockets, kernel, NSS and RSS.')))
+    print(json.dumps(dict(mode='offline',icmp=triplet,icmp_c=native,route=measure(route),
+        scope='Synthetic round CPU and Python allocations. Excludes real entropy, sockets, kernel, NSS and RSS.')))
