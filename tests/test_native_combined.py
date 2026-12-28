@@ -89,6 +89,10 @@ class CombinedTests(unittest.TestCase):
         for changes,verify in (
                 ({},False),({'load_streak':59},True),({'last_load_end':97.49},True),
                 ({'force_parity':True},True),({'route_reference':75.},True),
+                ({'route_reference':86.,'since_reference':7,'reference_at':91.1},False),
+                ({'route_reference':85.,'since_reference':8},True),
+                ({'route_reference':86.,'since_reference':8},True),
+                ({'route_reference':86.,'reference_at':91.},True),
                 ({'since_reference':7},True),({'reference_at':92.},True),
                 ({'reference_at':101.},True),({'sparse':False},True)):
             with self.subTest(changes=changes):
@@ -103,6 +107,14 @@ class CombinedTests(unittest.TestCase):
                 adapter.read.return_value=(100,100)
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
+
+    def test_mixed_drift_after_warmup(self):
+        from virtual_native_load import replay
+        for fault in ('gateway','index','quorum','regression'):
+            with self.subTest(fault=fault):
+                r=replay(fault,count=570,sparse=True,mixed=True)
+                self.assertEqual(r['fallbacks'],1)
+                self.assertEqual(r['controller_frames']+r['discarded'],570)
 
     def test_sustained_native_rechecks(self):
         import native_light as light
@@ -173,7 +185,7 @@ class CombinedTests(unittest.TestCase):
         import native_light as light
         adapter=Mock(route_reference=10.,entry_count=0,load_streak=0,
                      sparse=True,native_address=True,force_parity=False)
-        for matches,limit in ((1,10),(2,15),(3,20)):
+        for matches,limit in ((1,10),(2,15),(3,20),(4,27)):
             adapter.route_matches=matches
             adapter.entry_count=limit-2
             adapter.counter.clock.return_value=10.+limit-.001
@@ -268,11 +280,11 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual((ref.call_count,verify.call_count,rules.collect.call_count),(2,28,30))
             window.observe(None)
             self.assertEqual(ref.call_count,3)
-            for instant in (10.,14.99):
+            for instant in (10.,14.99,15.,19.99):
                 window.clock=lambda:instant
                 window.observe(None)
                 self.assertEqual(ref.call_count,3)
-            window.clock=lambda:15.
+            window.clock=lambda:20.
             window.observe(None)
             self.assertEqual(ref.call_count,4)
             window.clock=lambda:0.
@@ -293,7 +305,7 @@ class CombinedTests(unittest.TestCase):
                 fq.collect.return_value=bad['fq']
                 with self.assertRaises(ValueError):
                     window.observe(None)
-            self.assertEqual(verify.call_count,30)
+            self.assertEqual(verify.call_count,32)
             adapter=Mock(window=window)
             self.assertTrue(light.Light.anchored_shaper(adapter))
             window.clock=lambda:11.

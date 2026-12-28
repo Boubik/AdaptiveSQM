@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc23: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc24: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
+from itertools import chain
 import ipaddress
 import threading
 from collections import deque
@@ -35,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc23"
+VERSION = "1.20.0-rc24"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -689,13 +690,24 @@ def _persistent_shaper_tree(root):
     if not targets:
         result['external_target_references']=[]
         return result
-    internal=set(model.iter())
+    # Skip only the exact validated subtree. Keep both container texts
+    # and all siblings, including other models with the same tag name.
+    def outside():
+        yield (root,)
+        for branch in root:
+            if branch.tag!='OPNsense':
+                yield branch.iter()
+            else:
+                yield (branch,)
+                for child in branch:
+                    if child is not model:
+                        yield child.iter()
     external=set()
-    for node in root.iter():
+    for node in chain.from_iterable(outside()):
         # UUIDs have hyphens and exactly 36 characters. Avoid splitting and
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
-        if text and len(text)>=36 and '-' in text and node not in internal:
+        if text and len(text)>=36 and '-' in text:
             if ',' not in text:
                 candidate=text.strip()
                 if len(candidate)==36 and candidate.lower() in targets:
@@ -2465,11 +2477,16 @@ def read_history(state, limit):
     if type(limit) is not int or not 1<=limit<=HISTORY_MAX_ROWS:
         raise ValueError('History limit must be 1–1440')
     records=[]
+    # Share common field names across decoded minutes, never across reads.
+    # Bound the pool even with arbitrary nested keys in corrupted history.
+    keys={}
     def unique(pairs):
         result={}
         for key,value in pairs:
             if key in result:
                 raise ValueError('Duplicate history field')
+            if len(keys)<128 and len(key)<=64:
+                key=keys.setdefault(key,key)
             result[key]=value
         return result
     def invalid_constant(value):
@@ -2479,6 +2496,8 @@ def read_history(state, limit):
         if not math.isfinite(parsed):
             raise ValueError('Nonfinite history number')
         return parsed
+    decode=json.JSONDecoder(object_pairs_hook=unique,parse_constant=invalid_constant,
+                            parse_float=finite_float).decode
     # Read newest segment first, parse newest complete records first. Do
     # not decode the entire archive when the GUI requests a short window.
     for name in ('history.jsonl','history.previous.jsonl'):
@@ -2489,8 +2508,7 @@ def read_history(state, limit):
         with os.fdopen(fd,'rb') as f:
             for line in history_tail(f.fileno()):
                 try:
-                    row=json.loads(line,object_pairs_hook=unique,
-                                   parse_constant=invalid_constant,parse_float=finite_float)
+                    row=decode(line.decode(json.detect_encoding(line),'surrogatepass'))
                     ts=row.get('updated_at') if type(row) is dict else None
                     if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
                         records.append(row)
@@ -2500,7 +2518,8 @@ def read_history(state, limit):
                     break
         if len(records)==limit:
             break
-    return list(reversed(records))
+    records.reverse()
+    return records
 
 
 class HistoryAggregate:
@@ -2729,6 +2748,7 @@ def read_archive(state,range_name,now=None):
     for day in range(max(0,int(start//86400)),int(now//86400)+1):
         doc=archive_document(archive_path(state,day),day)
         rows.extend(row for row in doc['tiers'][str(step)] if start<=row['updated_at']<=now)
+        del doc  # release the unselected tier before decoding another day
     return rows
 
 

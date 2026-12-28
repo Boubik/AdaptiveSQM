@@ -656,6 +656,35 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc24 bounded reference intervals
+
+Leave active trials and their matching reporter checkout alone. After the
+trial, run stopped candidate acceptance, combined shaper and WAN load
+shadows before a new fast trial. Confirm native activation and compare
+command counts, CPU, RSS, fallback and recovery counts under similar load.
+
+Mixed route and address CLI comparisons can reach 27 seconds after four
+matches. The 22-second warm telemetry threshold still applies at the next
+bracket. Mixed shaper observations can reach 20 seconds after three complete
+matches, with at most 19 intermediate reads. The ten-second entry check
+is unchanged. After 60 consecutive load exits and with route evidence under
+15 seconds old, the counter comparison budget can reach nine. The endpoint
+still checks its own ten-second deadline. CLI-only changes can take longer
+to surface. Native checks still run between comparisons. These intervals
+confer no permission to write or recover.
+
+After 45 stable native samples disposable GUI metrics can use 15 seconds.
+After 60 the heartbeat can also use 15 seconds. The supervisor uses the
+healthy status cadence while progress is under 16 seconds old. The 30-second
+watchdog and minute history period are unchanged. Metadata refreshes and
+JSON payload counts do not measure physical disk I/O.
+
+Use `scripts/virtual_flow_cost.py` for separate synthetic CLI budgets and
+`scripts/virtual_history_cost.py` for a 720-row Python allocation and CPU
+comparison. Run `scripts/virtual_publication_soak.py --compound --hours 72`
+for simulated overlapping pauses and recovery. None of these runs
+establishes FreeBSD performance or authorizes production rollout.
+
 ### 1.20.0-rc23 mixed traffic and Dummynet trial
 
 Leave the active service and matching watch checkout untouched. After the

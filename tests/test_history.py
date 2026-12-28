@@ -25,6 +25,19 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()),[path])
             self.assertEqual(json.loads(path.read_text()),{'ok':True})
 
+    def test_decoder_reuse_keeps_duplicate_and_numeric_checks_per_row(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'history.jsonl'
+            path.write_bytes(b'{"updated_at":1,"d":{"k":1}}\n'
+                             b'{"updated_at":2,"d":{"k":2,"k":2}}\n'
+                             b'{"updated_at":3,"d":{"k":1e999}}\n'
+                             b'{"updated_at":4,"d":{"k":4}}\n')
+            path.chmod(0o600)
+            rows=sqm.read_history(folder,10)
+            self.assertEqual([r['updated_at'] for r in rows],[1,4])
+            rows[0]['d']['k']=5
+            self.assertEqual(rows[1]['d']['k'],4)
+
     def test_period_and_projection(self):
         with tempfile.TemporaryDirectory() as d:
             p=sqm.MetricsPublisher(d)
@@ -147,7 +160,8 @@ class HistoryTests(unittest.TestCase):
             with path.open('ab') as stream:
                 stream.write(b'{"updated_at":true}\n'+b'['*1100+b'0'+b']'*1100+b'\n')
                 stream.write(b'{"updated_at":1000')
-            with patch.object(sqm.json,'loads',wraps=json.loads) as decode:
+            with patch.object(sqm.json.JSONDecoder,'decode',autospec=True,
+                              side_effect=json.JSONDecoder.decode) as decode:
                 rows=sqm.read_history(d,3)
                 self.assertEqual([r['updated_at'] for r in rows],[97,98,99])
                 self.assertEqual(decode.call_count,5)

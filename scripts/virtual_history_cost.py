@@ -4,6 +4,8 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import tracemalloc
+import statistics
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'contrib/experimental')]
@@ -48,6 +50,38 @@ def history():
                     replacement_bytes=payload,replacements=48)
 
 
+def tail_cost():
+    # Keep setup and tracing out of CPU figures. Measure retained Python
+    # allocations with the same 720 rows alive in both revisions.
+    import gc
+    with tempfile.TemporaryDirectory() as state:
+        for i in range(720):
+            sqm.append_history(state,dict(updated_at=i,version=sqm.VERSION,worker_pid=1,
+                supervisor_pid=2,profile='performance',mode='apply_service',
+                snapshot_interval_seconds=1,limit_mbps=[206.6,36.1],traffic_mbps=[1.,2.],
+                excess_rtt_ms=None,probe_replies=3,probe_quorum=True,baseline_ready=True,
+                samples_total=i*60,missed_quorum_total=None,writes_total=1,
+                worker_cpu_seconds=i*2.,worker_elapsed_seconds=i*60.,
+                subprocess_calls_total=dict(ipfw=i,route=i,netstat=i,ping=i,ifconfig=i)))
+        times=[]
+        for i in range(8):
+            start=time.process_time_ns()
+            rows=sqm.read_history(state,720)
+            times.append(time.process_time_ns()-start)
+            if [r['updated_at'] for r in rows]!=list(range(720)):
+                raise ValueError('History order or coverage changed')
+            del rows
+        gc.collect()
+        tracemalloc.start()
+        try:
+            rows=sqm.read_history(state,720)
+            retained,peak=tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        return dict(rows=len(rows),median_cpu_ms=statistics.median(times[1:])/1e6,
+                    python_retained_bytes=retained,python_peak_bytes=peak)
+
+
 def projection():
     p=telemetry.Projection()
     row=dict(observed_rates_kbit=[206600,36100],verified_rates_kbit=[206600,36100],
@@ -62,4 +96,4 @@ def projection():
 
 
 if __name__=='__main__':
-    print(json.dumps(dict(mode='offline',projection_us=projection(),**history()),sort_keys=True))
+    print(json.dumps(dict(mode='offline',recent=tail_cost(),projection_us=projection(),**history()),sort_keys=True))

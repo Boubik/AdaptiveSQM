@@ -197,7 +197,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 last_progress=now
             # Keep healthy status well inside the 30s freshness window.
             # Continue publishing every 10s when broker progress stalls.
-            if now-last_status>=(15 if seen is not None and now-last_progress<10 else 10):
+            if now-last_status>=(15 if seen is not None and now-last_progress<16 else 10):
                 selected()
                 last_status=now
             if stopping():

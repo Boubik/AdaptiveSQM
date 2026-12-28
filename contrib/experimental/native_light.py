@@ -145,7 +145,7 @@ class RuleWindow:
         self.left=0
         self.long_window=False
         self.primed=False
-        self.mixed_window=False
+        self.mixed_matches=0
         self.until=0.
         self.checked_at=None
 
@@ -154,14 +154,14 @@ class RuleWindow:
         # Extend only a primed full native pair during continuous load.
         # Keep the original timestamp and count cap across mode changes.
         age=now-self.checked_at if self.checked_at is not None else -1
-        # A second successful CLI + native comparison allows a 15s
-        # mixed window. Never borrow time from the sustained tiers.
-        bound=15 if self.mixed_window else 10
+        # Only consecutive mixed references earn extra time. Never
+        # transfer the 30-read continuous budget to mixed observations.
+        bound=(10,15,20)[self.mixed_matches]
         if sustained and self.shaper is not None and self.primed:
             bound=20 if extended and self.reference is not None else 15
         # No retroactive extension. Retire a long budget on any downgrade,
         # even if a burst consumed 20 reads before ten seconds elapsed.
-        eligible=bound==20 and continuous
+        eligible=sustained and bound==20 and continuous
         if self.long_window:
             if eligible:
                 bound=30
@@ -204,8 +204,10 @@ class RuleWindow:
             self.long_window=eligible
             if eligible:
                 self.left+=10
-            self.mixed_window=(not sustained and self.primed and self.shaper is not None
-                               and self.reference is not None)
+            if not sustained and self.primed and self.shaper is not None and self.reference is not None:
+                self.mixed_matches=min(2,self.mixed_matches+1) if age>=0 else 0
+            else:
+                self.mixed_matches=0
             self.primed=True
             self.checked_at=now
             self.until=now+10
@@ -437,7 +439,9 @@ class Light:
         # Only an exact, twice verified WAN can warm the mixed tier.
         # The deadline and count both refer to the last actual CLI set.
         if not sustained and self.sparse and self.native_address and not self.force_parity:
-            if self.route_matches==3:
+            if self.route_matches==4:
+                limit=27
+            elif self.route_matches==3:
                 limit=20
             elif self.route_matches==2:
                 limit=15
@@ -514,7 +518,7 @@ class Light:
                 if sqm.route_from_observation(observation)!=self.route:
                     raise ValueError('Route parity failed')
                 self.route_reference=self.counter.clock()
-                self.route_matches=min(3,self.route_matches+1)
+                self.route_matches=min(4,self.route_matches+1)
                 self.entry_count=0
             stage='index'
             if telemetry and self.counter.index!=self.route_index:
@@ -543,7 +547,7 @@ class Light:
         limit=4 if self.sparse and self.native_address and self.light_verified>=2 else 2
         # Leave room for the next bracket when mixing load and telemetry.
         # The elapsed time is always measured from real CLI evidence.
-        warm=self.sparse and self.native_address and self.route_matches==3
+        warm=self.sparse and self.native_address and self.route_matches in (3,4)
         horizon=22 if warm else 30
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
                    not 0<=now-self.light_reference_at<horizon)
@@ -593,8 +597,12 @@ class Light:
             budget=4
             if shared and not route_check and self.route_reference is not None:
                 age=now-self.route_reference
-                if continuous and 0<=age<25:
+                if continuous and 0<=age<15:
+                    budget=9  # leave headroom before the endpoint deadline
+                elif continuous and 0<=age<25:
                     budget=8
+                elif self.route_matches==4 and self.load_count>=2 and 0<=age<18:
+                    budget=6
                 elif self.load_count>=3 and 0<=age<10:
                     budget=6
             reference=(not self.sparse or (verify and not shared) or self.since_reference>=budget-1 or

@@ -329,7 +329,7 @@ class Publisher:
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
         self.stable_view=min(60,self.stable_view+1) if stable else 0
-        if self.stable_view==60:
+        if self.stable_view>=45:
             interval=15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
@@ -590,8 +590,8 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=12
+        if self.stable_view==60 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view==60 else 12
         elif self.steady_samples>=4:
             spacing=6
         elif self.mild_samples>=4:

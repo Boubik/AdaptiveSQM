@@ -122,6 +122,15 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(expected,{Q1,P1})
         self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],sorted(expected))
 
+    def test_only_the_selected_model_is_excluded_from_external_scan(self):
+        data=config(extra=f'<OPNsense><other><TrafficShaper>{P2}</TrafficShaper></other></OPNsense>')
+        root=sqm._parse_shaper_config(data)
+        root.text=Q1
+        root[0].text=P1
+        sqm.ET.SubElement(root[0],'other').text=Q2
+        self.assertEqual(sqm._persistent_shaper_tree(root)['external_target_references'],
+                         sorted([P1,P2,Q1,Q2]))
+
     def test_reference_fields_preserve_edges_and_long_fields(self):
         for size in (16383,16384,16385,50000):
             text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])

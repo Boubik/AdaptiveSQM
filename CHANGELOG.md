@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc24 — development candidate
+
+* Space redundant netstat comparisons on sustained verified native reads. Add a fourth mixed WAN tier for route and ifconfig, and a third mixed IPFW reference tier. Preserve independent write checks.
+* Skip the selected XML subtree without an element set. Reuse a bounded pool of field names and one decoder per recent history query. Release unused archive tiers sooner.
+* Coalesce stable GUI and heartbeat updates while preserving minute history, transitions, the watchdog and durable recovery records.
+* Extend offline comparisons with mixed address counts, recent history memory, drift, malformed history and stalled supervisor cases.
+
 ## 1.20.0-rc23 — development candidate
 
 * Space mixed-mode CLI route and shaper comparisons after independent matches. Retain all native inventory reads and the separate strict write path.
