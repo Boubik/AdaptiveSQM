@@ -31,7 +31,13 @@ class LifecycleTests(unittest.TestCase):
             sqm.staged_identity(DISABLED,BINDING,True)
 
     def test_activation_requires_exact_model_and_empty_live(self):
-        p=sqm.activation_preview(receipt(),DISABLED,EMPTY)
+        staged=receipt()
+        with patch.object(sqm.ET,'fromstring',wraps=sqm.ET.fromstring) as parse:
+            p=sqm.activation_preview(staged,DISABLED,EMPTY)
+            self.assertEqual(parse.call_count,1)
+        extra=DISABLED.replace(b'</opnsense>',b'<dnpipe>1</dnpipe></opnsense>')
+        with self.assertRaises(ValueError):
+            sqm.activation_preview(staged,extra,EMPTY)
         self.assertEqual(p['spec']['action'],'enable')
         self.assertEqual(p['confirmation_token'],sqm.activation_preview(receipt(),DISABLED,EMPTY)['confirmation_token'])
         for r,d,l in [(receipt('pending'),DISABLED,EMPTY),

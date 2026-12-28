@@ -1,0 +1,77 @@
+"""Offline cost fixtures. No firewall, appliance config or network access."""
+import ctypes as c
+import json
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import timeit
+from unittest.mock import Mock, patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
+from test_native_topology import record,dump,group,fs
+from test_native_combined import IFACE,LIVE,RULE_ROWS,DOWN,UP,native
+from test_lifecycle import receipt,DISABLED,EMPTY
+import native_light as light
+from virtual_native_load import replay
+
+
+def median_us(fn,count):
+    runs=timeit.repeat(fn,number=count,repeat=7,timer=time.process_time)
+    return round(statistics.median(runs)*1e6/count,3)
+
+
+def decode_cost():
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'fixture.so'
+        subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+            '-DASQM_TOPOLOGY_FIXTURE','-I',str(ROOT/'tests/fixtures'),
+            str(ROOT/'contrib/experimental/native_topology_api.c'),'-o',str(path)],
+            check=True,timeout=30)
+        fn=c.CDLL(str(path)).fixture_topology
+        fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
+                     c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
+        result={}
+        for size in (0,32,2048):
+            run=[record(8,bytes(8))]*size
+            sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
+            queues=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
+            out=(c.c_uint64*2)()
+            args=(sch,len(sch),queues,len(queues),(c.c_uint32*2)(10,20),(c.c_uint32*2)(100,200),out)
+            if fn(*args)!=0 or list(out)!=[155000000,30000000]:
+                raise ValueError('Topology fixture rejected')
+            result[str(size*4)]=median_us(lambda:fn(*args),3000)
+        return result
+
+
+def references():
+    rules,shaper,fq=Mock(),Mock(),Mock()
+    rules.inventory=(shaper,fq)
+    rules.collect.return_value=RULE_ROWS
+    data=native(0,0)
+    shaper.collect.return_value=(data['rates'],data['queues'])
+    fq.collect.return_value=data['fq']
+    window=light.RuleWindow(rules,IFACE,None,lambda:t)
+    listings=(LIVE,DOWN+chr(10)+UP,({},LIVE))
+    with patch.object(light.sqm,'BINDING',{}),patch.object(light.sqm,'IFACE',IFACE),patch.object(
+            light.sqm,'_measurement_reference',return_value=listings) as ref,patch.object(
+            light.sqm,'_revalidate_measurement',return_value=LIVE):
+        for t in range(3500):
+            if window.observe(None,sustained=t>=10,extended=t>=16)!=LIVE:
+                raise ValueError('Unexpected observation')
+        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=176:
+            raise ValueError('Changed sustained reference budget')
+        return dict(native_checks=3500,cli_triplets=ref.call_count)
+
+
+if __name__=='__main__':
+    staged=receipt()
+    xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
+    route=replay(count=3500,sparse=True)
+    print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
+        activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
+        simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
+        note='Separate synthetic cases. CPU includes Python call overhead. No kernel I/O.')))

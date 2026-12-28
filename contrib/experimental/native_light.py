@@ -145,12 +145,14 @@ class RuleWindow:
         self.until=0.
         self.checked_at=None
 
-    def observe(self,persistent,*,sustained=False):
+    def observe(self,persistent,*,sustained=False,extended=False):
         now=self.clock()
         # Extend only a primed full native pair during continuous load.
         # Keep the original timestamp and count cap across mode changes.
         age=now-self.checked_at if self.checked_at is not None else -1
-        bound=15 if sustained and self.shaper is not None and self.primed else 10
+        bound=10
+        if sustained and self.shaper is not None and self.primed:
+            bound=20 if extended and self.reference is not None else 15
         check=not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
             raise ValueError('IPFW scope changed')
@@ -402,7 +404,7 @@ class Light:
 
     def route_due(self,*,sustained=False):
         now=self.counter.clock()
-        limit=15 if sustained else 10
+        limit=(20 if self.load_streak>=16 else 15) if sustained else 10
         return (self.route_reference is None or self.entry_count>=limit-1 or
                 not 0<=now-self.route_reference<limit)
 
@@ -590,7 +592,8 @@ class Light:
             if rates is not None and self.window.anchor is not None:
                 if tuple(round(v*1000) for v in self.window.anchor[0][1])!=rates:
                     self.window.left=0
-            live=self.window.observe(reader.measurement_persistent,sustained=self.load_streak>=10)
+            live=self.window.observe(reader.measurement_persistent,sustained=self.load_streak>=10,
+                                     extended=self.load_streak>=16 and self.sparse and self.native_address)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)
@@ -616,7 +619,7 @@ class Light:
         if not self.load_route():
             return False
         self.last_load_end=self.counter.clock()
-        self.load_streak=min(10,self.load_streak+1)
+        self.load_streak=min(16,self.load_streak+1)
         self.load_count+=1
         if self.stats is not None:
             self.stats['load_rounds']+=1

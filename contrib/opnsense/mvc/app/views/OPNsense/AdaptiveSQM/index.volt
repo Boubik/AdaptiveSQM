@@ -665,7 +665,7 @@ $(function () {
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
         // Sum measured bytes once per distinct archived bucket. No extrapolation.
-        var totalBytes=0, measuredSeconds=0, cpuSum=0, cpuSeconds=0, maxPeak=null;
+        var totalBytes=0, measuredSeconds=0, cpuSum=0, cpuSeconds=0, maxPeak=null, aboveBudget=0;
         function payloadMiB(r){
             var v=r.diagnostics && r.diagnostics.resources;
             if(!v || !Number.isSafeInteger(v.payload_bytes) || v.payload_bytes<0 ||
@@ -676,7 +676,11 @@ $(function () {
             rows.forEach(function(r){
                 var v=r.diagnostics && r.diagnostics.resources;
                 if(payloadMiB(r)!==null){
-                    if(numeric(v.cpu) && v.cpu>=0){cpuSum+=v.cpu*v.seconds;cpuSeconds+=v.seconds;}
+                    if(numeric(v.cpu) && v.cpu>=0){
+                        cpuSum+=v.cpu*v.seconds;
+                        cpuSeconds+=v.seconds;
+                        if(v.cpu>5){aboveBudget+=v.seconds;}
+                    }
                     if(numeric(v.peak) && v.peak>=0){maxPeak=Math.max(maxPeak || 0,v.peak);}
                     totalBytes+=v.payload_bytes;
                     measuredSeconds+=v.seconds;
@@ -686,8 +690,10 @@ $(function () {
         var showDay=measuredSeconds>0 && Number.isSafeInteger(totalBytes);
         $("#asqm-day-bytes").prop("hidden",!showDay).text(showDay?
             "Broker JSON + history in selected buckets: "+fmt(totalBytes/1048576)+" MiB over "+
-            fmt(measuredSeconds/3600)+" measured hours."+
+            fmt(measuredSeconds/3600)+" measured hours ("+
+            fmt(totalBytes*3600/1048576/measuredSeconds)+" MiB/h)."+
             (cpuSeconds>0?" Weighted CPU "+fmt(cpuSum/cpuSeconds)+"% over "+fmt(cpuSeconds/3600)+" h.":"")+
+            (cpuSeconds>0?" Buckets averaging above 5% CPU cover "+fmt(aboveBudget/60)+" measured min.":"")+
             (maxPeak!==null?" Peak RSS "+fmt(maxPeak)+" MiB.":"")+
             " Excludes logs, supervisor and storage overhead.":"");
         function activityChart(name,keys,labels,unit){

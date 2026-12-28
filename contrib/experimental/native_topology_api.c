@@ -58,6 +58,29 @@ next(const unsigned char *buf,size_t len,size_t off,struct dn_id *h)
     return h->len>=sizeof(*h) && h->len<=len-off ? 0:-1;
 }
 
+/* Only called after a validated child list or flowset. The kernel may
+ * append many fixed-size accounting rows. Check every header, including
+ * short tails, without re-entering the topology parser for each flow.
+ * Leave the first non-flow record to the normal bounded decoder. */
+static int
+flow_run(const unsigned char *buf,size_t len,size_t *offset)
+{
+    size_t off=*offset;
+    while (off<len) {
+        struct dn_id h;
+        if (len-off<sizeof(h))
+            return -1;
+        memcpy(&h,buf+off,sizeof(h));
+        if (h.type!=DN_FLOW)
+            break;
+        if (h.len!=sizeof(struct dn_flow) || len-off<sizeof(struct dn_flow))
+            return -1;
+        off+=sizeof(struct dn_flow);
+    }
+    *offset=off;
+    return 0;
+}
+
 /* Kernel copy_data_helper exports LINK, optional PROFILE/internal FS,
  * SCH, TEXT(child IDs), then FLOW instances for each scheduler. */
 static int
@@ -129,12 +152,11 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                     return -1;
             }
             phase=3;
-            break;
-        }
-        case DN_FLOW:
-            if (phase!=3 || h.len!=sizeof(struct dn_flow))
+            off+=h.len;
+            if (flow_run(buf,len,&off)!=0)
                 return -1;
-            break;
+            continue;
+        }
         default:
             return -1;
         }
@@ -159,7 +181,6 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     if (header(buf,len,DN_FS)!=0)
         return -1;
     unsigned seen[2]={0};
-    int have_fs=0;
     for (size_t off=sizeof(struct dn_id);off<len;) {
         struct dn_id h;
         if (next(buf,len,off,&h)!=0)
@@ -191,10 +212,11 @@ queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 r[5]=fs.par[2];
                 r[6]=fs.flags;
             }
-            have_fs=1;
-        } else if (h.type!=DN_FLOW || !have_fs || h.len!=sizeof(struct dn_flow))
+        } else
             return -1;
         off+=h.len;
+        if (flow_run(buf,len,&off)!=0)
+            return -1;
     }
     return seen[0]==1 && seen[1]==1 ? 0:-1;
 }

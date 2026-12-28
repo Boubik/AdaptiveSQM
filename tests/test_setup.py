@@ -26,6 +26,17 @@ def live():
     return sqm.inventory_from_text(rules,QUEUES,SCHED,'auto',('igc0',)*3)
 
 class SetupTests(unittest.TestCase):
+    def test_creation_and_stage_parse_once(self):
+        blank=(b'<opnsense><interfaces><wan><enable>1</enable><if>em0</if></wan></interfaces>'
+               b'<OPNsense><TrafficShaper version="1.0.3"/></OPNsense></opnsense>')
+        data=config()
+        binding=sqm.binding_from_plan(sqm.setup_plan(sqm.persistent_shaper(data),live()))
+        with patch.object(sqm.ET,'fromstring',wraps=sqm.ET.fromstring) as parse:
+            sqm.creation_context(blank,'wan','em0')
+            self.assertEqual(parse.call_count,1)
+            sqm.staged_identity(data,binding,True)
+            self.assertEqual(parse.call_count,2)
+
     def test_configured_recovery_anchor_uses_exact_selected_pipes_only(self):
         from copy import deepcopy
         persistent=sqm.persistent_shaper(config())

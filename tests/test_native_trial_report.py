@@ -800,6 +800,13 @@ class TrialReportTests(unittest.TestCase):
         out=trial.fallback_summary([row,dict(row,transport_kind='network',transport_phase='probe'),
             dict(row,outcome='recovered'),dict(row,reason='private')])
         self.assertEqual(out['repeated'],['transport'])
+        self.assertIsNone(out['timing']['transport']['total_seconds'])
+        end=dict(row,outcome='recovered',ts='2026-12-27T18:00:49+00:00')
+        stats=trial.fallback_summary([row,end,row,dict(event='isolated_rate_bounds'),end,row])
+        self.assertEqual(stats['unmatched_recoveries'],1)
+        self.assertEqual(stats['timing']['transport'],dict(paired=1,unpaired=2,total_seconds=49,longest_seconds=49))
+        reverse=trial.fallback_summary([dict(end,outcome='fallback'),dict(row,outcome='recovered')])
+        self.assertIsNone(reverse['timing']['transport']['longest_seconds'])
         self.assertEqual(out['counts'],dict(transport=2))
         self.assertEqual(out['transport_kinds'],dict(network=1,unspecified=1))
         self.assertNotIn('private',str(out))
@@ -827,6 +834,10 @@ class TrialReportTests(unittest.TestCase):
                         adapter_cpu_us_per_sample=dict(route=1,echo=2,shaper=cost)))
         comparison=trial.compare_watches(measured(10),measured(7))
         self.assertEqual(comparison['savings_percent']['shaper_cpu_us_per_sample'],30)
+        for key in ('broker_bytes_per_sample','output_blocks_per_1000_samples'):
+            costs=trial.compare_watches(dict(a,watch_costs={key:100}),dict(b,watch_costs={key:116}))
+            self.assertEqual(costs['regressions'],[key])
+            self.assertTrue(costs['review_required'])
         with self.assertRaises(ValueError):
             trial.compare_watches(measured(True),measured(7))
         self.assertEqual(compare([52,2])['workload'],'similar')

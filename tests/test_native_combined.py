@@ -89,7 +89,7 @@ class CombinedTests(unittest.TestCase):
         from virtual_native_load import replay
         row=replay(count=400,sparse=True)
         self.assertEqual((row['controller_frames'],row['fallbacks'],row['route_sets']),(399,0,738))
-        self.assertLess(row['simulated_cli_route_calls'],114)
+        self.assertLess(row['simulated_cli_route_calls'],90)
         rules,shaper,fq=Mock(),Mock(),Mock()
         rules.inventory=(shaper,fq)
         rules.collect.return_value=RULE_ROWS
@@ -110,6 +110,36 @@ class CombinedTests(unittest.TestCase):
             t=58
             window.observe(None,sustained=True)
             self.assertEqual(ref.call_count,7)
+            for t in range(59,78):
+                window.observe(None,sustained=True,extended=True)
+            self.assertEqual(ref.call_count,7)
+            t=78
+            window.observe(None,sustained=True,extended=True)
+            self.assertEqual(ref.call_count,8)
+            t=94
+            window.observe(None,sustained=True)
+            self.assertEqual(ref.call_count,9)
+            # Even with a stationary clock the 19-read cap is independent.
+            for _ in range(20):
+                window.observe(None,sustained=True,extended=True)
+            self.assertEqual(ref.call_count,10)
+
+    def test_hot_routes_expire_on_time_count_or_streak_loss(self):
+        import native_light as light
+        adapter=Mock(route_reference=1.,entry_count=18,load_streak=16)
+        adapter.counter.clock.return_value=20.99
+        due=lambda:light.Light.route_due(adapter,sustained=True)
+        self.assertFalse(due())
+        adapter.entry_count=19
+        self.assertTrue(due())
+        adapter.entry_count=1
+        adapter.counter.clock.return_value=21.
+        self.assertTrue(due())
+        adapter.counter.clock.return_value=16.
+        adapter.load_streak=15
+        self.assertTrue(due())
+        adapter.counter.clock.return_value=0.
+        self.assertTrue(due())
 
     def test_reference_projection_accepts_warm_series_only(self):
         import native_light as light

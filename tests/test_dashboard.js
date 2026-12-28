@@ -161,7 +161,7 @@ const windowRow={updated_at:stamp,diagnostics:{resources:{seconds:900,payload_by
 dayCosts.requests[0].success({status:"ok",overview:{available:false,history_available:true,history_range:"day",
     history:[windowRow,windowRow,{updated_at:stamp-900,diagnostics:{resources:{seconds:300,payload_bytes:0,cpu:6,peak:55}}},{updated_at:stamp-1800,diagnostics:{}}]}});
 dayCosts.requests[0].complete();
-assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.33 measured hours. Weighted CPU 3.00% over 0.33 h. Peak RSS 70.00 MiB/);
+assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.33 measured hours \(3.00 MiB\/h\). Weighted CPU 3.00% over 0.33 h. Buckets averaging above 5% CPU cover 5.00 measured min. Peak RSS 70.00 MiB/);
 assert.equal(dayCosts.control("volume-panel").props.hidden,false);
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});

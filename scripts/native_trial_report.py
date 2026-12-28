@@ -193,21 +193,47 @@ FAULT_EVENTS=frozenset(('fatal','supervisor_fatal','isolated_runtime_fault','iso
 def fallback_summary(events):
     # This is bounded log history, possibly spanning several sessions.
     reasons={}
+    from datetime import datetime
     transports={}
+    durations={}
+    pending={}
+    unmatched=0
     for event in events:
-        if event.get('event')!='isolated_native_light' or event.get('outcome')!='fallback':
+        if event.get('event') in ('isolated_rate_bounds','supervisor_finished','isolated_runtime_fault'):
+            pending.clear()
+        if event.get('event')!='isolated_native_light' or event.get('outcome') not in ('fallback','recovered'):
             continue
         safe=diagnostics.project_event(event)
         if not safe:
             continue
         reason=safe['reason']
+        try:
+            stamp=datetime.fromisoformat(safe['ts'].replace('Z','+00:00'))
+        except (ValueError,OverflowError):
+            stamp=None
+        if safe['outcome']=='recovered':
+            start=pending.pop(reason,None)
+            if start is None or stamp is None or stamp<start:
+                unmatched+=1
+                continue
+            seconds=(stamp-start).total_seconds()
+            durations.setdefault(reason,[]).append(seconds)
+            continue
+        # A second start without an end makes the original interval ambiguous.
+        pending[reason]=stamp if reason not in pending else None
         reasons[reason]=reasons.get(reason,0)+1
         if reason=='transport':
             kind=safe.get('transport_kind','unspecified')
             transports[kind]=transports.get(kind,0)+1
-    return dict(counts=reasons,transport_kinds=transports,
+    timing={}
+    for reason,count in reasons.items():
+        samples=durations.get(reason,[])
+        timing[reason]=dict(paired=len(samples),unpaired=count-len(samples),
+            total_seconds=round(sum(samples),3) if samples else None,
+            longest_seconds=round(max(samples),3) if samples else None)
+    return dict(counts=reasons,transport_kinds=transports,timing=timing,unmatched_recoveries=unmatched,
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
-                scope='Bounded log tail across sessions. Not current health.')
+                scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 
 
 def compact_events(events):
@@ -1267,7 +1293,7 @@ def compare_watches(first,second):
         abs(x-y)>max(1,.15*max(x,y)) for x,y in zip(*workloads)) else 'similar')
     regressions=[]
     for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
-                'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib'):
+                'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib','broker_bytes_per_sample','output_blocks_per_1000_samples'):
         if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
             regressions.append(key)
     if b['samples_per_minute']<.9*a['samples_per_minute']:

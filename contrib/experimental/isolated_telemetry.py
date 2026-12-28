@@ -291,9 +291,9 @@ class Publisher:
         if self.mild_kind!=kind:
             self.mild_samples=0
         self.mild_kind=kind
-        self.mild_samples=min(20,self.mild_samples+1) if mild else 0
+        self.mild_samples=min(60,self.mild_samples+1) if mild else 0
         if self.mild_samples>=6:
-            interval=10 if self.mild_samples>=20 else 6
+            interval=self.mild_spacing()
         view_state=(metrics['baseline_ready'],metrics.get('learned_advice'),
                     row['probe_quality'],metrics['limit_mbps'],healthy,self.light_stats['state'],
                     self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
@@ -544,6 +544,12 @@ class Publisher:
         self.last_heartbeat=-math.inf
         self.progress()
 
+    def mild_spacing(self):
+        # Only disposable telemetry. Keep the existing 12 s upper bound.
+        if self.mild_samples>=60:
+            return 12
+        return 10 if self.mild_samples>=20 else 6
+
     def progress(self):
         self.selected()
         now=self.clock()
@@ -553,7 +559,7 @@ class Publisher:
         if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3:
             spacing=12
         elif self.mild_samples>=6:
-            spacing=10 if self.mild_samples>=20 else 6
+            spacing=self.mild_spacing()
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return
         sqm.publish_ephemeral_json(self.state,'heartbeat',dict(schema=1,session=self.session,

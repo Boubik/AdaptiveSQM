@@ -442,17 +442,18 @@ class PublicationTests(unittest.TestCase):
             p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
                 clock=lambda:self.clock,metrics_interval=2)
             p.light_stats['state']='active'
-            for i in range(60):
+            for i in range(180):
                 self.clock=float(i)
                 row=sample(sequence=i+1,full_observation=False,probe_replies_ms=[10.,11.,12.],
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,10 if i>=19 else 6)
-            self.assertLessEqual(p.metrics_replacements,10)
+                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=59 else 10 if i>=19 else 6)
+                self.assertLessEqual(self.clock-p.last_heartbeat,12)
+            self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements
             self.clock+=.1
-            self.publish(dict(row,sequence=61,**change))
+            self.publish(dict(row,sequence=181,**change))
             self.assertEqual(p.metrics_replacements,before+1)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):

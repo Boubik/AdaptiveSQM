@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc15: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc16: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc15"
+VERSION = "1.20.0-rc16"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -830,7 +830,11 @@ def read_persistent(config_path='/conf/config.xml'):
 
 def creation_context(data, logical, physical):
     """Conservative blank-firewall check. No raw config is returned."""
-    root=_parse_shaper_config(data)
+    _check_creation_tree(_parse_shaper_config(data),logical,physical)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _check_creation_tree(root,logical,physical):
     if not re.fullmatch(r'[A-Za-z0-9_]{1,32}',logical) or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',physical):
         raise ValueError('Invalid interface identity')
     models=root.findall('./OPNsense/TrafficShaper')
@@ -839,7 +843,7 @@ def creation_context(data, logical, physical):
     if models:
         if models[0].get('version')!='1.0.3':
             raise ValueError('Unverified TrafficShaper model version')
-        persistent=persistent_shaper(data)
+        persistent=_persistent_shaper_tree(root)
         if any(persistent[k] for k in ('pipes','queues','rules')) or persistent['external_target_references']:
             raise ValueError('Persistent shaper is not empty; refusing creation')
         if any(child.tag not in ('pipes','queues','rules') for child in models[0]):
@@ -857,7 +861,6 @@ def creation_context(data, logical, physical):
         raise ValueError('Logical interface does not directly match enabled runtime WAN')
     if sum(n.findtext('if')==physical for n in interfaces[0])!=1:
         raise ValueError('Runtime WAN has ambiguous logical interface mapping')
-    return hashlib.sha256(data).hexdigest()
 
 
 def creation_rate(value):
@@ -929,10 +932,16 @@ def config_bytes(config_path='/conf/config.xml'):
 
 def staged_identity(data, binding, enabled):
     """Fingerprint complete native model, ignoring only enabled flags."""
-    persistent=persistent_shaper(data)
+    return _staged_projection(_parse_shaper_config(data),binding,enabled)[0]
+
+
+def _staged_projection(root,binding,enabled):
+    # Private tree only. Normalization below changes the XML enabled fields.
+    # Return the original parsed settings for independent live verification.
+    persistent=_persistent_shaper_tree(root)
     if persistent['model_version']!='1.0.3' or persistent['external_target_references']:
         raise ValueError('Unsupported model or external shaper references')
-    model=ET.fromstring(data).find('./OPNsense/TrafficShaper')
+    model=root.find('./OPNsense/TrafficShaper')
     if any(c.tag not in ('pipes','queues','rules') for c in model):
         raise ValueError('Unknown shaper model field')
     for plural,key in [('pipes','pipe_uuid'),('queues','queue_uuid'),('rules','rule_uuid')]:
@@ -947,7 +956,7 @@ def staged_identity(data, binding, enabled):
         r=next(x for x in persistent['rules'] if x['uuid']==pair['rule_uuid'])
         if q['pipe']!=pair['pipe_uuid'] or r['target']!=pair['queue_uuid'] or r['interface']!=pair['logical_interface']:
             raise ValueError('Staged relationships changed')
-    return hashlib.sha256(ET.canonicalize(ET.tostring(model,encoding='unicode'),strip_text=True).encode()).hexdigest()
+    return hashlib.sha256(ET.canonicalize(ET.tostring(model,encoding='unicode'),strip_text=True).encode()).hexdigest(),persistent
 
 
 def read_creation_plan(requested, logical, down, up, config_path='/conf/config.xml'):
@@ -1336,14 +1345,14 @@ def activation_preview(receipt,data,live):
     if not receipt or receipt.get('state')!='staged':
         raise ValueError('A completed staging receipt is required')
     binding=validate_binding(receipt['binding'])
-    if staged_identity(data,binding,False)!=receipt.get('model_sha256'):
+    root=_parse_shaper_config(data)
+    if _staged_projection(root,binding,False)[0]!=receipt.get('model_sha256'):
         raise ValueError('Staged model changed or receipt predates fingerprint; review manually')
     if not live.get('empty_verified') or live.get('interface')!=receipt['spec']['runtime_interface']:
         raise ValueError('Live shaper or WAN changed since staging')
-    root=ET.fromstring(data)
     parent=root.find('./OPNsense')
     parent.remove(parent.find('TrafficShaper'))
-    creation_context(ET.tostring(root),receipt['spec']['logical_interface'],live['interface'])
+    _check_creation_tree(root,receipt['spec']['logical_interface'],live['interface'])
     spec=dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),binding=binding,action='enable')
     token=hashlib.sha256(json.dumps(spec,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     return dict(state='activation_preview',spec=spec,confirmation_token=token,
@@ -1354,12 +1363,13 @@ def rollback_preview(receipt,data,live):
     if not receipt or receipt.get('state')!='enabled_pending_apply':
         raise ValueError('Only unfinalized enabled setup may be disabled here')
     binding=validate_binding(receipt['binding'])
-    if staged_identity(data,binding,True)!=receipt.get('model_sha256'):
+    fingerprint,persistent=_staged_projection(_parse_shaper_config(data),binding,True)
+    if fingerprint!=receipt.get('model_sha256'):
         raise ValueError('Enabled model changed; refusing rollback')
     if live.get('interface')!=receipt['spec']['runtime_interface']:
         raise ValueError('WAN changed; review manually')
     if not live.get('empty_verified'):
-        verify_binding(binding,setup_plan(persistent_shaper(data),live,binding_rules(binding)))
+        verify_binding(binding,setup_plan(persistent,live,binding_rules(binding)))
     spec=dict(schema=1,config_sha256=hashlib.sha256(data).hexdigest(),binding=binding,action='disable')
     return dict(state='rollback_preview',spec=spec,
         confirmation_token=hashlib.sha256(json.dumps(spec,sort_keys=True,separators=(',',':')).encode()).hexdigest(),

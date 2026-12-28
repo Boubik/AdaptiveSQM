@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.0-rc16 — development candidate
+
+* Decode consecutive Dummynet flow records in a bounded C loop following validated children and flowsets. Retain all kernel queries and validate every record.
+* Space CLI cross-checks up to 20 seconds on the fast path after 16 continuous load rounds. Keep the 19-read shaper cap and strict write checks.
+* Share one validated XML tree per setup preview. Preserve exact-byte confirmation and enabled-state checks.
+* Extend stable mild publication spacing to 12 seconds after 60 observations. Show measured JSON rates and CPU budget exposure by bucket.
+* Time bounded fallback pairs, flag normalized I/O regressions and replay synthetic C, XML, route and IPFW costs in CI.
+
 ## 1.20.0-rc15 — development candidate
 
 * Compare the two fresh Dummynet rates directly in the batch guard. Retain all kernel reads and the public shadow format.

@@ -656,6 +656,39 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc16 flow and reference trial
+
+Leave the ongoing 1.19 watch on its matching checkout. No installed-file edits, restarts or
+shadow runs are needed during the watch. After it ends, repeat the stopped combined
+shadow, WAN load and acceptance checks before considering a new live trial.
+
+Run `python3 -B scripts/virtual_flow_cost.py` from a source checkout with tests and a
+C compiler. This runs separate synthetic experiments. Flow counts include both
+scheduler and flowset records. The C fixture uses synthetic layouts and includes
+Python dispatch. Compare repeated runs on the same host. The XML case is a setup
+activation preview with 1.2 MB of unrelated data. Neither timing measures WAN CPU.
+The route experiment includes periodic strict transitions. The separate IPFW
+experiment uses one eligible observation per second with no transitions.
+
+After 16 consecutive eligible load rounds the sparse native WAN path permits a
+CLI reference age below 20 seconds, up from 15. The primed batch shaper retains
+at most 19 intermediate reads. Every native observation still checks current
+kernel data. CLI-only differences may take five additional seconds to detect.
+The normal short budget returns on exit, gaps or loss of quorum. Write checks,
+initial calibration and forced validation remain independent.
+
+After 60 eligible mild samples the metrics and heartbeat spacing reaches 12 seconds.
+The graph summary weights each valid CPU bucket by recorded seconds. Time covered
+by buckets averaging above 5% cannot establish how long individual samples exceeded
+the budget. The JSON rate excludes storage overhead. Paired watches flag growth
+above 15% in broker bytes per sample and output block operations per thousand
+samples where both counters exist. Block operations are not byte counts.
+
+The trial report pairs same-reason fallbacks and recoveries in the bounded log.
+An observed startup or terminal boundary clears pending pairs. Missing or duplicate
+starts and reversed timestamps provide no duration. Overlapping spans cannot be
+summed as downtime or used to attribute CPU cost.
+
 ### 1.20.0-rc15 cost trial
 
 Leave the existing watch running on its original checkout. After it ends, repeat the stopped
