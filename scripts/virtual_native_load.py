@@ -16,6 +16,16 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
+        regression_at=None
+        def collect(self,interface):
+            # A strict CLI tick can bypass this reader entirely. Inject
+            # exactly once at the first actual native read after the target.
+            row=super().collect(interface)
+            if fault=='regression' and self.regression_at is None and self.now>=count//2:
+                self.regression_at=self.now
+                row['counters']=[0,0]
+            return row
+
         def collect_link(self,interface):
             self.fused+=1
             return self.collect(interface),(self.index,light.cli_addresses(observation))
@@ -98,8 +108,6 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                 v.advance((.5,.5) if n<=30 or quiet or (mixed and n%100<65) else (160.,25.))
                 link.values=v.counts
                 link.now=wire.now=n
-                if fault=='regression' and n==count//2:
-                    link.values=(0,0)
                 if fault=='index' and n==count//2:
                     link.index=8
                 if fault=='transport' and n==count//2:
@@ -123,6 +131,10 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
                     adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
+            if fault=='regression':
+                if link.regression_at is None or not stats['fallbacks']:
+                    raise ValueError('Counter regression was not exercised')
+                stats['regression_at']=link.regression_at
             if fault=='transport' and recover:
                 details=[call.kwargs for call in light.notice.call_args_list
                          if call.args[:2]==('fallback','transport')]

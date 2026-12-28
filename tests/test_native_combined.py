@@ -108,6 +108,12 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
 
+    def test_mixed_regression_on_strict_tick_reaches_native_reader(self):
+        from virtual_native_load import replay
+        r=replay('regression',count=532,sparse=True,mixed=True)
+        self.assertGreater(r['regression_at'],266)
+        self.assertEqual((r['fallbacks'],r['state']),(1,'counter'))
+
     def test_mixed_drift_after_warmup(self):
         from virtual_native_load import replay
         for fault in ('gateway','index','quorum','regression'):
