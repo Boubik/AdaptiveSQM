@@ -529,6 +529,17 @@ class LightIntegrationTests(unittest.TestCase):
                 self.assertEqual((row['retry_attempts'],row['recoveries'],row['fallbacks']),(2,0,3))
                 self.assertEqual(row['retry_seconds'],10)
 
+    def test_mixed_sparse_recovery_on_idle_and_busy_boundaries(self):
+        from virtual_native_load import replay
+        for fault in ('gateway','transport'):
+            for cycles in (320,370):
+                row=replay(fault,cycles,mixed=True,sparse=True,recover=True)
+                self.assertEqual(row['controller_frames']+row['discarded'],cycles)
+                self.assertGreater(row['route_entries'],0)
+                self.assertEqual((row['state'],row['retry_attempts'],row['recoveries'],
+                                  row['fallbacks']),('active',1,1,1))
+                self.assertEqual(row['cli_echo_rounds']>0,fault=='transport')
+
     def test_sparse_load_retains_frames_and_fault_rejection(self):
         from virtual_native_load import compare_cadence,replay,compare_exits,compare_shaper_exits
         self.assertGreater(compare_shaper_exits(300)['eligible_exits'],0)

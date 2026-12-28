@@ -29,7 +29,9 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
     link.routes=Mock(spec=light.RouteReader)
     stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
     def lookup(host):
-        if fault=='gateway' and wire.now>count//2 and wire.now<count//2+1:
+        # A telemetry cycle can omit the post-probe lookup. Inject the
+        # drift on the next actual exit, never on a pre-probe entry.
+        if fault=='gateway' and not stats['fallbacks'] and link.now>=count//2 and wire.now>link.now:
             return cfg.interface,'192.0.2.2',7
         return cfg.interface,'192.0.2.1',7
     link.routes.collect_set.side_effect=lambda hosts:tuple(lookup(h) for h in hosts)
@@ -60,12 +62,18 @@ def replay(fault=None,count=3500,*,burst_period=0,mixed=False,reference=False,al
         # Isolate counter cadence from rule parsing (covered by compiled fixtures).
         adapter.sparse=sparse
         if sparse:
-            stats.update(route_entries=0,route_exits=0,route_entry_checks=0,transition_exits=0)
+            # Match the complete adapter schema for recovery projection.
+            # This replay has no rule reader and must report zero rule reads.
+            stats.update(route_entries=0,route_exits=0,route_entry_checks=0,transition_exits=0,
+                         rule_reads=0,rule_checks=0,load_references=0,rule_wall_us=0,
+                         counter_wall_us=0,shaper_fast_reads=0,route_cpu_us=0,
+                         shaper_cpu_us=0,echo_cpu_us=0)
         c.native_light=adapter
         if recover:
             def replacement():
                 fresh=light.Light(link,cfg,v.route,stats)
                 fresh.counter.clock=lambda:link.now
+                fresh.sparse=sparse
                 return fresh
             manager=light.Recovery(c,replacement,stats,clock=lambda:link.now)
             adapter=c.native_light
