@@ -168,6 +168,13 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 goto tail2;
             }
             off+=16*stride;
+            /* The next complete header may be a queue/scheduler.
+             * Leave it intact for full validation by the caller. */
+            if (len-off>=sizeof(struct dn_id) &&
+                buf[off+offsetof(struct dn_id,type)]!=DN_FLOW) {
+                *offset=off;
+                return 0;
+            }
         }
         /* At a group boundary, only consume a complete matching prefix.
          * Leave the first different type to the enclosing parser. */
@@ -180,6 +187,13 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 goto tail2;
             }
             off+=8*stride;
+            /* The next complete header may be a queue/scheduler.
+             * Leave it intact for full validation by the caller. */
+            if (len-off>=sizeof(struct dn_id) &&
+                buf[off+offsetof(struct dn_id,type)]!=DN_FLOW) {
+                *offset=off;
+                return 0;
+            }
         }
 tail4:
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))

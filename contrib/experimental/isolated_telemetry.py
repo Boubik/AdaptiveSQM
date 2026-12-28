@@ -365,9 +365,11 @@ class Publisher:
         # Only repeated low-delay CLI samples can share a five-second view.
         fallback=settled and self.light_stats['state']=='wan' and self.light_stats['fallbacks']>0
         wake=wake or (self.fallback_samples>=3 and not fallback)
-        self.fallback_samples=min(3,self.fallback_samples+1) if fallback else 0
-        if self.fallback_samples==3:
-            interval=5
+        self.fallback_samples=min(15,self.fallback_samples+1) if fallback else 0
+        if self.fallback_samples>=3:
+            # Backoff may last minutes. Retain the independent heartbeat
+            # and wake immediately on loss, retry, recovery or a new limit.
+            interval=8 if self.fallback_samples==15 else 5
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:

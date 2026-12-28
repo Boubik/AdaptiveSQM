@@ -323,7 +323,7 @@ class CombinedTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         dip=periodic(450,pulse=5)
         self.assertEqual((dip['frames'],dip['observations'],dip['fallbacks']),(449,538,0))
-        self.assertLessEqual(dip['cli_triplets'],59)
+        self.assertLessEqual(dip['cli_triplets'],57)
         self.assertLessEqual(dip['max_cli_gap'],30)
         for cause,pulse in (('periodic_index',0),('dip_shaper',5)):
             row=periodic(450,pulse=pulse,fault=cause)
@@ -335,7 +335,7 @@ class CombinedTests(unittest.TestCase):
             row=periodic(450,pulse=5,step_ms=step)
             self.assertLessEqual(row['cli_triplets'],limit)
             self.assertEqual((row['frames'],row['fallbacks']),(449,0))
-        for fault in ('dip_pair_entry','dip_pair_exit'):
+        for fault in ('dip_pair_entry','dip_pair_exit','third_entry','third_exit'):
             row=periodic(450,pulse=5,fault=fault)
             self.assertEqual((row['fallbacks'],row['discarded'],row['frames']),(1,2,448),fault)
 

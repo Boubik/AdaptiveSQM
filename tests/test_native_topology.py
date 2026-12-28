@@ -200,6 +200,12 @@ class TopologyTests(unittest.TestCase):
                     tail=[flow]*pos+[bad]+[flow]*(3-pos)
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
+            # Force an exact tail before a second inventory object.
+            for n in (8,16,24,40,48,56):
+                tail=[flow]*n
+                combined(dump(3,a+tail+b),dump(2,[fs(100,10)]+tail+[fs(200,20)]),0)
+                combined(dump(3,a+tail+[link(20),sch(20,name=b'X'*16),children(200)]),loaded,-1)
+                combined(busy,dump(2,[fs(100,10)]+tail+[fs(200,30)]),-1)
             for pos in (*range(33),63,64,65,95,96,97,255,1023,2047):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)

@@ -714,9 +714,20 @@ class Collector:
                         previous_bracketed and not refresh and not adapter.force_parity and
                         adapter.validate is False and
                         adapter.native_address and adapter.bounded_routes() is True and
-                        adapter.window.mixed_matches==3 and counters is not None and .5<=gap<=2.5):
+                        adapter.window.mixed_matches>=2 and counters is not None and .5<=gap<=2.5):
                     w=adapter.window
-                    if w.left>=2 and adapter.anchored_shaper():
+                    # At the third mixed comparison the CLI entry would
+                    # otherwise be independent of the next native renewal.
+                    # Discard remaining credit and require fresh CLI parity.
+                    if (w.mixed_matches==2 and not w.long_window and
+                            w.checked_at is not None and 10<=start-w.checked_at<20 and
+                            adapter.renewable_shaper() and adapter.echo is not None and
+                            adapter.local==adapter.ip and adapter.route_reference is not None and
+                            0<=start-adapter.route_reference<10 and
+                            (adapter.recovery is None or adapter.recovery.stage is None)):
+                        w.left=0
+                        fast_entry=True
+                    elif w.mixed_matches==3 and w.left>=2 and adapter.anchored_shaper():
                         fast_entry=True
                     # Short budget or stale anchor after a one-poll dip.
                     # Pair an independent CLI triplet with the new entry.

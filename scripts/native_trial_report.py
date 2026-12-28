@@ -515,6 +515,56 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
                 note='Read-only. Last sample may be stale; journal presence is normal during active service. No live shaper or reload authorization.')
 
 
+def restart_review(row,state):
+    """Summarize private receipt presence without exposing IDs or authorizing action.
+    Called only after report() checks the state directory.
+    """
+    import management
+    flags=[]
+    if row.get('report_version_matches') is not True:
+        flags.append('report_version_unverified')
+    if row.get('expected_commit_matches') is not True:
+        flags.append('installed_commit_unverified')
+    for name,label in (('upgrade-pending.json','upgrade_pending'),
+                       ('install-resume.json','install_resume'),
+                       ('broker-pending.json','broker_pending'),
+                       ('setup-receipt.json','setup_receipt'),
+                       (sqm.RELOAD_RECEIPT,'reload_pending'),('recovery.json','recovery')):
+        try:
+            (state/name).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            flags.append(label+'_unknown')
+        else:
+            if label=='recovery':
+                recovery=row['recovery']
+                relation=recovery['journal_boot_relation'] if recovery.get('readable') else 'unknown'
+                flags.append('recovery_'+relation)
+            else:
+                flags.append(label)
+    auto=save=apply=None
+    try:
+        data=management.read_rc()
+        auto=management.settings(data)['enable']=='YES'
+        policy=management.policy_view(state,data)
+        save=policy['active']
+        apply=save and policy['auto_apply']
+    except (OSError,ValueError,TypeError,AttributeError,RecursionError,OverflowError):
+        flags.append('settings_or_policy_unknown')
+    if auto:
+        flags.append('autostart_configured')
+    if save:
+        flags.append('explicit_stop_may_save')
+    if apply:
+        flags.append('explicit_stop_may_reload_ipfw')
+    return dict(schema=1,installed_commit=row['installed_commit'],installed_version=row['installed_version'],
+                report_version=row['report_version'],expected_commit_matches=row['expected_commit_matches'],
+                health_state=row['health']['state'],rc_autostart=auto,stop_save_bound=save,
+                stop_auto_apply_bound=apply,stop_progress=row.get('stop_progress'),flags=flags,
+                note='Advisory only. A current boot journal can be normal while running. Verify service status and pending receipts separately. No restart, installation or recovery authorization.')
+
+
 def soak_summary(row):
     """Evaluate the current broker session only. Never authorize installation."""
     sample=row.get('last_sample') or {}
@@ -1602,6 +1652,8 @@ def main():
     parser.add_argument('--compare-watches',action='store_true',help='two complete watch JSON reports on stdin')
     parser.add_argument('--compare-intervals',action='store_true',help='offline comparison of two compact interval reports on stdin')
     parser.add_argument('--compact',action='store_true')
+    parser.add_argument('--restart-review',action='store_true',
+                        help='read-only rc policy and receipt hints, requires --expect-commit')
     parser.add_argument('--brief',action='store_true',help='short status projection; interval reports unchanged')
     parser.add_argument('--expect-commit',help='exact installed source commit; exit 2 on mismatch')
     parser.add_argument('--interval-seconds',type=int,help='read-only 10–300 second same-session counter comparison')
@@ -1614,6 +1666,10 @@ def main():
     parser.add_argument('--device-window',nargs=3,metavar=('DEVICE','SECONDS','COUNT'),
                         help='offline single-device FreeBSD iostat -x capture from stdin, including boot row')
     args=parser.parse_args()
+    if args.restart_review and (not args.expect_commit or any(
+            v is not None and v is not False for k,v in vars(args).items()
+            if k not in ('restart_review','expect_commit','compact'))):
+        parser.error('Restart review requires --expect-commit and a separate report')
     if args.device_window:
         if any(v is not None and v is not False for k,v in vars(args).items()
                if k not in ('device_window','compact')):
@@ -1666,7 +1722,12 @@ def main():
                              separators=(',',':') if args.compact else None,
                              indent=None if args.compact else 2))
             return 0
-        row=report(compact=args.compact or args.brief)
+        row=report(compact=args.compact or args.brief or args.restart_review)
+        if args.restart_review:
+            row['expected_commit_matches']=row['installed_commit']==args.expect_commit
+            result=restart_review(row,STATE)
+            print(json.dumps(result,sort_keys=True,allow_nan=False,indent=None if args.compact else 2))
+            return 2 if not row['expected_commit_matches'] or row['report_version_matches'] is not True else 0
     except (OSError,ValueError,TypeError,KeyError,RecursionError,OverflowError,subprocess.SubprocessError):
         print(json.dumps(dict(schema=1,error='report_refused')))
         return 2

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc23: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc24: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc23"
+VERSION = "1.21.0-rc24"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -650,7 +650,11 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
                 if collapse_runs and end==right and end<len(text):
                     # Also cover comma-space lists. Only consume identical
                     # complete fields including their trailing delimiter.
-                    token=(' ' if text[end+1:end+2]==' ' else '')+candidate+','
+                    # Bounded indentation handles pretty-printed lists
+                    # without copying an arbitrarily large field prefix.
+                    start=end+1
+                    edge=_XML_SPACE.match(text,start,start+16).end()
+                    token=text[start:edge]+candidate+','
                     if not text.startswith(token,end+1):
                         continue
                     block=token*32

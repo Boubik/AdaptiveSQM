@@ -86,6 +86,7 @@ def measure():
                          cpu_us=round(statistics.median(runs)/1000,3))
     # Repeated references must not hide a distinct target late in the list.
     for name,ids in [('early',[P1,Q1,P2,Q2]+[P1]*20000),
+                     ('indented',[P1,Q1,P2]+['\n    '+P1]*20000+[Q2]),
                      ('spaced',[P1,Q1,P2]+[' '+P1]*20000+[Q2]),
                      ('late',[P1,Q1,P2]+[P1]*20000+[Q2])]:
         data=config(extra='<plugin>'+','.join(ids)+'</plugin>')

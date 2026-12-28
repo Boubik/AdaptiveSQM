@@ -193,6 +193,10 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if (fault in ('third_entry','third_exit') and adapter.window.left==0 and
+                    adapter.window.mixed_matches==2 and link.now%5==0 and not kw.get('paired_exit')):
+                drift=ValueError('third parity drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='third_exit' else drift)
             if (fault in ('dip_pair_entry','dip_pair_exit') and link.now>120 and
                     link.now%5==0 and adapter.window.left==0 and
                     adapter.window.mixed_matches==3 and not kw.get('paired_exit')):

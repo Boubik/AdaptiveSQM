@@ -12,6 +12,30 @@ import adaptive_sqm as sqm
 
 
 class TrialReportTests(unittest.TestCase):
+    def test_restart_review_redacts_policy_and_keeps_unknown_receipts(self):
+        import management
+        row=dict(installed_commit='a'*40,installed_version=sqm.VERSION,report_version=sqm.VERSION,
+                 report_version_matches=True,expected_commit_matches=True,health=dict(state='unknown'),
+                 recovery=dict(readable=True,journal_boot_relation='previous_boot'))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(management,'read_rc',return_value=b'adaptive_sqm_enable="NO"'),patch.object(
+                management,'policy_view',return_value=dict(active=True,auto_apply=True,revision='secret')) as policy:
+            state=Path(tmp)
+            (state/'recovery.json').touch()
+            (state/sqm.RELOAD_RECEIPT).symlink_to('absent')
+            result=trial.restart_review(row,state)
+            self.assertNotIn('secret',str(result))
+            self.assertFalse(result['rc_autostart'])
+            self.assertEqual(result['flags'],['reload_pending','recovery_previous_boot',
+                'explicit_stop_may_save','explicit_stop_may_reload_ipfw'])
+            (state/'install-resume.json').touch()
+            (state/'broker-pending.json').touch()
+            policy.side_effect=ValueError('secret')
+            row.update(expected_commit_matches=False,report_version_matches=False,recovery={})
+            result=trial.restart_review(row,state)
+            self.assertIsNone(result['stop_auto_apply_bound'])
+            self.assertEqual(result['flags'],['report_version_unverified','installed_commit_unverified',
+                'install_resume','broker_pending','reload_pending','recovery_unknown','settings_or_policy_unknown'])
+
     def test_device_window_ignores_boot_and_rejects_mixed_inputs(self):
         from io import BytesIO
         header=b'device r/s w/s kr/s kw/s ms/r ms/w ms/o ms/t qlen %b\n'
@@ -862,7 +886,7 @@ class TrialReportTests(unittest.TestCase):
                 cpu_percent_one_core=3.,samples_per_minute=56.,
                 watch_costs=dict(mean_mbps=[traffic,2],command_calls_per_1000_samples=counts))
         old=report('1.20.0-rc26',600,300,100)
-        new=report('1.21.0-rc23',300,350,50)
+        new=report('1.21.0-rc24',300,350,50)
         def impact(a,b):
             return trial.compare_watches(a,b)['command_impact']
         result=impact(old,new)

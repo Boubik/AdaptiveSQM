@@ -502,6 +502,23 @@ class PublicationTests(unittest.TestCase):
             self.publish(dict(row,sequence=15))
             self.assertEqual((p.last_metrics,p.fallback_samples),(13.1,0),change)
 
+    def test_extended_fallback_only_coalesces_replaceable_metrics(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats.update(state='wan',fallbacks=1)
+        for i in range(120):
+            self.clock=float(i)
+            row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.],
+                       raw_excess_ms=4.,excess_ms=2.)
+            self.publish(row)
+            self.assertLess(self.clock-p.last_metrics,8)
+            self.assertLess(self.clock-p.last_heartbeat,5)
+        self.assertEqual(p.metrics_replacements,17)
+        p.light_stats.update(state='active',recoveries=1)
+        self.clock=119.1
+        self.publish(dict(row,sequence=121))
+        self.assertEqual((p.last_metrics,p.fallback_samples),(119.1,0))
+
     def test_short_steady_burst_wakes_on_third_interval(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)

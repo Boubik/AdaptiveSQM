@@ -656,6 +656,32 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc24 Reboot and mixed load
+
+Use an independent console. Save a final report with the current matching
+checkout before reboot. A foreground or nohup watch cannot span a reboot.
+From RC24 onward the matching source can also show advisory state:
+
+    python3 -B scripts/native_trial_report.py --restart-review --expect-commit `git rev-parse HEAD`
+
+The command reads the local rc fragment and binding, never evaluates shell
+code, and omits policy hashes. A configured Stop can save stable limits and
+reload IPFW. The rc fragment alone cannot prove effective system startup
+settings. Check service status separately. Exit 2 indicates a refused report
+or version/commit mismatch. Exit 0 only describes report completion.
+Review all flags. A current journal can be normal while running.
+If stopped with receipts, investigate with the installed release before
+switching versions. Never delete or replay receipts by hand. In particular,
+follow the boot retirement procedure above for an old-boot journal.
+Repeat stopped native checks and candidate acceptance before installation.
+
+The 450-cycle, one-second pulse=5 simulation issues 57 CLI shaper triplets
+instead of 59 with the same 538 observations. Constant load is unchanged.
+The new paired entry requires two prior mixed matches, the qualified WAN
+path and route evidence under ten seconds old. It consumes no stale credit.
+After 15 matching healthy full observations on WAN fallback, only the GUI
+snapshot may wait eight seconds. Control and heartbeat cadence are unchanged.
+
 ### 1.21.0-rc23 Sustained paired checks
 
 Run `python3 -B scripts/virtual_flow_cost.py` offline. The 260-cycle

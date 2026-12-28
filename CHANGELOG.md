@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc24 — development candidate
+
+- Pair a fresh CLI entry with the third mixed reference after a one-poll dip. Require a recent verified route, expire remaining credit and reject drift at either edge.
+- Stop scanning flow tails on complete Dummynet record boundaries. Preserve validation of the next scheduler and queue. Handle bounded indentation in repeated plugin UUID lists.
+- Reduce disposable GUI updates during extended low-latency WAN fallback. Retain immediate publication on recovery, lost replies and changed limits.
+- Add a read-only restart review with redacted Stop policy, boot relation and pending state hints. No service or boot setting changes.
+
 ## 1.21.0-rc23 — development candidate
 
 - Bring the first sustained full poll forward at extended reference expiry. Pair its indexed CLI counter with verified native endpoints. Retain both shaper observations and reject drift on either edge.
