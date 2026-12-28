@@ -508,7 +508,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=20 else 15 if p.stable_view>=7 else 12 if i>=15 else 10 if i>=9 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=20 else 15 if p.stable_view>=7 else 12 if i>=7 else 10 if i>=3 else 2)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=18 else 12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements

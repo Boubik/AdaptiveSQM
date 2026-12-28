@@ -57,6 +57,10 @@ static int fake_get(int fd,int level,int option,void *buffer,socklen_t *length)
         if (fault==2) --*length;
         if (fault==3) ep->nr^=1;
         if (fault==4) ep->par[5]=65537;
+        if (fault==6) ep->par[2]=-1;
+        if (fault==7) ep->name[8]='x';
+        if (fault==8) ep->oid.id^=1;
+        if (fault==9) ep->par[0]=INT64_MIN;
     }
     return 0;
 }
@@ -67,7 +71,7 @@ static void pair_checks(void)
     assert(asqm_read_fq(1,DN_MAX_ID,out)!=0 && asqm_read_fq(1,2,NULL)!=0);
     assert(opens==0);
     for (fail_at=1;fail_at<=2;++fail_at) {
-        for (fault=0;fault<=5;++fault) {
+        for (fault=0;fault<=9;++fault) {
             opens=reads=closes=0;
             memset(out,0xff,sizeof(out));
             assert((asqm_read_fq(10000,10001,out)==0)==(fault==0));

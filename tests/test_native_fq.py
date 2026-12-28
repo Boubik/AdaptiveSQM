@@ -54,6 +54,7 @@ class FqTests(unittest.TestCase):
         reader=fq.FqReader(lib)
         before=reader.collect((10,20))
         self.assertIs(reader.collect((10,20)),before)
+        self.assertIs(before[0],before[1])
         for i in range(12):
             values[i]=fq.BOUNDS[i%6][1]+1
             with self.assertRaises(ValueError):
@@ -65,6 +66,15 @@ class FqTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             reader.collect((10,20))
         self.assertEqual(lib.asqm_read_fq.call_count,16)
+        self.assertIsNone(reader.local.last)
+        lib.asqm_read_fq.side_effect=read
+        values[:]=ROW+ROW
+        for i in range(6):
+            pos=i+6
+            values[pos]=0 if i==2 else ROW[i]+1
+            pair=reader.collect((10,20))
+            self.assertEqual(pair,(ROW,tuple(values[6:])))
+            values[pos]=ROW[i]
 
     def test_wrapper_and_pair_validation(self):
         lib=Mock()

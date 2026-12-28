@@ -29,13 +29,15 @@ fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6]
         ep->oid.subtype!=DN_SCH_PARAMS || ep->oid.id!=DN_API_VERSION ||
         ep->nr!=id || memcmp(ep->name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
         return -1;
-    /* Kernel FQ-CoDel bounds, integer microseconds and ECN bit. */
-    if (ep->par[0]<1 || ep->par[0]>5000000 ||
-        ep->par[1]<1 || ep->par[1]>100000000 ||
-        ep->par[2]<0 || ep->par[2]>1 ||
-        ep->par[3]<1 || ep->par[3]>9000 ||
-        ep->par[4]<1 || ep->par[4]>20480 ||
-        ep->par[5]<1 || ep->par[5]>65536)
+    /* Unsigned subtraction folds each inclusive range into a single
+     * upper bound. Zero wraps for one-based fields, negatives convert
+     * above the maximum even for INT64_MIN. No signed overflow. */
+    if ((uint64_t)ep->par[0]-1u>=5000000u ||
+        (uint64_t)ep->par[1]-1u>=100000000u ||
+        (uint64_t)ep->par[2]>1u ||
+        (uint64_t)ep->par[3]-1u>=9000u ||
+        (uint64_t)ep->par[4]-1u>=20480u ||
+        (uint64_t)ep->par[5]-1u>=65536u)
         return -1;
     /* Positive bounded values have the same object representation in
      * signed and unsigned 64-bit slots. Avoid a field conversion loop

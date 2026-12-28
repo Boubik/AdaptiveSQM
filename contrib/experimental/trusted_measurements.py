@@ -598,6 +598,17 @@ class Collector:
             adapter.load_streak=0
         renew=0
         mixed_follow=False
+        # A tentative quiet counter may have completed an indexed CLI
+        # sandwich just as traffic rose. Consume its pending WAN check
+        # here, before BOTH fresh transition boundaries. Never promote
+        # the tentative counters to a full sample or forward its RTT.
+        if (native_boundary and self.native_tail and native is adapter and
+                previous_bracketed and counters is not None and adapter.validate is True and
+                adapter.counter.last_bracketed is True and adapter.echo is not None and
+                adapter.native_address and adapter.bounded_routes() is True and
+                adapter.local==adapter.ip and .5<=gap<=2.5):
+            if not adapter.complete_transition_check():
+                return self.reject_load(rates,old)
         mixed_exit=native_boundary and self.transition_ready()
         prior_reference=adapter.window.checked_at if mixed_exit and adapter.window is not None else None
         if not light:

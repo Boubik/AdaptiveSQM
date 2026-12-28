@@ -850,6 +850,16 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(result['commits'],['a'*40,'b'*40])
         self.assertEqual(result['regressions'],[])
         self.assertEqual(result['workload'],'unknown')
+        def memory(n):
+            return dict(a,watch_costs=dict(mean_mbps=[50,2]),resources=dict(
+                supervisor=dict(rss_after_warmup=dict(last_six_median_kib=n))))
+        key='supervisor_rss_last_six_median_kib'
+        self.assertEqual(trial.compare_watches(memory(10000),memory(15000))['regressions'],[key])
+        self.assertEqual(trial.compare_watches(memory(15000),memory(12000))['savings_percent'][key],20)
+        self.assertNotIn(key,trial.compare_watches(a,memory(12000))['delta'])
+        for bad in (False,-1,float('nan')):
+            with self.assertRaises(ValueError):
+                trial.compare_watches(memory(10000),memory(bad))
         def compare(pair):
             return trial.compare_watches(dict(a,watch_costs=dict(mean_mbps=[50,2])),
                                          dict(b,watch_costs=dict(mean_mbps=pair)))

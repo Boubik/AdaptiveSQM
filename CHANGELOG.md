@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc14 — development candidate
+
+- Complete a pending indexed WAN check before a discarded rising transition. Preserve the independent counter timestamp and both live boundaries.
+- Bound FQ-CoDel parameters in unsigned arithmetic, share identical immutable rows and retire a failed standalone decode. Reuse validation only for identical integer tuples.
+- Coalesce mild healthy GUI snapshots earlier. Compare final six-hour broker and supervisor RSS medians when available.
+- Add crossing tests for gateway, interface index and exit shaper drift, plus malformed C replies and numeric ID aliases.
+
 ## 1.21.0-rc13 — development candidate
 
 - Align mature mixed IPFW checks with discarded transitions and count unchecked route entries after qualified parity. Keep independent kernel observations on both boundaries.

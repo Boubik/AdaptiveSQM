@@ -656,6 +656,26 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc14 Rising traffic during counter parity
+
+Keep the installed RC26 and its matching report source unchanged during a live trial. Run the new offline replays on a separate development machine. Before any switch, repeat stopped acceptance, WAN and combined Dummynet parity on the actual FreeBSD host. No new write authority or opt-in is introduced.
+
+A spike can arrive on the exact sample that reads the indexed CLI counter between two direct reads. On a qualified sparse path with a matching echo source, complete the pending WAN verification before both independent transition observations. Reject a changed gateway, index or shaper and re-prime. Keep the discarded interval out of the controller. A successful telemetry comparison may now supply its original counter reference time to the same adapter. The counter endpoint enforces the original read and time limits. Adapter-only gaps can exceed ten seconds across strict polls without authorizing an expired direct sample.
+
+Run python3 -B scripts/virtual_flow_cost.py. The replay counts each strict route identity as one modeled ifconfig call, plus actual adapter references. The netstat column covers the adapter only. Shaper triplets include full CLI snapshots and independent paired comparisons.
+
+| Synthetic cycles | IPFW triplets RC13 → RC14 | Route | Modeled ifconfig | Adapter netstat | Frames in both |
+| --- | --- | --- | --- | --- | --- |
+| 600, pulse 12 | 171 → 70 | 393 → 189 | 131 → 63 | 97 → 80 | 552 |
+| 1000, irregular | 101 → 68 | 276 → 210 | 91 → 70 | 122 → 121 | 935 |
+| 650, sustained | 54 → 54 | 171 → 171 | 57 → 57 | 67 → 67 | 649 |
+
+Both directions are still read from the kernel every time. The fast batch path can reuse validation of the identical built-in tuple objects. It compares all 26 native words and checks current rates. Run scripts/virtual_inventory_cost.py for a synthetic wrapper benchmark without kernel work.
+
+Run python3 -B scripts/virtual_publication_soak.py --hours 24 --recoveries. Under uninterrupted mild telemetry, GUI spacing reaches ten seconds after four matching observations and twelve after eight. Loss, latency spikes and transitions still wake publication. The recovery replay reduced metrics replacements from 6744 to 6672 and heartbeat refreshes from 5735 to 5615 with 1296 minutes archived. These counts do not measure physical device writes.
+
+For complete comparable watches, compare_watches also flags a final six-hour RSS median increase above both 4096 KiB and 15 percent per role. Missing older fields remain unknown. Compare the workload and full measurement mix before interpreting a change.
+
 ### 1.21.0-rc13 Mixed reference timing and resource watch
 
 Run python3 -B scripts/virtual_flow_cost.py offline. A mixed entry already discarded at a transition can advance a CLI comparison after three mixed matches. This consumes the remaining read budget. A fresh comparison is required to renew it. Only a primed bounded route window after four matches may exclude the successful CLI reference itself from the unchecked entry count. Time limits, write validation and fallback remain in force.

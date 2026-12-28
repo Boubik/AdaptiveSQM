@@ -611,8 +611,8 @@ def selected_queues(live):
 
 
 def valid_pair(pair):
-    return (type(pair) is tuple and len(pair)==2 and pair[0]!=pair[1] and
-            type(pair[0]) is int and type(pair[1]) is int and
+    return (type(pair) is tuple and len(pair)==2 and
+            type(pair[0]) is int and type(pair[1]) is int and pair[0]!=pair[1] and
             1<=pair[0]<=65535 and 1<=pair[1]<=65535)
 
 
@@ -664,6 +664,14 @@ def fq_parameters(live):
     return tuple(rows)
 
 
+def _fq_pair(words):
+    # Only for the two private uint64 ctypes buffers. Equality compares
+    # every parameter including ECN. Share only immutable validated rows.
+    left,right=words[:6],words[6:]
+    first=fq_checked(left)
+    return first,first if right==left else fq_checked(right)
+
+
 class FqReader:
     def __init__(self,library):
         self.library=library
@@ -685,17 +693,21 @@ class FqReader:
         local=self.local
         if not hasattr(local,'out'):
             local.out=(ctypes.c_uint64*12)()
-            local.view=memoryview(local.out).cast("B")
+            local.view=memoryview(local.out).cast("B").cast("Q")
             local.last=None
         out=local.out
-        if self.read(ids[0],ids[1],out)!=0:
-            raise ValueError('Native FQ-CoDel read refused')
-        last=local.last
-        if last is not None and local.view==last[0]:
-            return last[1]
-        rows=fq_checked(out[:6]),fq_checked(out[6:])
-        local.last=(bytes(local.view),rows)
-        return rows
+        try:
+            if self.read(ids[0],ids[1],out)!=0:
+                raise ValueError('Native FQ-CoDel read refused')
+            last=local.last
+            if last is not None and local.view==last[0]:
+                return last[1]
+            rows=_fq_pair(out)
+            local.last=(memoryview(bytes(local.view)).cast("Q"),rows)
+            return rows
+        except (ValueError,OSError):
+            local.last=None
+            raise
 
 
 def queue_parameters(live):
@@ -747,12 +759,14 @@ class ShaperReader:
         self.read.restype=ctypes.c_int
 
     def collect(self,ids,queues,*,_pair_only=False):
-        if not valid_pair(ids) or not valid_pair(queues):
-            raise ValueError('Invalid selected shaper')
+        # Only object identity can prove these exact immutable tuples
+        # of built-in ints passed validation before. Equal floats, bools
+        # and subclasses must still be rejected before any kernel call.
+        call=getattr(self.local,'call',None) if self.batch else None
+        if call is None or call[0] is not ids or call[1] is not queues:
+            if not valid_pair(ids) or not valid_pair(queues):
+                raise ValueError('Invalid selected shaper')
         if self.batch:
-            # Reuse only validated immutable arguments and thread-local
-            # output addresses. Every call still reads the kernel.
-            call=getattr(self.local,'call',None)
             if call is None or call[0]!=ids or call[1]!=queues:
                 # ctypes releases the GIL during kernel reads. Never share scratch.
                 scratch=getattr(self.local,'scratch',None)
@@ -799,7 +813,7 @@ class ShaperReader:
             # another bytes object on every poll. Only cache frozen bytes.
             if previous is None or previous[0]!=block:
                 queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
-                fq=(fq_checked(extra[0][:6]),fq_checked(extra[0][6:]))
+                fq=_fq_pair(extra[0])
                 frozen=memoryview(bytes(block)).cast("Q")
             else:
                 frozen,queues,fq,pair=previous
@@ -857,6 +871,13 @@ class ShaperGuard:
         down,up=live[1]
         if observed!=(round(down*1000000),round(up*1000000)):
             raise ValueError('Native bandwidth differs from verified rate')
+        # No tuple allocation for identical immutable projections.
+        # The kernel calls and bandwidth comparison always precede this.
+        anchor=self.anchor
+        if (anchor is not None and not reference and type(self.shaper) is BatchReader
+                and self.fq is None and live[0]==anchor[0] and live[2] is anchor[1]
+                and queues is anchor[2] and fq is anchor[3]):
+            return
         key=(live[0],live[2],queues,fq)
         if self.anchor is not None and key!=self.anchor:
             raise ValueError('Native scheduler or queue drift')

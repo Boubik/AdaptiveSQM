@@ -1360,6 +1360,14 @@ def compare_watches(first,second):
                 for field in ('p95_kib','peak','median_kib'):
                     if field in rss:
                         values[role+'_rss_'+('peak_kib' if field=='peak' else field)]=rss[field]
+            if 'rss_after_warmup' in resource:
+                warm=resource['rss_after_warmup']
+                if type(warm) is not dict:
+                    raise ValueError('Invalid RSS trend')
+                for edge in ('first','last'):
+                    field=edge+'_six_median_kib'
+                    if field in warm:
+                        values[role+'_rss_'+field]=warm[field]
         for direction,suffix in (('input','_inblock'),('output','_oublock')):
             field=direction+'_ops_per_1000_by_role'
             if field in costs:
@@ -1438,6 +1446,11 @@ def compare_watches(first,second):
         if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
             regressions.append(key)
     if workload=='similar':
+        # Flag multi-hour shifts separately from instantaneous peaks.
+        for role in ('broker','supervisor'):
+            key=role+'_rss_last_six_median_kib'
+            if key in a and key in b and b[key]-a[key]>max(4096,.15*a[key]):
+                regressions.append(key)
         # Only paired counters on comparable workloads. Avoid raising
         # review on small absolute fluctuations or absent adapter data.
         # A drop in one sink can hide a regression in another. Keep
@@ -1472,6 +1485,7 @@ def compare_watches(first,second):
               'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour',
               'broker_bytes_per_sample','output_blocks_per_1000_samples',
               'broker_rss_p95_kib','supervisor_rss_p95_kib',
+              'broker_rss_last_six_median_kib','supervisor_rss_last_six_median_kib',
               'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')+tuple(
                   name+suffix for name in COMMANDS for suffix in ('_calls_per_minute','_calls_per_1000_samples'))
              +tuple(name+'_mib_per_hour' for name in sqm.WRITE_BYTES)

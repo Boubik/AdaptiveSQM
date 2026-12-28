@@ -607,6 +607,13 @@ class Light:
                 now-self.route_reference<share_budget and self.entry_count<share_budget-1)
         if not self.load_route(reference and not shared,telemetry=True):
             return False
+        # A completed indexed sandwich with verified WAN identity is
+        # independent counter evidence even when traffic rose mid-poll.
+        # Preserve its original monotonic start. The endpoint still limits
+        # both direct read count and elapsed time across mode switches.
+        if bounded and self.counter.last_parity_at is not None:
+            self.reference_at=self.counter.last_parity_at
+            self.since_reference=0
         if reference:
             self.light_verified=min(2,self.light_verified+1)
             self.light_reference_at=self.route_reference if shared else now
@@ -615,6 +622,12 @@ class Light:
             self.light_since_reference=0
         else:
             self.light_since_reference+=1
+        return True
+
+    def complete_transition_check(self):
+        if not self.verify_light_path():
+            return False
+        self.validate=False
         return True
 
     def begin_load(self,minimum,now):

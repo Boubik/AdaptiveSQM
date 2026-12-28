@@ -436,13 +436,27 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(failed['fallbacks'],1)
                 self.assertEqual(failed['frames']+failed['discarded'],750)
 
+    def test_crossing_counter_parity_keeps_both_boundaries(self):
+        from virtual_flow_cost import periodic
+        row=periodic(600,pulse=12)
+        self.assertEqual((row['observations'],row['frames'],row['discarded']),(363,552,48))
+        self.assertEqual(row['fallbacks'],0)
+        for key,budget in dict(cli_triplets=70,modeled_ifconfig=63,adapter_netstat=80,
+                               route_commands=189,max_cli_gap=30,max_counter_gap=11).items():
+            self.assertLessEqual(row[key],budget,key)
+        for fault in ('cross_gateway','cross_shaper','cross_index'):
+            with self.subTest(fault=fault):
+                failed=periodic(250,pulse=12,fault=fault)
+                self.assertEqual(failed['fallbacks'],1)
+                self.assertEqual(failed['frames']+failed['discarded'],250)
+
     def test_irregular_load_keeps_independent_checks(self):
         from virtual_flow_cost import periodic
         row=periodic(1000,pulse=(11,16,12,17,20,13))
         self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(935,65,0))
         self.assertEqual((row['observations'],row['route_observations']),(487,684))
-        self.assertLessEqual(row['cli_triplets'],101)
-        self.assertLessEqual(row['route_commands'],276)
+        self.assertLessEqual(row['cli_triplets'],68)
+        self.assertLessEqual(row['route_commands'],210)
         self.assertLessEqual(row['max_cli_gap'],30)
 
     def test_repeated_short_bursts_keep_frames_and_detect_drift(self):
@@ -772,6 +786,13 @@ class BatchTests(unittest.TestCase):
         for ids,queues in [((10,20),(100,200)),((10,20),(101,200)),((20,10),(101,200))]:
             reader.collect(ids,queues)
             self.assertEqual(seen[-1],ids+queues)
+            class Alias(tuple):
+                pass
+            for pair in ((float(ids[0]),ids[1]),Alias(ids),list(ids)):
+                with self.assertRaises(ValueError):
+                    reader.collect(pair,queues)
+            with self.assertRaises(ValueError):
+                reader.collect(ids,(queues[0],float(queues[1])))
         with self.assertRaises(ValueError):
             reader.collect(ids,queues)
         with self.assertRaises(ValueError):

@@ -654,9 +654,8 @@ class Publisher:
 
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
-        if self.mild_samples>=16:
-            return 12
-        return 10 if self.mild_samples>=10 else 6
+        # Called only after four consecutive matching healthy observations.
+        return 12 if self.mild_samples>=8 else 10
 
     def progress(self):
         self.selected()
