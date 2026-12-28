@@ -843,6 +843,8 @@ class TrialReportTests(unittest.TestCase):
         end=dict(row,outcome='recovered',ts='2026-12-27T18:00:49+00:00')
         stats=trial.fallback_summary([row,end,row,dict(event='isolated_rate_bounds'),end,row])
         self.assertEqual(stats['unmatched_recoveries'],1)
+        self.assertEqual(stats['last_paired_recovery'],dict(transport=dict(seconds=49,recovered_at=end['ts'])))
+        self.assertEqual(out['last_paired_recovery'],{})
         self.assertEqual(stats['timing']['transport'],dict(paired=1,unpaired=2,total_seconds=49,longest_seconds=49))
         reverse=trial.fallback_summary([dict(end,outcome='fallback'),dict(row,outcome='recovered')])
         self.assertIsNone(reverse['timing']['transport']['longest_seconds'])
@@ -860,7 +862,7 @@ class TrialReportTests(unittest.TestCase):
                 cpu_percent_one_core=3.,samples_per_minute=56.,
                 watch_costs=dict(mean_mbps=[traffic,2],command_calls_per_1000_samples=counts))
         old=report('1.20.0-rc26',600,300,100)
-        new=report('1.21.0-rc21',300,350,50)
+        new=report('1.21.0-rc22',300,350,50)
         def impact(a,b):
             return trial.compare_watches(a,b)['command_impact']
         result=impact(old,new)

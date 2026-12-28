@@ -12,7 +12,7 @@ from unittest.mock import Mock
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'contrib/experimental')]
 from test_setup import config,Q1,P1,Q2,P2
-from test_native_combined import QUEUE_ROW,ROW
+from test_native_combined import QUEUE_ROW,ROW,LIVE
 from test_native_fq import LIVE as FQ_LIVE
 import native_counter_source as native
 import adaptive_sqm as sqm
@@ -49,6 +49,10 @@ def measure():
     runs=timeit.repeat(hot_read,number=20000,repeat=7,timer=time.process_time)
     result['warm_dummynet']=dict(cpu_us=round(statistics.median(runs)*50,3),
                                  retained_bytes=retained,peak_bytes=peak)
+    guard=native.ShaperGuard(reader,None)
+    guard.check(LIVE,True)
+    runs=timeit.repeat(lambda:guard.check(LIVE,False),number=10000,repeat=7,timer=time.process_time)
+    result['verified_dummynet_us']=round(statistics.median(runs)*100,3)
     # Exercise exact CLI parsing and warm pair decoding independently.
     # No socket or kernel wait is included in these CPU observations.
     def fq_read(a,b,out):

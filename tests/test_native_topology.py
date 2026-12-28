@@ -180,6 +180,14 @@ class TopologyTests(unittest.TestCase):
             loaded=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
             combined(busy,loaded,0)
             # A matching last lane cannot authorize a damaged earlier lane.
+            # Exit via either lane of the final pair, including a real
+            # second object and a truncated or wrong-length flow.
+            for count in (1,3,5,7,15,31,63,255):
+                prefix=[flow]*count
+                combined(dump(3,a+prefix+b),dump(2,[fs(100,10)]+prefix+[fs(200,20)]),0)
+                bad=prefix+[record(8,bytes(7))]
+                combined(dump(3,a+bad+b),good_q,-1)
+                combined(good_s,dump(2,[fs(100,10)]+bad+[fs(200,20)]),-1)
             for pos in range(7):
                 group8=[flow]*8
                 group8[pos]=record(8,bytes(7))

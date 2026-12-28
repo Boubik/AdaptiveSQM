@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc22 One-second traffic dips and WAN fallback
+
+Run `python3 -B scripts/virtual_flow_cost.py` and inspect `dip_cost`. In 450 simulated cycles with a one-second step and a five-cycle traffic pattern, IPFW reference triplets fall from 65 to 59 relative to RC21. Both runs keep 538 shaper observations and 449 controller frames. Constant load at the same cadence retains the existing 38 triplets over 450 cycles. This optimization does not extend an age or read limit. An ineligible budget is discarded before taking a fresh independent reference. Either edge can reject the sample.
+
+The `verified_dummynet_us` figure in `scripts/virtual_inventory_cost.py` includes the Python guard with simulated batch I/O. Run FreeBSD parity checks in a stopped lab before adopting a build. A corrupt second scheduler reply must fail the complete batch. Current rates, queue settings and both FQ-CoDel records remain independently checked.
+
+During WAN fallback, three consecutive unchanged healthy full observations can space replaceable dashboard metrics to five seconds. Loss, elevated latency, state changes and recovery wake publication. The controller, heartbeat and archive cadence are independent. In `python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries`, 1,008 synthetic recoveries yield 38,304 metrics replacements versus 42,336 in RC21 with the same 9,072 archived minutes. Simulated metrics payload falls from 67,285,367 to 60,842,919 bytes. This stress profile does not measure SSD writes or predict savings during healthy operation.
+
+Inspect `fallback_history.last_paired_recovery` for the latest unambiguous recovery timestamp and duration per cause. The bounded log can span sessions. Unmatched events cannot establish current health or outage duration.
+
 ### 1.21.0-rc21 Slower sustained load
 
 The 30-second reference deadline can arrive before sixteen successful load exits. With bounded native routing, a renewable shaper, native addresses and anchored echo, a scheduled full poll can pair a new CLI reference with native reads after 12–15 exits. The count survives only a successful qualifying poll. Forced checks, writer validation and the recovery journal remain independent. A name change within the route batch invalidates it even if the interface index stays constant.

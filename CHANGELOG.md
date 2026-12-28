@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc22 — development candidate
+
+- Renew a mature mixed IPFW reference on the entry after a short traffic dip if the previous budget cannot cover both edges. Require independent CLI parity, both native reads and all existing write checks.
+- Consume odd Dummynet flow tails without re-reading the first mismatching header. Reuse the rate conversion of an immutable verified CLI pair while checking every new native result. Test invalid FQ-CoDel replies on the second scheduler.
+- Retain the proven prefix when a locked same-size XML comparison first differs near EOF. Reject short or growing suffixes.
+- Coalesce repeated healthy WAN fallback snapshots and expose the last paired recovery by reason in the bounded report. Retain the recovery journal on WAN interruption during archive.
+
 ## 1.21.0-rc21 — development candidate
 
 - Preserve a qualified run of 12–15 consecutive load exits across a mandatory full poll on slower links. Pair the independent IPFW reference with fresh native observations and discard failed boundaries.

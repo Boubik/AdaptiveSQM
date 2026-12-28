@@ -204,6 +204,7 @@ def fallback_summary(events):
     transports={}
     phases={}
     durations={}
+    last_pair={}
     pending={}
     unmatched=0
     for event in events:
@@ -226,6 +227,7 @@ def fallback_summary(events):
                 continue
             seconds=(stamp-start).total_seconds()
             durations.setdefault(reason,[]).append(seconds)
+            last_pair[reason]=dict(seconds=round(seconds,3),recovered_at=safe['ts'])
             continue
         # A second start without an end makes the original interval ambiguous.
         pending[reason]=stamp if reason not in pending else None
@@ -241,7 +243,7 @@ def fallback_summary(events):
         timing[reason]=dict(paired=len(samples),unpaired=count-len(samples),
             total_seconds=round(sum(samples),3) if samples else None,
             longest_seconds=round(max(samples),3) if samples else None)
-    return dict(counts=reasons,transport_kinds=transports,transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
+    return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
                 scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 

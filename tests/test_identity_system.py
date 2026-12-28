@@ -32,6 +32,31 @@ class SystemIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.read_fixed(path,compare=old)
 
+    def test_late_revision_no_rewind_and_short_suffix_rejected(self):
+        from unittest.mock import MagicMock
+        chunk=48*1024
+        old=b'x'*(20*chunk+123)
+        changed=old[:19*chunk]+b'y'+old[19*chunk+1:-1]+b'z'
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'cfg'
+            path.write_bytes(changed)
+            opened=s.os.fdopen
+            for trim in (0,2):
+                def checked(fd,*args,**kwargs):
+                    stream=opened(fd,*args,**kwargs)
+                    wrapped=MagicMock(wraps=stream)
+                    wrapped.__enter__.return_value=wrapped
+                    wrapped.__exit__.side_effect=stream.__exit__
+                    wrapped.seek.side_effect=AssertionError('unexpected rewind')
+                    wrapped.read.side_effect=lambda n:stream.read(n-trim)
+                    return wrapped
+                with patch.object(s.os,'fdopen',side_effect=checked):
+                    if trim:
+                        with self.assertRaises(s.IdentitySourceError):
+                            s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)
+                    else:
+                        self.assertEqual(s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)[1],changed)
+
     def test_short_comparison_read_refuses_prior_bytes(self):
         from unittest.mock import MagicMock
         with tempfile.TemporaryDirectory() as directory:

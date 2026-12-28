@@ -323,7 +323,7 @@ class CombinedTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         dip=periodic(450,pulse=5)
         self.assertEqual((dip['frames'],dip['observations'],dip['fallbacks']),(449,538,0))
-        self.assertLessEqual(dip['cli_triplets'],65)
+        self.assertLessEqual(dip['cli_triplets'],59)
         self.assertLessEqual(dip['max_cli_gap'],30)
         for cause,pulse in (('periodic_index',0),('dip_shaper',5)):
             row=periodic(450,pulse=pulse,fault=cause)
@@ -960,6 +960,11 @@ class BatchTests(unittest.TestCase):
         with patch.object(source,'fq_parameters',wraps=source.fq_parameters) as parse:
             guard.check(LIVE,True)
             self.assertEqual(guard.selected_pair,(1000,2000))
+            mutable=list(LIVE[1])
+            guard.check((LIVE[0],mutable,LIVE[2]),False)
+            mutable[1]+=1
+            with self.assertRaisesRegex(ValueError,'bandwidth'):
+                guard.check((LIVE[0],mutable,LIVE[2]),False)
             changed=(LIVE[2][0],(TEXT,'2001',UP,LIVE[2][1][3]))
             with self.assertRaisesRegex(ValueError,'drift'):
                 guard.check((*LIVE[:2],changed),False)
@@ -1070,6 +1075,9 @@ static int query(int fd,void *data,socklen_t *len) {
         if(reads==4 && fail_at==11) ep->par[5]=65537;
         if(reads==4 && fail_at==12) --*len;
         if(reads==4 && fail_at==13) ep->par[2]=0;
+        if(reads==4 && fail_at==14) ep->name[8]='x';
+        if(reads==4 && fail_at==15) ep->oid.subtype=0;
+        if(reads==4 && fail_at==16) ep->par[0]=INT64_MIN;
     }
     return 0;
 }
@@ -1127,7 +1135,7 @@ static int query(int fd,void *data,socklen_t *len) {
             different=reader.collect((10,20),(100,200))[2]
             self.assertEqual((different[0][3],different[1][3]),(1492,1500))
             value('fail_at').value=0
-            for fault,queries in ((9,1),(10,2),(11,4),(12,4)):
+            for fault,queries in ((9,1),(10,2),(11,4),(12,4),(14,4),(15,4),(16,4)):
                 value('fail_at').value=fault
                 self.assertEqual(reader.read(10,20,100,200,*buffers,scratch,len(scratch)),-1)
                 self.assertEqual(value('reads').value,queries)

@@ -704,14 +704,15 @@ class Collector:
                     w=adapter.window
                     if w.left>=2 and adapter.anchored_shaper():
                         fast_entry=True
-                    # A one-poll dip can exhaust the last read just before
-                    # this entry. Pair the compulsory CLI triplet here.
-                    # Zero credit forces a fresh reference in observe().
-                    # Never borrow an old entry or skip the exit check.
-                    elif (w.left==0 and adapter.renewable_shaper() and
+                    # Short budget or stale anchor after a one-poll dip.
+                    # Pair an independent CLI triplet with the new entry.
+                    elif (adapter.renewable_shaper() and
                           adapter.burst_window(start) is True and
                           adapter.echo is not None and adapter.local==adapter.ip and
                           (adapter.recovery is None or adapter.recovery.stage is None)):
+                        # Retire remaining credit. observe() must establish
+                        # parity before either edge can use the new epoch.
+                        w.left=0
                         fast_entry=True
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on

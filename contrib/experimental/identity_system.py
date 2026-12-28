@@ -121,9 +121,20 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
                 if stream.readinto(block)!=len(block):
                     raise IdentitySourceError('source_changed')
                 if not compare.startswith(block,offset):
+                    # Late XML change. The locked prefix was compared byte
+                    # for byte. Keep the differing block and read only the
+                    # bounded suffix. Early changes still use a single read
+                    # to avoid allocating a second large copy of the file.
+                    tail=remaining-len(block)
+                    if offset and tail<=chunk:
+                        suffix=stream.read(tail+1)
+                        if len(suffix)!=tail:
+                            raise IdentitySourceError('source_changed')
+                        data=b''.join((memoryview(compare)[:offset],block,suffix))
+                    else:
+                        stream.seek(0)
+                        data=stream.read(st.st_size+1)
                     del block
-                    stream.seek(0)
-                    data=stream.read(st.st_size+1)
                     break
             else:
                 if stream.read(1):
@@ -284,7 +295,7 @@ def _revision_span(data):
         if depth==2:
             seen+=1
             index=parser.CurrentByteIndex
-            if seen!=1 or data[index:index+10]!=b'<revision>':
+            if seen!=1 or not data.startswith(b'<revision>',index):
                 refuse()
             span.append(index+10)
             parser.CharacterDataHandler=text
@@ -298,7 +309,7 @@ def _revision_span(data):
         nonlocal depth,revision
         if revision and depth==2:
             index=parser.CurrentByteIndex
-            if data[index:index+11]!=b'</revision>' or fields!={'time','username','description'}:
+            if not data.startswith(b'</revision>',index) or fields!={'time','username','description'}:
                 refuse()
             span.append(index)
             parser.CharacterDataHandler=None

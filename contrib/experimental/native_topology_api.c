@@ -183,8 +183,22 @@ tail2:
             uint32_t a,b;
             memcpy(&a,buf+off,sizeof(a));
             memcpy(&b,buf+off+stride,sizeof(b));
-            if (!(((a^expected)|(b^expected))&mask))
-                off+=2*stride;
+            /* Consume the verified prefix once. A queue or scheduler
+             * after an odd run belongs to the outer decoder. */
+            if ((a^expected)&mask) {
+                if (buf[off+offsetof(struct dn_id,type)]==DN_FLOW)
+                    return -1;
+                *offset=off;
+                return 0;
+            }
+            off+=stride;
+            if ((b^expected)&mask) {
+                if (buf[off+offsetof(struct dn_id,type)]==DN_FLOW)
+                    return -1;
+                *offset=off;
+                return 0;
+            }
+            off+=stride;
         }
         while (len-off>=sizeof(struct dn_id)) {
             uint32_t word;

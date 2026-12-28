@@ -244,6 +244,17 @@ class ResetTests(unittest.TestCase):
             runtime.archive_reset(self.backend,obs,Mock(side_effect=[obs,None]))
         self.assertTrue(self.backend.path.exists())
 
+    def test_wan_interrupt_after_reload_archive_preserves_receipt(self):
+        obs=self.observation()
+        before=self.backend.path.read_bytes()
+        read=Mock(side_effect=[obs,sqm.WANInterrupted('fixture','route_check_failed')])
+        with patch.object(sqm,'write_rate') as write,self.assertRaises(sqm.WANInterrupted):
+            runtime.archive_reset(self.backend,obs,read)
+        write.assert_not_called()
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(self.backend.path.read_bytes(),before)
+        self.assertTrue((self.state/'last-reload-recovery.json').exists())
+
     def test_foreign_archive_not_overwritten(self):
         obs=self.observation()
         path=self.state/'last-reload-recovery.json'

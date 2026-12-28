@@ -860,6 +860,7 @@ class ShaperGuard:
         self.shaper,self.fq=shaper,fq
         self.anchor=None
         self.selected_pair=None
+        self.rate_key=None
 
     def check(self,live,reference):
         if type(self.shaper) is BatchReader and self.fq is None:
@@ -886,8 +887,16 @@ class ShaperGuard:
                 rates,queues=result
                 fq=self.fq.collect(live[0])
             observed=tuple(rates['bps'])
-        down,up=live[1]
-        if observed!=(round(down*1000000),round(up*1000000)):
+        # Only cache conversion of the exact immutable CLI rate tuple.
+        # The new native bps pair must compare equal on every invocation.
+        cached=self.rate_key
+        cli_rates=live[1]
+        if cached is not None and cached[0] is cli_rates:
+            expected=cached[1]
+        else:
+            down,up=cli_rates
+            expected=(round(down*1000000),round(up*1000000))
+        if observed!=expected:
             raise ValueError('Native bandwidth differs from verified rate')
         # No tuple allocation for identical immutable projections.
         # The kernel calls and bandwidth comparison always precede this.
@@ -903,13 +912,14 @@ class ShaperGuard:
             # The batch anchor contains immutable tuples of exact strings
             # and checked integers. Identical CLI text has the same parse.
             # Both rates and all native fields were checked again above.
-            if self.anchor is not None and type(self.shaper) is BatchReader and self.fq is None:
-                self.anchor=key  # bind to the just-checked immutable tuple
-                return
-            if fq!=fq_parameters(live) or tuple(v[:6] for v in queues)!=queue_parameters(live):
-                raise ValueError('Native shaper parity failed')
+            batch=type(self.shaper) is BatchReader and self.fq is None
+            if self.anchor is None or not batch:
+                if fq!=fq_parameters(live) or tuple(v[:6] for v in queues)!=queue_parameters(live):
+                    raise ValueError('Native shaper parity failed')
             self.anchor=key
-            if type(self.shaper) is BatchReader and self.fq is None:
+            if batch:
                 self.selected_pair=selected
+                if type(cli_rates) is tuple and all(type(v) in (float,int) for v in cli_rates):
+                    self.rate_key=(cli_rates,expected)
         elif self.anchor is None:
             raise ValueError('Missing shaper reference')

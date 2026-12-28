@@ -473,6 +473,35 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
 
+    def test_wan_fallback_spacing_and_urgent_publication(self):
+        for change in ('loss','latency','recovered','retry','baseline','class'):
+            self.clock=0.
+            p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            p.light_stats.update(state='wan',fallbacks=1)
+            for i in range(14):
+                self.clock=float(i)
+                row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.],
+                           raw_excess_ms=4.,excess_ms=2.)
+                self.publish(row)
+                self.assertLess(self.clock-p.last_metrics,5)
+            self.assertEqual((p.metrics_replacements,p.last_metrics),(4,12.))
+            if change=='loss':
+                row.update(probe_quality=False,probe_replies_ms=[None,11.,12.])
+            elif change=='latency':
+                row.update(raw_excess_ms=10.)
+            elif change=='recovered':
+                p.light_stats.update(state='active',recoveries=1)
+            elif change=='retry':
+                p.light_stats.update(fallbacks=2)
+            elif change=='baseline':
+                row.update(baseline_ready=False)
+            else:
+                row.update(full_observation=False)
+            self.clock=13.1
+            self.publish(dict(row,sequence=15))
+            self.assertEqual((p.last_metrics,p.fallback_samples),(13.1,0),change)
+
     def test_short_steady_burst_wakes_on_third_interval(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)

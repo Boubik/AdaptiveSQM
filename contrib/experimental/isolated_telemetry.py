@@ -227,7 +227,7 @@ class Publisher:
         self.profile=profile
         self.clock=clock
         self.projector=Projection()
-        self.stable_view=0
+        self.fallback_samples=self.stable_view=0
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.resource_point=None
@@ -354,12 +354,20 @@ class Publisher:
         same_view=view_state==self.last_metrics_state
         # Stable full measurements remain at control cadence. Coalesce only
         # disposable GUI output, and wake immediately on leaving this state.
-        steady=(self.metrics_interval==2 and healthy and row['probe_quality'] and
+        settled=(self.metrics_interval==2 and healthy and row['probe_quality'] and
                 row['baseline_ready'] and row.get('full_observation') is True and
-                self.light_stats['state']=='active' and not row['committed'] and
+                not row['committed'] and
                 not row['gain_confirmed'] and same_view and
                 row['raw_excess_ms'] is not None and row['raw_excess_ms']<10 and
                 row['excess_ms'] is not None and row['excess_ms']<5)
+        steady=settled and self.light_stats['state']=='active'
+        # Keep the first fallback and every recovery visible immediately.
+        # Only repeated low-delay CLI samples can share a five-second view.
+        fallback=settled and self.light_stats['state']=='wan' and self.light_stats['fallbacks']>0
+        wake=wake or (self.fallback_samples>=3 and not fallback)
+        self.fallback_samples=min(3,self.fallback_samples+1) if fallback else 0
+        if self.fallback_samples==3:
+            interval=5
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:
@@ -591,7 +599,7 @@ class Publisher:
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
-            self.stable_view=0
+            self.fallback_samples=self.stable_view=0
             self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
             self.last_metrics=-math.inf
         else:
@@ -637,7 +645,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
-        self.stable_view=0
+        self.fallback_samples=self.stable_view=0
         self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None
