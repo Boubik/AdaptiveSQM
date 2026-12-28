@@ -485,6 +485,18 @@ class SystemIdentityTests(unittest.TestCase):
             self.assertEqual(read.call_count,4)
             self.assertTrue(all(not c.kwargs.get('account_snapshot') for c in read.call_args_list))
 
+    def test_cached_local_group_additions_never_escape(self):
+        system=s.System(configuration_scope=lambda b:('a'*64,{}))
+        with patch.object(s.os.path,'lexists',return_value=False), patch.object(
+                s,'read_fixed',return_value=b'fixture'), patch.object(
+                s,'local_records',return_value=([],[('local',4,['member'])])), patch.object(
+                s,'read_config',return_value=b'<opnsense><system/></opnsense>'), patch.object(
+                s.identity,'system_records',return_value=([],[('nss',5,[])],None)):
+            for _ in range(3):
+                groups=system.records()[1]
+                self.assertEqual(groups[-1],('local',4,['member']))
+                groups[-1][2].clear()
+
     def test_account_snapshot_changed_stamp_invalidates_nss_before_retry(self):
         data=b'<opnsense><system/></opnsense>'
         system=s.System(configuration_scope=lambda b:('a'*64,{}))

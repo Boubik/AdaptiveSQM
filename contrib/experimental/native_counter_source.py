@@ -296,8 +296,7 @@ class RouteReader:
         self.lookup.argtypes=[ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint32),
                              ctypes.POINTER(ctypes.c_uint8),ctypes.POINTER(ctypes.c_uint8)]
         self.lookup.restype=ctypes.c_int
-        self._targets=None
-        self._decoded_key=None
+        self._route_local=threading.local()
         self.batch=library.asqm_route_batch
         self.batch.argtypes=self.lookup.argtypes
         self.batch.restype=ctypes.c_int
@@ -322,40 +321,45 @@ class RouteReader:
         return name,str(ipaddress.IPv4Address(bytes(gw))) if has.value else '',index.value
 
     def collect_set(self,targets):
-        if (targets is not self._targets or targets is None) and (
-                type(targets) is not tuple or len(targets)!=3 or
-                any(type(v) is not str for v in targets) or len(set(targets))!=3):
-            raise ValueError('Invalid route set')
-        # Reuse only canonical input bytes. Kernel outputs are always new.
-        if self._targets!=targets:
+        # ctypes releases the GIL. Each calling thread owns one bounded
+        # input/output set and its last fully validated immutable rendering.
+        state=self._route_local
+        if targets is None or targets is not getattr(state,'targets',None):
+            if (type(targets) is not tuple or len(targets)!=3 or
+                    any(type(v) is not str for v in targets) or len(set(targets))!=3):
+                raise ValueError('Invalid route set')
             addresses=tuple(ipaddress.IPv4Address(t) for t in targets)
             if tuple(map(str,addresses))!=targets:
                 raise ValueError('Noncanonical route set')
-            self._packed=(ctypes.c_uint8*12).from_buffer_copy(b''.join(v.packed for v in addresses))
-            self._targets=targets
-        buf=self._packed
-        index=ctypes.c_uint32()
-        flags=(ctypes.c_uint8*3)()
-        gateways=(ctypes.c_uint8*12)()
-        if self.batch(buf,ctypes.byref(index),flags,gateways)!=0 or not index.value:
+            index=ctypes.c_uint32()
+            state.buffers=((ctypes.c_uint8*12).from_buffer_copy(b''.join(v.packed for v in addresses)),
+                           index,ctypes.byref(index),(ctypes.c_uint8*3)(),(ctypes.c_uint8*12)())
+            state.previous=None
+            state.targets=targets
+        buf,index,pointer,flags,gateways=state.buffers
+        index.value=0
+        flags[:]=b'\xff'*3
+        gateways[:]=bytes(12)
+        if self.batch(buf,pointer,flags,gateways)!=0 or not index.value:
             raise ValueError('Native route batch failed')
         name=self.ifname(index.value)
-        if type(name) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
+        if type(name) is not str:
             raise ValueError('Invalid batch interface')
-        # No sampling shortcut. Compare every fresh ABI byte and the
-        # resolved interface before reusing an immutable rendering.
-        key=(targets,index.value,name,bytes(flags),bytes(gateways))
-        if key==self._decoded_key:
-            return self._decoded_rows
+        key=(index.value,name,bytes(flags),bytes(gateways))
+        previous=state.previous
+        if previous is not None and key==previous[0]:
+            return previous[1]
+        if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
+            raise ValueError('Invalid batch interface')
         rows=[]
         for i,flag in enumerate(flags):
             raw=bytes(gateways[4*i:4*i+4])
             if flag not in (0,1) or (not flag and any(raw)):
                 raise ValueError('Invalid batch gateway')
             rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',index.value))
-        self._decoded_rows=tuple(rows)
-        self._decoded_key=key
-        return self._decoded_rows
+        decoded=tuple(rows)
+        state.previous=(key,decoded)
+        return decoded
 
 
 CAPACITY=64

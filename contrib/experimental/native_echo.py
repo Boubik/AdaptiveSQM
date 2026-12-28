@@ -42,7 +42,10 @@ def u16(value):
     return type(value) is int and 0<=value<=65535
 
 
-_WORDS=struct.Struct('!32H')
+_WORDS=struct.Struct('!16I')
+_IPV4=struct.Struct('!2xH2xH4x4s4s')
+_REPLY=struct.Struct('!HHHH56s')
+_CHALLENGES=struct.Struct('!H56s56s56s')
 _REQUEST=struct.Struct('!BBHHH56s')
 
 
@@ -50,6 +53,8 @@ def checksum(data):
     if len(data)%2:
         data+=b'\0'
     total=sum(_WORDS.unpack(data) if len(data)==64 else struct.unpack('!%dH'%(len(data)//2),data))
+    # Folding the high half of each 32-bit pair into the low half
+    # after addition is equivalent to summing network-order 16-bit words.
     while total>>16:
         total=(total&65535)+(total>>16)
     return (~total)&65535
@@ -59,7 +64,7 @@ def echo_request(identifier,sequence,payload):
     if not u16(identifier) or not u16(sequence) or type(payload) is not bytes or len(payload)!=PAYLOAD_BYTES:
         raise ValueError('Invalid echo request')
     body=_REQUEST.pack(8,0,0,identifier,sequence,payload)
-    return body[:2]+struct.pack('!H',checksum(body))+body[4:]
+    return _REQUEST.pack(8,0,checksum(body),identifier,sequence,payload)
 
 
 def echo_reply(packet,local,target,identifier,sequence,payload):
@@ -68,18 +73,14 @@ def echo_reply(packet,local,target,identifier,sequence,payload):
             packet[0]>>4!=4 or packet[9]!=1):
         return False
     ihl=(packet[0]&15)*4
-    if (not 20<=ihl<=60 or ihl+ECHO_BYTES!=len(packet) or
-            struct.unpack_from('!H',packet,2)[0]!=len(packet) or
-            struct.unpack_from('!H',packet,6)[0]&0xbfff or
-            packet[12:16]!=target or packet[16:20]!=local):
+    length,fragment,source,destination=_IPV4.unpack_from(packet)
+    if (not 20<=ihl<=60 or ihl+ECHO_BYTES!=len(packet) or length!=len(packet) or
+            fragment&0xbfff or source!=target or destination!=local):
         return False
-    body=packet[ihl:]
-    # Reject unrelated traffic before unpacking all checksum words.
-    if body[:2]!=b'\0\0':
+    kind,_,ident,seq,challenge=_REPLY.unpack_from(packet,ihl)
+    if kind or ident!=identifier or seq!=sequence or not hmac.compare_digest(challenge,payload):
         return False
-    if struct.unpack_from('!HH',body,4)!=(identifier,sequence):
-        return False
-    return hmac.compare_digest(body[8:],payload) and checksum(body)==0
+    return checksum(packet[ihl:])==0
 
 
 def tick(clock):
@@ -116,24 +117,21 @@ class EchoRounds:
                 entropy=secrets.token_bytes(size)
                 if type(entropy) is not bytes or len(entropy)!=size:
                     raise ValueError('Invalid echo randomness')
-                identifier_bytes=entropy[:2]
+                identifier,a,b,c=_CHALLENGES.unpack(entropy)
+                payloads=(a,b,c)
             else:
                 identifier_bytes=self.random_bytes(2)
-            if type(identifier_bytes) is not bytes or len(identifier_bytes)!=2:
-                raise ValueError('Invalid echo randomness')
-            identifier=int.from_bytes(identifier_bytes,'big')
-            requests=[]
-            for i in range(3):
-                offset=2+i*PAYLOAD_BYTES
-                payload=(entropy[offset:offset+PAYLOAD_BYTES] if entropy is not None
-                         else self.random_bytes(PAYLOAD_BYTES))
-                request=echo_request(identifier,self.sequence,payload)
-                requests.append((request,payload))
-            if len({payload for _,payload in requests})!=3:
+                if type(identifier_bytes) is not bytes or len(identifier_bytes)!=2:
+                    raise ValueError('Invalid echo randomness')
+                identifier=int.from_bytes(identifier_bytes,'big')
+                payloads=tuple(self.random_bytes(PAYLOAD_BYTES) for _ in range(3))
+                a,b,c=payloads
+            requests=tuple(echo_request(identifier,self.sequence,p) for p in payloads)
+            if a==b or a==c or b==c:
                 raise ValueError('Duplicate echo challenges')
             sent=[]
             previous=start
-            for i,(request,_) in enumerate(requests):
+            for i,request in enumerate(requests):
                 at=tick(self.clock)
                 if not previous<=at or at-start>=DEADLINE:
                     raise ValueError('Echo send deadline or clock violation')
@@ -177,7 +175,7 @@ class EchoRounds:
                     raise ValueError('Invalid echo transport record')
                 i,packet=received
                 if replies[i] is None and echo_reply(packet,self.local,self.targets[i],
-                        identifier,self.sequence,requests[i][1]):
+                        identifier,self.sequence,payloads[i]):
                     replies[i]=(at-sent[i])*1000
                     if self.accounting is not None:
                         self.accounting['echo_matched']+=1

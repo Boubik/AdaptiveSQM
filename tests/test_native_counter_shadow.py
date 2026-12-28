@@ -90,6 +90,33 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertEqual((stats['light_route_sets'],stats['light_cli_sets']),(5,3))
                 self.assertEqual(cli.call_count,9)
 
+    def test_actual_route_adapter_revalidates_unchanged_then_changed_gateway(self):
+        import native_light as light
+        hosts=('1.1.1.1','8.8.8.8','9.9.9.9')
+        cfg=Mock(interface='pppoe0',targets=hosts)
+        lib=Mock()
+        lib.asqm_route_abi.return_value=1
+        def batch(buf,index,flags,gateways):
+            ctypes.cast(index,ctypes.POINTER(ctypes.c_uint32))[0]=7
+            flags[:]=[1,1,1]
+            gateways[:]=[192,0,2,2]*2+[192,0,2,last]
+            return 0
+        lib.asqm_route_batch.side_effect=batch
+        name=Mock(return_value='pppoe0')
+        reader=Mock(routes=light.RouteReader(lib,name))
+        with patch.object(light.sqm,'IFACE',cfg.interface),patch.object(light.sqm,'TARGETS',hosts), patch.object(
+                light.sqm,'wan_interface_observation',return_value='inet 192.0.2.1'), patch.object(
+                light.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.2'):
+            adapter=light.Light(reader,cfg,light.sqm.route_identity(),log=Mock())
+            last=2
+            self.assertTrue(adapter.load_route(True))
+            self.assertTrue(adapter.load_route())
+            last=3
+            self.assertFalse(adapter.load_route())
+            self.assertTrue(adapter.closed)
+            self.assertEqual(name.call_count,3)
+            self.assertEqual(lib.asqm_route_batch.call_count,3)
+
     def test_fast_boundary_rechecks_by_age_count_and_refuses_exit_drift(self):
         import native_light as light
         hosts=('1.1.1.1','8.8.8.8','9.9.9.9')

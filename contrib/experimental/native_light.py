@@ -452,23 +452,25 @@ class Light:
             if self.ip is not None and self.ip!=ip:
                 raise ValueError('WAN address changed')
             self.ip=ip
-            paths=[]
             stage="route_lookup"
             observed=self.routes.collect_set(self.hosts)
             if type(observed) is not tuple or len(observed)!=3:
                 raise ValueError('Incomplete route set')
             stage="route_identity"
-            for host,(name,gateway,index) in zip(self.hosts,observed):
-                if name!=self.interface or (self.route_index is not None and index!=self.route_index):
-                    raise ValueError('WAN path changed')
-                self.route_index=index
-                paths.append((host,gateway))
-            key=(self.interface,tuple(addresses),tuple(paths),self.route)
-            if self.path_key!=key:
+            # Real RouteReader reuses an immutable tuple only after a fresh
+            # batch and interface resolution. Mock/custom readers must parse.
+            key=(self.interface,self.hosts,addresses,self.route,self.route_index,observed)
+            if type(self.routes) is not RouteReader or self.path_key!=key:
+                paths=[]
+                for host,(name,gateway,index) in zip(self.hosts,observed):
+                    if name!=self.interface or (self.route_index is not None and index!=self.route_index):
+                        raise ValueError('WAN path changed')
+                    self.route_index=index
+                    paths.append((host,gateway))
                 fingerprint=hashlib.sha256(json.dumps([self.interface,addresses,paths]).encode()).hexdigest()
                 if fingerprint!=self.route:
                     raise ValueError('Route parity failed')
-                self.path_key=key
+                self.path_key=(self.interface,self.hosts,addresses,self.route,self.route_index,observed)
             if verify:
                 stage="route_cli"
                 if sqm.route_from_observation(observation)!=self.route:

@@ -34,8 +34,10 @@ def activity_rates(row):
         ms,reads,writes,falls,returns=v[:5]
         out=dict(seconds=ms/1000,inputs=reads*60000/ms,outputs=writes*60000/ms,
                     fallbacks=falls,recoveries=returns)
-        if len(v)==9:
+        if len(v)>=9:
             out.update({k:n*60000/ms for k,n in zip(('rounds','load','rules','fast'),v[5:])})
+        if len(v)==11 and v[9]+v[10]:
+            out.update(native_pct=100*v[9]/(v[9]+v[10]),cli_pct=100*v[10]/(v[9]+v[10]))
         return out
 
 

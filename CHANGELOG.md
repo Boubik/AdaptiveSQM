@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.0-rc17 — development candidate
+
+* Decode native echo triplets with fixed layouts. Preserve fresh per-target challenges, full ICMP checksums, deadlines and reply identity checks.
+* Reuse per-thread route buffers and validated path rendering. Repeat the kernel batch and interface resolution on every read.
+* Avoid copying unrelated local groups during account reconciliation. Preserve source locks and membership isolation.
+* Collect minute history independently of live JSON replacement. Show native echo and CLI ping mix in advanced history.
+* Compare probe mix, process block operations, RSS medians and command rates in matched watches. Add offline probe cost fixtures.
+
 ## 1.20.0-rc16 — development candidate
 
 * Decode consecutive Dummynet flow records in a bounded C loop following validated children and flowsets. Retain all kernel queries and validate every record.

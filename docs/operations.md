@@ -656,6 +656,33 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc17 probe and resource trial
+
+Keep an ongoing watch on its matching source revision until it finishes. Before a live trial,
+repeat the stopped WAN load, combined shadow and acceptance checks on the appliance.
+The new `python3 -B scripts/virtual_probe_cost.py` benchmark needs only a source checkout.
+It uses prebuilt replies and a simulated route library. Timings exclude kernel and entropy
+costs. Allocation peaks cover a warmed loop under tracemalloc and exclude previously
+allocated buffers. Use the watch to evaluate actual process CPU and RSS.
+
+Native ICMP still sends three independent challenges per round, with the same deadline
+and read cap. Every batch route lookup resets output storage, asks the kernel about all
+targets and resolves the interface name. The stored rendering is thread-local and bounded
+to one target triplet. Normal CLI references and fallback intervals are unchanged.
+
+Stable full samples reach 12-second publication spacing after 14 eligible observations.
+Mild telemetry reaches ten seconds after 12 observations and twelve after 30.
+A minute sample still collects fresh costs even when a live replacement is unnecessary.
+History stores native sends and CLI ping invocations in extended fast-mode activity windows.
+The graph aggregates counts before computing shares. Old windows, resets and windows
+without attempts leave gaps. These counters do not measure packet loss.
+
+A matched watch compares native send share and per-role input and output block operations
+per thousand samples. Block counters cannot be converted to physical device bytes here.
+For similar mean traffic, review a native share drop over ten percentage points or growth
+in ping, route or IPFW exceeding both 20 percent and three commands per minute.
+Missing fields do not produce savings. Review coverage and traffic patterns separately.
+
 ### 1.20.0-rc16 flow and reference trial
 
 Leave the ongoing 1.19 watch on its matching checkout. No installed-file edits, restarts or

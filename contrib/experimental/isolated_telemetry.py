@@ -15,6 +15,9 @@ KEYS={'sequence','observed_rates_kbit','verified_rates_kbit','traffic_mbps',
       'gain_confirmed'}
 
 
+ALLOWED=KEYS|{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation','learned_advice'}
+
+
 def number(v,maximum):
     return type(v) in (int,float) and math.isfinite(v) and 0<=v<=maximum
 
@@ -102,7 +105,7 @@ class Projection:
         self.traffic_sample_sums=[0,0]
 
     def project(self,row,now=None):
-        if (type(row) is not dict or set(row)-{'probe_replies_ms','verified_rollback','full_observation','low_demand_observation','learned_advice'}!=KEYS or
+        if (type(row) is not dict or not KEYS<=row.keys()<=ALLOWED or
                 type(row['sequence']) is not int or row['sequence']!=self.sequence+1 or
                 not 1<=row['sequence']<=sqm.ISOLATED_COUNTER_MAX or
                 not rates(row['observed_rates_kbit']) or not rates(row['verified_rates_kbit']) or
@@ -308,18 +311,18 @@ class Publisher:
         wake=wake or (self.steady_samples>=8 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=8:
-            interval=12 if self.steady_samples>=20 else 6
+            interval=12 if self.steady_samples>=14 else 6
+        history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
-                at-self.last_history>=sqm.HISTORY_PERIOD or
                 row['committed'] or row['gain_confirmed'] or
                 view_state!=self.last_metrics_state)
         sampled_cpu=None
         # CPU and block counts come from the same two snapshots.
         own=child=None
-        if due and self.metrics_interval==2:
+        if (due or history_due) and self.metrics_interval==2:
             own=resource.getrusage(resource.RUSAGE_SELF)
             child=resource.getrusage(resource.RUSAGE_CHILDREN)
-        if due and replies is not None:
+        if (due or history_due) and replies is not None:
             elapsed=at-self.started
             sampled_cpu=self.cpu_time(own,child)
             cpu=sampled_cpu-self.cpu_start
@@ -391,7 +394,7 @@ class Publisher:
         self.aggregate.add(row['traffic_mbps'],observed,
                            row['excess_ms'],row['raw_excess_ms'])
         self.aggregate.limits(metrics['limit_mbps'])
-        if at-self.last_history>=sqm.HISTORY_PERIOD:
+        if history_due:
             history=dict(metrics,worker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 profile=self.profile,missed_quorum_total=None,
                 subprocess_calls_total=metrics.get('subprocess_calls_total',{}),aggregate=self.aggregate.summary())
@@ -418,8 +421,12 @@ class Publisher:
                 if 'shaper_fast_reads' in self.light_stats:
                     activity.extend(self.light_stats.get(k,0) for k in
                                     ('rounds','load_rounds','rule_reads','shaper_fast_reads'))
+                    if 'ping' in history['subprocess_calls_total']:
+                        activity.extend((self.light_stats['echo_sent'],history['subprocess_calls_total']['ping']))
                 if self.activity_point is not None:
                     diff=[b-a for a,b in zip(self.activity_point,activity)]
+                    if min(diff[9:],default=0)<0:
+                        diff=diff[:9]
                     if min(diff[5:],default=0)<0:
                         diff=diff[:5]
                     if 0<diff[0]<=90000 and min(diff)>=0:
@@ -546,9 +553,9 @@ class Publisher:
 
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
-        if self.mild_samples>=60:
+        if self.mild_samples>=30:
             return 12
-        return 10 if self.mild_samples>=20 else 6
+        return 10 if self.mild_samples>=12 else 6
 
     def progress(self):
         self.selected()
@@ -556,7 +563,7 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.steady_samples>=20 or max(self.quiet_samples,self.light_samples)==3:
+        if self.steady_samples>=14 or max(self.quiet_samples,self.light_samples)==3:
             spacing=12
         elif self.mild_samples>=6:
             spacing=self.mild_spacing()

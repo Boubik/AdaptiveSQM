@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.20.0-rc16: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.20.0-rc17: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import ipaddress
 import threading
@@ -34,7 +34,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.20.0-rc16"
+VERSION = "1.20.0-rc17"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2273,9 +2273,9 @@ def history_file(path, flags):
 
 def activity_window(row):
     # Measured milliseconds, broker+reaped block input/output, falls, returns.
-    # Optional cumulative deltas for native rounds, load, rule and fast reads.
+    # Optional native rounds, load, rule and fast reads, native sends and CLI ping calls.
     v=row.get('activity_window')
-    if (type(v) is list and len(v) in (5,9) and all(type(n) is int and 0<=n<2**53 for n in v)
+    if (type(v) is list and len(v) in (5,9,11) and all(type(n) is int and 0<=n<2**53 for n in v)
             and 0<v[0]<=3700000):
         return v.copy()
 

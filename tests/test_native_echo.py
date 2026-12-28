@@ -59,6 +59,15 @@ class EchoTests(unittest.TestCase):
                     self.assertEqual(io.sent,[])
                 draw.assert_called_once_with(170)
 
+    def test_folded_checksum_matches_independent_words(self):
+        import random
+        rng=random.Random(117)
+        for data in [bytes(64),bytes([255])*64]+[rng.randbytes(64) for _ in range(1024)]:
+            words=sum(int.from_bytes(data[i:i+2],'big') for i in range(0,64,2))
+            while words>65535:
+                words=(words&65535)+(words>>16)
+            self.assertEqual(echo.checksum(data),65535-words)
+
     def test_checksum_and_exact_reply(self):
         self.assertEqual(echo.checksum(bytes.fromhex('0001f203f4f5f6f7')),0x220d)
         payload=b'x'*56

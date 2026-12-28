@@ -989,7 +989,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         current={k:pub.get(k) for k in ('metrics_replacements','heartbeat_replacements')}
         current.update({k:pub.get(k) for k in sqm.IO_FIELDS+('emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')})
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
-        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds')})
+        current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched')})
         current.update({k:native.get(k) for k in ('route_cpu_us','shaper_cpu_us','echo_cpu_us',
                                                   'rule_reads','shaper_fast_reads')})
         sums=m.get('traffic_sample_sum_milli_mbps')
@@ -1068,6 +1068,9 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             costs['adapter_cpu_share_percent']={k:round(totals[k+'_cpu_us']/(cpu*10000),4)
                                                 for k in ('route','shaper','echo')}
         costs['adapter_scope']='Timed broker thread sections only. Excludes command children and waits.'
+    if 'echo_sent' in totals and 'ping' in totals and totals['echo_sent']+totals['ping']:
+        costs['native_probe_percent']=round(100*totals['echo_sent']/(totals['echo_sent']+totals['ping']),3)
+        costs['probe_scope']='Native echo sends and CLI ping invocations. Not a packet loss estimate.'
     if 'rounds' in totals and 'load_rounds' in totals and totals['rounds']>0:
         if totals['load_rounds']<=totals['rounds']:
             costs['native_load_share_percent']=round(totals['load_rounds']*100/totals['rounds'],2)
@@ -1095,6 +1098,11 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         costs['commands_per_sample']=round(sum(totals[k] for k in COMMANDS)/samples,3)
         costs['command_calls_per_minute']={k:round(totals[k]*60/elapsed,3) for k in COMMANDS}
         costs['most_frequent_command']=max(COMMANDS,key=totals.get) if any(totals[k] for k in COMMANDS) else None
+    for direction,suffix in (('input','_inblock'),('output','_oublock')):
+        fields=[k for k in sqm.IO_FIELDS if k.endswith(suffix)]
+        if fields and all(k in totals for k in fields):
+            costs[direction+'_ops_per_1000_by_role']={
+                k[:-len(suffix)]:round(totals[k]*1000/samples,3) for k in fields}
     outputs=[k for k in sqm.IO_FIELDS if k.endswith('_oublock')]
     if outputs and all(k in totals for k in outputs):
         costs['output_blocks_per_1000_samples']=round(sum(totals[k] for k in outputs)*1000/samples,3)
@@ -1251,9 +1259,22 @@ def compare_watches(first,second):
                 rss=resource['rss_kib']
                 if type(rss) is not dict:
                     raise ValueError('Invalid RSS summary')
-                for field in ('p95_kib','peak'):
+                for field in ('p95_kib','peak','median_kib'):
                     if field in rss:
                         values[role+'_rss_'+('peak_kib' if field=='peak' else field)]=rss[field]
+        for direction,suffix in (('input','_inblock'),('output','_oublock')):
+            field=direction+'_ops_per_1000_by_role'
+            if field in costs:
+                roles=costs[field]
+                if type(roles) is not dict or set(roles)!={k[:-len(suffix)] for k in sqm.IO_FIELDS if k.endswith(suffix)}:
+                    raise ValueError('Invalid block operation breakdown')
+                for role,n in roles.items():
+                    values[role+'_'+direction+'_ops_per_1000_samples']=n
+        if 'native_probe_percent' in costs:
+            v=costs['native_probe_percent']
+            if type(v) not in (int,float) or not 0<=v<=100:
+                raise ValueError('Invalid probe mix')
+            values['native_probe_percent']=v
         if 'command_calls_per_minute' in costs:
             calls=costs['command_calls_per_minute']
             if type(calls) is not dict or set(calls)!=set(COMMANDS):
@@ -1296,6 +1317,12 @@ def compare_watches(first,second):
                 'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib','broker_bytes_per_sample','output_blocks_per_1000_samples'):
         if key in a and key in b and b[key]-a[key]>max(.15*a[key],.5 if key=='cpu_percent_one_core' else 0):
             regressions.append(key)
+    if workload=='similar':
+        if 'native_probe_percent' in a and 'native_probe_percent' in b and a['native_probe_percent']-b['native_probe_percent']>10:
+            regressions.append('native_probe_percent')
+        for metric in ('route_calls_per_minute','ipfw_calls_per_minute','ping_calls_per_minute'):
+            if metric in a and metric in b and b[metric]-a[metric]>max(3,.2*a[metric]):
+                regressions.append(metric)
     if b['samples_per_minute']<.9*a['samples_per_minute']:
         regressions.append('samples_per_minute')
     savings={k:round((a[k]-b[k])*100/a[k],3) for k in

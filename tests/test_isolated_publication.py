@@ -393,6 +393,21 @@ class PublicationTests(unittest.TestCase):
         for bad in (dict(expected,metrics=True),dict(expected,archive=-1),{},dict(expected,extra=0)):
             self.assertIsNone(sqm.project_publication(dict(row,publication=dict(row['publication'],write_bytes=bad))))
 
+    def test_history_only_tick_captures_probe_mix_without_live_replacement(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats.update(shaper_fast_reads=0,state='active')
+        self.publish(sample(probe_replies_ms=[10.,11.,12.]))
+        self.clock=59.
+        self.publish(sample(sequence=2,probe_replies_ms=[10.,11.,12.]))
+        before=p.metrics_replacements
+        self.clock=60.
+        p.light_stats.update(echo_sent=135)
+        with patch.dict(sqm.COMMAND_COUNTS,ping=p.command_start['ping']+15):
+            self.publish(sample(sequence=3,probe_replies_ms=[10.,11.,12.]))
+        self.assertEqual(p.metrics_replacements,before)
+        self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15])
+
     def test_activity_delta_and_supervisor_io(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -428,11 +443,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
                 self.assertLessEqual(self.clock-p.last_metrics,12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,9)
+            self.assertEqual(p.metrics_replacements,8)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,10)
+            self.assertEqual(p.metrics_replacements,9)
             self.assertEqual(p.steady_samples,0)
 
     def test_mild_telemetry_budget_and_wakeup(self):
@@ -448,7 +463,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=59 else 10 if i>=19 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=29 else 10 if i>=11 else 6)
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements

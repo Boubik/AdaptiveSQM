@@ -27,6 +27,11 @@ MASTER='/etc/master.passwd'
 GROUP='/etc/group'
 
 
+_TRANSIENT=frozenset({'account_sources_changed'} | {
+    stage+':'+reason for stage in ('config_read','config_recheck')
+    for reason in ('source_changed','missing','config_lock_busy')})
+
+
 class IdentitySourceError(ValueError):
     """Fixed diagnostic code, never raw account data or exception text."""
     def __init__(self,code):
@@ -410,17 +415,13 @@ class System:
         # Only explicitly transient read-only conditions retry. No cached
         # proof is accepted on failure; the total extra sleep is at most .35 s.
         delays=(.05,.10,.20) if self.configuration_scope is not None else ()
-        transient={'account_sources_changed'}
-        transient.update(stage+':'+reason
-                         for stage in ('config_read','config_recheck')
-                         for reason in ('source_changed','missing','config_lock_busy'))
         for attempt in range(len(delays)+1):
             try:
                 return self._records()
             except IdentitySourceError as exc:
                 self._observation_cache=None
                 self._account_observation=None
-                if attempt==len(delays) or exc.code not in transient:
+                if attempt==len(delays) or exc.code not in _TRANSIENT:
                     raise
                 time.sleep(delays[attempt])
 
@@ -483,9 +484,14 @@ class System:
             result=copy_records(cached[1])
         else:
             nss=source_step('nss_lookup',identity.system_records)
-            if local is self._local_records:
-                local=copy_records(local)
             result=source_step('local_nss_reconcile',reconcile,local,nss)
+            if local is self._local_records:
+                # reconcile only borrows local membership lists for groups
+                # missing from NSS. Copy those additions, not every NSS group.
+                groups=result[1]
+                for i in range(len(nss[1]),len(groups)):
+                    name,gid,members=groups[i]
+                    groups[i]=(name,gid,members.copy())
         if self._observing:
             if (source_step('master_recheck',read_fixed,MASTER,private=True,
                             snapshot=True,account_snapshot=True,cached=master_snapshot)!=master_snapshot or

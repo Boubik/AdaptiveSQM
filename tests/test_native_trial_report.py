@@ -887,7 +887,7 @@ class TrialReportTests(unittest.TestCase):
         rows=[point(i) for i in range(1,6)]
         for i,entry in enumerate(rows,1):
             m=entry[0][1]
-            m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,
+            m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,echo_sent=i*1800,
                                      route_cpu_us=i*1800,shaper_cpu_us=i*900,echo_cpu_us=i*2700)
             m['traffic_sample_sum_milli_mbps']=[9000000*i,900000*i]
             m['publication']=dict(metrics_replacements=i*90,heartbeat_replacements=i*120,
@@ -901,6 +901,12 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        self.assertEqual(costs['native_probe_percent'],66.667)
+        self.assertEqual(costs['output_ops_per_1000_by_role']['broker'],5.556)
+        lower=dict(out,watch_costs=dict(costs,native_probe_percent=50))
+        self.assertIn('native_probe_percent',trial.compare_watches(out,lower)['regressions'])
+        with self.assertRaises(ValueError):
+            trial.compare_watches(out,dict(out,watch_costs=dict(costs,input_ops_per_1000_by_role={})))
         self.assertEqual(costs['output_blocks_per_hour'],60)
         self.assertEqual(costs['output_blocks_per_1000_samples'],16.667)
         comparison=trial.compare_watches(out,out)

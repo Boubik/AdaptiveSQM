@@ -56,6 +56,39 @@ class RouteShadowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             shadow.RouteReader(lib)
 
+    def test_batch_scratch_isolated_and_failed_reads_cannot_replay(self):
+        lib=Mock()
+        lib.asqm_route_abi.return_value=1
+        pointers=[]
+        def batch(buf,index,flags,gateways):
+            pointers.append(ctypes.addressof(gateways))
+            self.assertEqual(bytes(gateways),bytes(12))
+            if mode=='missing':
+                return 0
+            ctypes.cast(index,ctypes.POINTER(ctypes.c_uint32))[0]=7
+            if mode=='partial':
+                return 0
+            flags[:]=[1,1,1]
+            gateways[:]=bytes([192,0,2,1])*3
+            return -1 if mode=='failed' else 0
+        lib.asqm_route_batch.side_effect=batch
+        name=Mock(return_value='pppoe0')
+        reader=shadow.RouteReader(lib,name)
+        targets=('1.1.1.1','8.8.8.8','9.9.9.9')
+        mode='normal'
+        first=reader.collect_set(targets)
+        for mode in ('failed','missing','partial'):
+            with self.assertRaises(ValueError):
+                reader.collect_set(targets)
+        mode='normal'
+        name.return_value='pppoe1'
+        self.assertNotEqual(first,reader.collect_set(targets))
+        self.assertEqual(len(set(pointers)),1)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as pool:
+            self.assertEqual(pool.submit(reader.collect_set,targets).result()[0][0],'pppoe1')
+        self.assertNotEqual(pointers[-1],pointers[0])
+
     def test_cli_fields_are_unique(self):
         with patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.1\n'):
             self.assertEqual(shadow.cli_route('1.1.1.1'),('pppoe0','192.0.2.1'))
