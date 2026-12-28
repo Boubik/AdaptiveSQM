@@ -156,7 +156,8 @@ class RuleWindow:
         age=now-self.checked_at if self.checked_at is not None else -1
         # Only consecutive mixed references earn extra time. Never
         # transfer the 30-read continuous budget to mixed observations.
-        bound=(10,15,20)[self.mixed_matches]
+        # Sparse mixed reads may earn time, never additional reads.
+        bound=(10,15,20,25)[self.mixed_matches]
         if sustained and self.shaper is not None and self.primed:
             bound=20 if extended and self.reference is not None else 15
         # No retroactive extension. Retire a long budget on any downgrade,
@@ -205,7 +206,7 @@ class RuleWindow:
             if eligible:
                 self.left+=10
             if not sustained and self.primed and self.shaper is not None and self.reference is not None:
-                self.mixed_matches=min(2,self.mixed_matches+1) if age>=0 else 0
+                self.mixed_matches=min(3,self.mixed_matches+1) if age>=0 else 0
             else:
                 self.mixed_matches=0
             self.primed=True
@@ -438,7 +439,9 @@ class Light:
         limit=(20 if streak>=16 else 15) if sustained else 10
         # Only an exact, twice verified WAN can warm the mixed tier.
         # The deadline and count both refer to the last actual CLI set.
-        if not sustained and self.sparse and self.native_address and not self.force_parity:
+        # Keep the verified mixed tier through short load bursts.
+        if ((not sustained or self.route_matches==4) and self.sparse and
+                self.native_address and not self.force_parity):
             if self.route_matches==4:
                 limit=27
             elif self.route_matches==3:
@@ -548,12 +551,12 @@ class Light:
         # Leave room for the next bracket when mixing load and telemetry.
         # The elapsed time is always measured from real CLI evidence.
         warm=self.sparse and self.native_address and self.route_matches in (3,4)
-        horizon=22 if warm else 30
+        horizon=(21 if self.route_matches==4 else 22) if warm else 30
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
                    not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover
         # one due light check. Keep its original time; no sliding expiry.
-        share_budget=15 if warm else 10
+        share_budget=(20 if self.route_matches==4 else 15) if warm else 10
         shared=(reference and self.sparse and self.native_address and
                 self.light_reference_at is not None and self.route_reference is not None and
                 self.light_reference_at<self.route_reference<=now and
@@ -644,7 +647,7 @@ class Light:
         return (w is not None and w.shaper is not None and w.anchor is not None
                 and w.left>0 and 0<w.until-w.clock()<=10)
 
-    def measurement_snapshot(self,reader,rates=None,*,renew_streak=0):
+    def measurement_snapshot(self,reader,rates=None,*,renew_streak=0,paired_exit=False):
         if not self.window:
             return reader.snapshot()
         start=time.monotonic_ns()
@@ -659,7 +662,7 @@ class Light:
             streak=renew_streak or self.load_streak
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
                                      extended=streak>=16 and self.sparse and self.native_address,
-                                     continuous=streak>=60,force_reference=bool(renew_streak))
+                                     continuous=streak>=60,force_reference=bool(renew_streak) and not paired_exit)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc26 — development candidate
+
+* Align sustained native reads with periodic IPFW checks. Keep the paired exit inside the verified window and advance the next full poll by up to one second when its read budget runs out.
+* Retain a verified WAN route tier during short bursts. Continue fresh native lookups and bound reuse by both time and count.
+* Skip empty Dummynet flow runs and specialize selected FQ-CoDel scheduler and child checks. Continue validating unrelated attachments and malformed records.
+* Reduce temporary probe allocations and reach stable publication spacing sooner. Preserve history, durable transactions and the supervisor timeout.
+
 ## 1.20.0-rc25 — development candidate
 
 * Pair a periodic CLI inventory with a new native shaper observation on sustained verified load. Keep the independent checks for rate changes.

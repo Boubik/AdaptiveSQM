@@ -47,7 +47,7 @@ def decode_cost():
         return result
 
 
-def references(mixed=False):
+def references(mixed=False,spacing=1):
     rules,shaper,fq=Mock(),Mock(),Mock()
     rules.inventory=(shaper,fq)
     rules.collect.return_value=RULE_ROWS
@@ -65,19 +65,19 @@ def references(mixed=False):
             light.sqm,'_measurement_reference',return_value=listings) as ref,patch.object(
             light.sqm,'_revalidate_measurement',return_value=LIVE):
         count=300 if mixed else 3500
-        for t in range(count):
+        for t in range(0,count*spacing,spacing):
             if window.observe(None,sustained=not mixed and t>=10,extended=not mixed and t>=16,
                               continuous=not mixed and t>=60)!=LIVE:
                 raise ValueError('Unexpected observation')
             if light.sqm.project_native_light(dict(native_light=stats)) is None:
                 raise ValueError('Live projection rejected warm inventory')
         if (rules.collect.call_count!=count or shaper.collect.call_count!=count or
-                ref.call_count!=(16 if mixed else 119)):
+                (spacing==1 and ref.call_count!=(16 if mixed else 119))):
             raise ValueError('Changed sustained reference budget')
         return dict(native_checks=count,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
 
 
-def periodic(count=650):
+def periodic(count=650,*,mixed=False):
     """Count all CLI snapshots in the real collector with simulated listings."""
     def install(adapter,link,live):
         rules=Mock(inventory=None)
@@ -87,7 +87,7 @@ def periodic(count=650):
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
-            if kw.get('renew_streak'):
+            if kw.get('renew_streak') and not kw.get('paired_exit'):
                 renewals+=1
             return original(reader,rates,**kw)
         adapter.measurement_snapshot=snapshot
@@ -97,7 +97,7 @@ def periodic(count=650):
     with patch.object(light.sqm,'BINDING',{}), patch.object(light,'parity'), patch.object(
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
-        row=replay(count=count,sparse=True,window_fixture=install)
+        row=replay(count=count,sparse=True,mixed=mixed,window_fixture=install)
     return dict(frames=row['controller_frames'],fallbacks=row['fallbacks'],
                 strict=row['snapshots'],paired=renewals,cli_triplets=row['snapshots']+ref.call_count,
                 observations=row['snapshots']+row['rule_reads'],references=ref.call_count)
@@ -106,12 +106,12 @@ def periodic(count=650):
 if __name__=='__main__':
     mixed=replay(count=1000,sparse=True,mixed=True)
     if (mixed['controller_frames']!=971 or mixed['route_sets']!=738 or mixed['fallbacks'] or
-            mixed['max_cli_route_gap']>30 or not 0<mixed['simulated_cli_route_calls']<135 or
+            mixed['max_cli_route_gap']>30 or not 0<mixed['simulated_cli_route_calls']<=120 or
             not 0<mixed['address_references']<45 or mixed['netstat_calls']>129 or mixed['strict_routes']!=92):
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
-    if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=674 or
-            boundary['paired']!=20 or boundary['cli_triplets']!=77):
+    if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=675 or
+            boundary['paired']!=21 or boundary['cli_triplets']!=61):
         raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
@@ -123,7 +123,7 @@ if __name__=='__main__':
     print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
-        mixed_ipfw=references(mixed=True),periodic_ipfw=boundary,
+        mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],

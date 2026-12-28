@@ -372,7 +372,7 @@ class Collector:
         self.require_open()
         return self._state(rates,route_before=True,route_after=True)
 
-    def _state(self,rates,*,route_before,route_after,load_adapter=None,renew_streak=0):
+    def _state(self,rates,*,route_before,route_after,load_adapter=None,renew_streak=0,paired_exit=False):
         self.require_open()
         r=self.reader
         if r.sources()!=r.source:
@@ -380,7 +380,7 @@ class Collector:
         if route_before:
             self.check_route()
         if renew_streak:
-            live=load_adapter.measurement_snapshot(r,rates,renew_streak=renew_streak)
+            live=load_adapter.measurement_snapshot(r,rates,renew_streak=renew_streak,paired_exit=paired_exit)
         else:
             live=r.snapshot() if load_adapter is None else load_adapter.measurement_snapshot(r,rates)
         if load_adapter is not None and live is None:
@@ -539,6 +539,16 @@ class Collector:
                 self.last_full is not None and 0<=start-self.last_full<IDLE_RECHECK_SECONDS)
         load=(single and not self.native_tail and self.native_light is not None and
               not self.native_light.closed and self.native_light.load_enabled is True)
+        # A long window includes both endpoints of the previous periodic
+        # poll. At one-second cadence its 30-read budget can expire one
+        # sample before the next poll. Bring the full poll forward instead
+        # of doing back-to-back CLI reads. Never delay a mandatory poll.
+        align=(load and self.compact_poll and start-self.last_full>=IDLE_RECHECK_SECONDS-1
+               and self.native_light.load_streak>=60 and self.native_light.sparse is True
+               and self.native_light.window is not None and self.native_light.window.long_window
+               and self.native_light.window.left==0)
+        if align:
+            single=load=False
         # Keep both snapshots. An already anchored fast reader can bracket
         # them with new kernel lookups. Prime, forced polls and writes stay CLI.
         adapter=self.native_light
@@ -556,12 +566,13 @@ class Collector:
         if adapter is not None and not load:
             if (native_boundary and not self.native_tail and not self.was_idle and
                     not self.was_low_demand and previous_bracketed and
-                    start-self.last_full>=IDLE_RECHECK_SECONDS and
+                    (align or start-self.last_full>=IDLE_RECHECK_SECONDS) and
                     adapter.load_streak>=16 and not adapter.force_parity and
                     adapter.last_load_end is not None and
                     0<=start-adapter.last_load_end<=2.5):
                 carry=adapter.load_streak
             adapter.load_streak=0
+        renew=0
         mixed_exit=native_boundary and self.transition_ready()
         if not light:
             # Re-read counters inside the route/source bracket on load.
@@ -675,7 +686,8 @@ class Collector:
             fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
                 (not fast_entry and adapter.renewable_shaper()))
             if self._state(rates,route_before=False,route_after=not native_boundary,
-                           load_adapter=adapter if fast_exit else None) is False:
+                           load_adapter=adapter if fast_exit else None,
+                           renew_streak=renew if fast_exit else 0,paired_exit=True) is False:
                 return self.reject_load(rates,old)
             if native_boundary:
                 if not adapter.boundary_route(False):

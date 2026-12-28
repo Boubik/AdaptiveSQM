@@ -227,6 +227,27 @@ class CombinedTests(unittest.TestCase):
         adapter.sparse=False
         self.assertTrue(light.Light.route_due(adapter))
 
+    def test_steady_reference_counts_and_sparse_expiry(self):
+        from virtual_flow_cost import periodic,references
+        self.assertEqual(references(True,3)['cli_triplets'],35)
+        self.assertEqual(references(True,1)['cli_triplets'],16)
+        p=periodic()
+        self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
+                         (21,649,675,61,0))
+
+    def test_mixed_route_tier_carries_only_verified_identity(self):
+        import native_light as light
+        adapter=Mock(route_reference=1.,entry_count=0,load_streak=16,route_matches=4,
+                     sparse=True,native_address=True,force_parity=False)
+        adapter.counter.clock.return_value=27.99
+        due=lambda:light.Light.route_due(adapter,sustained=True)
+        self.assertFalse(due())
+        for field in ('sparse','native_address','force_parity'):
+            with patch.object(adapter,field,not getattr(adapter,field)):
+                self.assertTrue(due())
+        adapter.counter.clock.return_value=28.
+        self.assertTrue(due())
+
     def test_hot_routes_expire_on_time_count_or_streak_loss(self):
         import native_light as light
         adapter=Mock(route_reference=1.,entry_count=18,load_streak=16)

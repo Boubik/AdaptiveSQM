@@ -46,6 +46,10 @@ class PublicationProbeWindow:
 
     @staticmethod
     def differences(a,b):
+        # Most probe rounds have three successful replies. Avoid building
+        # a zip iterator, generator frame and pairs twice per sample.
+        if None not in a and None not in b:
+            return (abs(b[0]-a[0]),abs(b[1]-a[1]),abs(b[2]-a[2]))
         return (abs(y-x) for x,y in zip(a,b) if x is not None and y is not None)
 
     def add(self,replies):
@@ -130,7 +134,9 @@ class Projection:
             raise ValueError('Invalid local learned advice')
         replies=row.get('probe_replies_ms')
         if replies is not None and (type(replies) is not list or len(replies)!=3 or
-                any(v is not None and not number(v,60000) for v in replies) or
+                (replies[0] is not None and not number(replies[0],60000)) or
+                (replies[1] is not None and not number(replies[1],60000)) or
+                (replies[2] is not None and not number(replies[2],60000)) or
                 replies.count(None)>1):
             raise ValueError('Invalid trusted probe telemetry')
         full=row.get('full_observation',True)
@@ -151,7 +157,7 @@ class Projection:
         if not number(now,2**53):
             raise ValueError('Invalid publication time')
         self.sequence=row['sequence']
-        self.previous=list(after)
+        self.previous=after.copy()
         self.writes+=int(row['committed'])
         self.gains+=int(row['gain_confirmed'])
         self.full_observations+=int(full)
@@ -173,7 +179,7 @@ class Projection:
                                      recovery_rollback=self.recovery_writes),
                     independently_confirmed_gains=self.gains)
         if self.traffic_sample_sums is not None:
-            result['traffic_sample_sum_milli_mbps']=list(self.traffic_sample_sums)
+            result['traffic_sample_sum_milli_mbps']=self.traffic_sample_sums.copy()
         if 'learned_advice' in row:
             advice=row['learned_advice']
             result['learned_advice']=dict(advice,target_kbit=list(advice['target_kbit']))
@@ -334,11 +340,11 @@ class Publisher:
         stable=(interval==12 and not wake and view_state==self.last_metrics_state
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
-        self.stable_view=min(120,self.stable_view+1) if stable else 0
+        self.stable_view=min(75,self.stable_view+1) if stable else 0
         if self.stable_view>=45:
             # Leave seven seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=18 if self.stable_view==120 else 15
+            interval=18 if self.stable_view==75 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -599,8 +605,8 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=60 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=15 if self.stable_view>=60 else 12
+        if self.stable_view>=30 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view>=30 else 12
         elif self.steady_samples>=4:
             spacing=6
         elif self.mild_samples>=4:

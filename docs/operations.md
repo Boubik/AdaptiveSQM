@@ -656,6 +656,36 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc26 aligned load checks
+
+Finish the existing watch on the matching checkout. Inspect the stop result
+and any pending handoff before switching. A stop with automatic save and
+Apply enabled can change both configured and live rates. Record the resulting
+limits. Use stopped acceptance, native rule, combined and WAN load checks
+on the candidate before installation. Repeat the fast opt-in after install
+because the native source digest changed. Check readiness and the reporter
+commit before launching a new watch.
+
+A successful independent entry during sustained load now keeps its original
+count and timestamp through the paired native exit. After 60 consecutive
+load observations, an exhausted long window can trigger the full check at
+29 instead of 30 seconds. The collector still checks both endpoints and
+takes a fresh native snapshot on the exit. Mixed shaper comparisons can
+reach 25 seconds after three repeat matches, with at most 19 intervening
+reads. No changes to pre-write verification or recovery.
+
+Four matching WAN references retain the 27-second tier through short load
+bursts. At this tier telemetry requests comparison at the next bracket
+after 21 seconds. A newer CLI set less than 20 seconds old with fewer than
+19 entries can cover a due telemetry comparison once. Never advance the
+timestamp on reuse. Compare virtual_flow_cost.py cases separately. Counts
+are synthetic and exclude unrelated calls during actual firewall work.
+
+Stable native GUI samples can reach the existing 18-second interval after
+75 qualifying observations. Heartbeats reach the 15-second interval after
+30. Verify loss, latency and reload transitions and measure actual block
+I/O separately from simulated JSON bytes or timestamp refresh counts.
+
 ### 1.20.0-rc25 periodic shaper comparisons
 
 Keep the running trial and its reporter on their original checkout. After

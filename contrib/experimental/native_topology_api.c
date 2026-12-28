@@ -66,6 +66,15 @@ static int
 flow_run(const unsigned char *buf,size_t len,size_t *offset)
 {
     size_t off=*offset;
+    /* Empty runs are common. Avoid speculatively touching the next
+     * scheduler/queue body. The caller validates that next object. */
+    if (off==len)
+        return 0;
+    if (off>len || len-off<sizeof(struct dn_id))
+        return -1;
+    if (buf[off+offsetof(struct dn_id,type)]!=DN_FLOW &&
+        sizeof(((struct dn_id *)0)->type)==1)
+        return 0;
     /* Check eight complete flow headers per iteration. A different type
      * could start a new scheduler, so leave the whole group to the scalar
      * decoder on any mismatch. No aligned loads from kernel storage. */
@@ -143,12 +152,13 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             struct dn_link link;
             if ((phase!=0 && phase!=3) || h.len!=sizeof(link))
                 return -1;
-            memcpy(&link,buf+off,sizeof(link));
+            memcpy(&link.link_nr,buf+off+offsetof(struct dn_link,link_nr),sizeof(link.link_nr));
             if (link.link_nr<=0 || (uint32_t)link.link_nr>=DN_MAX_ID)
                 return -1;
             current=(uint32_t)link.link_nr;
             i=selected(current,ids);
             if (i>=0) {
+                memcpy(&link,buf+off,sizeof(link));
                 if (++links[i]!=1 || !link.bandwidth || link.delay || link.burst)
                     return -1;
                 found[i]=link.bandwidth;
@@ -169,10 +179,15 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             if (phase!=1 || h.len!=sizeof(sch))
                 return -1;
             memcpy(&sch,buf+off,sizeof(sch));
-            if (sch.sched_nr!=current || !memchr(sch.name,0,sizeof(sch.name)))
+            if (sch.sched_nr!=current)
                 return -1;
-            if (i>=0 && (++schedulers[i]!=1 || sch.flags || sch.buckets ||
-                memcmp(sch.name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0))
+            if (i>=0) {
+                /* Exact match already includes the terminating NUL. */
+                if (++schedulers[i]!=1 || sch.flags || sch.buckets ||
+                    sizeof(sch.name)<sizeof("FQ_CODEL") ||
+                    memcmp(sch.name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
+                    return -1;
+            } else if (!memchr(sch.name,0,sizeof(sch.name)))
                 return -1;
             phase=2;
             break;
@@ -181,15 +196,21 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             if (phase!=2 || (h.len-sizeof(h))%sizeof(uint32_t))
                 return -1;
             size_t n=(h.len-sizeof(h))/sizeof(uint32_t);
-            if (i>=0 && (n!=1 || ++children[i]!=1))
-                return -1;
-            for (size_t j=0;j<n;++j) {
+            const unsigned char *child=buf+off+sizeof(h);
+            if (i>=0) {
                 uint32_t q;
-                memcpy(&q,buf+off+sizeof(h)+j*sizeof(q),sizeof(q));
-                if (!q || q>=DN_MAX_ID ||
-                    (i>=0 && q!=queues[i]) ||
-                    (i<0 && selected(q,queues)>=0))
+                if (n!=1 || ++children[i]!=1)
                     return -1;
+                memcpy(&q,child,sizeof(q));
+                if (q!=queues[i]) /* caller already checked both queue IDs */
+                    return -1;
+            } else {
+                for (size_t j=0;j<n;++j) {
+                    uint32_t q;
+                    memcpy(&q,child+j*sizeof(q),sizeof(q));
+                    if (!q || q>=DN_MAX_ID || selected(q,queues)>=0)
+                        return -1;
+                }
             }
             phase=3;
             off+=h.len;
