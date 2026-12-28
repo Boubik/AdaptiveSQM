@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc7 bounded polls
+
+Leave the RC26 trial running. All comparisons below are offline. Before a future switch repeat stopped acceptance, combined shaper shadow and WAN load checks on FreeBSD. Reject discrepancies. No new privileges or native write path are introduced.
+
+After four CLI matches, a primed native shaper reference and no pending recovery or forced parity allow mixed route checks at 30 seconds or 30 entries instead of 27. Native lookups continue. Within a verified burst, counter checks can use seven or eight seconds before returning to shorter spacing near renewal. At 24 consecutive load samples an actual periodic CLI renewal can open the existing sustained rule budget early. No old reference is extended. A downgrade still retires the extra reads. Full transaction and recovery checks remain independent.
+
+Use periodic(3500,mixed=True) and periodic(3500) from scripts/virtual_flow_cost.py with tests and scripts on PYTHONPATH. Against RC6 the mixed simulation retained 3396 frames, 104 discards and 172 CLI ipfw triplets. Route commands fell from 471 to 456 and adapter netstat from 420 to 408. Adapter ifconfig rose from 115 to 117. Steady load retained 3499 frames and 465 route commands, with 154 instead of 155 triplets. In 650 steady cycles one extra netstat call offset part of the triplet saving.
+
+Run scripts/virtual_publication_soak.py --hours 72 with and without --compound. Stable GUI snapshots reach 18 seconds after 30 qualifying views and 20 after 60. A change of class resets the tier. The simulated regular and compound cases replaced metrics 13824 and 14760 times versus 14112 and 15480. These are logical replacements, not device writes. An abrupt exit can lose the latest unpublished GUI view. History, heartbeat and recovery schedules are unchanged.
+
+Run scripts/virtual_xml_cost.py to inspect temporary revision comparison allocations on a synthetic 1.2 MB document. Duplicate identity names or numeric fields within a record and nested membership values now fail closed. Resolve ambiguous account XML before continuing.
+
 ### 1.21.0-rc6 mixed loads and availability history
 
 Keep the RC26 watch and checkout unchanged. The new read path is restricted to the existing native opt-in. Before considering a later trial, verify the stopped candidate, the combined shadow and the native WAN load checks on the target. Stop on any discrepancy. The native readers have no write authority.

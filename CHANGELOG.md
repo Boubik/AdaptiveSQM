@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc7 — development candidate
+
+* Align sustained ipfw renewal earlier and space redundant CLI route and counter checks after repeated native parity. Retain kernel observations, independent expiration and strict write checks.
+* Stream configured memberships, refuse duplicate or nested account fields, reduce XML revision scratch space and release raw history as chart points are projected.
+* Reach the existing 20-second GUI publication ceiling after 60 stable views. Preserve immediate event publication and independent heartbeat and recovery policies.
+
 ## 1.21.0-rc6 — development candidate
 
 * Avoid a redundant ipfw listing triplet on a second closely spaced burst after repeated mixed parity. Require both fresh native boundaries and keep the original expiry. Exercise drift at each boundary.

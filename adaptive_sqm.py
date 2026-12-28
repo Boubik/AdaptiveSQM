@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc6"
+VERSION = "1.21.0-rc7"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -660,26 +660,27 @@ def _reference_fields(text,*,uuid_only=False):
         start=stop+1
 
 
+_SHAPER_FIELDS=tuple((name,keys,frozenset(keys)) for name,keys in {
+    'pipes': ('number','enabled','bandwidth','bandwidthMetric','scheduler','mask','delay','description','codel_enable','pie_enable'),
+    'queues': ('number','enabled','pipe','mask','description','codel_enable','pie_enable'),
+    'rules': ('enabled','target','interface','interface2','direction','proto','source','destination','source_not','destination_not','src_port','dst_port','iplen','dscp','sequence','description')
+}.items())
+
+
 def _persistent_shaper_tree(root):
     models=root.findall('./OPNsense/TrafficShaper')
     if len(models)!=1:
         raise ValueError('Cannot verify a unique persistent TrafficShaper model')
     model=models[0]
-    fields={
-        'pipes': ('number','enabled','bandwidth','bandwidthMetric','scheduler','mask','delay','description','codel_enable','pie_enable'),
-        'queues': ('number','enabled','pipe','mask','description','codel_enable','pie_enable'),
-        'rules': ('enabled','target','interface','interface2','direction','proto','source','destination','source_not','destination_not','src_port','dst_port','iplen','dscp','sequence','description')
-    }
     result={'model_version':model.get('version'),'pipes':[],'queues':[],'rules':[]}
     seen=set()
-    for plural,keys in fields.items():
+    for plural,keys,known in _SHAPER_FIELDS:
         nodes=model.findall(plural)
         if len(nodes)>1:
             raise ValueError('Duplicate TrafficShaper collection')
         if not nodes:
             continue
         numbers=set()
-        known=frozenset(keys)
         for node in nodes[0]:
             uid=node.get('uuid','').lower()
             if node.tag!=plural[:-1] or not UUID_RE.fullmatch(uid) or uid in seen:
@@ -699,15 +700,16 @@ def _persistent_shaper_tree(root):
             row['enabled']=row['enabled']=='1'
             if plural!='rules':
                 number=row['number']
-                if not number.isdecimal() or not 1<=int(number)<=65535 or int(number) in numbers:
+                number=int(number) if number.isdecimal() else 0
+                if not 1<=number<=65535 or number in numbers:
                     raise ValueError('Invalid or duplicate shaper number')
-                row['number']=int(number)
-                numbers.add(row['number'])
+                row['number']=number
+                numbers.add(number)
             for key in ('pipe','target'):
                 if key in row:
                     row[key]=row[key].lower()
             result[plural].append(row)
-    targets={p['uuid'] for p in result['pipes']+result['queues']}
+    targets={p['uuid'] for p in chain(result['pipes'],result['queues'])}
     # Detect other model references (e.g. PF shaping assignments); do not
     # expose the contents or path of unrelated configuration nodes.
     if not targets:
@@ -731,7 +733,7 @@ def _persistent_shaper_tree(root):
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
         if text and len(text)>=36 and '-' in text:
-            if ',' not in text:
+            if len(text)<=128 and ',' not in text:
                 candidate=text.strip()
                 if len(candidate)==36:
                     value=candidate.lower()
@@ -792,7 +794,7 @@ def runtime_shaper_scope_tree(root,binding):
         collection=model.find(plural)
         if collection is None:
             raise ValueError('Missing scoped shaper collection')
-        nodes={n.get('uuid','').lower():n for n in collection}
+        nodes={uid:n for n in collection if (uid:=n.get('uuid','').lower()) in ids}
         if not ids<=nodes.keys():
             raise ValueError('Missing scoped shaper object')
         selected[plural]=[sorted(collection.attrib.items()),

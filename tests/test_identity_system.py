@@ -50,6 +50,15 @@ class SystemIdentityTests(unittest.TestCase):
                 s.read_fixed(path,shared_lock=True,snapshot=True,compare=old)
             self.assertEqual(error.exception.code,'source_changed')
 
+    def test_identity_fields_require_single_plain_values(self):
+        for fields in ('<name>alias</name>', '<gid>2</gid>', '<member>3<x/></member>',
+                       '<member>'+('9'*5000)+'</member>'):
+            doc='<opnsense><system><group><name>g</name><gid>4</gid>'+fields+'</group></system></opnsense>'
+            with self.assertRaises(s.IdentitySourceError):
+                s.configured_ids(doc.encode())
+        doc=b'<opnsense><system><group><name>g</name><gid>4</gid><member>'+b' 5,,'*10000+b'00006</member></group></system></opnsense>'
+        self.assertEqual(s.configured_ids(doc),{4,5,6})
+
     def test_large_reconciliation_keeps_aliases_and_membership_order(self):
         users=[('u'+str(i),i) for i in range(70)]
         groups=[('staff',1,['a','b'])]

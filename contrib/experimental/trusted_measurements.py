@@ -555,7 +555,7 @@ class Collector:
         # sample before the next poll. Bring the full poll forward instead
         # of doing back-to-back CLI reads. Never delay a mandatory poll.
         align=(load and self.compact_poll and start-self.last_full>=IDLE_RECHECK_SECONDS-1
-               and self.native_light.load_streak>=60 and self.native_light.sparse is True
+               and self.native_light.load_streak>=24 and self.native_light.sparse is True
                and self.native_light.window is not None and self.native_light.window.long_window
                and self.native_light.window.left==0)
         # Bring the periodic pair forward when the independent rule

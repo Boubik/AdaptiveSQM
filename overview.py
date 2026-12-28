@@ -237,7 +237,9 @@ def overview(state=STATE,range_name='recent'):
         # Preserve raw records in storage/diagnostics; only chart projection
         # selects the latest physical row for each exact timestamp.
         latest={row['updated_at']:row for row in rows}
-        result['history']=[project(latest[stamp]) for stamp in sorted(latest)]
+        del rows
+        # Release each raw window while building its compact chart point.
+        result['history']=[project(latest.pop(stamp)) for stamp in sorted(latest)]
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
     return result

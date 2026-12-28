@@ -122,6 +122,10 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(expected,{Q1,P1})
         self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],sorted(expected))
 
+    def test_padded_single_external_reference_is_not_lost(self):
+        extra='<plugin><value>'+' '*100000+Q1.upper()+'\u2003</value></plugin>'
+        self.assertEqual(sqm.persistent_shaper(config(extra=extra))['external_target_references'],[Q1])
+
     def test_only_the_selected_model_is_excluded_from_external_scan(self):
         data=config(extra=f'<OPNsense><other><TrafficShaper>{P2}</TrafficShaper></other></OPNsense>')
         root=sqm._parse_shaper_config(data)

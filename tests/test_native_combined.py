@@ -254,11 +254,11 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
-        self.assertLessEqual(p["adapter_netstat"],77)
+        self.assertLessEqual(p["adapter_netstat"],78)
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (21,649,675,57,0))
+                         (21,649,675,56,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -273,6 +273,21 @@ class CombinedTests(unittest.TestCase):
         adapter.counter.clock.return_value=28.
         self.assertTrue(due())
 
+    def test_extended_route_poll_requires_primed_window(self):
+        import native_light as light
+        a=Mock(route_reference=1.,entry_count=0,load_streak=4,route_matches=4,
+               sparse=True,native_address=True,force_parity=False,recovery=None,
+               window=Mock(primed=True))
+        a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+        a.counter.clock.return_value=30.99
+        self.assertFalse(light.Light.route_due(a))
+        for obj,field,value in ((a,'recovery',Mock(stage='pending')),(a.window,'primed',False),
+                                (a.window,'reference',None),(a,'entry_count',29)):
+            with patch.object(obj,field,value):
+                self.assertTrue(light.Light.route_due(a))
+        a.counter.clock.return_value=31.
+        self.assertTrue(light.Light.route_due(a))
+
     def test_cold_topology_mismatch_discards_before_load(self):
         from virtual_flow_cost import periodic
         row=periodic(150,fault='cold_shaper')
@@ -285,11 +300,11 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row['frames'],row['fallbacks']),(971,0))
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
-        self.assertLessEqual(row['adapter_ifconfig'],33)
-        self.assertLessEqual(row['adapter_netstat'],120)
+        self.assertLessEqual(row['adapter_ifconfig'],34)
+        self.assertLessEqual(row['adapter_netstat'],117)
         self.assertLessEqual(row['max_counter_gap'],12)
         self.assertLessEqual(row['cli_triplets'],72)
-        self.assertLessEqual(row['route_commands'],210)
+        self.assertLessEqual(row['route_commands'],207)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
                 self.assertEqual(periodic(400,mixed=True,fault=cause)['fallbacks'],1)

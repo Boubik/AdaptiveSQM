@@ -203,6 +203,22 @@ def configured_ids(data):
     return configured_ids_tree(parse_config(data))
 
 
+def _identity_text(item,key,error):
+    node=item.find(key)
+    if node is None or len(node) or len(item.findall(key))!=1 or not node.text:
+        raise IdentitySourceError(error)
+    return node.text.strip()
+
+
+def _configured_number(value,error):
+    if not value.isascii() or not value.isdigit():
+        raise IdentitySourceError(error)
+    digits=value.lstrip('0') or '0'
+    if len(digits)>10 or (number:=int(digits))>=2**32-1:
+        raise IdentitySourceError(error)
+    return number
+
+
 def configured_ids_tree(root):
     systems=root.findall('system')
     if root.tag!='opnsense' or len(systems)!=1:
@@ -210,28 +226,23 @@ def configured_ids_tree(root):
     system=systems[0]
     used=set()
     for tag,key in (('user','uid'),('group','gid')):
-        for item in system.findall(tag):
-            name=item.findtext('name')
-            value=item.findtext(key)
-            if name is None or not name.strip():
+        for item in system.iterfind(tag):
+            name=_identity_text(item,'name','configured_name_invalid')
+            if not name:
                 raise IdentitySourceError('configured_name_invalid')
-            if name.strip().casefold()==identity.NAME:
+            if name.casefold()==identity.NAME:
                 raise IdentitySourceError('configured_name_conflict')
-            if value is None or not value.strip().isascii() or not value.strip().isdigit():
-                raise IdentitySourceError('configured_id_invalid')
-            number=int(value.strip())
-            if not 0<=number<2**32-1:
-                raise IdentitySourceError('configured_id_invalid')
-            used.add(number)
+            value=_identity_text(item,key,'configured_id_invalid')
+            used.add(_configured_number(value,'configured_id_invalid'))
             if tag=='group':
-                for member in item.findall('member'):
-                    for value in (member.text or '').split(','):
-                        value=value.strip()
-                        if not value:
-                            continue
-                        if not value.isascii() or not value.isdigit() or int(value)>=2**32-1:
-                            raise IdentitySourceError('configured_membership_invalid')
-                        used.add(int(value))
+                for member in item.iterfind('member'):
+                    if len(member):
+                        raise IdentitySourceError('configured_membership_invalid')
+                    # Preserve empty fields without materialising a token list.
+                    for token in re.finditer('[^,]+',member.text or ''):
+                        value=token.group().strip()
+                        if value:
+                            used.add(_configured_number(value,'configured_membership_invalid'))
     return used
 
 
@@ -302,8 +313,8 @@ def _revision_span(data):
         # No character callbacks for unrelated plugin payloads. Feed bytes
         # through a bounded view while preserving Expat absolute offsets.
         view=memoryview(data)
-        for offset in range(0,len(data),65536):
-            parser.Parse(view[offset:offset+65536],offset+65536>=len(data))
+        for offset in range(0,len(data),16384):
+            parser.Parse(view[offset:offset+16384],offset+16384>=len(data))
     except expat.ExpatError as exc:
         raise ValueError('Unsupported revision document') from exc
     finally:

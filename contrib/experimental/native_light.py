@@ -460,7 +460,7 @@ class Light:
         if ((not sustained or self.route_matches==4) and self.sparse and
                 self.native_address and not self.force_parity):
             if self.route_matches==4:
-                limit=27
+                limit=30 if self.bounded_routes() is True else 27
             elif self.route_matches==3:
                 limit=20
             elif self.route_matches==2:
@@ -640,6 +640,11 @@ class Light:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:
                     budget=8
+                elif (self.route_matches==4 and self.load_count>=2 and
+                      self.load_streak>=4 and 0<=age<27 and self.bounded_routes() is True):
+                    # Start conservatively after a burst. Leave the final
+                    # three seconds for a fresh independent reference.
+                    budget=7 if age<18 else 8
                 elif self.route_matches==4 and self.load_count>=2 and 0<=age<18:
                     budget=6
                 elif self.load_count>=3 and 0<=age<10:
@@ -717,9 +722,13 @@ class Light:
             # triplet. Pair it with a new native read to renew the window.
             # Do not restore the adapter streak until the poll succeeds.
             streak=renew_streak or self.load_streak
+            # A scheduled CLI renewal can start the long tier earlier
+            # after uninterrupted load. Never grant reads to an old epoch.
+            continuous=streak>=60 or (streak>=24 and self.native_address and
+                    (renew_streak or self.window.long_window) and self.bounded_routes() is True)
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
                                      extended=streak>=16 and self.sparse and self.native_address,
-                                     continuous=streak>=60,force_reference=bool(renew_streak) and not paired_exit)
+                                     continuous=continuous,force_reference=bool(renew_streak) and not paired_exit)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True
                 self.recovery.recovered(self)
