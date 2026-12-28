@@ -544,7 +544,8 @@ class Collector:
         # In the lean runtime a settled, already calibrated active sample
         # needs one current native snapshot, not two. The writer lease and
         # vendor shared lock span this read-only cycle. Full transaction,
-        # pending gain, periodic idle validation and calibration stay strict.
+        # pending gain and periodic idle validation stay strict. Calibration
+        # still needs two snapshots and independent CLI counters and echo.
         single=(self.lean_idle and not force_full and not light and not self.was_idle and
                 not self.was_low_demand and
                 ((len(self.baseline[0])>=15)+(len(self.baseline[1])>=15)+(len(self.baseline[2])>=15))>=2 and
@@ -582,6 +583,22 @@ class Collector:
             and adapter.load_enabled is True and adapter.address_anchor is not None
             and adapter.route_reference is not None and rates==rates_before
             and (self.last_full is not None or follow))
+        # Only the final idle calibration samples of a new fast session.
+        # Pair each compulsory CLI entry with a fresh native read. Never
+        # borrow an endpoint from a previous calibration interval.
+        calibrating=(not native_boundary and not light and not single and
+            self.periodic_cli is True and self.compact_poll and not force_full and
+            self.verified_counters is None and previous_bracketed and not self.native_tail and
+            self.last_full is not None and rates==rates_before and adapter is not None and
+            not adapter.closed and adapter.sparse is True and adapter.rounds==0 and
+            adapter.load_enabled is True and adapter.native_address and not adapter.force_parity and
+            adapter.window is not None and adapter.window.shaper is not None and
+            not adapter.window.primed and adapter.window.left==0 and adapter.route_matches==0 and
+            adapter.route_reference is None and adapter.address_at is None and
+            0<=start-self.last_full<=2.5 and
+            (adapter.recovery is None or adapter.recovery.stage is None) and
+            len(self.quality)==5 and not any(self.quality) and
+            all(5<=len(window)<15 for window in self.baseline))
         # A periodic two-snapshot check interrupts the fast path even
         # under continuous demand. Carry only the streak count, never an
         # observation or an expiry. Restore after a complete healthy poll.
@@ -620,6 +637,11 @@ class Collector:
                 if not load:
                     self.check_route()
             elif self.compact_poll:
+                if calibrating:
+                    if self.reader.sources()!=self.reader.source:
+                        raise ValueError('Measurement source changed during calibration')
+                    if not adapter.load_route(True):
+                        return self.reject_load(rates,old)
                 if native_boundary:
                     if self.reader.sources()!=self.reader.source:
                         raise ValueError('Measurement source changed before observation')
@@ -665,7 +687,10 @@ class Collector:
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.
                 renew=carry if carry and not mixed_exit and adapter.renewable_shaper() else 0
-                if self._state(rates,route_before=not native_boundary,route_after=False,
+                # Zero remaining observations mandates a fresh paired entry.
+                if calibrating:
+                    fast_entry=True
+                if self._state(rates,route_before=not (native_boundary or calibrating),route_after=False,
                                load_adapter=adapter if fast_entry or renew else None,
                                renew_streak=renew) is False:
                     return self.reject_load(rates,old)
@@ -766,10 +791,19 @@ class Collector:
             # insist on a strict exit for the reused mixed reference.
             fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
                 (not mixed_follow and adapter.renewable_shaper()))
-            if self._state(rates,route_before=False,route_after=not native_boundary,
+            if calibrating:
+                fast_exit=missing==0 and adapter.anchored_shaper()
+            if self._state(rates,route_before=False,route_after=not (native_boundary or (calibrating and fast_exit)),
                            load_adapter=adapter if fast_exit else None,
                            renew_streak=renew if fast_exit else 0,paired_exit=True) is False:
                 return self.reject_load(rates,old)
+            if calibrating:
+                if fast_exit and not adapter.load_route(False):
+                    return self.reject_load(rates,old)
+                # CLI baseline samples confer no sparse measurement credit.
+                adapter.end_calibration_pair()
+                if self.reader.sources()!=self.reader.source:
+                    raise ValueError('Measurement source changed after calibration')
             if native_boundary:
                 if not adapter.boundary_route(False):
                     return self.reject_load(rates,old)

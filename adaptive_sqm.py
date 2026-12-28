@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc15: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc16: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc15"
+VERSION = "1.21.0-rc16"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2579,6 +2579,8 @@ def read_history(state, limit):
 
 class HistoryAggregate:
     """Streaming summary of actual one-second measurements, not GUI snapshots."""
+    __slots__=('count','sums','peaks','low','high','delay_peak','raw_peak','delay_count')
+
     def __init__(self):
         self.count=0
         self.sums=[0.,0.]

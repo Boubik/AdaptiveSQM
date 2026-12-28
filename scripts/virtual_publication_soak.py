@@ -81,14 +81,14 @@ def replay(hours,stress=False,compound=False,recoveries=False):
                 raise ValueError('Stale publication after recovery')
             if len(pub.archive_pending)>peak_pending:
                 peak_pending=len(pub.archive_pending)
-                shapes={id(k):k for k,v in pub.archive_pending}
+                shapes={id(p[0]):p[0] for p in pub.archive_pending}
                 peak_table=sum(sys.getsizeof(k) for k in shapes.values())+sum(
-                    sys.getsizeof(pair)+sys.getsizeof(pair[1]) for pair in pub.archive_pending)
-                peak_expanded=sum(sys.getsizeof(dict(zip(k,v,strict=True))) for k,v in pub.archive_pending)
+                    sys.getsizeof(pair) for pair in pub.archive_pending)
+                peak_expanded=sum(sys.getsizeof(dict(zip(p[0],p[1:],strict=True))) for p in pub.archive_pending)
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
-            if (now-pub.last_metrics>(20 if pub.stable_view>=16 else 15 if pub.stable_view>=5 else 12) or
-                    now-pub.last_heartbeat>(15 if pub.stable_view>=15 else 12)):
+            if (now-pub.last_metrics>(20 if pub.stable_view>=(10 if pub.mild_samples else 16) else 15 if pub.stable_view>=5 else 12) or
+                    now-pub.last_heartbeat>(15 if pub.stable_view>=11 else 12)):
                 raise ValueError('Publication deadline missed')
         pub.finish()
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):

@@ -656,6 +656,23 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc16 Initial calibration on a verified fast path
+
+Leave RC26 and its matching report source in place during the live test. Run these offline checks in the development checkout.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py
+python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries
+```
+
+Compare strict_calibration and periodic_ipfw. After five complete quality samples, while all three baselines contain 5–14 observations, the continuous fast collector can pair a fresh CLI entry with native rule, scheduler, queue, address and route checks. It still samples counters and echo via CLI. A clean exit reads the kernel again. No read budget survives the pair. Missing replies invoke the strict exit. Forced polls, writes, recovery and initial prime keep their independent checks. A mismatch discards the interval before controller dispatch.
+
+At one-second cadence, 650 cycles produced 649 frames, 674 shaper and 1274 route observations in both cases. Modeled IPFW triplets fell from 54 to 44, ifconfig calls from 57 to 47 and route calls from 171 to 141. These savings occur at initial calibration. They must not be extrapolated to each subsequent 650 cycles. A restored calibration may skip this stage entirely.
+
+With repeated WAN outages, lock contention, reloads and adapter recoveries, 514080 samples retained 9072 archive minutes. Pending tuple storage at 59 rows was 21600 bytes versus 24432 on the same interpreter. This excludes nested values and process RSS. Metrics snapshots fell from 45192 to 44184 with unchanged 20-second GUI and 15-second heartbeat ceilings. Serialized JSON byte counts do not measure physical disk writes.
+
+Before switching versions, repeat stopped acceptance, native WAN and combined shaper comparisons on the actual FreeBSD host. Verify both FQ-CoDel schedulers, route identity, fallback behavior and a cold calibration. Compare steady CPU separately under matching load. No deployment or policy change is required for the offline tests.
+
 ### 1.21.0-rc15 Periodic WAN parity and short dips
 
 Leave a running trial and its matching source checkout untouched. Run the following in a development checkout.

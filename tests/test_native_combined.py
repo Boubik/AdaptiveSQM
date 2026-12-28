@@ -291,9 +291,15 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(p["modeled_netstat"],88)
         self.assertLessEqual(p["adapter_netstat"],68)
         self.assertLessEqual(p["max_counter_gap"],10)
-        self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
+        self.assertEqual((p["route_commands"],p["route_observations"]),(141,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (20,649,674,54,0))
+                         (20,649,674,44,0))
+        self.assertLessEqual(p["modeled_ifconfig"],47)
+        strict=periodic(strict_calibration=True)
+        for k in ('frames','observations','route_observations','modeled_netstat','fallbacks','discarded'):
+            self.assertEqual(p[k],strict[k],k)
+        for k,delta in (('modeled_ifconfig',10),('cli_triplets',10),('route_commands',30)):
+            self.assertEqual(strict[k]-p[k],delta,k)
 
     def test_paired_periodic_endpoint_and_one_cycle_dip(self):
         from virtual_flow_cost import periodic
@@ -333,6 +339,13 @@ class CombinedTests(unittest.TestCase):
         a.counter.clock.return_value=31.
         self.assertTrue(light.Light.route_due(a))
 
+    def test_calibration_rejects_exit_drift_without_dispatch(self):
+        from virtual_flow_cost import periodic
+        for cause in ('calibration_shaper','calibration_wan','calibration_reload'):
+            with self.subTest(cause=cause):
+                row=periodic(150,fault=cause)
+                self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(149,1,1))
+
     def test_cold_topology_mismatch_discards_before_load(self):
         from virtual_flow_cost import periodic
         row=periodic(150,fault='cold_shaper')
@@ -345,10 +358,11 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual((row['frames'],row['fallbacks']),(971,0))
         self.assertEqual((row['route_observations'],row['observations']),(830,498))
         self.assertLessEqual(row['max_cli_gap'],30)
-        self.assertLessEqual(row['adapter_ifconfig'],34)
+        self.assertLessEqual(row['adapter_ifconfig'],44)
+        self.assertLessEqual(row['modeled_ifconfig'],58)
         self.assertLessEqual(row['adapter_netstat'],117)
         self.assertLessEqual(row['max_counter_gap'],12)
-        self.assertLessEqual(row['cli_triplets'],72)
+        self.assertLessEqual(row['cli_triplets'],62)
         self.assertLessEqual(row['route_commands'],204)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
@@ -953,6 +967,9 @@ static int query(int fd,void *data,socklen_t *len) {
         strcpy(ep->name,"FQ_CODEL");
         int64_t params[]={5000,100000,1,1492,1024,1024};
         memcpy(ep->par,params,sizeof(params));
+        if(reads==4 && fail_at==5) ep->nr=10;
+        if(reads==4 && fail_at==6) ep->par[2]=2;
+        if(reads==4 && fail_at==7) ep->par[3]=1500;
     }
     return 0;
 }
@@ -999,6 +1016,17 @@ static int query(int fd,void *data,socklen_t *len) {
             self.assertEqual(reader.collect((10,20),(100,200),_pair_only=True),
                              ((155000000,30000000),queues,params))
             self.assertIsNot(saved,reader.local.scratch)
+            # Equal FQ arguments cannot hide a mismatched reply header.
+            # A different valid quantum must survive the paired decode.
+            for bad in (5,6):
+                value('fail_at').value=bad
+                with self.assertRaises(ValueError):
+                    reader.collect((10,20),(100,200))
+                self.assertFalse(vars(reader.local))
+            value('fail_at').value=7
+            different=reader.collect((10,20),(100,200))[2]
+            self.assertEqual((different[0][3],different[1][3]),(1492,1500))
+            value('fail_at').value=0
             original=reader.read
             def corrupt(*args):
                 result=original(*args)

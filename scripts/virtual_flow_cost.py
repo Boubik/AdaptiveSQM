@@ -124,13 +124,22 @@ def availability_cost():
     return results
 
 
-def periodic(count=650,pulse=0,*,mixed=False,fault=None):
+def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False):
     """Count all CLI snapshots in the real collector with simulated listings."""
     def install(adapter,link,live):
         rules=Mock(inventory=None)
         rules.collect.return_value=RULE_ROWS
         adapter.window=light.RuleWindow(rules,IFACE,adapter.stats,lambda:link.now)
         adapter.window.shaper=Mock()
+        if fault=='calibration_shaper':
+            adapter.window.shaper.check.side_effect=[None,ValueError('calibration exit drift')]
+        if fault in ('calibration_wan','calibration_reload'):
+            def change_after_entry(live,reference):
+                if reference:
+                    link.addresses.collect.return_value=(8,link.addresses.collect.return_value[1])
+                    if fault=='calibration_reload':
+                        rules.collect.return_value=()
+            adapter.window.shaper.check.side_effect=change_after_entry
         if fault=='cold_shaper':
             adapter.window.shaper.check.side_effect=ValueError('cold topology mismatch')
         if fault=='follow_shaper':
@@ -185,7 +194,8 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None):
     with patch.object(light.sqm,'BINDING',{}), patch.object(light,'parity'), patch.object(
             light.sqm,'_measurement_reference') as ref,patch.object(
             light.sqm,'_revalidate_measurement') as verify:
-        row=replay(fault,count=count,sparse=True,mixed=mixed,pulse=pulse,window_fixture=install)
+        row=replay(fault,count=count,sparse=True,mixed=mixed,pulse=pulse,window_fixture=install,
+                   strict_calibration=strict_calibration)
     # A strict route_identity also requests one interface listing.
     return dict(modeled_netstat=row['strict_counter_reads']+row['netstat_calls'],
                 modeled_ifconfig=row['strict_routes']+row['address_references'],
@@ -206,8 +216,12 @@ if __name__=='__main__':
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
     if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=674 or
-            boundary['paired']!=20 or boundary['cli_triplets']!=54):
+            boundary['paired']!=20 or boundary['cli_triplets']!=44 or boundary['modeled_ifconfig']!=47):
         raise ValueError('Periodic reference coverage changed')
+    strict_start=periodic(strict_calibration=True)
+    if any(strict_start[k]!=boundary[k] for k in ('frames','observations','route_observations',
+            'fallbacks','discarded','modeled_netstat','max_cli_gap','max_counter_gap')):
+        raise ValueError('Calibration coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
@@ -219,7 +233,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
-        dip_cost=periodic(450,pulse=5),
+        strict_calibration=strict_start,dip_cost=periodic(450,pulse=5),
         crossing_cost=periodic(600,pulse=12),
         irregular_cost=periodic(1000,pulse=(11,16,12,17,20,13)),
         burst_cost=periodic(550,pulse=11),late_burst_cost=periodic(750,pulse=15),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),

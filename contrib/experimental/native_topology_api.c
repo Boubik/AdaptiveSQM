@@ -115,14 +115,20 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
         while (len-off>=16*stride) {
             uint32_t first=flow_diff8(buf+off,expected);
             uint32_t second=flow_diff8(buf+off+8*stride,expected);
-            if ((first|second)&mask)
-                break;
+            if ((first|second)&mask) {
+                /* Do not rescan a verified first half when a new
+                 * scheduler or an invalid flow starts in the second. */
+                if (!(first&mask))
+                    off+=8*stride;
+                goto tail4;
+            }
             off+=16*stride;
         }
         /* At a group boundary, only consume a complete matching prefix.
          * Leave the first different type to the enclosing parser. */
         if (len-off>=8*stride && !(flow_diff8(buf+off,expected)&mask))
             off+=8*stride;
+tail4:
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
             off+=4*stride;
         if (len-off>=2*stride) {
@@ -340,7 +346,7 @@ queue_record(const unsigned char *record,const uint32_t ids[2],
             return -1;
         /* Exact zero in every loss field, without a loop or
          * summation that might cancel opposite values. */
-        if (fs.plr[0] || fs.plr[1] || fs.plr[2] || fs.plr[3])
+        if ((fs.plr[0] | fs.plr[1] | fs.plr[2] | fs.plr[3])!=0)
             return -1;
         int64_t *r=parameters+q*QUEUE_WIDTH;
         r[0]=fs.qsize;
@@ -385,7 +391,9 @@ static int
 finish_dump(const uint64_t rates[2],const unsigned char *fs,size_t fslen,
     const uint32_t ids[2],const uint32_t queues[2],uint64_t out[2],int64_t *parameters)
 {
-    int64_t rows[2*QUEUE_WIDTH]={0};
+    /* queue_dump succeeds only after filling both complete rows.
+     * Failure never commits this private staging area. */
+    int64_t rows[2*QUEUE_WIDTH];
     if (queue_dump(fs,fslen,ids,queues,parameters?rows:NULL)!=0)
         return -1;
     out[0]=rates[0];
@@ -462,21 +470,21 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
                 clear=LIMIT;
                 if (get_dump(fd,DN_FS,buf,&len)==0) {
                     clear=len;
-                    /* Batch outputs are already private staging arrays.
-                     * Decode into them without a second 14-field copy. */
-                    if (fq) {
+                    /* Batch outputs are private staging arrays. Decode
+                     * directly into them, with no second 14-field copy. */
+                    if (fq)
                         result=queue_dump(buf,len,ids,queues,parameters);
-                        if (!result)
-                            memcpy(out,rates,sizeof(rates));
-                    } else {
+                    else
                         result=finish_dump(rates,buf,len,ids,queues,out,parameters);
-                    }
                 }
             }
         }
 #ifdef ASQM_BATCH
-        if (!result && fq)
+        if (!result && fq) {
             result=read_fq_fd(fd,down,up,fq);
+            if (!result)
+                memcpy(out,rates,sizeof(rates));
+        }
 #endif
         close(fd);
         /* A complete dump bounds the dirty range even on decoder or

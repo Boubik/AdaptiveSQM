@@ -12,7 +12,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None):
+def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -131,6 +131,9 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                     wire.receive=lambda timeout:None
                 if all_cli_checks:
                     adapter.light_reference_at=None
+                # A/B run with the same traffic and strict calibration.
+                if strict_calibration:
+                    c.periodic_cli=c.calibrated_reference()
                 previous=client.sequence
                 row=cycle.step()
                 if row is LIGHT_REPRIMED:
@@ -142,7 +145,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                     (not fault and stats['address_reads']!=link.addresses.collect.call_count+link.fused) or
                     stats['echo_sent']!=wire.sent or
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
-                    (stats['load_rounds']!=0 if fault=='cold_shaper' else not stats['load_rounds']) or
+                    (stats['load_rounds']!=0 if fault in ('cold_shaper','calibration_wan','calibration_reload','calibration_shaper') else not stats['load_rounds']) or
                     (not recover and stats['fallbacks']!=int(bool(fault))) or
                     adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):

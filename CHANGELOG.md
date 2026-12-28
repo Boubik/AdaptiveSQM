@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc16 — development candidate
+
+- Pair CLI entry and native exit during the final part of healthy initial calibration on the continuous fast path. Keep independent CLI echo and byte counters. Retire the interval on drift.
+- Check both FQ-CoDel reply identities before sharing identical validated parameters within one Dummynet batch. Avoid rescanning a validated flow prefix at a record boundary.
+- Flatten pending archive tuples, bound aggregate storage and coalesce stable healthy telemetry sooner. Keep recent history and archive formats unchanged.
+- Compare strict and paired calibration coverage offline. Exercise simultaneous WAN and rule drift, mismatched scheduler replies and malformed flow tails.
+
 ## 1.21.0-rc15 — development candidate
 
 - Bracket a periodic netstat read with native counter reads under sustained verified load. Use a fresh native IPFW entry after short dips with a mature mixed reference.

@@ -372,7 +372,7 @@ class Publisher:
         if self.stable_view>=5:
             # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=20 if self.stable_view>=16 else 15
+            interval=20 if self.stable_view>=(10 if self.mild_samples else 16) else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -531,7 +531,7 @@ class Publisher:
                 shape=tuple(history)
                 if self.archive_shape!=shape:
                     self.archive_shape=shape
-                self.archive_pending.append((self.archive_shape,tuple(history.values())))
+                self.archive_pending.append((self.archive_shape,*history.values()))
                 if len(self.archive_pending)>=self.archive_batch:
                     pending=self.drain_archive()
                     if self.archive_batch==1:
@@ -546,8 +546,8 @@ class Publisher:
         self.archive_shape=self.archive_day=None
         # Expand in place only at a checkpoint. Preserve the ordinary
         # archive writer and its validation for every individual record.
-        for i,(keys,values) in enumerate(rows):
-            rows[i]=dict(zip(keys,values,strict=True))
+        for i,packed in enumerate(rows):
+            rows[i]=dict(zip(packed[0],packed[1:],strict=True))
         return rows
 
     def write_history(self,kind,writer,row,at):
@@ -655,7 +655,7 @@ class Publisher:
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
         # Called only after three consecutive matching healthy observations.
-        return 12 if self.mild_samples>=8 else 10
+        return 12 if self.mild_samples>=6 else 10
 
     def progress(self):
         self.selected()
@@ -663,8 +663,8 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=15 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=15 if self.stable_view>=15 else 12
+        if self.stable_view>=11 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view>=11 else 12
         elif self.steady_samples>=4:
             spacing=6
         elif self.mild_samples>=3:

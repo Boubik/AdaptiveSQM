@@ -630,6 +630,16 @@ class Light:
         self.validate=False
         return True
 
+    def end_calibration_pair(self):
+        # Keep pinned identity, never transfer calibration read budgets.
+        w=self.window
+        w.left=w.mixed_matches=0
+        w.primed=False
+        w.anchor=w.reference=w.checked_at=None
+        w.until=0.
+        self.route_matches=0
+        self.route_reference=self.address_at=None
+
     def periodic_reference(self,minimum):
         values=self.read(minimum,verify=True)
         if values is None:

@@ -47,7 +47,7 @@ static int fake_get(int fd,int level,int option,void *buffer,socklen_t *length)
     for (unsigned j=0;j<6;++j) assert(ep->par[j]==0);
     ++reads;
     memcpy(ep->name,"FQ_CODEL",sizeof("FQ_CODEL"));
-    ep->par[0]=5000+reads;
+    ep->par[0]=5000+(fault>=10 ? 1 : reads);
     ep->par[1]=100000;
     ep->par[2]=1;
     ep->par[3]=1492;
@@ -61,6 +61,9 @@ static int fake_get(int fd,int level,int option,void *buffer,socklen_t *length)
         if (fault==7) ep->name[8]='x';
         if (fault==8) ep->oid.id^=1;
         if (fault==9) ep->par[0]=INT64_MIN;
+        if (fault==11) ep->nr=0;
+        if (fault==12) ep->oid.subtype=0;
+        if (fault==13) ep->par[5]=-1;
     }
     return 0;
 }
@@ -71,16 +74,17 @@ static void pair_checks(void)
     assert(asqm_read_fq(1,DN_MAX_ID,out)!=0 && asqm_read_fq(1,2,NULL)!=0);
     assert(opens==0);
     for (fail_at=1;fail_at<=2;++fail_at) {
-        for (fault=0;fault<=9;++fault) {
+        for (fault=0;fault<=13;++fault) {
             opens=reads=closes=0;
             memset(out,0xff,sizeof(out));
-            assert((asqm_read_fq(10000,10001,out)==0)==(fault==0));
+            int valid=fault==0 || fault==10;
+            assert((asqm_read_fq(10000,10001,out)==0)==valid);
             assert(opens==1 && closes==(fault!=5));
-            assert(reads==(fault==5 ? 0 : fault ? fail_at : 2));
-            if (fault) {
+            assert(reads==(fault==5 ? 0 : valid ? 2 : fail_at));
+            if (!valid) {
                 for (unsigned i=0;i<12;++i) assert(out[i]==UINT64_MAX);
             } else {
-                assert(out[0]==5001 && out[6]==5002 && out[11]==1024);
+                assert(out[0]==5001 && out[6]==(fault==10 ? 5001u : 5002u) && out[11]==1024);
             }
         }
     }

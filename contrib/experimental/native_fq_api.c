@@ -22,13 +22,21 @@ _Static_assert(sizeof(((struct dn_extra_parms *)0)->par)>=
                6*sizeof(((struct dn_extra_parms *)0)->par[0]),"short FQ parameters");
 
 static int
-fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6])
+fq_decode(const struct dn_extra_parms *ep,size_t len,uint32_t id,uint64_t out[6],
+          const uint64_t *verified)
 {
     if (!ep || !out || !id || id>=DN_MAX_ID || len!=sizeof(*ep) ||
         ep->oid.len!=sizeof(*ep) || ep->oid.type!=DN_CMD_GET ||
         ep->oid.subtype!=DN_SCH_PARAMS || ep->oid.id!=DN_API_VERSION ||
         ep->nr!=id || memcmp(ep->name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
         return -1;
+    /* Check the second envelope independently. Only the six already
+     * bounded parameters of this same pair may be shared. */
+    if (verified && sizeof(ep->par[0])==sizeof(*out) &&
+        memcmp(ep->par,verified,6*sizeof(*out))==0) {
+        memcpy(out,verified,6*sizeof(*out));
+        return 0;
+    }
     /* Unsigned subtraction folds each inclusive range into a single
      * upper bound. Zero wraps for one-based fields, negatives convert
      * above the maximum even for INT64_MIN. No signed overflow. */
@@ -59,7 +67,7 @@ EXPORT int fixture_fq(const unsigned char *buf,size_t len,uint32_t id,uint64_t o
     if (!buf || len!=sizeof(ep))
         return -1;
     memcpy(&ep,buf,sizeof(ep));
-    return fq_decode(&ep,len,id,out);
+    return fq_decode(&ep,len,id,out,NULL);
 }
 #endif
 #if !defined(ASQM_FQ_FIXTURE) || defined(ASQM_FQ_IO_FIXTURE)
@@ -83,7 +91,7 @@ static int read_fq_fd(int fd,uint32_t first,uint32_t second,uint64_t out[12])
         ep.nr=ids[i];
         socklen_t len=sizeof(ep);
         if (getsockopt(fd,IPPROTO_IP,IP_DUMMYNET3,&ep,&len)!=0 ||
-            fq_decode(&ep,len,ids[i],out+6*i)!=0)
+            fq_decode(&ep,len,ids[i],out+6*i,i ? out : NULL)!=0)
             return -1;
     }
     return 0;
