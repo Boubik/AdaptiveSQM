@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.21.0-rc20 — development candidate
+
+- Pair a mandatory IPFW reference with a fresh native read when a short dip exhausts the mixed observation budget. Keep both boundaries, the original CLI deadlines and all write checks.
+- Compare the complete Dummynet batch, including both rates and all queue and FQ-CoDel fields, before reusing a validated projection. Avoid rescanning the first half of a short flow tail.
+- Avoid retaining distinct Python XML names across a revision parse and avoid copying both sides of the revision twice.
+- Move steady GUI updates to the existing 20-second cap after ten stable polls. Keep immediate wakeups, history, heartbeat and recovery handling.
+- Exercise late flow corruption, asymmetric ECN, failed paired renewal and tag-rich XML offline.
+
 ## 1.21.0-rc19 — development candidate
 
 - Align mixed-load reference checks with discarded transitions and bracket eligible follow-up CLI counters with fresh native reads. Preserve both observation boundaries and fallback on disagreement.

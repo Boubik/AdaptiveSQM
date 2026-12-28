@@ -373,7 +373,7 @@ class Publisher:
         if self.stable_view>=5:
             # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=20 if self.stable_view>=(10 if self.mild_samples else 16) else 15
+            interval=20 if self.stable_view>=10 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or

@@ -25,6 +25,26 @@ def measure():
         revision_peak=tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+    # A tag-rich document stresses name retention independently of
+    # large text nodes. Verify that only the revision payload disappears.
+    tags=b''.join(b'<plugin%d/>'%i for i in range(12000))
+    rich=before.replace(b'<system/>',tags)
+    tracemalloc.start()
+    try:
+        neutral=identity.revision_neutral(rich)
+        neutral_peak=tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    if neutral!=rich.replace(revision,b'<revision></revision>'):
+        raise ValueError('Revision boundary changed')
+    rich_after=rich.replace(b'<time>1',b'<time>20')
+    tracemalloc.start()
+    try:
+        if not identity.revision_only_change(rich,rich_after):
+            raise ValueError('Tag-rich revision comparison failed')
+        rich_peak=tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
     cpu=[[],[]]
     with tempfile.TemporaryDirectory() as directory:
         path=Path(directory)/'synthetic.xml'
@@ -63,6 +83,7 @@ def measure():
             raise ValueError('Missed replacement')
     return dict(mode='offline',bytes_per_document=len(data),pairs=len(cpu[0]),
                 compared_pair_us=statistics.median(compared)/1000,revision_peak_bytes=revision_peak,
+                rich_comparison_peak_bytes=rich_peak,rich_neutral_peak_bytes=neutral_peak,rich_bytes=len(rich),
                 full_read_peak_bytes=peaks[0],compared_read_peak_bytes=peaks[1],
                 strict_median_us=statistics.median(cpu[0])/1000,
                 reused_median_us=statistics.median(cpu[1])/1000,replacement_detected=True,

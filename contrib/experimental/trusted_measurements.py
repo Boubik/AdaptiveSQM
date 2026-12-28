@@ -692,9 +692,19 @@ class Collector:
                         previous_bracketed and not refresh and not adapter.force_parity and
                         adapter.validate is False and
                         adapter.native_address and adapter.bounded_routes() is True and
-                        adapter.window.mixed_matches==3 and adapter.window.left>=2 and
-                        adapter.anchored_shaper() and counters is not None and .5<=gap<=2.5):
-                    fast_entry=True
+                        adapter.window.mixed_matches==3 and counters is not None and .5<=gap<=2.5):
+                    w=adapter.window
+                    if w.left>=2 and adapter.anchored_shaper():
+                        fast_entry=True
+                    # A one-poll dip can exhaust the last read just before
+                    # this entry. Pair the compulsory CLI triplet here.
+                    # Zero credit forces a fresh reference in observe().
+                    # Never borrow an old entry or skip the exit check.
+                    elif (w.left==0 and adapter.renewable_shaper() and
+                          adapter.burst_window(start) is True and
+                          adapter.echo is not None and adapter.local==adapter.ip and
+                          (adapter.recovery is None or adapter.recovery.stage is None)):
+                        fast_entry=True
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.

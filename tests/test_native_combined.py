@@ -323,11 +323,21 @@ class CombinedTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         dip=periodic(450,pulse=5)
         self.assertEqual((dip['frames'],dip['observations'],dip['fallbacks']),(449,538,0))
-        self.assertLessEqual(dip['cli_triplets'],85)
+        self.assertLessEqual(dip['cli_triplets'],65)
         self.assertLessEqual(dip['max_cli_gap'],30)
         for cause,pulse in (('periodic_index',0),('dip_shaper',5)):
             row=periodic(450,pulse=pulse,fault=cause)
             self.assertEqual((row['fallbacks'],row['discarded'],row['frames']),(1,2,448))
+
+    def test_exhausted_dip_parity_preserves_both_boundaries(self):
+        from virtual_flow_cost import periodic
+        for step,limit in ((1100,70),(1450,77)):
+            row=periodic(450,pulse=5,step_ms=step)
+            self.assertLessEqual(row['cli_triplets'],limit)
+            self.assertEqual((row['frames'],row['fallbacks']),(449,0))
+        for fault in ('dip_pair_entry','dip_pair_exit'):
+            row=periodic(450,pulse=5,fault=fault)
+            self.assertEqual((row['fallbacks'],row['discarded'],row['frames']),(1,2,448),fault)
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -900,6 +910,7 @@ class BatchTests(unittest.TestCase):
         def poll():
             return reader.collect((10,20),(100,200),_pair_only=True)
         pair=poll()
+        self.assertIs(pair[1][0],pair[1][1])
         self.assertIs(poll(),pair)
         for i in (0,1):
             rates[i]+=1
@@ -943,7 +954,7 @@ class BatchTests(unittest.TestCase):
             guard.check(LIVE,True)
             self.assertIs(saved,reader.local.decoded)
             self.assertTrue(saved[0].readonly)
-            self.assertEqual(len(saved[0]),26)
+            self.assertEqual(len(saved[0]),28)
             for values in (params,fq_values):
                 for i in range(len(values)):
                     values[i]^=1
@@ -1022,6 +1033,17 @@ static int query(int fd,void *data,socklen_t *len) {
     if(reads<=2) {
         *len=reads==1?sizeof(sched):sizeof(flows);
         memcpy(data,reads==1?sched:flows,*len);
+        /* Append a large flow tail to both dumps. Never alias kernel
+         * bytes through an unaligned flow pointer. */
+        if (fail_at>=8) {
+            struct dn_flow flow={.oid={.len=sizeof(flow),.type=DN_FLOW}};
+            for (unsigned j=0;j<32767;j++) {
+                if (j==32766 && fail_at==8+reads) flow.oid.len--;
+                memcpy((unsigned char *)data+*len,&flow,sizeof(flow));
+                *len+=sizeof(flow);
+            }
+            req->id=*len;
+        }
     } else {
         struct dn_extra_parms *ep=data;
         if(ep->nr!=(reads==3?10u:20u)) return -1;
@@ -1031,6 +1053,9 @@ static int query(int fd,void *data,socklen_t *len) {
         if(reads==4 && fail_at==5) ep->nr=10;
         if(reads==4 && fail_at==6) ep->par[2]=2;
         if(reads==4 && fail_at==7) ep->par[3]=1500;
+        if(reads==4 && fail_at==11) ep->par[5]=65537;
+        if(reads==4 && fail_at==12) --*len;
+        if(reads==4 && fail_at==13) ep->par[2]=0;
     }
     return 0;
 }
@@ -1087,6 +1112,19 @@ static int query(int fd,void *data,socklen_t *len) {
             value('fail_at').value=7
             different=reader.collect((10,20),(100,200))[2]
             self.assertEqual((different[0][3],different[1][3]),(1492,1500))
+            value('fail_at').value=0
+            for fault,queries in ((9,1),(10,2),(11,4),(12,4)):
+                value('fail_at').value=fault
+                self.assertEqual(reader.read(10,20,100,200,*buffers,scratch,len(scratch)),-1)
+                self.assertEqual(value('reads').value,queries)
+                self.assertEqual(bytes(scratch),bytes(len(scratch)))
+                self.assertTrue(all(set(buf)=={91} for buf in buffers))
+                self.assertEqual(value('opens').value,value('closes').value)
+            for mode,ecn in ((8,1),(13,0),(8,1)):
+                value('fail_at').value=mode
+                pair=reader.collect((10,20),(100,200),_pair_only=True)
+                self.assertEqual((pair[2][0][2],pair[2][1][2]),(1,ecn))
+                self.assertEqual(value('reads').value,4)
             value('fail_at').value=0
             original=reader.read
             def corrupt(*args):

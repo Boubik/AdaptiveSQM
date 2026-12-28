@@ -256,7 +256,9 @@ def _revision_span(data):
     from xml.parsers import expat
     if type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data:
         raise ValueError('Unsupported revision document')
-    parser=expat.ParserCreate()
+    # Do not retain a Python dictionary of every distinct plugin tag.
+    # Handlers compare by value and never depend on interned names.
+    parser=expat.ParserCreate(intern=None)
     # Expat validates nesting. Retain only depth and whether the
     # current root child is the one permitted revision element.
     depth=0
@@ -335,7 +337,8 @@ def _revision_span(data):
 
 def revision_neutral(data):
     start,end=_revision_span(data)
-    return data[:start]+data[end:]
+    view=memoryview(data)
+    return b''.join((view[:start],view[end:]))
 
 
 def revision_only_change(before,after):

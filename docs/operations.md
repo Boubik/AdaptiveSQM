@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc20 Short dips under load
+
+An isolated low-demand poll can leave zero native reads for the next busy entry. On a qualified mixed WAN, the collector now pairs the required CLI entry with a fresh native inventory. Only an exhausted, verified window is eligible for this additional pairing. An independent exit observation remains mandatory. A failed comparison rejects the poll. No extra credit is assigned to old observations.
+
+In `python3 -B scripts/virtual_flow_cost.py`, inspect `dip_cost` for the one-second fixture with four busy cycles followed by one quiet cycle after startup. RC19 and RC20 both delivered 449 frames in 450 cycles with 538 shaper observations and no fallbacks. CLI triplets fell from 75 to 65. Constant load did not show a reduction. These counts do not measure host CPU.
+
+A successful native batch still issues two inventory queries and two FQ-CoDel queries. The warm comparison covers 28 native words, including both rates. A change to either rate, queue or ECN field cannot return the old pair. `python3 -B scripts/virtual_inventory_cost.py` times the Python adapter with synthetic I/O. `python3 -B scripts/virtual_xml_cost.py` reports both tag-rich and large-text allocation peaks.
+
+The stable dashboard interval reaches 20 seconds earlier. Changes in probe quality, traffic class or fallback state still wake the publisher. In `python3 -B scripts/virtual_publication_soak.py --hours 168 --recoveries`, replacements declined from 43,008 to 42,336. The fixture retained 9,072 archived minutes and 40,489 heartbeat operations. These are application counts. Check real storage traffic and live kernel compatibility separately on a test appliance.
+
 ### 1.21.0-rc19 Mixed load and publication costs
 
 On a qualified mixed WAN, a discarded transition can bring a paired check forward when six observations remain and the reference is at least 14 seconds old. An eligible immediate follow-up can use its existing CLI counter endpoint for parity after verifying native counters on both sides. A mismatch invalidates the observation. No elapsed time or observation credit is added to an old reference.

@@ -193,6 +193,11 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if (fault in ('dip_pair_entry','dip_pair_exit') and link.now>120 and
+                    link.now%5==0 and adapter.window.left==0 and
+                    adapter.window.mixed_matches==3 and not kw.get('paired_exit')):
+                drift=ValueError('renewal drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='dip_pair_exit' else drift)
             if fault=='dip_shaper' and link.now>120 and link.now%5==0:
                 adapter.window.shaper.check.side_effect=ValueError('dip topology drift')
             if kw.get('renew_streak') and not kw.get('paired_exit'):

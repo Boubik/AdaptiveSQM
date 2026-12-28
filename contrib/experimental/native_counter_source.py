@@ -790,11 +790,13 @@ class ShaperReader:
                     # the dump. Keep the mapping alive through the ctypes view.
                     scratch=(ctypes.c_ubyte*size).from_buffer(
                         mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
-                    # Adjacent views permit one immutable comparison of all
-                    # queue and FQ fields. The rates are read independently.
-                    block=(ctypes.c_uint64*26)()
-                    self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
-                                        ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B").cast("Q"))
+                    # Three disjoint native outputs. Include both live
+                    # rates in the comparison without boxing them on hits.
+                    block=(ctypes.c_uint64*28)()
+                    self.local.outputs=((ctypes.c_uint64*2).from_buffer(block,26*8),
+                                        (ctypes.c_int64*14).from_buffer(block),
+                                        ((ctypes.c_uint64*12).from_buffer(block,14*8),scratch,len(scratch)),
+                                        memoryview(block).cast("B").cast("Q"))
                     self.local.decoded=None
                     self.local.scratch=scratch
                 rates,parameters,extra,block=self.local.outputs
@@ -814,33 +816,31 @@ class ShaperReader:
             result=self.read(*ids,*queues,rates,parameters)
         if result!=0:
             raise ValueError('Combined shaper observation refused')
+        # Only a successful four-query batch can hit this cache. All
+        # 28 words must match a previously validated immutable projection.
+        if self.batch:
+            previous=self.local.decoded
+            if previous is not None and previous[0]==block:
+                pair=previous[3]
+                if _pair_only:
+                    return pair
+                return dict(schema=1,ids=list(ids),bps=list(pair[0]),bandwidth_bits=32),pair[1],pair[2]
         down,up=rates[0],rates[1]
         if not 0<down<2**32 or not 0<up<2**32:
             raise ValueError('Combined shaper observation refused')
-        # The C ABI commits all outputs together on success. Never skip
-        # a dump, a parameter query or the comparison to live rates.
         if self.batch:
-            previous=self.local.decoded
-            # Compare 26 native words, including every bit of signed
-            # parameters. Both views use identical native byte order.
-            # Compare the entire fixed-width buffer without allocating
-            # another bytes object on every poll. Only cache frozen bytes.
-            if previous is None or previous[0]!=block:
-                queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
-                fq=_fq_pair(extra[0])
-                frozen=memoryview(bytes(block)).cast("Q")
+            if previous is not None and previous[0][:26]==block[:26]:
+                queues,fq=previous[1],previous[2]
             else:
-                frozen,queues,fq,pair=previous
-                # Reuse the immutable projection only after a successful
-                # batch and equality of all 26 words and both fresh rates.
-                if _pair_only and down==pair[0][0] and up==pair[0][1]:
-                    return pair
+                left,right=parameters[:7],parameters[7:]
+                first=queue_checked(left)
+                queues=(first,first if left==right else queue_checked(right))
+                fq=_fq_pair(extra[0])
             pair=((down,up),queues,fq)
-            if previous is None or frozen is not previous[0] or pair!=previous[3]:
-                self.local.decoded=(frozen,queues,fq,pair)
+            self.local.decoded=(memoryview(bytes(block)).cast("Q"),queues,fq,pair)
             if _pair_only:
                 return pair
-            return dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),queues,fq
+            return dict(schema=1,ids=list(ids),bps=[down,up],bandwidth_bits=32),queues,fq
         result=(dict(schema=1,ids=list(ids),bps=list(rates),bandwidth_bits=32),
                 (queue_checked(parameters[:7]),queue_checked(parameters[7:])))
         return result

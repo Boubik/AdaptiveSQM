@@ -340,6 +340,10 @@ class SystemIdentityTests(unittest.TestCase):
         with patch.object(s,'_revision_span',wraps=s._revision_span) as parse:
             self.assertFalse(s.revision_only_change(before,after.replace(b'<time>',b'<time a="1">')))
             self.assertEqual(parse.call_count,2)
+        rich=before.replace(b'<system/>',b''.join(b'<tag%d/>'%i for i in range(12000)))
+        masked=s.revision_neutral(rich)
+        self.assertEqual(masked,rich[:rich.index(b'<time>')]+rich[rich.index(b'</revision>'):])
+        self.assertFalse(s.revision_only_change(rich,rich.replace(b'tag11999',b'tag11998')))
         big=before.replace(b'<system/>',b'<system>'+b'a'*300000+b'</system>')
         with patch.object(s,'_revision_span',side_effect=AssertionError):
             for token in (b'system',b'rule'):

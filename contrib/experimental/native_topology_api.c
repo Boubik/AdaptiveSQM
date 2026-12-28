@@ -165,8 +165,16 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
         }
         /* At a group boundary, only consume a complete matching prefix.
          * Leave the first different type to the enclosing parser. */
-        if (len-off>=8*stride && !(flow_diff8(buf+off,expected)&mask))
+        if (len-off>=8*stride) {
+            uint32_t first=flow_diff4(buf+off,expected);
+            uint32_t second=flow_diff4(buf+off+4*stride,expected);
+            if ((first|second)&mask) {
+                if (!(first&mask))
+                    off+=4*stride;
+                goto tail2;
+            }
             off+=8*stride;
+        }
 tail4:
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
             off+=4*stride;
@@ -364,16 +372,17 @@ queue_record(const unsigned char *record,const uint32_t ids[2],
     if (!fs.fs_nr || fs.fs_nr>=DN_MAX_ID)
         return -1;
     int q=selected(fs.fs_nr,queues);
-    int s=selected(fs.sched_nr,ids);
-    if (q!=s)
+    /* Selected rows have exactly one valid parent. Still inspect
+     * unrelated rows for additional children of either selected ID. */
+    if (q<0)
+        return selected(fs.sched_nr,ids)<0 ? 0:-1;
+    if (fs.sched_nr!=ids[q])
         return -1;
-    if (q>=0) {
-        unsigned bit=1u<<(unsigned)q;
-        if (*seen&bit)
-            return -1;
-        *seen|=bit;
-    }
-    if (q>=0 && parameters) {
+    unsigned bit=1u<<(unsigned)q;
+    if (*seen&bit)
+        return -1;
+    *seen|=bit;
+    if (parameters) {
         memcpy(&fs.flags,record+offsetof(struct dn_fs,flags),sizeof(fs.flags));
         memcpy(&fs.qsize,record+offsetof(struct dn_fs,qsize),sizeof(fs.qsize));
         memcpy(&fs.buckets,record+offsetof(struct dn_fs,buckets),sizeof(fs.buckets));

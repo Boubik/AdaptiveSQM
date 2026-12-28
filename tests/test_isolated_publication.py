@@ -513,13 +513,13 @@ class PublicationTests(unittest.TestCase):
                 self.publish(row)
                 p.progress()
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
-                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=(10 if p.mild_samples else 16) else 15 if p.stable_view>=5 else 12)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=10 else 15 if p.stable_view>=5 else 12)
             self.assertEqual(p.steady_samples,30)
-            self.assertEqual(p.metrics_replacements,4)
+            self.assertEqual(p.metrics_replacements,3)
             self.assertEqual(p.projector.sequence,60)
             self.clock=59.1
             self.publish(dict(row,sequence=61,**change))
-            self.assertEqual(p.metrics_replacements,5)
+            self.assertEqual(p.metrics_replacements,4)
             self.assertEqual(p.steady_samples,0)
 
     def test_mild_telemetry_budget_and_wakeup(self):
@@ -535,7 +535,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=(10 if p.mild_samples else 16) else 15 if p.stable_view>=5 else 12 if i>=7 else 10 if i>=3 else 2)
+                self.assertLessEqual(self.clock-p.last_metrics,20 if p.stable_view>=10 else 15 if p.stable_view>=5 else 12 if i>=7 else 10 if i>=3 else 2)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements
@@ -559,7 +559,8 @@ class PublicationTests(unittest.TestCase):
                 if p.last_metrics!=previous and i:
                     intervals.append(p.last_metrics-previous)
                 self.assertLessEqual(self.clock-p.last_heartbeat,15 if p.stable_view>=11 else 12)
-            self.assertIn(15,intervals)
+            self.assertTrue(intervals)
+            self.assertTrue(all(gap==20 for gap in intervals))
             self.assertEqual(max(intervals),20)
             self.assertEqual(p.stable_view,60)
             self.clock+=.1
