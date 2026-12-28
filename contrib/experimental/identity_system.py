@@ -334,10 +334,16 @@ def revision_neutral(data):
 def revision_only_change(before,after):
     try:
         a,b=_revision_span(before)
-        c,d=_revision_span(after)
-        # Compare byte ranges without materialising two masked documents.
-        return (a==c and len(before)-b==len(after)-d and
-                before.startswith(memoryview(after)[:c]) and before.endswith(memoryview(after)[d:]))
+        # Reject changes outside the only possible replacement span
+        # before parsing a second large plugin tree. Positive matches
+        # still require complete validation of both XML documents.
+        if type(after) is not bytes or not 0<len(after)<=LIMIT:
+            return False
+        end=len(after)-(len(before)-b)
+        view=memoryview(before)
+        if end<a or not after.startswith(view[:a]) or not after.endswith(view[b:]):
+            return False
+        return _revision_span(after)==[a,end]
     except (ValueError,TypeError,OverflowError):
         return False
 

@@ -932,6 +932,21 @@ class PublicationTests(unittest.TestCase):
             sqm.atomic_json(path,envelope)
             self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
 
+    def test_compact_archive_preserves_each_recent_row_across_rebase(self):
+        self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                                          clock=lambda:self.clock,archive_batch=5)
+        recent=[]
+        with patch.object(sqm,'append_history',side_effect=lambda state,row:recent.append(dict(row))), \
+                patch.object(sqm,'append_archive_batch') as archive:
+            for i in range(5):
+                self.clock=60.*i
+                if i==3:
+                    self.publisher.rebase()
+                self.publish(sample(sequence=i+1))
+            self.assertEqual(archive.call_args.args[1],recent)
+            self.assertIsNone(self.publisher.archive_shape)
+            self.assertIsNone(self.publisher.archive_day)
+
     def test_archive_separates_utc_days(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
                                             clock=lambda:self.clock,archive_batch=sqm.ARCHIVE_BATCH)

@@ -28,7 +28,7 @@ class AvailabilityWriter:
 
     @staticmethod
     def batch_size(clean):
-        return sqm.AVAILABILITY_BATCH if clean>=6 else 8 if clean>=3 else 5
+        return sqm.AVAILABILITY_BATCH if clean>=9 else 10 if clean>=6 else 8 if clean>=3 else 5
 
     def flush(self):
         if self.pending:
@@ -41,7 +41,7 @@ class AvailabilityWriter:
             if sqm.availability_record(self.state,self.scope,batch[-1]*60,'Q',prior=tuple(batch[:-1])):
                 self.last=batch[-1]
                 if len(batch)==self.batch_size(prior):
-                    self.clean_batches=min(6,prior+1)
+                    self.clean_batches=min(9,prior+1)
 
     def boundary(self):
         try:

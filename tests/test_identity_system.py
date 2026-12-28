@@ -313,6 +313,13 @@ class SystemIdentityTests(unittest.TestCase):
         after=before.replace(b'<time>1</time>',b'<time>2</time>').replace(
             b'<description>old</description>',b'<description>new &amp; longer</description>')
         self.assertTrue(s.revision_only_change(before,after))
+        for changed in (after.replace(b'<rule/>',b'<deny/>'),after.replace(b'<system/>',b'<sys/>')):
+            with patch.object(s,'_revision_span',wraps=s._revision_span) as parse:
+                self.assertFalse(s.revision_only_change(before,changed))
+                parse.assert_called_once_with(before)
+        with patch.object(s,'_revision_span',wraps=s._revision_span) as parse:
+            self.assertFalse(s.revision_only_change(before,after.replace(b'<time>',b'<time a="1">')))
+            self.assertEqual(parse.call_count,2)
         for boundary in (65530,65575,1048575):
             prefix=b'<plugin>'+b'a'*(boundary-before.index(b'<revision>')-17)+b'</plugin>'
             a=before.replace(b'<revision>',prefix+b'<revision>')

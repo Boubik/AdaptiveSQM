@@ -14,7 +14,9 @@ import isolated_telemetry as telemetry
 
 def replay(hours,stress=False,compound=False,recoveries=False):
     now=sequence=minutes=archived=interruptions=0
-    batches=[]
+    batches=largest=0
+    peak_table=peak_expanded=0
+    hourly=[]
     peak_pending=0
     payload={'heartbeat':0,'isolated-metrics.json':0}
     def sink(state,name,value,*,refresh=False):
@@ -26,11 +28,12 @@ def replay(hours,stress=False,compound=False,recoveries=False):
                 raise ValueError('Inconsistent published probe guard')
         payload[name]+=len(json.dumps(value,separators=(',',':'),allow_nan=False).encode())
     def history(kind,writer,row,at):
-        nonlocal minutes,archived
+        nonlocal minutes,archived,batches,largest
         if kind=='recent':
             minutes+=1
         else:
-            batches.append(len(row))
+            batches+=1
+            largest=max(largest,len(row))
             archived+=len(row)
     with tempfile.TemporaryDirectory() as state, \
             patch.object(sqm,'emit',lambda **kw:None), \
@@ -42,6 +45,9 @@ def replay(hours,stress=False,compound=False,recoveries=False):
         pub.light_stats['state']='active'
         for now in range(hours*3600):
             t=now%3600
+            if not t:
+                import resource
+                hourly.append(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
             phase=t%600 if stress else t
             wan,reload_at=(120,300) if stress else (1200,3000)
             if compound and phase in (wan+10,wan+20):
@@ -73,7 +79,12 @@ def replay(hours,stress=False,compound=False,recoveries=False):
             if pub.last_metrics!=now and ((compound and phase in (wan+30,wan+34,reload_at+60)) or
                                           (recoveries and phase in (wan+35,wan+65))):
                 raise ValueError('Stale publication after recovery')
-            peak_pending=max(peak_pending,len(pub.archive_pending))
+            if len(pub.archive_pending)>peak_pending:
+                peak_pending=len(pub.archive_pending)
+                shapes={id(k):k for k,v in pub.archive_pending}
+                peak_table=sum(sys.getsizeof(k) for k in shapes.values())+sum(
+                    sys.getsizeof(pair)+sys.getsizeof(pair[1]) for pair in pub.archive_pending)
+                peak_expanded=sum(sys.getsizeof(dict(zip(k,v,strict=True))) for k,v in pub.archive_pending)
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
             if (now-pub.last_metrics>(20 if pub.stable_view>=20 else 15 if pub.stable_view>=7 else 12) or
@@ -83,8 +94,10 @@ def replay(hours,stress=False,compound=False,recoveries=False):
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):
             raise ValueError('Incomplete publication replay')
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
-                    simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=len(batches),
-                    peak_pending=peak_pending,largest_batch=max(batches),
+                    simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=batches,
+                    pending_container_bytes=peak_table,equivalent_dict_bytes=peak_expanded,
+                    process_maxrss_hourly=hourly,
+                    peak_pending=peak_pending,largest_batch=largest,
                     archived_minutes=archived,metrics=pub.metrics_replacements,heartbeats=pub.heartbeat_replacements+pub.heartbeat_refreshes,
                     heartbeat_refreshes=pub.heartbeat_refreshes,
                     heartbeat_replacements=pub.heartbeat_replacements)
@@ -92,7 +105,7 @@ def replay(hours,stress=False,compound=False,recoveries=False):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--hours',type=int,choices=(1,24,72),default=1)
+    parser.add_argument('--hours',type=int,choices=(1,24,72,168),default=1)
     parser.add_argument('--stress',action='store_true')
     parser.add_argument('--compound',action='store_true')
     parser.add_argument('--recoveries',action='store_true',help='Include compound pauses and simulated native adapter recovery')

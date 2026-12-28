@@ -46,7 +46,7 @@ def decode_cost():
         fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
                      c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
         result={}
-        for size in (0,2,32,2048,8192):
+        for size in (0,2,4,7,12,32,2048,8192):
             run=[record(8,bytes(8))]*size
             sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
             queues=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
@@ -142,11 +142,13 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None):
                     return True
                 return ok
             adapter.fresh_transition_reference=inject
-        if fault in ('mixed_entry','mixed_exit','burst_entry','burst_exit'):
+        if fault in ('mixed_entry','mixed_exit','burst_entry','burst_exit','late_entry','late_exit'):
             eligible=adapter.mixed_transition_reference
             def inject_mixed(end):
                 ok=eligible(end)
-                if ok and (not fault.startswith('burst_') or link.now-adapter.window.checked_at>=10):
+                age=link.now-adapter.window.checked_at if ok else 0
+                if ok and (age>=15 if fault.startswith('late_') else
+                           age>=10 if fault.startswith('burst_') else True):
                     drift=ValueError('mixed topology drift')
                     adapter.window.shaper.check.side_effect=([None,drift] if fault.endswith('_exit') else drift)
                 return ok
@@ -195,7 +197,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
-        burst_cost=periodic(550,pulse=11),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
+        burst_cost=periodic(550,pulse=11),late_burst_cost=periodic(750,pulse=15),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),
         mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
                      'address_references','netstat_calls','strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],

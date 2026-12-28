@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc11"
+VERSION = "1.21.0-rc12"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2845,7 +2845,7 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
-AVAILABILITY_BATCH=10
+AVAILABILITY_BATCH=15
 AVAILABILITY_SLOTS=7*24*60
 AVAILABILITY_CODES=frozenset('QMW?')
 

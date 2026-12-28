@@ -712,12 +712,19 @@ class Light:
 
     def burst_window(self,now):
         # Only a fully verified mixed window can share a second burst
-        # beyond ten seconds. Keep at least ten seconds of headroom to
-        # the 25s mixed deadline. Never reset its time or read budget.
+        # beyond ten seconds. Never reset its time or read budget.
         w=self.window
         return (w is not None and w.mixed_matches==3 and self.native_address
                 and self.bounded_routes() is True and not w.long_window
                 and self.route_reference is not None and 0<=now-self.route_reference<30)
+
+    def late_burst(self,now):
+        # Caller already checked burst_window. Past 15 seconds require
+        # actual CLI route evidence no older than the topology and leave
+        # five seconds to the hard 25s deadline. No credit on reuse.
+        w=self.window
+        return (w.left>=4 and w.checked_at<=self.route_reference<=now and
+                0<=now-w.checked_at<20 and self.entry_count<20)
 
     def mixed_transition_reference(self,end):
         # A second burst can occur inside a verified mixed window.
@@ -732,15 +739,18 @@ class Light:
                 (self.recovery is None or self.recovery.stage is None) and
                 w.checked_at<=end<=(now:=w.clock()) and
                 (now-w.checked_at<=9.5 or
-                 (now-w.checked_at<=14.5 and self.burst_window(now) is True)))
+                 (self.burst_window(now) is True and
+                  (now-w.checked_at<=14.5 or
+                   (now-w.checked_at<=19.5 and self.late_burst(now) is True)))))
 
     def anchored_shaper(self):
         # Only a complete, still current topology reference is eligible.
         w=self.window
         return (w is not None and w.shaper is not None and w.anchor is not None
                 and w.left>0 and w.checked_at is not None and
-                0<=(now:=w.clock())-w.checked_at<15 and
-                (now-w.checked_at<10 or self.burst_window(now) is True))
+                0<=(now:=w.clock())-w.checked_at<20 and
+                (now-w.checked_at<10 or (self.burst_window(now) is True and
+                 (now-w.checked_at<15 or self.late_burst(now) is True))))
 
     def measurement_snapshot(self,reader,rates=None,*,renew_streak=0,paired_exit=False):
         if not self.window:

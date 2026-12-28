@@ -64,21 +64,24 @@ next(const unsigned char *buf,size_t len,size_t off,struct dn_id *h)
  * Leave the first non-flow record to the normal bounded decoder. */
 _Static_assert(sizeof(struct dn_flow)<=UINT16_MAX,"flow too large for dn_id");
 _Static_assert(sizeof(struct dn_flow)>=sizeof(struct dn_id),"short flow header");
+/* Call only on complete strides. Use memcpy for unaligned headers
+ * and keep the mask outside the reduction for all group sizes. */
 static inline uint32_t
-flow_diff8(const unsigned char *p,uint32_t expected)
+flow_diff4(const unsigned char *p,uint32_t expected)
 {
     const size_t stride=sizeof(struct dn_flow);
-    uint32_t a,b,c,d,e,f,g,h;
+    uint32_t a,b,c,d;
     memcpy(&a,p,sizeof(a));
     memcpy(&b,p+stride,sizeof(b));
     memcpy(&c,p+2*stride,sizeof(c));
     memcpy(&d,p+3*stride,sizeof(d));
-    memcpy(&e,p+4*stride,sizeof(e));
-    memcpy(&f,p+5*stride,sizeof(f));
-    memcpy(&g,p+6*stride,sizeof(g));
-    memcpy(&h,p+7*stride,sizeof(h));
-    return (a^expected)|(b^expected)|(c^expected)|(d^expected)|
-           (e^expected)|(f^expected)|(g^expected)|(h^expected);
+    return (a^expected)|(b^expected)|(c^expected)|(d^expected);
+}
+
+static inline uint32_t
+flow_diff8(const unsigned char *p,uint32_t expected)
+{
+    return flow_diff4(p,expected)|flow_diff4(p+4*sizeof(struct dn_flow),expected);
 }
 
 static int
@@ -120,6 +123,8 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
          * Leave the first different type to the enclosing parser. */
         if (len-off>=8*stride && !(flow_diff8(buf+off,expected)&mask))
             off+=8*stride;
+        if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
+            off+=4*stride;
         while (len-off>=sizeof(struct dn_id)) {
             uint32_t word;
             memcpy(&word,buf+off,sizeof(word));

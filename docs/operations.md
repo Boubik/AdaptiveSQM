@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc12 Short bursts and availability
+
+Keep RC26 running while reviewing offline. The new mixed burst tier requires three matched mixed references, a primed native pair, four route matches, actual CLI route evidence no older than the topology, fewer than 20 route entries and at least four remaining shaper observations at eligibility. Recovery, forced parity and the continuous tier exclude it. Follow-up eligibility stops after 19.5 seconds and the anchored path expires at 20 seconds. This does not reset the 25-second mixed window or its observation budget. Every native observation still checks kernel data. Repeat stopped acceptance and native parity on FreeBSD before deployment.
+
+In scripts/virtual_flow_cost.py the 750-cycle pulse=15 replay used 60 CLI shaper triplets and 186 route calls versus 104 and 318 on RC11. Both emitted 701 controller frames and made 369 shaper observations. The steady 650-cycle replay stayed at 54 triplets and 171 route commands. Do not extrapolate synthetic command counts to whole-machine CPU. The C fixture uses a synthetic ABI.
+
+Only availability.json uses the new 15-minute checkpoint. After the first Q minute, three batches each of 5, 8 and 10 consecutive Q observations must succeed. Gaps, other states and failed writes reset eligibility. Abrupt termination can leave up to 14 missing Q observations instead of nine. Recent history, long-range checkpoint cadence, heartbeat and recovery remain independent. The synthetic full-week rolling window in availability_cost() required 102 replacements per day instead of 147. Payload counts exclude filesystem overhead and device amplification.
+
+Run python3 -B scripts/virtual_publication_soak.py --hours 168 with and without --recoveries. The latter adds repeated pauses and synthetic adapter transitions. Hourly process_maxrss_hourly is the OS process high-water mark in platform units, including the test harness. The table comparison counts Python row containers and shared keys at the first largest pending batch. It excludes payload objects and transient expansion at flush. This is an accelerated publisher check, not an appliance endurance test.
+
 ### 1.21.0-rc11 Dummynet and archive costs
 
 Keep the RC26 trial and checkout unchanged. This branch is for offline review. Before deployment repeat stopped acceptance and native parity checks on the target. The flow benchmark uses a synthetic record size, so 32768 fixture flows do not imply that many FreeBSD records fit in the bounded kernel reply. The C reader keeps the same inventory limits, queue ownership and FQ checks. A different record type returns control to the enclosing parser. There is no new write authority or extension of CLI reference deadlines.

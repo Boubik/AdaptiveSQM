@@ -245,6 +245,8 @@ class Publisher:
             raise ValueError('Invalid archive checkpoint batch')
         self.archive_batch=archive_batch
         self.archive_pending=[]
+        self.archive_shape=None
+        self.archive_day=None
         if type(metrics_interval) not in (int,float) or not 0<=metrics_interval<=2:
             raise ValueError('Invalid metrics publication interval')
         self.metrics_interval=metrics_interval
@@ -520,18 +522,33 @@ class Publisher:
                 # Finish the preceding UTC day without rewriting the new
                 # day for just a partial batch. Preserve the configured batch cap.
                 if (self.archive_pending and self.archive_batch==sqm.ARCHIVE_BATCH and
-                        history['updated_at']//86400!=self.archive_pending[-1]['updated_at']//86400):
-                    pending,self.archive_pending=self.archive_pending,[]
+                        history['updated_at']//86400!=self.archive_day):
+                    pending=self.drain_archive()
                     self.write_history('archive',sqm.append_archive_batch,pending,at)
-                self.archive_pending.append(history)
+                # Share the fixed column names of consecutive minutes. Keep
+                # each shape with its own values across gaps and rebases.
+                self.archive_day=history['updated_at']//86400
+                shape=tuple(history)
+                if self.archive_shape!=shape:
+                    self.archive_shape=shape
+                self.archive_pending.append((self.archive_shape,tuple(history.values())))
                 if len(self.archive_pending)>=self.archive_batch:
-                    pending,self.archive_pending=self.archive_pending,[]
+                    pending=self.drain_archive()
                     if self.archive_batch==1:
                         self.write_history('archive',sqm.append_archive,pending[0],at)
                     else:
                         self.write_history('archive',sqm.append_archive_batch,pending,at)
             finally:
                 self.aggregate=sqm.HistoryAggregate()
+
+    def drain_archive(self):
+        rows,self.archive_pending=self.archive_pending,[]
+        self.archive_shape=self.archive_day=None
+        # Expand in place only at a checkpoint. Preserve the ordinary
+        # archive writer and its validation for every individual record.
+        for i,(keys,values) in enumerate(rows):
+            rows[i]=dict(zip(keys,values,strict=True))
+        return rows
 
     def write_history(self,kind,writer,row,at):
         """Independent best-effort sinks; no retry or unbounded log flood."""
@@ -607,7 +624,7 @@ class Publisher:
         supervisor still owns the session until this broker exits.
         """
         if self.archive_pending:
-            pending,self.archive_pending=self.archive_pending,[]
+            pending=self.drain_archive()
             try:
                 self.selected()
             except (OSError,ValueError,TypeError,KeyError):

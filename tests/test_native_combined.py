@@ -400,6 +400,42 @@ class CombinedTests(unittest.TestCase):
         w.clock.return_value=25.
         self.assertFalse(light.Light.anchored_shaper(a))
 
+    def test_late_burst_requires_new_route_and_remaining_budget(self):
+        import native_light as light
+        w=Mock(primed=True,left=4,checked_at=10.,mixed_matches=3,long_window=False)
+        a=Mock(transition_reference=None,transition_epoch=10.,window=w,
+               sparse=True,force_parity=False,recovery=None,route_matches=4,
+               route_reference=11.,entry_count=19,native_address=True)
+        for key in ('bounded_routes','burst_window','late_burst'):
+            getattr(a,key).side_effect=getattr(light.Light,key).__get__(a)
+        w.clock.return_value=29.5
+        check=lambda:light.Light.mixed_transition_reference(a,29.)
+        self.assertTrue(check())
+        for obj,key,bad in ((a,'force_parity',True),(a,'native_address',False),
+                            (a,'route_reference',9.99),(a,'route_reference',30.),
+                            (a,'entry_count',20),(a,'recovery',Mock(stage='shaper')),
+                            (w,'mixed_matches',2),(w,'long_window',True),(w,'left',3)):
+            with patch.object(obj,key,bad):
+                self.assertFalse(check())
+                self.assertFalse(light.Light.anchored_shaper(a))
+        w.clock.return_value=29.501
+        self.assertFalse(check())
+        w.clock.return_value=30.
+        self.assertFalse(light.Light.anchored_shaper(a))
+
+    def test_late_bursts_keep_native_observations_and_reject_drift(self):
+        from virtual_flow_cost import periodic
+        row=periodic(750,pulse=15)
+        self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(701,369,0))
+        self.assertLessEqual(row['cli_triplets'],60)
+        self.assertLessEqual(row['route_commands'],186)
+        self.assertLessEqual(row['max_cli_gap'],30)
+        for cause in ('late_entry','late_exit','gateway','index','quorum'):
+            with self.subTest(cause=cause):
+                failed=periodic(750,pulse=15,fault=cause)
+                self.assertEqual(failed['fallbacks'],1)
+                self.assertEqual(failed['frames']+failed['discarded'],750)
+
     def test_repeated_short_bursts_keep_frames_and_detect_drift(self):
         from virtual_flow_cost import periodic
         row=periodic(550,pulse=11)

@@ -65,7 +65,23 @@ class AvailabilityTests(unittest.TestCase):
                 self.assertEqual(sqm.availability_document(root)['slots'],
                                  'Q'*40+('?' if failure else 'Q')*10+'W')
                 with self.assertRaises(ValueError):
-                    sqm.availability_record(root,SCOPE,61*60,'Q',prior=tuple(range(51,61)))
+                    sqm.availability_record(root,SCOPE,66*60,'Q',prior=tuple(range(51,66)))
+
+    def test_hour_of_clean_batches_then_loss_or_failed_checkpoint(self):
+        for failure in (False,True):
+            with tempfile.TemporaryDirectory() as root:
+                writer=supervise.AvailabilityWriter(root,SCOPE)
+                for n in range(84):
+                    writer.record(n*60,'Q')
+                self.assertEqual(writer.pending,list(range(70,84)))
+                if failure:
+                    with patch.object(sqm,'atomic_json',side_effect=OSError),self.assertRaises(OSError):
+                        writer.record(84*60,'Q')
+                else:
+                    writer.record(84*60,'Q')
+                writer.record(85*60,'M')
+                self.assertEqual(writer.clean_batches,0)
+                self.assertEqual(sqm.availability_document(root)['slots'],'Q'*70+('?' if failure else 'Q')*15+'M')
 
     def test_long_quorum_batch_resets_on_gap_loss_and_io_error(self):
         for failure in (False,True):

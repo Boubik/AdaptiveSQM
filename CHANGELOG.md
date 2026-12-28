@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc12 — development candidate
+
+* Permit verified native burst boundaries up to 20 seconds from a mature mixed CLI comparison when the route evidence is at least as recent. Keep all native reads and the independent acquisition limits. Process four-row Dummynet tails in C.
+* Reject non-revision XML changes before a redundant second parse. Require both full XML validations on every potential match.
+* Share pending archive column names and repack records at checkpoint time. Extend offline publication runs to 168 hours with process high-water and pending storage observations.
+* After nine complete healthy availability batches, checkpoint consecutive quorum minutes in groups of 15. Up to 14 pending availability minutes may become unknown on abrupt termination.
+
 ## 1.21.0-rc11 — development candidate
 
 * Group Dummynet flow headers in blocks of sixteen with bounded unaligned reads and scalar boundary validation. Extend differential checks to 32768 synthetic records.
