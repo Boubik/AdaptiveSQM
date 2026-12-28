@@ -55,6 +55,14 @@ def decode_cost():
             if fn(*args)!=0 or list(out)!=[155000000,30000000]:
                 raise ValueError('Topology fixture rejected')
             result[str(size*4)]=median_us(lambda:fn(*args),3000)
+        from test_native_topology import children
+        others=group(30,300)[:2]+[children(*range(300,4396))]
+        sch=dump(3,group(10,100)+others+group(20,200,30000000))
+        queues=dump(2,[fs(100,10),fs(200,20)])
+        args=(sch,len(sch),queues,len(queues),*args[4:])
+        if fn(*args)!=0 or list(out)!=[155000000,30000000]:
+            raise ValueError('Unrelated child inventory rejected')
+        result['other_children_4096']=median_us(lambda:fn(*args),1000)
         return result
 
 
@@ -173,8 +181,8 @@ if __name__=='__main__':
             not 0<mixed['address_references']<45 or mixed['netstat_calls']>129 or mixed['strict_routes']!=92):
         raise ValueError('Mixed route coverage changed')
     boundary=periodic()
-    if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=675 or
-            boundary['paired']!=21 or boundary['cli_triplets']!=56):
+    if (boundary['frames']!=649 or boundary['fallbacks'] or boundary['observations']!=674 or
+            boundary['paired']!=20 or boundary['cli_triplets']!=55):
         raise ValueError('Periodic reference coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')

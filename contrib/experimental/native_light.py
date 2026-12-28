@@ -143,6 +143,7 @@ class RuleWindow:
         self.shaper=ShaperGuard(*inventory) if type(inventory) is tuple else None
         self.reference=None
         self.left=0
+        self.paired_credit=0
         self.long_window=False
         self.primed=False
         self.mixed_matches=0
@@ -167,7 +168,8 @@ class RuleWindow:
             if eligible:
                 bound=30
             else:
-                self.left=max(0,self.left-10)
+                self.left=max(0,self.left-10-self.paired_credit)
+                self.paired_credit=0
                 self.long_window=False
         check=force_reference or not self.left or not 0<=age<bound
         if sqm.IFACE!=self.interface or sqm.BINDING is None:
@@ -203,8 +205,12 @@ class RuleWindow:
             # reads. The count cap is independent of the time limit.
             self.left=19 if self.shaper is not None and self.reference is not None and self.primed else 9
             self.long_window=eligible
+            # A compulsory paired CLI entry has just independently checked
+            # this sample. Allow up to 30 subsequent native observations
+            # strictly inside the same 30s epoch. Never carry credit forward.
+            self.paired_credit=int(eligible and force_reference is True)
             if eligible:
-                self.left+=10
+                self.left+=10+self.paired_credit
             if not sustained and self.primed and self.shaper is not None and self.reference is not None:
                 self.mixed_matches=min(3,self.mixed_matches+1) if age>=0 else 0
             else:
@@ -575,13 +581,16 @@ class Light:
         # The elapsed time is always measured from real CLI evidence.
         warm=self.sparse and self.native_address and self.route_matches in (3,4)
         horizon=(21 if self.route_matches==4 else 22) if warm else 30
-        if warm and self.bounded_routes() is True:
+        bounded=warm and self.bounded_routes() is True
+        if bounded:
             horizon=27
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
                    not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover
         # one due light check. Keep its original time; no sliding expiry.
         share_budget=(20 if self.route_matches==4 else 15) if warm else 10
+        if bounded and self.light_verified>=2:
+            share_budget=25
         shared=(reference and self.sparse and self.native_address and
                 self.light_reference_at is not None and self.route_reference is not None and
                 self.light_reference_at<self.route_reference<=now and
@@ -632,10 +641,13 @@ class Light:
                       self.fuse_next is False and self.window is not None and
                       self.window.primed is True and self.window.shaper is not None and
                       (self.recovery is None or self.recovery.stage is None))
-                if warm and 0<=age<27:
-                    # Keep extra guard time near route renewal. The endpoint
-                    # still refuses a stale or inconsistent counter bracket.
-                    budget=9.5 if continuous and age<14 and self.window.left>3 else 9
+                # Only a still-primed long rule window can align reference
+                # spacing with the new paired cadence. Route renewal always
+                # wins, and the counter endpoint enforces its own deadline.
+                aligned=(warm and continuous and self.window.long_window is True
+                         and self.bounded_routes() is True)
+                if warm and 0<=age<(30 if aligned else 27):
+                    budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
                 elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:

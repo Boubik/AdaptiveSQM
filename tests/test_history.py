@@ -271,7 +271,7 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(sqm.archive_document(sqm.archive_path(batched,0),0),
                              sqm.archive_document(sqm.archive_path(individual,0),0))
             with self.assertRaises(ValueError):
-                sqm.append_archive_batch(batched,observations*4)
+                sqm.append_archive_batch(batched,[observations[0]]*(sqm.ARCHIVE_BATCH+1))
 
     def test_full_batch_crosses_midnight_and_keeps_each_minute(self):
         with tempfile.TemporaryDirectory() as state:

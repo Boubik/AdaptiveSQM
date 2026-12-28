@@ -738,7 +738,7 @@ class ShaperReader:
                 # queue and FQ fields. The rates are read independently.
                 block=(ctypes.c_uint64*26)()
                 self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
-                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B"))
+                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),memoryview(block).cast("B").cast("Q"))
                 self.local.decoded=None
                 self.local.scratch=scratch
             rates,parameters,extra,block=self.local.outputs
@@ -752,12 +752,14 @@ class ShaperReader:
         # a dump, a parameter query or the comparison to live rates.
         if self.batch:
             previous=self.local.decoded
+            # Compare 26 native words, including every bit of signed
+            # parameters. Both views use identical native byte order.
             # Compare the entire fixed-width buffer without allocating
             # another bytes object on every poll. Only cache frozen bytes.
             if previous is None or previous[0]!=block:
                 queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))
                 fq=(fq_checked(extra[0][:6]),fq_checked(extra[0][6:]))
-                self.local.decoded=(bytes(block),queues,fq)
+                self.local.decoded=(memoryview(bytes(block)).cast("Q"),queues,fq)
             else:
                 _,queues,fq=previous
             if _pair_only:

@@ -155,6 +155,9 @@ def sample_projection(row,now):
         if 'write_bytes' in pub:
             total=sum(pub['write_bytes'].values())
             pub['broker_payload_bytes']=total
+            if elapsed:
+                pub['broker_mib_per_hour_by_sink']={
+                    k:round(v*3600/elapsed/1048576,5) for k,v in pub['write_bytes'].items()}
             pub['broker_payload_mib_per_hour']=round(total*3600/elapsed/1048576,3) if elapsed else None
             pub['scope']='Completed broker atomic JSON and recent history before this sample. Excludes logs, supervisor and storage overhead.'
         pub['coalesced_samples']=result['samples_total']-pub['metrics_replacements']
@@ -1251,7 +1254,15 @@ def compare_intervals(first,second):
         if metrics>samples:
             raise ValueError('Invalid publication')
         heartbeat=row['publication'].get('heartbeat_replacements')
-        return dict(heartbeat_per_minute=None if heartbeat is None else round(scalar(heartbeat)*60/seconds,2),
+        io={}
+        if 'write_bytes' in row['publication']:
+            sinks=row['publication']['write_bytes']
+            if (type(sinks) is not dict or sinks.keys()!=sqm.WRITE_BYTES.keys() or
+                    any(type(v) is not int or not 0<=v<=2**53-1 for v in sinks.values())):
+                raise ValueError('Invalid interval payload')
+            io={k+'_bytes_per_sample':round(v/samples,4) for k,v in sinks.items()}
+            io['broker_bytes_per_sample']=round(sum(sinks.values())/samples,4)
+        return dict(**io,heartbeat_per_minute=None if heartbeat is None else round(scalar(heartbeat)*60/seconds,2),
             netstat_per_sample=round(counts['netstat']/samples,4),
             ifconfig_per_sample=round(counts['ifconfig']/samples,4),
             ping_per_sample=round(counts['ping']/samples,4),
@@ -1285,6 +1296,8 @@ def compare_intervals(first,second):
     fields+=('netstat_per_sample','ifconfig_per_sample','ping_per_sample')
     if None not in (a['heartbeat_per_minute'],b['heartbeat_per_minute']):
         fields+=('heartbeat_per_minute',)
+    if 'broker_bytes_per_sample' in a and 'broker_bytes_per_sample' in b:
+        fields+=('broker_bytes_per_sample',)+tuple(k+'_bytes_per_sample' for k in sqm.WRITE_BYTES)
     alerts=[]
     if not flags:
         for field in ('cpu_ms_per_sample','commands_per_sample','metrics_per_minute','heartbeat_per_minute'):
@@ -1295,7 +1308,7 @@ def compare_intervals(first,second):
         delta={k:round(b[k]-a[k],4) for k in fields},
         cpu_change_percent=None if flags or not a['cpu_ms_per_sample'] else
             round((b['cpu_ms_per_sample']/a['cpu_ms_per_sample']-1)*100,2),
-        note='After minus before. Descriptive only. Session reports cannot prove identical workloads.')
+        note='After minus before. Logical broker bytes only. Short windows may miss archive batches. Session reports cannot prove identical workloads.')
 
 
 def compare_watches(first,second):

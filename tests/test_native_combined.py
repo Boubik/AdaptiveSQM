@@ -229,6 +229,22 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual(ref.call_count,15)
             self.assertEqual(shaper.collect.call_count,rules.collect.call_count)
 
+            # A compulsory paired entry earns one extra native observation.
+            window.observe(None,force_reference=True,**hot)
+            self.assertEqual(window.left,30)
+            for _ in range(30):
+                window.observe(None,**hot)
+            self.assertEqual(ref.call_count,16)
+            window.observe(None,**hot)
+            self.assertEqual((ref.call_count,window.left),(17,29))
+            window.observe(None,force_reference=True,**hot)
+            window.observe(None,sustained=True,extended=True)
+            self.assertEqual((window.left,window.paired_credit),(18,0))
+            window.observe(None,force_reference=True,**hot)
+            t+=30
+            window.observe(None,**hot)
+            self.assertEqual(ref.call_count,20)
+
     def test_mixed_route_warmup_and_expiry(self):
         import native_light as light
         adapter=Mock(route_reference=10.,entry_count=0,load_streak=0,
@@ -254,11 +270,11 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
-        self.assertLessEqual(p["adapter_netstat"],78)
+        self.assertLessEqual(p["adapter_netstat"],68)
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
-                         (21,649,675,56,0))
+                         (20,649,674,55,0))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light
@@ -304,7 +320,7 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(row['adapter_netstat'],117)
         self.assertLessEqual(row['max_counter_gap'],12)
         self.assertLessEqual(row['cli_triplets'],72)
-        self.assertLessEqual(row['route_commands'],207)
+        self.assertLessEqual(row['route_commands'],204)
         for cause in ('gateway','index','quorum'):
             with self.subTest(cause=cause):
                 self.assertEqual(periodic(400,mixed=True,fault=cause)['fallbacks'],1)
@@ -673,6 +689,15 @@ class BatchTests(unittest.TestCase):
             saved=reader.local.decoded
             guard.check(LIVE,True)
             self.assertIs(saved,reader.local.decoded)
+            self.assertTrue(saved[0].readonly)
+            self.assertEqual(len(saved[0]),26)
+            for values in (params,fq_values):
+                for i in range(len(values)):
+                    values[i]^=1
+                    with self.assertRaises(ValueError):
+                        guard.check(LIVE,False)
+                    values[i]^=1
+                    guard.check(LIVE,False)
             parse.assert_called_once_with(LIVE)
             with self.assertRaises(ValueError):
                 guard.check((*LIVE[:2],list(LIVE[2])),True)

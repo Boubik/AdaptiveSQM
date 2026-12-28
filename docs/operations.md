@@ -656,6 +656,18 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc8 paired checks and history
+
+Keep the RC26 trial running. This candidate only changes the existing native measurement path, reporting and telemetry storage. No new writer or privilege. Before a future switch repeat stopped acceptance, combined shadow parity and WAN load checks on FreeBSD. Refuse mismatches.
+
+A mandatory paired CLI entry can be followed by up to 30 native observations strictly inside its 30-second epoch under sustained load. Ordinary renewal still allows 29. Downgrade retires the additional observation immediately. Both native boundaries, periodic CLI checks and independent write guards remain mandatory. After two verified light sets, a primed topology and four route matches permit sharing a newer CLI route set below 25 seconds and 24 entries. This never renews its timestamp. A warm continuous fused path with a long rule window can use 9.5-second counter spacing while route age is below 27 seconds and more than three reads remain. The counter endpoint enforces the original deadline independently.
+
+Using periodic(3500) from scripts/virtual_flow_cost.py with tests and scripts on PYTHONPATH, steady replay retained 3499 frames. CLI ipfw triplets fell from 154 to 150, route calls from 465 to 456 and adapter netstat from 398 to 353. All three counts were unchanged in periodic(3500,mixed=True). The extra decoder case exercises 4096 child IDs on an unrelated scheduler. It measures synthetic parsing, not kernel time.
+
+Use scripts/virtual_history_cost.py for a full synthetic UTC day and scripts/virtual_publication_soak.py --hours 72 with and without --compound for interruptions. The continuous archive now checkpoints every 45 observed minutes with at most 44 pending minutes at risk on crash versus 29 previously. A UTC day change or verified clean stop flushes pending records. The separate recent history still receives every minute. A larger pending batch uses more memory. Recovery journal, heartbeat and stop policy remain unchanged.
+
+Interval comparison includes broker bytes per sample and per sink only if both reports supply valid counters. A short interval can miss a whole archive batch. Prefer matched multi-hour watches and inspect load and fallback differences. Logical byte totals exclude filesystem amplification and cannot establish physical SSD writes.
+
 ### 1.21.0-rc7 bounded polls
 
 Leave the RC26 trial running. All comparisons below are offline. Before a future switch repeat stopped acceptance, combined shaper shadow and WAN load checks on FreeBSD. Reject discrepancies. No new privileges or native write path are introduced.

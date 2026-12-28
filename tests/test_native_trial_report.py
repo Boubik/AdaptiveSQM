@@ -710,6 +710,15 @@ class TrialReportTests(unittest.TestCase):
         b=dict(after,publication=dict(metrics_replacements=30,heartbeat_replacements=20),cpu_seconds=7)
         pair=trial.compare_intervals(a,b)
         self.assertEqual(pair['delta']['heartbeat_per_minute'],-10)
+        sinks=dict.fromkeys(sqm.WRITE_BYTES,0)
+        x=dict(before,publication=dict(metrics_replacements=30,write_bytes=dict(sinks,archive=1200)))
+        y=dict(after,publication=dict(metrics_replacements=30,write_bytes=dict(sinks,metrics=120)))
+        self.assertNotIn('broker_bytes_per_sample',trial.compare_intervals(x,b)['delta'])
+        payload=trial.compare_intervals(x,y)['delta']
+        self.assertEqual((payload['archive_bytes_per_sample'],payload['broker_bytes_per_sample']),(-10.,-9.))
+        for bad in (None,{},dict(sinks,extra=0),dict(sinks,archive=True),dict(sinks,metrics=-1)):
+            with self.assertRaises(ValueError):
+                trial.compare_intervals(x,dict(y,publication=dict(metrics_replacements=30,write_bytes=bad)))
         self.assertEqual(pair['increases_over_10_percent'],['cpu_ms_per_sample'])
         self.assertIsNone(trial.compare_intervals(a,dict(b,writes=1))['increases_over_10_percent'])
         for change in (dict(writes=2),dict(interval_seconds=30),dict(traffic_sample_mean_mbps=[180.,5.])):
@@ -728,6 +737,10 @@ class TrialReportTests(unittest.TestCase):
         pub=trial.sample_projection(row,0)['publication']
         self.assertEqual((pub['coalesced_samples'],pub['coalesced_percent']),(48,80.))
         self.assertNotIn('coalesced_samples',row['publication'])
+        row['publication']['write_bytes']=dict.fromkeys(sqm.WRITE_BYTES,1048576)
+        row['worker_elapsed_seconds']=1800
+        self.assertEqual(trial.sample_projection(row,0)['publication']['broker_mib_per_hour_by_sink'],
+                         dict.fromkeys(sqm.WRITE_BYTES,2.0))
 
     def test_interval_snapshot_rejects_missing_version_and_float_pid(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -94,6 +94,21 @@ class CounterShadowTests(unittest.TestCase):
             adapter.load_route.assert_called_once_with(not share,telemetry=True)
             self.assertEqual(adapter.light_reference_at,10. if share else now)
 
+    def test_shared_reference_with_primed_topology_still_expires(self):
+        import native_light as light
+        for now,count,prime,share in ((34.99,23,True,True),(35.,23,True,False),
+                                     (34.,24,True,False),(34.,23,False,False)):
+            a=Mock(sparse=True,native_address=True,route_matches=4,light_verified=2,
+                   light_reference_at=1.,route_reference=10.,entry_count=count,
+                   light_since_reference=4,stats={},force_parity=False,recovery=None,
+                   window=Mock(primed=prime))
+            a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+            a.counter.last_bracketed=True
+            a.counter.last_read_at=now
+            self.assertTrue(light.Light.verify_light_path(a))
+            a.load_route.assert_called_once_with(not share,telemetry=True)
+            self.assertEqual(a.light_reference_at,10. if share else now)
+
     def test_shared_reference_never_slides_or_skips_native_path(self):
         import native_light as light
         adapter=Mock(light_verified=0,sparse=True,native_address=True,light_reference_at=1.,

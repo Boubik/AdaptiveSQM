@@ -95,8 +95,35 @@ static void queue_bounds(void)
     }
 }
 
+static void child_bounds(void)
+{
+    const uint32_t queues[2]={100,200};
+    const uint32_t bad[]={0,DN_MAX_ID,UINT32_MAX,100,200};
+    for (size_t n=0;n<=65;++n) {
+        unsigned char *base=calloc(1,1+n*sizeof(uint32_t));
+        assert(base);
+        unsigned char *p=base+1;
+        for (size_t i=0;i<n;++i) {
+            uint32_t q=i%2?1:DN_MAX_ID-1;
+            memcpy(p+4*i,&q,sizeof(q));
+        }
+        assert(other_children(p,n,queues)==0);
+        for (size_t i=0;i<n;++i) {
+            uint32_t saved;
+            memcpy(&saved,p+4*i,sizeof(saved));
+            for (size_t j=0;j<sizeof(bad)/sizeof(*bad);++j) {
+                memcpy(p+4*i,&bad[j],sizeof(saved));
+                assert(other_children(p,n,queues)==-1);
+            }
+            memcpy(p+4*i,&saved,sizeof(saved));
+        }
+        free(base);
+    }
+}
+
 int main(void)
 {
+    child_bounds();
     queue_bounds();
     const struct dn_id h={.len=sizeof(struct dn_flow),.type=DN_FLOW};
     const size_t stride=sizeof(struct dn_flow);

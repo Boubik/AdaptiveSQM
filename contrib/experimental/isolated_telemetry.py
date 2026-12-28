@@ -466,7 +466,7 @@ class Publisher:
             history.pop('learned_advice',None)
             history.pop('traffic_sample_sum_milli_mbps',None)
             history.pop('publication',None)
-            # Do not keep full live diagnostics in the 30-minute backlog.
+            # Do not keep full live diagnostics in the pending archive batch.
             for field in ('native_light','observation','rate_writes','subprocess_wall_seconds_total'):
                 history.pop(field,None)
             for key in ('snapshot_interval_seconds','probe_replies','worker_cpu_seconds','worker_elapsed_seconds'):
@@ -506,7 +506,7 @@ class Publisher:
             try:
                 self.write_history('recent',sqm.append_history,history,at)
                 # Finish the preceding UTC day without rewriting the new
-                # day for just a partial batch. Preserve the 30-record cap.
+                # day for just a partial batch. Preserve the configured batch cap.
                 if (self.archive_pending and self.archive_batch==sqm.ARCHIVE_BATCH and
                         history['updated_at']//86400!=self.archive_pending[-1]['updated_at']//86400):
                     pending,self.archive_pending=self.archive_pending,[]

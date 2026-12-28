@@ -159,6 +159,35 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     return 0;
 }
 
+/* Other schedulers must not claim either selected queue. Decode only
+ * complete ID words, including on architectures requiring alignment.
+ * Accumulate comparisons over blocks so compilers can vectorize the hot
+ * loop. Bound work before rejecting a bad ID in a large unrelated list. */
+static int
+other_children(const unsigned char *child,size_t n,const uint32_t queues[2])
+{
+    while (n>=32) {
+        unsigned bad=0;
+        for (size_t j=0;j<32;++j) {
+            uint32_t q;
+            memcpy(&q,child+j*sizeof(q),sizeof(q));
+            bad|=(unsigned)(q-1u>=DN_MAX_ID-1u) |
+                 (unsigned)(q==queues[0]) | (unsigned)(q==queues[1]);
+        }
+        if (bad)
+            return -1;
+        child+=32*sizeof(uint32_t);
+        n-=32;
+    }
+    for (size_t j=0;j<n;++j) {
+        uint32_t q;
+        memcpy(&q,child+j*sizeof(q),sizeof(q));
+        if (!q || q>=DN_MAX_ID || selected(q,queues)>=0)
+            return -1;
+    }
+    return 0;
+}
+
 /* Kernel copy_data_helper exports LINK, optional PROFILE/internal FS,
  * SCH, TEXT(child IDs), then FLOW instances for each scheduler. */
 static int
@@ -243,14 +272,8 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 memcpy(&q,child,sizeof(q));
                 if (q!=queues[i]) /* caller already checked both queue IDs */
                     return -1;
-            } else {
-                for (size_t j=0;j<n;++j) {
-                    uint32_t q;
-                    memcpy(&q,child+j*sizeof(q),sizeof(q));
-                    if (!q || q>=DN_MAX_ID || selected(q,queues)>=0)
-                        return -1;
-                }
-            }
+            } else if (other_children(child,n,queues)!=0)
+                return -1;
             phase=3;
             off+=h.len;
             if (flow_run(buf,len,&off)!=0)

@@ -34,9 +34,11 @@ def history():
         path=sqm.archive_path(state,20000)
         trace_ns=0
         start=time.process_time_ns()
-        for first in range(0,1440,30):
+        batches=0
+        for first in range(0,1440,sqm.ARCHIVE_BATCH):
+            batches+=1
             rows=[dict(minute,updated_at=20000*86400+i*60+.125,samples_total=(i+1)*60,
-                       worker_elapsed_seconds=(i+1)*60.) for i in range(first,first+30)]
+                       worker_elapsed_seconds=(i+1)*60.) for i in range(first,min(first+sqm.ARCHIVE_BATCH,1440))]
             sqm.append_archive_batch(state,rows)
             payload+=path.stat().st_size
             if first==0:
@@ -57,7 +59,7 @@ def history():
                     sum(r['activity_window'][-1] for r in records)!=1440*32):
                 raise ValueError('History coverage mismatch')
         return dict(archive_process_ms=round(elapsed/1e6,3),day_bytes=path.stat().st_size,
-                    first_batch_read_peak_bytes=early_peak,replacement_bytes=payload,replacements=48)
+                    first_batch_read_peak_bytes=early_peak,replacement_bytes=payload,replacements=batches)
 
 
 def tail_cost():

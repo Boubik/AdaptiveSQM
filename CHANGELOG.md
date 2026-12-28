@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc8 — development candidate
+
+* Validate unrelated Dummynet child IDs in fixed blocks with a scalar tail. Compare all 26 queue and FQ words in immutable snapshots. Keep all four kernel queries.
+* Align forced CLI renewals with verified sustained load. Keep the 30-second ceiling and expire the extra native observation on downgrade. Bound shared CLI route evidence by age and count.
+* Batch long-range telemetry every 45 recorded minutes, at UTC day changes and on clean exit. Up to 44 pending records can be lost on abrupt termination. Keep recent history and recovery writes independent.
+* Report logical write volume per sink in session and interval comparisons. Exercise invalid counters, missing data and every position in unaligned child arrays.
+
 ## 1.21.0-rc7 — development candidate
 
 * Align sustained ipfw renewal earlier and space redundant CLI route and counter checks after repeated native parity. Retain kernel observations, independent expiration and strict write checks.
