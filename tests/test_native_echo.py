@@ -46,19 +46,16 @@ class EchoTests(unittest.TestCase):
         return io,rounds
 
     def test_compiled_transport_deadlines_and_faults(self):
-        import ctypes
         import shutil
         import tempfile
-        import subprocess
         from native_counter_source import EchoCodec
         if not shutil.which('cc'):
             self.skipTest('No C compiler')
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        self.addCleanup(sys.path.pop,0)
+        from virtual_probe_cost import build_echo_fixture
         with tempfile.TemporaryDirectory() as tmp:
-            lib=Path(tmp)/'io.so'
-            subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
-                '-D_POSIX_C_SOURCE=200809L',str(Path(__file__).parent/'fixtures/echo_io.c'),
-                '-o',str(lib)],check=True,timeout=30)
-            api=ctypes.CDLL(str(lib))
+            api=build_echo_fixture(tmp,synthetic_io=True)
             codec=EchoCodec(api)
             seed=bytes(range(170))
             scope=LOCAL+b''.join(TARGETS)

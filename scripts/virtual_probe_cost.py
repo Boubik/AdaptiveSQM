@@ -65,19 +65,23 @@ def measure(call):
                 traced_end_bytes=current,traced_peak_bytes=peak)
 
 
+def build_echo_fixture(directory,*,synthetic_io=False):
+    # Match the broker's GNU C11 header visibility. POSIX-only headers on
+    # FreeBSD hide MSG_DONTWAIT, required by both the transport and its mock.
+    source='tests/fixtures/echo_io.c' if synthetic_io else 'contrib/experimental/native_echo_api.c'
+    lib=Path(directory)/('echo_io.so' if synthetic_io else 'echo.so')
+    subprocess.run(['cc','-std=gnu11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
+        str(ROOT/source),'-o',str(lib)],check=True,timeout=30)
+    return ctypes.CDLL(str(lib))
+
+
 def fixture_codec(directory):
-    lib=Path(directory)/'echo.so'
-    subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
-        '-D_POSIX_C_SOURCE=200809L',str(ROOT/'contrib/experimental/native_echo_api.c'),'-o',str(lib)],check=True,timeout=30)
-    return EchoCodec(ctypes.CDLL(str(lib)))
+    return EchoCodec(build_echo_fixture(directory))
 
 
 def transport_cost(directory):
     # Exercise the real C loop with synthetic descriptors and kernel calls.
-    lib=Path(directory)/'echo_io.so'
-    subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
-        '-D_POSIX_C_SOURCE=200809L',str(ROOT/'tests/fixtures/echo_io.c'),'-o',str(lib)],check=True,timeout=30)
-    api=ctypes.CDLL(str(lib))
+    api=build_echo_fixture(directory,synthetic_io=True)
     codec=EchoCodec(api)
     class Descriptor:
         def __init__(self,index):
