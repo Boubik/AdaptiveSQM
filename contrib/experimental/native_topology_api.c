@@ -322,23 +322,28 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
     int result=-1;
     int fd=socket(AF_INET,SOCK_RAW|SOCK_CLOEXEC,IPPROTO_RAW);
     if (fd>=0) {
-        socklen_t len=0;
+        socklen_t len=0, clear=LIMIT;
         uint64_t rates[2];
-        if (get_dump(fd,DN_SCH,buf,&len)==0 &&
-            scheduler_dump(buf,len,ids,queues,rates)==0) {
-            memset(buf,0,len);
-            if (get_dump(fd,DN_FS,buf,&len)==0)
-                result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+        if (get_dump(fd,DN_SCH,buf,&len)==0) {
+            clear=len;
+            if (scheduler_dump(buf,len,ids,queues,rates)==0) {
+                memset(buf,0,len);
+                clear=LIMIT;
+                if (get_dump(fd,DN_FS,buf,&len)==0) {
+                    clear=len;
+                    result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+                }
+            }
         }
 #ifdef ASQM_BATCH
         if (!result && fq)
             result=read_fq_fd(fd,down,up,fq);
 #endif
         close(fd);
-        /* Reusable storage starts zeroed. Clear all possible output on
-         * error, including short reads and a failed second dump. */
+        /* A complete dump bounds the dirty range even on decoder or
+         * FQ failure. Unknown lengths still require clearing all pages. */
         if (scratch)
-            memset(buf,0,result==0 ? len : LIMIT);
+            memset(buf,0,clear);
     }
     if (!scratch)
         free(buf);

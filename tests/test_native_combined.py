@@ -169,6 +169,26 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual(ref.call_count,15)
             self.assertEqual(shaper.collect.call_count,rules.collect.call_count)
 
+    def test_mixed_route_warmup_and_expiry(self):
+        import native_light as light
+        adapter=Mock(route_reference=10.,entry_count=0,load_streak=0,
+                     sparse=True,native_address=True,force_parity=False)
+        for matches,limit in ((1,10),(2,15),(3,20)):
+            adapter.route_matches=matches
+            adapter.entry_count=limit-2
+            adapter.counter.clock.return_value=10.+limit-.001
+            self.assertFalse(light.Light.route_due(adapter))
+            adapter.entry_count+=1
+            self.assertTrue(light.Light.route_due(adapter))
+            adapter.entry_count=0
+            adapter.counter.clock.return_value=10.+limit
+            self.assertTrue(light.Light.route_due(adapter))
+        adapter.counter.clock.return_value=9.
+        self.assertTrue(light.Light.route_due(adapter))
+        adapter.counter.clock.return_value=20.
+        adapter.sparse=False
+        self.assertTrue(light.Light.route_due(adapter))
+
     def test_hot_routes_expire_on_time_count_or_streak_loss(self):
         import native_light as light
         adapter=Mock(route_reference=1.,entry_count=18,load_streak=16)
@@ -248,7 +268,11 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual((ref.call_count,verify.call_count,rules.collect.call_count),(2,28,30))
             window.observe(None)
             self.assertEqual(ref.call_count,3)
-            window.clock=lambda:10.
+            for instant in (10.,14.99):
+                window.clock=lambda:instant
+                window.observe(None)
+                self.assertEqual(ref.call_count,3)
+            window.clock=lambda:15.
             window.observe(None)
             self.assertEqual(ref.call_count,4)
             window.clock=lambda:0.
@@ -269,7 +293,7 @@ class CombinedTests(unittest.TestCase):
                 fq.collect.return_value=bad['fq']
                 with self.assertRaises(ValueError):
                     window.observe(None)
-            self.assertEqual(verify.call_count,28)
+            self.assertEqual(verify.call_count,30)
             adapter=Mock(window=window)
             self.assertTrue(light.Light.anchored_shaper(adapter))
             window.clock=lambda:11.
@@ -454,10 +478,11 @@ class BatchTests(unittest.TestCase):
         lib.asqm_batch_abi.return_value=2
         rates=[155000000,30000000]
         params=list(QUEUE_ROW*2)
+        fq_values=list(ROW*2)
         def read(a,b,c,d,r,q,f,*rest):
             r[:]=rates
             q[:]=params
-            f[:]=ROW*2
+            f[:]=fq_values
             return 0
         lib.asqm_read_batch=read
         reader=combined.BatchReader(lib)
@@ -477,6 +502,11 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard.check(LIVE,False)
         params[0]-=1
+        guard.check(LIVE,False)
+        fq_values[-1]+=1
+        with self.assertRaises(ValueError):
+            guard.check(LIVE,False)
+        fq_values[-1]-=1
         guard.check(LIVE,False)
         with self.assertRaises(ValueError):
             guard.check((LIVE[0],LIVE[1],LIVE[2][:1]),False)

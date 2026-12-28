@@ -1014,7 +1014,8 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         current.update({'bytes_'+k:pub.get('write_bytes',{}).get(k) for k in sqm.WRITE_BYTES})
         current.update({k:native.get(k) for k in ('fallbacks','recoveries','rounds','load_rounds','echo_sent','echo_matched','echo_c_rounds','echo_io_rounds','long_rule_checks')})
         current.update({k:native.get(k) for k in ('route_cpu_us','shaper_cpu_us','echo_cpu_us',
-                                                  'rule_reads','shaper_fast_reads')})
+                                                  'rule_reads','rule_checks','shaper_fast_reads','route_entries','route_entry_checks',
+                                                  'light_route_sets','light_cli_sets','route_sets')})
         observation=m.get('observation')
         current['full_samples']=observation.get('full_samples') if type(observation) is dict else None
         sums=m.get('traffic_sample_sum_milli_mbps')
@@ -1097,6 +1098,20 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
             costs['adapter_cpu_share_percent']={k:round(totals[k+'_cpu_us']/(cpu*10000),4)
                                                 for k in ('route','shaper','echo')}
         costs['adapter_scope']='Timed broker thread sections only. Excludes command children and waits.'
+    # Compare independent CLI checks to fresh adapter observations.
+    # Exclude strict transactions and never infer counts from absent fields.
+    for key,checks,reads in (('shaper','rule_checks','rule_reads'),
+                             ('boundary','route_entry_checks','route_entries'),
+                             ('light','light_cli_sets','light_route_sets')):
+        if checks in totals and reads in totals:
+            if totals[checks]>totals[reads]:
+                raise ValueError('Inconsistent watch references')
+            if totals[reads]:
+                costs[key+'_reference_percent']=round(100*totals[checks]/totals[reads],3)
+    if 'echo_io_rounds' in totals and 'echo_sent' in totals and totals['echo_sent']:
+        if 3*totals['echo_io_rounds']>totals['echo_sent']:
+            raise ValueError('Inconsistent watch transport')
+        costs['native_io_percent']=round(300*totals['echo_io_rounds']/totals['echo_sent'],3)
     if 'echo_sent' in totals and 'ping' in totals and totals['echo_sent']+totals['ping']:
         costs['native_probe_percent']=round(100*totals['echo_sent']/(totals['echo_sent']+totals['ping']),3)
         costs['probe_scope']='Native echo sends and CLI ping invocations. Not a packet loss estimate.'
@@ -1307,6 +1322,13 @@ def compare_watches(first,second):
             if type(v) not in (int,float) or not 0<=v<=100:
                 raise ValueError('Invalid full observation share')
             values['full_sample_percent']=v
+        for metric in ('shaper_reference_percent','boundary_reference_percent',
+                       'light_reference_percent','native_io_percent'):
+            if metric in costs:
+                value=costs[metric]
+                if type(value) not in (int,float) or not 0<=value<=100:
+                    raise ValueError('Invalid native coverage')
+                values[metric]=value
         if 'native_probe_percent' in costs:
             v=costs['native_probe_percent']
             if type(v) not in (int,float) or not 0<=v<=100:
@@ -1367,6 +1389,8 @@ def compare_watches(first,second):
     if workload=='similar':
         if 'native_probe_percent' in a and 'native_probe_percent' in b and a['native_probe_percent']-b['native_probe_percent']>10:
             regressions.append('native_probe_percent')
+        if 'native_io_percent' in a and 'native_io_percent' in b and a['native_io_percent']-b['native_io_percent']>10:
+            regressions.append('native_io_percent')
         for name in COMMANDS:
             key=name+'_calls_per_1000_samples'
             if key in a and key in b and b[key]-a[key]>max(50,.2*a[key]):
@@ -1380,6 +1404,7 @@ def compare_watches(first,second):
              ('cpu_ms_per_sample','cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
               'tracked_mib_per_hour','broker_payload_mib_per_hour','output_blocks_per_hour',
               'broker_bytes_per_sample','output_blocks_per_1000_samples',
+              'broker_rss_p95_kib','supervisor_rss_p95_kib',
               'echo_cpu_us_per_sample','route_cpu_us_per_sample','shaper_cpu_us_per_sample')+tuple(
                   name+suffix for name in COMMANDS for suffix in ('_calls_per_minute','_calls_per_1000_samples'))
              if workload=='similar' and k in a and k in b and a[k]>0}

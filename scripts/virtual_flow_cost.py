@@ -47,7 +47,7 @@ def decode_cost():
         return result
 
 
-def references():
+def references(mixed=False):
     rules,shaper,fq=Mock(),Mock(),Mock()
     rules.inventory=(shaper,fq)
     rules.collect.return_value=RULE_ROWS
@@ -64,17 +64,24 @@ def references():
     with patch.object(light.sqm,'BINDING',{}),patch.object(light.sqm,'IFACE',IFACE),patch.object(
             light.sqm,'_measurement_reference',return_value=listings) as ref,patch.object(
             light.sqm,'_revalidate_measurement',return_value=LIVE):
-        for t in range(3500):
-            if window.observe(None,sustained=t>=10,extended=t>=16,continuous=t>=60)!=LIVE:
+        count=300 if mixed else 3500
+        for t in range(count):
+            if window.observe(None,sustained=not mixed and t>=10,extended=not mixed and t>=16,
+                              continuous=not mixed and t>=60)!=LIVE:
                 raise ValueError('Unexpected observation')
             if light.sqm.project_native_light(dict(native_light=stats)) is None:
                 raise ValueError('Live projection rejected warm inventory')
-        if rules.collect.call_count!=3500 or shaper.collect.call_count!=3500 or ref.call_count!=119:
+        if (rules.collect.call_count!=count or shaper.collect.call_count!=count or
+                ref.call_count!=(21 if mixed else 119)):
             raise ValueError('Changed sustained reference budget')
-        return dict(native_checks=3500,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
+        return dict(native_checks=count,continuous_checks=stats["long_rule_checks"],cli_triplets=ref.call_count)
 
 
 if __name__=='__main__':
+    mixed=replay(count=1000,sparse=True,mixed=True)
+    if (mixed['controller_frames']!=971 or mixed['route_sets']!=738 or mixed['fallbacks'] or
+            mixed['max_cli_route_gap']>30 or not 0<mixed['simulated_cli_route_calls']<177):
+        raise ValueError('Mixed route coverage changed')
     staged=receipt()
     xml=DISABLED.replace(b'</opnsense>',b'<other>'+b'a'*1200000+b'</other></opnsense>')
     route=replay(count=3500,sparse=True)
@@ -85,6 +92,9 @@ if __name__=='__main__':
     print(json.dumps(dict(mode='offline',topology_us_by_flow_count=decode_cost(),
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
+        mixed_ipfw=references(mixed=True),
+        mixed_route={k:mixed[k] for k in ('simulated_cli_route_calls','max_cli_route_gap',
+                     'strict_routes','controller_frames','route_sets','fallbacks')},
         max_route_gap_seconds=route['max_cli_route_gap'],netstat_calls=route['netstat_calls'],
         max_counter_gap_seconds=route['max_counter_gap'],
         native_route_sets=route['route_sets'],frames=route['controller_frames'],

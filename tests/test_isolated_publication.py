@@ -464,13 +464,38 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 p.progress()
-                self.assertLessEqual(self.clock-p.last_metrics,12 if i>=15 else 10 if i>=9 else 6)
+                self.assertLessEqual(self.clock-p.last_metrics,15 if i>=74 else 12 if i>=15 else 10 if i>=9 else 6)
                 self.assertLessEqual(self.clock-p.last_heartbeat,12)
             self.assertLessEqual(p.metrics_replacements,20)
             before=p.metrics_replacements
             self.clock+=.1
             self.publish(dict(row,sequence=181,**change))
             self.assertEqual(p.metrics_replacements,before+1)
+
+    def test_stable_gui_budget_wakes_and_rebases(self):
+        for full in (True,False):
+            self.clock=0.
+            p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            p.light_stats['state']='active'
+            intervals=[]
+            for i in range(151):
+                self.clock=float(i)
+                previous=p.last_metrics
+                row=sample(sequence=i+1,full_observation=full,probe_replies_ms=[10.,11.,12.],
+                           raw_excess_ms=1.,excess_ms=1.)
+                self.publish(row)
+                if p.last_metrics!=previous and i:
+                    intervals.append(p.last_metrics-previous)
+                self.assertLessEqual(self.clock-p.last_heartbeat,12)
+            self.assertEqual(max(intervals),15)
+            self.assertEqual(p.stable_view,60)
+            self.clock+=.1
+            self.publish(dict(row,sequence=152,probe_replies_ms=[10.,None,12.]))
+            self.assertEqual((p.last_metrics,p.stable_view),(self.clock,0))
+            p.stable_view=60
+            p.rebase()
+            self.assertEqual(p.stable_view,0)
 
     def test_idle_gui_budget_and_immediate_wakeup(self):
         def idle(seq,**changes):

@@ -198,6 +198,7 @@ class Publisher:
         self.profile=profile
         self.clock=clock
         self.projector=Projection()
+        self.stable_view=0
         self.aggregate=sqm.HistoryAggregate()
         self.last_history=-math.inf
         self.resource_point=None
@@ -322,6 +323,14 @@ class Publisher:
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=4:
             interval=12 if self.steady_samples>=8 else 6
+        # Only the replaceable GUI snapshot may wait longer. A changed
+        # class starts over, even if both classes qualify for coalescing.
+        stable=(interval==12 and not wake and view_state==self.last_metrics_state
+                and self.light_stats['state']=='active' and not row['committed']
+                and not row['gain_confirmed'])
+        self.stable_view=min(60,self.stable_view+1) if stable else 0
+        if self.stable_view==60:
+            interval=15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -508,6 +517,7 @@ class Publisher:
         elif outcome=='completed':
             path.unlink(missing_ok=True)
             self.paused=False
+            self.stable_view=0
             self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
             self.last_metrics=-math.inf
         else:
@@ -553,6 +563,7 @@ class Publisher:
         self.selected()
         (self.state/'isolated-metrics.json').unlink(missing_ok=True)
         self.projector.previous=None
+        self.stable_view=0
         self.mild_samples=self.steady_samples=self.quiet_samples=self.light_samples=0
         self.last_metrics=-math.inf
         self.last_metrics_state=None

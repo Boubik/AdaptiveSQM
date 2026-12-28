@@ -613,7 +613,8 @@ def selected_queues(live):
 
 def valid_pair(pair):
     return (type(pair) is tuple and len(pair)==2 and pair[0]!=pair[1] and
-            all(type(v) is int and 1<=v<=65535 for v in pair))
+            type(pair[0]) is int and type(pair[1]) is int and
+            1<=pair[0]<=65535 and 1<=pair[1]<=65535)
 
 
 BOUNDS=((1,5000000),(1,100000000),(0,1),(1,9000),(1,20480),(1,65536))
@@ -733,20 +734,24 @@ class ShaperReader:
                 # the dump. Keep the mapping alive through the ctypes view.
                 scratch=(ctypes.c_ubyte*size).from_buffer(
                     mmap.mmap(-1,size,flags=mmap.MAP_PRIVATE|mmap.MAP_ANON))
-                self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14)(),
-                                    ((ctypes.c_uint64*12)(),scratch,len(scratch)))
+                # Adjacent views permit one immutable comparison of all
+                # queue and FQ fields. The rates are read independently.
+                block=(ctypes.c_uint64*26)()
+                self.local.outputs=((ctypes.c_uint64*2)(),(ctypes.c_int64*14).from_buffer(block),
+                                    ((ctypes.c_uint64*12).from_buffer(block,112),scratch,len(scratch)),block)
                 self.local.decoded=None
                 self.local.scratch=scratch
-            rates,parameters,extra=self.local.outputs
+            rates,parameters,extra,block=self.local.outputs
         else:
             rates=(ctypes.c_uint64*2)()
             parameters=(ctypes.c_int64*14)()
-        if self.read(*ids,*queues,rates,parameters,*extra)!=0 or not all(0<v<2**32 for v in rates):
+        if (self.read(*ids,*queues,rates,parameters,*extra)!=0 or
+                not 0<rates[0]<2**32 or not 0<rates[1]<2**32):
             raise ValueError('Combined shaper observation refused')
         # The C ABI commits all outputs together on success. Never skip
         # a dump, a parameter query or the comparison to live rates.
         if self.batch:
-            raw=(bytes(parameters),bytes(extra[0]))
+            raw=bytes(block)
             previous=self.local.decoded
             if previous is None or previous[0]!=raw:
                 queues=(queue_checked(parameters[:7]),queue_checked(parameters[7:]))

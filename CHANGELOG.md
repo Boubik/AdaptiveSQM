@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0-rc23 — development candidate
+
+* Space mixed-mode CLI route and shaper comparisons after independent matches. Retain all native inventory reads and the separate strict write path.
+* Compare the complete queue and FQ-CoDel parameter block in one operation. Avoid clearing the full Dummynet mapping after failures with a known dump size.
+* Extend stable native dashboard publication to 15 seconds after 60 eligible samples. Keep loss, rate changes and transitions visible immediately.
+* Report CLI comparison coverage and C echo transport coverage during watches. Include paired RSS savings when both reports contain comparable measurements.
+
 ## 1.20.0-rc22 — development candidate
 
 * Run three connected ICMP sends, bounded polling, reply validation and RTT timing in the pinned C library in load and fast modes. Keep socket ownership and recovery in the broker. Expose completed transport rounds in the dashboard and interval reports.

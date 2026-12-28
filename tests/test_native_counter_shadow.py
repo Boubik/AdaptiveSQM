@@ -39,6 +39,22 @@ class CounterShadowTests(unittest.TestCase):
                 self.assertTrue(adapter.closed)
                 self.assertEqual(stats['state'],'wan')
 
+    def test_warm_light_reference_uses_actual_time_and_count(self):
+        import native_light as light
+        for now,count,share in ((24.99,13,True),(25.,13,False),(24.,14,False)):
+            adapter=Mock(sparse=True,native_address=True,route_matches=3,light_verified=2,
+                         light_reference_at=1.,route_reference=10.,entry_count=count,
+                         light_since_reference=1,stats={})
+            adapter.counter.last_bracketed=True
+            adapter.counter.last_read_at=now
+            self.assertTrue(light.Light.verify_light_path(adapter))
+            adapter.load_route.assert_called_once_with(not share,telemetry=True)
+            self.assertEqual(adapter.light_reference_at,10. if share else now)
+            if share:
+                adapter.light_since_reference=4
+                self.assertTrue(light.Light.verify_light_path(adapter))
+                adapter.load_route.assert_called_with(True,telemetry=True)
+
     def test_shared_reference_never_slides_or_skips_native_path(self):
         import native_light as light
         adapter=Mock(light_verified=0,sparse=True,native_address=True,light_reference_at=1.,

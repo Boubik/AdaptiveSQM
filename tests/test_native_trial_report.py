@@ -898,7 +898,9 @@ class TrialReportTests(unittest.TestCase):
         rows=[point(i) for i in range(1,6)]
         for i,entry in enumerate(rows,1):
             m=entry[0][1]
-            m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,echo_sent=i*1800,
+            m['native_light'].update(fallbacks=3,recoveries=3,rounds=i*800,load_rounds=i*200,echo_sent=i*1800,echo_io_rounds=i*570,
+                                     rule_reads=i*300,rule_checks=i*15,route_entries=i*10,
+                                     route_entry_checks=i*3,light_route_sets=i*50,light_cli_sets=i*10,
                                      route_cpu_us=i*1800,shaper_cpu_us=i*900,echo_cpu_us=i*2700)
             m['traffic_sample_sum_milli_mbps']=[9000000*i,900000*i]
             m['observation']=dict(full_samples=i*180)
@@ -921,6 +923,14 @@ class TrialReportTests(unittest.TestCase):
         self.assertFalse(mixed['savings_percent'])
         self.assertTrue(mixed['review_required'])
         self.assertEqual(costs['native_probe_percent'],66.667)
+        self.assertEqual(costs['native_io_percent'],95)
+        self.assertEqual(costs['shaper_reference_percent'],5)
+        self.assertEqual(costs['boundary_reference_percent'],30)
+        self.assertEqual(costs['light_reference_percent'],20)
+        dropped=dict(out,watch_costs=dict(costs,native_io_percent=80))
+        self.assertIn('native_io_percent',trial.compare_watches(out,dropped)['regressions'])
+        with self.assertRaises(ValueError):
+            trial.compare_watches(out,dict(out,watch_costs=dict(costs,light_reference_percent=101)))
         self.assertEqual(costs['output_ops_per_1000_by_role']['broker'],5.556)
         lower=dict(out,watch_costs=dict(costs,native_probe_percent=50))
         self.assertIn('native_probe_percent',trial.compare_watches(out,lower)['regressions'])

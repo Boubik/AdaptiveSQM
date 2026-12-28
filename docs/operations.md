@@ -656,6 +656,38 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.20.0-rc23 mixed traffic and Dummynet trial
+
+Leave the active service and matching watch checkout untouched. After the
+watch, run stopped candidate acceptance and both the WAN load and combined
+shaper shadows before selecting fast mode again. The topology pin changes.
+
+In fast mode, two complete matching CLI and native pairs allow 15 seconds
+between mixed shaper references. Strict entry eligibility remains 10 seconds.
+Fresh native reads and binding checks still run between references. Mixed
+route comparisons progress from 10 to 15 to 20 seconds after two and three
+CLI matches, with count limits as well. A newer CLI set less than 15 seconds
+old can cover one due telemetry check. Its original timestamp is retained.
+Warm telemetry checks become due after 22 seconds at the next bracket.
+Continuous load retains the 30 second limit. Differences visible only to CLI
+can therefore take longer to detect in mixed traffic. Writes and recovery
+still require their own checks. These are polling thresholds, not guarantees
+about wall-clock gaps during stalls or pauses.
+
+Run `python3 -B scripts/virtual_flow_cost.py` for separate observation and
+route replays. The IPFW fixture counts reference triplets. The route fixture
+counts adapter commands separately from strict route checks. Use
+`python3 -B scripts/virtual_inventory_cost.py` for Python allocation peaks
+and mock batch cost. A warm read excludes setup, mapping pages and kernel I/O.
+
+After 60 consecutive eligible native samples the GUI publication interval
+can rise from 12 to 15 seconds. The 25 second freshness check, heartbeat,
+minute history and durable writes are independent. Compare watch costs at
+similar workloads. Shaper, boundary and light reference percentages use
+their own observation counts. Native I/O percentage counts sends belonging
+to completed C rounds, including timeouts. It does not measure packet loss.
+Missing counters from older releases stay absent.
+
 ### 1.20.0-rc22 connected ICMP trial
 
 Leave active trials and their checkouts untouched. After the trial, with the

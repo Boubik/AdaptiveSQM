@@ -6,6 +6,7 @@ import statistics
 import sys
 import time
 import tracemalloc
+import timeit
 from unittest.mock import Mock
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -36,6 +37,17 @@ def measure():
         raise ValueError('Unstable batch')
     result=dict(mode='offline',batch_python_peak_bytes=peak,
                 note='Python allocation peaks exclude mapped pages and kernel memory. Synthetic inputs only.')
+    def hot_read():
+        reader.collect((10,20),(100,200),_pair_only=True)
+    hot_read()
+    tracemalloc.start()
+    for _ in range(5000):
+        hot_read()
+    retained,peak=tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    runs=timeit.repeat(hot_read,number=20000,repeat=7,timer=time.process_time)
+    result['warm_dummynet']=dict(cpu_us=round(statistics.median(runs)*50,3),
+                                 retained_bytes=retained,peak_bytes=peak)
     for key,text in [('blob','a'*1200000),('list','non-reference,'*85000)]:
         data=config(extra=f'<plugin>{text}, {Q1}, {P1}</plugin>')
         def check():

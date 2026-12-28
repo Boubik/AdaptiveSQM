@@ -145,6 +145,7 @@ class RuleWindow:
         self.left=0
         self.long_window=False
         self.primed=False
+        self.mixed_window=False
         self.until=0.
         self.checked_at=None
 
@@ -153,7 +154,9 @@ class RuleWindow:
         # Extend only a primed full native pair during continuous load.
         # Keep the original timestamp and count cap across mode changes.
         age=now-self.checked_at if self.checked_at is not None else -1
-        bound=10
+        # A second successful CLI + native comparison allows a 15s
+        # mixed window. Never borrow time from the sustained tiers.
+        bound=15 if self.mixed_window else 10
         if sustained and self.shaper is not None and self.primed:
             bound=20 if extended and self.reference is not None else 15
         # No retroactive extension. Retire a long budget on any downgrade,
@@ -201,6 +204,8 @@ class RuleWindow:
             self.long_window=eligible
             if eligible:
                 self.left+=10
+            self.mixed_window=(not sustained and self.primed and self.shaper is not None
+                               and self.reference is not None)
             self.primed=True
             self.checked_at=now
             self.until=now+10
@@ -288,6 +293,7 @@ class Recovery:
             c.native_light.force_parity=True
             c.native_light.light_reference_at=None
             c.native_light.light_verified=0
+            c.native_light.route_matches=0
             self.until=None
             return False
         if self.stage=='shaper':
@@ -337,6 +343,7 @@ class Light:
         self.address_anchor=None
         self.path_key=None
         self.route_reference=None
+        self.route_matches=0
         self.load_streak=0
         self.last_load_end=None
         self.parsed_address=None
@@ -427,6 +434,13 @@ class Light:
         now=self.counter.clock()
         streak=prior or self.load_streak
         limit=(20 if streak>=16 else 15) if sustained else 10
+        # Only an exact, twice verified WAN can warm the mixed tier.
+        # The deadline and count both refer to the last actual CLI set.
+        if not sustained and self.sparse and self.native_address and not self.force_parity:
+            if self.route_matches==3:
+                limit=20
+            elif self.route_matches==2:
+                limit=15
         if sustained and streak>=60:
             limit=30
         return (self.route_reference is None or self.entry_count>=limit-1 or
@@ -500,6 +514,7 @@ class Light:
                 if sqm.route_from_observation(observation)!=self.route:
                     raise ValueError('Route parity failed')
                 self.route_reference=self.counter.clock()
+                self.route_matches=min(3,self.route_matches+1)
                 self.entry_count=0
             stage='index'
             if telemetry and self.counter.index!=self.route_index:
@@ -526,14 +541,19 @@ class Light:
         # Space only redundant CLI comparisons after two verified sets.
         # Every target still gets a fresh native lookup, including exits.
         limit=4 if self.sparse and self.native_address and self.light_verified>=2 else 2
+        # Leave room for the next bracket when mixing load and telemetry.
+        # The elapsed time is always measured from real CLI evidence.
+        warm=self.sparse and self.native_address and self.route_matches==3
+        horizon=22 if warm else 30
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
-                   not 0<=now-self.light_reference_at<30)
+                   not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover
         # one due light check. Keep its original time; no sliding expiry.
+        share_budget=15 if warm else 10
         shared=(reference and self.sparse and self.native_address and
                 self.light_reference_at is not None and self.route_reference is not None and
                 self.light_reference_at<self.route_reference<=now and
-                now-self.route_reference<10 and self.entry_count<9)
+                now-self.route_reference<share_budget and self.entry_count<share_budget-1)
         if not self.load_route(reference and not shared,telemetry=True):
             return False
         if reference:
