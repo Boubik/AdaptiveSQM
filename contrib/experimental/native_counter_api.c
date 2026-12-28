@@ -17,6 +17,21 @@
 #include <stdint.h>
 #include <string.h>
 
+/* Scan at most one interface name, even for an unterminated input. */
+static int
+asqm_counter_name(const char *name)
+{
+    for (unsigned i=0;i<IFNAMSIZ;++i) {
+        unsigned char c=(unsigned char)name[i];
+        if (!c)
+            return i!=0;
+        if (!(c>='a' && c<='z') && !(c>='A' && c<='Z') &&
+            !(c>='0' && c<='9') && c!='_')
+            return 0;
+    }
+    return 0;
+}
+
 #define EXPORT __attribute__((visibility("default")))
 
 EXPORT uint32_t
@@ -44,8 +59,7 @@ observe(const char *name, uint32_t *ifindex, uint64_t *rx, uint64_t *tx, unsigne
     uint64_t in = 0, out = 0;
     unsigned int found = 0, index;
     if (name == NULL || ifindex == NULL || rx == NULL || tx == NULL ||
-        strlen(name) == 0 || strlen(name) >= IFNAMSIZ ||
-        strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != strlen(name))
+        !asqm_counter_name(name))
         return -1;
     index = if_nametoindex(name);
     if (index == 0 || getifaddrs(&head) != 0)

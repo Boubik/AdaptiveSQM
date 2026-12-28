@@ -341,12 +341,12 @@ class Publisher:
               self.light_stats['state']=='active' and row['raw_excess_ms'] is not None and
               row['raw_excess_ms']<6 and row['excess_ms'] is not None and row['excess_ms']<3)
         kind=row.get('low_demand_observation',False) if mild else None
-        wake=wake or (self.mild_samples>=4 and self.mild_kind!=kind)
+        wake=wake or (self.mild_samples>=3 and self.mild_kind!=kind)
         if self.mild_kind!=kind:
             self.mild_samples=0
         self.mild_kind=kind
         self.mild_samples=min(60,self.mild_samples+1) if mild else 0
-        if self.mild_samples>=4:
+        if self.mild_samples>=3:
             interval=self.mild_spacing()
         view_state=(row['baseline_ready'],row.get('learned_advice'),
                     row['probe_quality'],self.projector.previous,healthy,self.light_stats['state'],
@@ -369,10 +369,10 @@ class Publisher:
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
         self.stable_view=min(60,self.stable_view+1) if stable else 0
-        if self.stable_view>=7:
+        if self.stable_view>=5:
             # Leave five seconds of scheduling margin to the GUI's 25s
             # freshness limit. Heartbeat remains independently capped at 15s.
-            interval=20 if self.stable_view>=20 else 15
+            interval=20 if self.stable_view>=16 else 15
         history_due=at-self.last_history>=sqm.HISTORY_PERIOD
         due=(wake or at-self.last_metrics>=interval or
                 row['committed'] or row['gain_confirmed'] or
@@ -654,7 +654,7 @@ class Publisher:
 
     def mild_spacing(self):
         # Only disposable telemetry. Keep the existing 12 s upper bound.
-        # Called only after four consecutive matching healthy observations.
+        # Called only after three consecutive matching healthy observations.
         return 12 if self.mild_samples>=8 else 10
 
     def progress(self):
@@ -663,11 +663,11 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=18 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
-            spacing=15 if self.stable_view>=18 else 12
+        if self.stable_view>=15 or self.steady_samples>=8 or max(self.quiet_samples,self.light_samples)==3:
+            spacing=15 if self.stable_view>=15 else 12
         elif self.steady_samples>=4:
             spacing=6
-        elif self.mild_samples>=4:
+        elif self.mild_samples>=3:
             spacing=self.mild_spacing()
         if self.metrics_interval==2 and 0<=now-self.last_heartbeat<spacing:
             return

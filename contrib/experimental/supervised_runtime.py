@@ -1757,6 +1757,8 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 compact_poll=config.count is None,lean_idle=config.count is None,
                                 lean_demand=config.count is None))
                         if light_reader is not None:
+                            if collector is not None and config.count is None and counter is cli_counters:
+                                collector.periodic_cli=True
                             def fresh_light(route=policy.route):
                                 return native_light.Light(light_reader,config,route,light_stats)
                             if config.count is None and light_stats is not None:

@@ -65,6 +65,7 @@ static ssize_t fixture_write(int fd, const void *buf, size_t n) {
        dst.sin_family!=AF_INET || dst.sin_len!=sizeof(dst) || dst.sin_port ||
        link_addr.sdl_len!=sizeof(link_addr) || link_addr.sdl_family!=AF_LINK ||
        link_addr.sdl_index) return -1;
+    if (requests>1 && h.rtm_seq-1!=sent.rtm_seq) return -1;
     sent=h;
     return failure==2 && requests==2 ? (ssize_t)n-1 : (ssize_t)n;
 }
@@ -93,6 +94,9 @@ static ssize_t fixture_recv(int fd, struct fixture_msghdr *msg, int flags) {
         link_addr.sdl_data[0]='p';
         if(failure==4) h.rtm_seq=0;
         if(failure==5) h.rtm_errno=1;
+        if(failure==6 && requests==2) h.rtm_flags|=RTF_BLACKHOLE;
+        if(failure==7 && requests==3) h.rtm_flags|=RTF_REJECT;
+        if(failure==8 && requests==2) return 8193;
         memcpy(p,&h,sizeof(h));
         memcpy(p+sizeof(h),&dst,sizeof(dst));
         memcpy(p+sizeof(h)+sizeof(dst),&dst,sizeof(dst));

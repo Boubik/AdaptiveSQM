@@ -320,6 +320,12 @@ class SystemIdentityTests(unittest.TestCase):
         with patch.object(s,'_revision_span',wraps=s._revision_span) as parse:
             self.assertFalse(s.revision_only_change(before,after.replace(b'<time>',b'<time a="1">')))
             self.assertEqual(parse.call_count,2)
+        big=before.replace(b'<system/>',b'<system>'+b'a'*300000+b'</system>')
+        with patch.object(s,'_revision_span',side_effect=AssertionError):
+            for token in (b'system',b'rule'):
+                self.assertFalse(s.revision_only_change(big,big.replace(token,b'changed')))
+        decoy=big.replace(b'<system>',b'<!-- <revision> --><system>')
+        self.assertFalse(s.revision_only_change(decoy,decoy.replace(b'aaa',b'baa',1)))
         for boundary in (65530,65575,1048575):
             prefix=b'<plugin>'+b'a'*(boundary-before.index(b'<revision>')-17)+b'</plugin>'
             a=before.replace(b'<revision>',prefix+b'<revision>')

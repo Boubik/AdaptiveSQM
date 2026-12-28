@@ -34,18 +34,24 @@ class CounterReader:
         self.read.argtypes=[ctypes.c_char_p,ctypes.POINTER(ctypes.c_uint32),
                             ctypes.POINTER(ctypes.c_uint64),ctypes.POINTER(ctypes.c_uint64)]
         self.read.restype=ctypes.c_int
+        self._scratch=threading.local()
 
     def collect(self,interface):
         return self._collect(interface,self.read)
 
     def _collect(self,interface,read,*extra):
-        if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
-            raise ValueError('Invalid native interface')
-        index=ctypes.c_uint32()
-        rx=ctypes.c_uint64()
-        tx=ctypes.c_uint64()
-        if read(interface.encode('ascii'),ctypes.byref(index),
-                     ctypes.byref(rx),ctypes.byref(tx),*extra)!=0 or index.value==0:
+        # Retain one validated immutable name and output cells per thread.
+        # A previous observation is never evidence for a new read.
+        buf=getattr(self._scratch,'cells',None)
+        if buf is None or buf[0] is not interface:
+            if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+                raise ValueError('Invalid native interface')
+            index,rx,tx=ctypes.c_uint32(),ctypes.c_uint64(),ctypes.c_uint64()
+            args=(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(rx),ctypes.byref(tx))
+            buf=self._scratch.cells=(interface,index,rx,tx,args)
+        _,index,rx,tx,args=buf
+        index.value=rx.value=tx.value=0
+        if read(*(args+extra))!=0 or index.value==0:
             raise ValueError('Native counter observation failed')
         return dict(schema=1,ifindex=index.value,counters=[rx.value,tx.value])
 

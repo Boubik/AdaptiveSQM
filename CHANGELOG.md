@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc15 — development candidate
+
+- Bracket a periodic netstat read with native counter reads under sustained verified load. Use a fresh native IPFW entry after short dips with a mature mixed reference.
+- Reserve a group of RTM_GET sequences, reject oversized responses, bound C interface scans and reuse thread-local counter output cells.
+- Reject obvious non-revision XML changes before parsing large documents. Enter healthy publication tiers sooner and report exact broker JSON bytes per sink in watches.
+- Exercise index changes at periodic parity, shaper drift during short dips, stale C output cells and route reply failures.
+
 ## 1.21.0-rc14 — development candidate
 
 - Complete a pending indexed WAN check before a discarded rising transition. Preserve the independent counter timestamp and both live boundaries.

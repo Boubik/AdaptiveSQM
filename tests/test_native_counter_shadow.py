@@ -413,6 +413,17 @@ class CounterShadowTests(unittest.TestCase):
                     self.assertEqual((index.value,rx.value,tx.value),(19,23,29))
                     self.assertEqual(handle.fixture_frees(),0 if mode in (1,2) else 1)
 
+    def test_reused_cells_never_publish_a_previous_index(self):
+        lib=self.library()
+        reader=shadow.CounterReader(lib)
+        for iface in ('pppoe0','pppoe0','pppoe1'):
+            self.assertEqual(reader.collect(iface)['ifindex'],7)
+            self.assertEqual(lib.asqm_read_counters.call_args.args[0],iface.encode())
+        lib.asqm_read_counters.side_effect=None
+        lib.asqm_read_counters.return_value=0
+        with self.assertRaises(ValueError):
+            reader.collect('pppoe1')
+
     def test_fixed_width_abi_and_unsigned_values(self):
         lib=self.library(rx=2**64-1)
         reader=shadow.CounterReader(lib)

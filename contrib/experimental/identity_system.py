@@ -333,12 +333,21 @@ def revision_neutral(data):
 
 def revision_only_change(before,after):
     try:
+        if type(after) is not bytes or not 0<len(after)<=LIMIT:
+            return False
+        # A literal tag in a comment can only expand this outer bound.
+        # This is a rejection filter only. Never infer XML identity here.
+        if type(before) is bytes and 262144<=len(before)<=LIMIT:
+            left=before.find(b'<revision>')
+            right=before.rfind(b'</revision>')
+            outer=memoryview(before)
+            if (left<0 or right<=left or not after.startswith(outer[:left]) or
+                    not after.endswith(outer[right:])):
+                return False
         a,b=_revision_span(before)
         # Reject changes outside the only possible replacement span
         # before parsing a second large plugin tree. Positive matches
         # still require complete validation of both XML documents.
-        if type(after) is not bytes or not 0<len(after)<=LIMIT:
-            return False
         end=len(after)-(len(before)-b)
         view=memoryview(before)
         if end<a or not after.startswith(view[:a]) or not after.endswith(view[b:]):

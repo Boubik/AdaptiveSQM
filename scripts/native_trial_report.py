@@ -1168,6 +1168,7 @@ def resource_watch(hours,expected,*,capture=resource_snapshot,clock=time.monoton
         payload=sum(totals['bytes_'+k] for k in sqm.WRITE_BYTES)
         costs['broker_mib_per_hour_by_sink']={k:round(totals['bytes_'+k]*3600/elapsed/1048576,5)
                                                for k in sqm.WRITE_BYTES}
+        costs['broker_bytes_by_sink']={k:totals['bytes_'+k] for k in sqm.WRITE_BYTES}
         costs['broker_bytes_per_sample']=round(payload/samples,2)
         costs.update(broker_payload_bytes=payload,broker_payload_mib_per_hour=round(
             payload*3600/elapsed/1048576,3),

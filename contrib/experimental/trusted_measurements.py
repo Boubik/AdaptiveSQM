@@ -286,6 +286,7 @@ class Collector:
         if (type(compact_poll) is not bool or type(lean_idle) is not bool or
                 type(lean_demand) is not bool or (lean_demand and not lean_idle)):
             raise ValueError('Invalid measurement route policy')
+        self.periodic_cli=False
         self.compact_poll=compact_poll
         self.lean_idle=lean_idle
         self.lean_demand=lean_demand
@@ -649,6 +650,17 @@ class Collector:
                     fresh=adapter.fresh_transition_reference(transition_end)
                     mixed_follow=not fresh and adapter.mixed_transition_reference(transition_end)
                     fast_entry=fresh or mixed_follow
+                # A single quiet full observation can be followed by an
+                # immediate spike. Keep both live boundaries and the strict
+                # endpoint. Never reuse this tier for telemetry tails or
+                # periodic, forced, cold or recovering observations.
+                if (native_boundary and native is adapter and not self.native_tail and
+                        previous_bracketed and not refresh and not adapter.force_parity and
+                        adapter.validate is False and
+                        adapter.native_address and adapter.bounded_routes() is True and
+                        adapter.window.mixed_matches==3 and adapter.window.left>=2 and
+                        adapter.anchored_shaper() and counters is not None and .5<=gap<=2.5):
+                    fast_entry=True
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.
@@ -661,6 +673,14 @@ class Collector:
                 self.state(rates)
             if load:
                 counters=self.native_light.begin_load(old,start)
+                if counters is None:
+                    return self.reject_load(rates,old)
+            elif (renew>=60 and self.periodic_cli is True and self.verified_counters is None
+                    and adapter.window.long_window and adapter.bounded_routes() is True
+                    and adapter.native_address and adapter.validate is False):
+                # Same CLI endpoint as the continuous CLI source, now also
+                # bracketed by native counters on the selected interface.
+                counters=adapter.periodic_reference(old)
                 if counters is None:
                     return self.reject_load(rates,old)
             else:

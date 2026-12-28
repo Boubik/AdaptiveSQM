@@ -15,6 +15,21 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+/* Scan at most one interface name, even for an unterminated input. */
+static int
+asqm_address_name(const char *name)
+{
+    for (unsigned i=0;i<IFNAMSIZ;++i) {
+        unsigned char c=(unsigned char)name[i];
+        if (!c)
+            return i!=0;
+        if (!(c>='a' && c<='z') && !(c>='A' && c<='Z') &&
+            !(c>='0' && c<='9') && c!='_')
+            return 0;
+    }
+    return 0;
+}
+
 #define EXPORT __attribute__((visibility("default")))
 #define ROWS 64u
 #define WIDTH 17u
@@ -40,21 +55,26 @@ asqm_read_addresses(const char *name, uint32_t *index,
     uint32_t *count, unsigned char *out, uint32_t capacity)
 {
     if (!name || !index || !count || !out || capacity==0 || capacity>ROWS ||
-        strlen(name)==0 || strlen(name)>=IFNAMSIZ ||
-        strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")!=strlen(name))
+        !asqm_address_name(name))
         return -1;
     unsigned int idx=if_nametoindex(name);
     struct ifaddrs *head=NULL;
     if (!idx || getifaddrs(&head)!=0)
         return -1;
-    unsigned char rows[ROWS][WIDTH]={{0}};
+    unsigned char rows[ROWS][WIDTH];
     uint32_t used=0;
     int ok=1;
     for (struct ifaddrs *it=head;it;it=it->ifa_next) {
         if (!it->ifa_name || strcmp(it->ifa_name,name)!=0 ||
             !it->ifa_addr || it->ifa_addr->sa_family!=AF_INET)
             continue;
-        if (used>=capacity || ipv4(it->ifa_addr,rows[used])!=0 ||
+        if (used>=capacity) {
+            ok=0;
+            break;
+        }
+        /* Only the selected row can escape. Initialize all optional bytes. */
+        memset(rows[used]+8,0,WIDTH-8);
+        if (ipv4(it->ifa_addr,rows[used])!=0 ||
             ipv4(it->ifa_netmask,rows[used]+4)!=0) {
             ok=0;
             break;

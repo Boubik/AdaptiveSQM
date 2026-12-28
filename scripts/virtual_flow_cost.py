@@ -164,9 +164,17 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None):
                     adapter.window.shaper.check.side_effect=[None,ValueError('exit drift')]
                 return complete()
             adapter.complete_transition_check=inject_cross
+        if fault=='periodic_index':
+            endpoint=adapter.periodic_reference
+            def change_index(old):
+                link.index=8
+                return endpoint(old)
+            adapter.periodic_reference=change_index
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if fault=='dip_shaper' and link.now>120 and link.now%5==0:
+                adapter.window.shaper.check.side_effect=ValueError('dip topology drift')
             if kw.get('renew_streak') and not kw.get('paired_exit'):
                 renewals+=1
             return original(reader,rates,**kw)
@@ -179,7 +187,8 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None):
             light.sqm,'_revalidate_measurement') as verify:
         row=replay(fault,count=count,sparse=True,mixed=mixed,pulse=pulse,window_fixture=install)
     # A strict route_identity also requests one interface listing.
-    return dict(modeled_ifconfig=row['strict_routes']+row['address_references'],
+    return dict(modeled_netstat=row['strict_counter_reads']+row['netstat_calls'],
+                modeled_ifconfig=row['strict_routes']+row['address_references'],
                 adapter_ifconfig=row['address_references'],adapter_netstat=row['netstat_calls'],
                 max_counter_gap=row['max_counter_gap'],route_commands=row['strict_routes']*3+row['simulated_cli_route_calls'],
                 route_observations=row['strict_routes']+row['route_sets'],
@@ -210,6 +219,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
+        dip_cost=periodic(450,pulse=5),
         crossing_cost=periodic(600,pulse=12),
         irregular_cost=periodic(1000,pulse=(11,16,12,17,20,13)),
         burst_cost=periodic(550,pulse=11),late_burst_cost=periodic(750,pulse=15),transition_cost=periodic(1000,mixed=True),availability_day=availability_cost(),

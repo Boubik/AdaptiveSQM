@@ -66,6 +66,8 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
         route_ticks.clear()
         counter_ticks.clear()
         c=v.collector
+        c.periodic_cli=True
+        c.counters=Mock(wraps=c.counters)
         c.lean_idle=c.lean_demand=c.compact_poll=True
         adapter=light.Light(link,cfg,v.route,stats)
         adapter.counter.clock=lambda:link.now
@@ -159,7 +161,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 raise ValueError('Recovery accounting rejected')
             if exit_fixture:
                 stats['adapter_snapshots']=adapter.measurement_snapshot.call_count
-            return dict(stats,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
+            return dict(stats,strict_counter_reads=c.counters.call_count,netstat_calls=sum(a.args[0]=="/usr/bin/netstat" for a in cli.call_args_list),fused_attempts=link.fused,cli_ping_calls=3*c.probes.call_count,strict_routes=c.reader.route.call_count,
                 snapshots=c.reader.snapshot.call_count,cycles=count,discarded=discarded,controller_frames=client.sequence,
                 max_counter_gap=max((b-a for a,b in zip(counter_ticks,counter_ticks[1:]+[count])),default=0),
                 max_cli_route_gap=max((b-a for a,b in zip(route_ticks,route_ticks[1:]+[count])),default=0),

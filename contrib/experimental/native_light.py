@@ -630,6 +630,19 @@ class Light:
         self.validate=False
         return True
 
+    def periodic_reference(self,minimum):
+        values=self.read(minimum,verify=True)
+        if values is None:
+            return None
+        if (not self.counter.last_bracketed or self.counter.index!=self.route_index or
+                self.counter.last_parity_at is None):
+            self.disable('wan','index')
+            return None
+        self.reference_at=self.counter.last_parity_at
+        self.since_reference=0
+        self.validate=False
+        return values
+
     def begin_load(self,minimum,now):
         verify=(self.load_at is None or now-self.load_at>=10 or self.load_count>=10)
         # A recent CLI comparison of the same paths in another mode
@@ -671,6 +684,8 @@ class Light:
                          and self.bounded_routes() is True)
                 if warm and 0<=age<(30 if aligned else 27):
                     budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
+                    if aligned and self.window.left>0 and self.window.paired_credit==1:
+                        budget=9.5
                 elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:

@@ -55,7 +55,7 @@ receive_route(int fd, unsigned char response[LIMIT], int64_t start)
     now=millis();
     if (now < start || now-start >= ASQM_ROUTE_MS)
         return -1;
-    if (n <= 0 || (msg.msg_flags & MSG_TRUNC))
+    if (n <= 0 || n > (ssize_t)LIMIT || (msg.msg_flags & MSG_TRUNC))
         return -1;
     return n;
 }
@@ -171,6 +171,23 @@ millis(void)
 
 static _Atomic uint32_t sequence = 0;
 
+/* Reserve three positive sequence numbers per socket in one atomic
+ * operation. Skip the short tail instead of wrapping inside a batch. */
+static int32_t
+first_sequence(void)
+{
+    uint32_t old=atomic_load_explicit(&sequence,memory_order_relaxed);
+    for (;;) {
+        uint32_t base=old>INT32_MAX-3u ? 0u : old;
+        if (atomic_compare_exchange_weak_explicit(&sequence,&old,base+3u,
+                memory_order_relaxed,memory_order_relaxed))
+            return (int32_t)(base+1u);
+    }
+}
+#ifdef ASQM_ROUTE_FIXTURE
+EXPORT void fixture_wrap(void) { atomic_store(&sequence,INT32_MAX-2u); }
+#endif
+
 /* One stack-local wire template per socket. Use explicit aligned slots
  * rather than relying on padding between sockaddr fields in a C struct. */
 #define ASQM_SLOT(t) ((sizeof(t)+sizeof(long)-1) & ~(sizeof(long)-1))
@@ -186,9 +203,7 @@ _Static_assert(ASQM_WIRE_SIZE<=sizeof(struct rt_msghdr)+128, "route request too 
 static void
 prepare_query(struct route_query *q)
 {
-    struct sockaddr_dl link;
     memset(q,0,sizeof(*q));
-    memset(&link,0,sizeof(link));
     q->header.rtm_msglen=ASQM_WIRE_SIZE;
     q->header.rtm_type=RTM_GET;
     q->header.rtm_version=RTM_VERSION;
@@ -196,9 +211,9 @@ prepare_query(struct route_query *q)
     q->header.rtm_pid=getpid();
     q->dst[offsetof(struct sockaddr_in,sin_len)]=sizeof(struct sockaddr_in);
     q->dst[offsetof(struct sockaddr_in,sin_family)]=AF_INET;
-    link.sdl_len=sizeof(link);
-    link.sdl_family=AF_LINK;
-    memcpy(q->ifp,&link,sizeof(link));
+    q->ifp[offsetof(struct sockaddr_dl,sdl_len)]=sizeof(struct sockaddr_dl);
+    q->ifp[offsetof(struct sockaddr_dl,sdl_family)]=AF_LINK;
+    q->header.rtm_seq=first_sequence();
 }
 
 static int
@@ -207,17 +222,19 @@ lookup_fd(int fd, struct route_query *q, const unsigned char target[4],
 {
     if (!target || !index || !has_gateway || !gateway)
         return -1;
-    q->header.rtm_seq=(int32_t)(atomic_fetch_add_explicit(&sequence,1,
-        memory_order_relaxed) % INT32_MAX + 1);
     memcpy(q->dst+offsetof(struct sockaddr_in,sin_addr),target,4);
     int result = -1;
     int64_t start = millis();
     if (start < 0 || write(fd, q, ASQM_WIRE_SIZE) != (ssize_t)ASQM_WIRE_SIZE)
         goto done;
+    /* Nonblocking receive checks elapsed time after every read and
+     * before any wait. Check the original deadline again on retries. */
     for (unsigned attempt=0; attempt<64; ++attempt) {
-        int64_t now=millis();
-        if (now < start || now-start >= ASQM_ROUTE_MS)
-            break;
+        if (attempt) {
+            int64_t now=millis();
+            if (now < start || now-start >= ASQM_ROUTE_MS)
+                break;
+        }
         unsigned char response[LIMIT];
         ssize_t n=receive_route(fd,response,start);
         if (n <= 0)
@@ -279,6 +296,8 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
     if (fd < 0)
         return -1;
     for (unsigned i = 0; i < 3; ++i) {
+        if (i)
+            ++query.header.rtm_seq;
         uint32_t current = 0;
         if (lookup_fd(fd, &query, targets+4*i, &current, &flags[i], addresses+4*i) ||
             !current || (i && current != selected)) {

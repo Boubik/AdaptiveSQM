@@ -288,11 +288,22 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(references(True,3)['cli_triplets'],35)
         self.assertEqual(references(True,1)['cli_triplets'],16)
         p=periodic()
+        self.assertLessEqual(p["modeled_netstat"],88)
         self.assertLessEqual(p["adapter_netstat"],68)
         self.assertLessEqual(p["max_counter_gap"],10)
         self.assertEqual((p["route_commands"],p["route_observations"]),(171,1274))
         self.assertEqual((p['paired'],p['frames'],p['observations'],p['cli_triplets'],p['fallbacks']),
                          (20,649,674,54,0))
+
+    def test_paired_periodic_endpoint_and_one_cycle_dip(self):
+        from virtual_flow_cost import periodic
+        dip=periodic(450,pulse=5)
+        self.assertEqual((dip['frames'],dip['observations'],dip['fallbacks']),(449,538,0))
+        self.assertLessEqual(dip['cli_triplets'],85)
+        self.assertLessEqual(dip['max_cli_gap'],30)
+        for cause,pulse in (('periodic_index',0),('dip_shaper',5)):
+            row=periodic(450,pulse=pulse,fault=cause)
+            self.assertEqual((row['fallbacks'],row['discarded'],row['frames']),(1,2,448))
 
     def test_mixed_route_tier_carries_only_verified_identity(self):
         import native_light as light

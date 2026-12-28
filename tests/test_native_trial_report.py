@@ -1048,6 +1048,7 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(costs['tracked_mib_per_hour'],32)
         for field in sqm.IO_FIELDS:
             self.assertEqual(costs[field+'_per_hour'],20)
+        self.assertEqual(sum(costs['broker_bytes_by_sink'].values()),costs['broker_payload_bytes'])
         self.assertEqual(costs['broker_payload_mib_per_hour'],20)
         self.assertEqual(costs['broker_mib_per_hour_by_sink'],dict.fromkeys(sqm.WRITE_BYTES,4))
         self.assertEqual(costs['combined_replacements_per_hour'],840)

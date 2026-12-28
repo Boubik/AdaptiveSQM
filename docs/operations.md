@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc15 Periodic WAN parity and short dips
+
+Leave a running trial and its matching source checkout untouched. Run the following in a development checkout.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py
+python3 -B scripts/virtual_publication_soak.py --hours 24 --recoveries
+python3 -B scripts/virtual_xml_cost.py
+```
+
+The periodic replay now counts both strict CLI counters and adapter references in modeled_netstat. At one-second cadence the 650-cycle replay went from 105 to 88 modeled netstat calls with 649 frames. With one quiet cycle in five after warm-up, 450 cycles went from 138 to 85 CLI shaper triplets with 538 shaper observations and 449 frames. These are fixture results. The continuous CLI collector can supply a periodic endpoint via the indexed reader after 60 verified load observations. Both direct reads must agree on interface identity and bound the CLI result. Existing read limits and the ten-second endpoint deadline still apply. A short dip retains a strict counter read and a separate exit snapshot. Neither path grants write authority.
+
+Three matching healthy mild samples enter coalescing. After five and sixteen stable observations the GUI interval reaches 15 and 20 seconds respectively. The heartbeat ceiling remains 15 seconds. The recovery replay produced 6456 metrics replacements versus 6672 for RC14 with 1296 archived minutes. Watch broker_bytes_by_sink counts completed payload bytes only for fully covered intervals. Filesystem amplification, logs and supervisor I/O are separate.
+
+Before deployment repeat stopped acceptance, WAN parity, native shaper and routing checks on FreeBSD. Compare matched load intervals and check for fallback, missing history or stale GUI state. Do not bypass the lifecycle lease.
+
 ### 1.21.0-rc14 Rising traffic during counter parity
 
 Keep the installed RC26 and its matching report source unchanged during a live trial. Run the new offline replays on a separate development machine. Before any switch, repeat stopped acceptance, WAN and combined Dummynet parity on the actual FreeBSD host. No new write authority or opt-in is introduced.
