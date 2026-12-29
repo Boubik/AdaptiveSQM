@@ -19,6 +19,8 @@ class PublicationProbeWindowTests(unittest.TestCase):
             win.add(row)
             self.assertEqual(win.summary(),ref.summary())
             self.assertLessEqual(len(win._rows),120)
+            self.assertEqual(len(win._edges),len(win._rows)-1)
+            self.assertEqual(sum(map(len,win._edges)),len(win._ordered))
             self.assertLessEqual(len(win._ordered),357)
 
     def test_missing_does_not_bridge_and_zero_is_valid(self):

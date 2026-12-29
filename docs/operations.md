@@ -656,6 +656,20 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc32 ICMP interruption and recovery
+
+The native exchange borrows three connected nonblocking sockets from the broker. Its 850 ms deadline includes all three sends. Only EINTR can repeat an interrupted send, poll or receive. All phases share three retries. Interrupted receives repoll and poll timeouts are recomputed from the original start. A short send, invalid descriptor or exhausted interruption budget fails the exchange. ENOBUFS retains its existing handling. No completed send is repeated, and no failed exchange contributes RTTs.
+
+After a failed transport round, the broker can continue with CLI echo and native WAN measurements. If reopening the sockets fails with EINTR or EAGAIN/EWOULDBLOCK, one more delayed attempt is allowed in that same fallback. The failed observation is discarded. The existing increasing delay applies, with fresh counter and route checks before retry. Another failure, a permission error, loss of quorum or a scope mismatch cannot take this exception. No additional privileges, firewall writes, targets, capture files or install actions are required.
+
+The brief report includes `fallback_history.transport_timing` and `last_paired_transport`. Pairing uses only unambiguous events between observed boundaries in a bounded log tail. These are elapsed intervals between log records, and can include unrelated work. Unpaired events have no inferred duration. Public categories omit raw exceptions, socket numbers and addresses. A scheduled reopen retry remains part of its original fallback.
+
+Advanced history shows native sends/s and CLI ping calls/s. A CLI invocation does not prove a packet was transmitted. Sends without matched replies include incomplete rounds and cannot establish WAN loss. The probe activity, share, variation, non-response and fallback charts share an exact timestamp cursor. Absent counters stay blank. The chart reuses existing history without new storage fields.
+
+The publication window keeps at most 119 adjacent difference groups for 120 observations. The first matching mild interval now counts toward the stable publication streak. The 20 s maximum view spacing and 15 s heartbeat cap are unchanged. The advisory soak summary permits sample ages up to 20 s for ready, matching native operation with baseline, three replies, no outstanding recovery and the two-second publication policy. All other cases retain 15 s. This does not change health or control eligibility.
+
+Run `python3 -B -m unittest discover -s tests -p test_native_echo.py`, `python3 -B scripts/virtual_probe_publication.py`, `python3 -B scripts/virtual_publication_soak.py --bursts` and `node tests/test_dashboard.js` offline. Also exercise the actual FreeBSD native transport on a stopped lab installation before deployment. Synthetic timing excludes the real network and kernel.
+
 ### 1.21.0-rc31 Live metrics and history
 
 A route CLI check can reuse an independently verified WAN address. Subtracting light CLI checks from address references therefore rejected some valid long sessions. Shared checks still require an initial CLI reference and cannot exceed either non-CLI light sets or the available route observations. Lookup frequency, route verification and write authority are unchanged.

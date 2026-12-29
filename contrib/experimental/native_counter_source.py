@@ -295,6 +295,11 @@ class ReferenceEndpoint(PinnedCounter):
             raise
 
 
+# Reuse ctypes types only. Each concurrent call owns its descriptors and result.
+_EchoFds=ctypes.c_int*3
+_EchoResult=ctypes.c_int64*6
+
+
 class EchoCodec:
     """One bounded foreign call per round on the pinned load library."""
     def __init__(self,library):
@@ -326,8 +331,10 @@ class EchoCodec:
                 not integer(sequence,0,65535) or not integer(start,0,2**63-1) or
                 not integer(cursor,0,2)):
             raise ValueError('Invalid native echo round')
-        out=(ctypes.c_int64*6)(0,0,cursor,-1,-1,-1)
-        code=self.run((ctypes.c_int*3)(*fds),scope,seed,sequence,start,out)
+        # The pinned ABI initializes sends, matches and all three RTT slots.
+        out=_EchoResult()
+        out[2]=cursor
+        code=self.run(_EchoFds(*fds),scope,seed,sequence,start,out)
         return code,out
 
     def triplet(self,seed,sequence):

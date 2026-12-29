@@ -1,5 +1,6 @@
 """Simulate sustained utilization, route drift after echo and loss of probe quorum."""
 from contextlib import nullcontext
+import errno
 import json
 import tempfile
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False,step_ms=1000):
+def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False,step_ms=1000,reopen_errors=()):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -38,6 +39,13 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
     link.addresses.collect.return_value=(7,light.cli_addresses(observation))
     link.routes=Mock(spec=light.RouteReader)
     stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,echo_sent=0,echo_matched=0)
+    failures=iter(reopen_errors)
+    def open_echo(*args):
+        if fault=='transport' and stats['fallbacks']:
+            error=next(failures,None)
+            if error is not None:
+                raise OSError(error,'synthetic reopen failure')
+        return nullcontext(wire)
     def lookup(host):
         # A telemetry cycle can omit the post-probe lookup. Inject the
         # drift on the next actual exit, never on a pre-probe entry.
@@ -59,7 +67,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
             patch.object(light.sqm,'parse_counter_link',side_effect=lambda *_:(7,link.values)), \
             patch.object(light.sqm,'wan_interface_observation',return_value=observation) as ifconfig, \
             patch.object(light,'notice'), \
-            patch.object(light,'freebsd_echo_transport',return_value=nullcontext(wire)), \
+            patch.object(light,'freebsd_echo_transport',side_effect=open_echo), \
             patch.object(light,'EchoRounds',side_effect=lambda *a:rounds(*a,clock=lambda:wire.now)):
         v=Virtual(tmp,route=light.sqm.route_from_observation(observation))
         cli.reset_mock()
@@ -142,6 +150,8 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                     if previous!=client.sequence:
                         raise ValueError('Dispatched rejected observation')
                     discarded+=1
+            escalated=(fault=='transport' and bool(reopen_errors) and
+                       (len(reopen_errors)>1 or reopen_errors[0] not in (errno.EINTR,errno.EAGAIN)))
             if (stats['address_references']!=ifconfig.call_count or
                     link.fused<stats['load_rounds'] or
                     (not fault and stats['address_reads']!=link.addresses.collect.call_count+link.fused) or
@@ -149,7 +159,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                     (fault=='quorum' and stats['echo_matched']>=wire.sent) or
                     (stats['load_rounds']!=0 if fault in ('cold_shaper','calibration_wan','calibration_reload','calibration_shaper') else not stats['load_rounds']) or
                     (not recover and stats['fallbacks']!=int(bool(fault))) or
-                    adapter.closed!=(bool(fault) and fault!='transport') or client.sequence+discarded!=count or v.writes or
+                    adapter.closed!=(escalated or (bool(fault) and fault!='transport')) or client.sequence+discarded!=count or v.writes or
                     stats['route_sets']<2*stats['load_rounds']):
                 raise ValueError('Load replay invariant failed')
             if fault=='regression':

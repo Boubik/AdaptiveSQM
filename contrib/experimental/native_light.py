@@ -61,6 +61,16 @@ def transport_kind(exc):
                 return 'network'
             if exc.errno in (errno.EAGAIN,errno.EWOULDBLOCK):
                 return 'busy'
+            if exc.errno==errno.EINTR:
+                return 'interrupted'
+            if exc.errno==errno.EBADF:
+                return 'descriptor'
+            if exc.errno in (errno.ECONNRESET,errno.ECONNREFUSED):
+                return 'peer'
+            if exc.errno in (errno.EACCES,errno.EPERM):
+                return 'permission'
+            if exc.errno==errno.EIO:
+                return 'io'
             return 'socket'
         if isinstance(exc,ValueError) and exc.args and type(exc.args[0]) is str and exc.args[0] in (
                 'Echo round timing violation','Echo send deadline or clock violation',
@@ -244,6 +254,7 @@ class Recovery:
         self.collector,self.factory,self.stats,self.clock=collector,factory,stats,clock
         self.until=None
         self.delay=30
+        self.echo_retried=False
         self.stable=None
         self.stage=None
         self.index=None
@@ -263,7 +274,7 @@ class Recovery:
         self.collector.recovery=None
         self.collector.native_light.close()
 
-    def failed(self,adapter,stage):
+    def failed(self,adapter,stage,*,retry_kind=None):
         if self.index is None:
             self.index=adapter.counter.index or adapter.route_index
         causes=('wan','index','address','scope','route_lookup','route_identity','route_cli',
@@ -274,7 +285,10 @@ class Recovery:
         self.stable=None
         self.until=self.clock()+self.delay
         self.stats.update(retry_seconds=self.delay,shaper_cli=int(stage=='shaper'),echo_cli=int(stage=='transport'))
-        adapter.log('scheduled',stage,seconds=self.delay)
+        if retry_kind is None:
+            adapter.log('scheduled',stage,seconds=self.delay)
+        else:
+            adapter.log('scheduled',stage,seconds=self.delay,transport_phase='open',transport_kind=retry_kind)
         self.delay=min(900,2*self.delay)
 
     def recovered(self,adapter):
@@ -948,13 +962,27 @@ class Light:
 
     def transport_failure(self,exc,phase):
         manager=self.recovery
-        if (manager is None or manager.stage is not None or
-                manager.collector.native_light is not self or self.closed):
+        if manager is None or manager.collector.native_light is not self or self.closed:
+            self.disable('echo')
+            return
+        kind=transport_kind(exc)
+        if manager.stage is not None:
+            # One transient reopen failure can stay in the same CLI echo
+            # episode. Never retry a failed validation, loss of quorum or
+            # partial probe here. Force new route parity again at expiry.
+            if (manager.stage=='transport' and manager.until is None and
+                    not manager.echo_retried and phase=='open' and self.echo is None and isinstance(exc,OSError) and
+                    kind in ('busy','interrupted')):
+                self.release_echo()
+                manager.echo_retried=True
+                manager.failed(self,'transport',retry_kind=kind)
+                return
             self.disable('echo')
             return
         self.release_echo()
+        manager.echo_retried=False
         self.stats['fallbacks']+=1
-        self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=transport_kind(exc))
+        self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=kind)
         manager.failed(self,'transport')
 
     def transition_probe(self):

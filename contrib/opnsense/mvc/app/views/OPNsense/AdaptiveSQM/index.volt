@@ -80,7 +80,7 @@
             </select>
         </div>
         <p class="text-muted">Recent history uses minute windows; longer ranges use archived summaries. Older snapshots may show last traffic instead of an average. Gaps are not filled.</p>
-        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. CPU, payload, memory, command, adapter and block I/O charts share a separate cursor. Missing values stay blank.</p>
+        <p class="text-muted" id="asqm-chart-help">Move across a chart, tap a point, or focus it and use ← / → (Home / End, Esc to clear). Download, upload and RTT share the selected recorded timestamp. CPU, payload, memory, command, adapter and block I/O charts share a separate cursor. ICMP activity, mix, non-response, variation and fallback charts share another cursor. Missing values stay blank.</p>
         <div class="row">
             <div class="col-md-6"><div class="asqm-card">
                 <h4>Download (Mbit/s)</h4><p><span style="color:#428bca">■ Average traffic</span> · <span style="color:#38a89d">■ Peak</span> · <span style="color:#dc963c">■ Limit</span></p>
@@ -110,6 +110,7 @@
                     <tr><th>Bandwidth writes</th><td id="asqm-writes">—</td><th>Independently confirmed gains</th><td id="asqm-gains">—</td></tr>
                     <tr id="asqm-transition-detail" hidden><th>Native transition rounds</th><td id="asqm-transition-count">—</td><th>Transition RTT use</th><td>Quorum only</td></tr>
                     <tr id="asqm-echo-detail" hidden><th>Native echo requests sent</th><td id="asqm-echo-sent">—</td><th>Native replies matched</th><td id="asqm-echo-matched">—</td></tr>
+                    <tr id="asqm-echo-ratio-detail" hidden><th>Native sends without a match (session)</th><td id="asqm-echo-unmatched">—</td><th>Native replies matched (%)</th><td id="asqm-echo-ratio">—</td></tr>
                     <tr><th>Route + IPFW calls/min (session)</th><td id="asqm-pair-minute">—</td><th>Share of external calls</th><td id="asqm-pair-share">—</td></tr>
                     <tr id="asqm-coverage" hidden><th>Native shaper reads without CLI (%)</th><td id="asqm-coverage-shaper">—</td><th>Boundary route sets without CLI (%)</th><td id="asqm-coverage-route">—</td></tr>
                     <tr id="asqm-boundary-detail" hidden><th>Boundary route commands avoided</th><td id="asqm-boundary-saved">—</td><th>IPFW commands avoided vs full CLI</th><td id="asqm-shaper-saved">—</td></tr>
@@ -215,6 +216,12 @@
                 <svg class="asqm-graph" id="asqm-probe-share-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP probe mix (%)" tabindex="0" aria-describedby="asqm-chart-help asqm-probe-share-chart-inspect"></svg>
                 <div id="asqm-probe-share-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
+            <div class="col-md-6" id="asqm-probe-rate-panel" hidden><div class="asqm-card">
+                <h4>ICMP activity per second</h4><p>Native sends and ping invocations divided by measured time. Zero indicates no recorded attempts.</p>
+                <p><span style="color:#428bca">■ Native sends</span> · <span style="color:#18a999">■ ping</span></p>
+                <svg class="asqm-graph" id="asqm-probe-rate-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP activity per second" tabindex="0" aria-describedby="asqm-chart-help asqm-probe-rate-chart-inspect"></svg>
+                <div id="asqm-probe-rate-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
             <div class="col-md-6" id="asqm-returns-panel" hidden><div class="asqm-card">
                 <h4>Native fallback and recovery</h4><p>Events per measured window · gaps are unknown</p>
                 <p><span style="color:#428bca">■ Fallback</span> · <span style="color:#18a999">■ Recovery</span></p>
@@ -298,7 +305,9 @@ $(function () {
     var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
     var costCharts=["asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart",
                     "asqm-volume-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-adapter-chart","asqm-block-chart"];
+    var probeCharts=["asqm-probe-rate-chart","asqm-probe-share-chart","asqm-returns-chart","asqm-loss-chart","asqm-variation-chart"];
     function linkedGroup(id){
+        if(probeCharts.indexOf(id)>=0){return probeCharts;}
         return linkedCharts.indexOf(id)>=0?linkedCharts:costCharts.indexOf(id)>=0?costCharts:[id];
     }
     function clearInspection(id,announce) {
@@ -546,6 +555,9 @@ $(function () {
         $("#asqm-echo-detail").prop("hidden",!echoOk);
         $("#asqm-echo-sent").text(echoOk?light.echo_sent:"—");
         $("#asqm-echo-matched").text(echoOk?light.echo_matched:"—");
+        $("#asqm-echo-ratio-detail").prop("hidden",!echoOk || light.echo_sent===0);
+        $("#asqm-echo-unmatched").text(echoOk && light.echo_sent ? light.echo_sent-light.echo_matched : "—");
+        $("#asqm-echo-ratio").text(echoOk && light.echo_sent ? (100*light.echo_matched/light.echo_sent).toFixed(3)+"%" : "—");
         var shared=loadOk && light.light_shared_sets!==undefined ? light.light_shared_sets : 0;
         var pathOk=loadOk && Number.isSafeInteger(shared) && shared>=0 && Number.isSafeInteger(light.light_route_sets) && Number.isSafeInteger(light.light_cli_sets) &&
             light.light_cli_sets>=0 && light.light_cli_sets<=light.light_route_sets &&
@@ -799,6 +811,7 @@ $(function () {
         var totalGraph=activityChart("cli-total",["total_calls","ping_calls"],["All CLI","ping"],"/s");
         var wanGraph=activityChart("wan-cli",["ifconfig_calls","netstat_calls"],["ifconfig","netstat"],"/s");
         var probeShare=activityChart("probe-share",["native_pct","cli_pct"],["Native","CLI"],"%");
+        var probeRate=activityChart("probe-rate",["native_sends","ping_calls"],["Native sends","ping"],"/s");
         var blocks=activityChart("block",["inputs","outputs"],["Input","Output"],"/min");
         var returns=activityChart("returns",["fallbacks","recoveries"],["Fallback","Recovery"],"events");
         var adapters=["route","shaper","echo"].map(function(key,i){
@@ -816,7 +829,7 @@ $(function () {
         var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;},"CPU average","%");
         var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;},"ICMP non-response","%");
         var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;},"RTT variation","ms");
-        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || wanGraph || totalGraph || probeShare || adapterData || blocks || returns);
+        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || wanGraph || totalGraph || probeShare || probeRate || adapterData || blocks || returns);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
@@ -881,7 +894,7 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
-    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
+    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-probe-rate-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
     chartIds.forEach(bindInspection);
     $("#asqm-advanced").on("toggle",function(){
         if(advancedOpen()){history(lastRows,historyAvailable,true);}

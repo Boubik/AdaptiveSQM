@@ -530,12 +530,26 @@ class LightIntegrationTests(unittest.TestCase):
     def test_wrapped_transport_error_labels(self):
         import errno,native_light
         for error,kind in ((OSError(errno.ENOBUFS,'private'),'buffer'),
-                (OSError(errno.ENETDOWN,'private'),'network'),(BlockingIOError(errno.EAGAIN,'private'),'busy'),
+                (OSError(errno.EINTR,'private'),'interrupted'),(OSError(errno.EBADF,'private'),'descriptor'),
+                (OSError(errno.EIO,'private'),'io'),(OSError(errno.ECONNRESET,'private'),'peer'),
+                (OSError(errno.EPERM,'private'),'permission'),(OSError(errno.ENETDOWN,'private'),'network'),(BlockingIOError(errno.EAGAIN,'private'),'busy'),
                 (TimeoutError(),'timeout'),(ValueError('Echo round timing violation'),'timing'),
                 (ValueError('private'),'validation')):
             wrapped=ValueError('wrapper')
             wrapped.__cause__=error
             self.assertEqual(native_light.transport_kind(wrapped),kind)
+
+    def test_only_one_transient_open_failure_keeps_echo_only_fallback(self):
+        import errno
+        from virtual_native_load import replay
+        for faults in ((errno.EINTR,),(errno.EAGAIN,),(errno.EPERM,),(errno.EAGAIN,errno.EAGAIN)):
+            row=replay('transport',600,recover=True,sparse=True,reopen_errors=faults)
+            self.assertEqual(row['controller_frames']+row['discarded'],600)
+            self.assertEqual(row['state'],'active')
+            self.assertEqual(row['recoveries'],1)
+            self.assertEqual(row['fallbacks'],1 if faults in ((errno.EINTR,),(errno.EAGAIN,)) else 2)
+            self.assertEqual(row['retry_attempts'],len(faults)+1)
+            self.assertGreater(row['cli_echo_rounds'],0)
 
     def test_native_recovery_rechecks_without_dispatching_failed_frames(self):
         from virtual_native_load import replay

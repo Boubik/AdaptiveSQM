@@ -104,6 +104,17 @@ class TrialReportTests(unittest.TestCase):
         perf['average_cpu_percent_of_one_core']=6
         self.assertIn('cpu_budget',trial.soak_summary(row)['alerts'])
 
+    def test_soak_age_budget_only_for_ready_native_publications(self):
+        native=dict(state='active',fallbacks=0,retry_seconds=0,shaper_cli=0,echo_cli=0)
+        sample=dict(age_seconds=20,baseline_ready=True,probe_quorum=True,probe_replies=3,
+                    native_light=native,publication=dict(minimum_interval_seconds=2))
+        row=dict(last_sample=sample,health=dict(ready=True),report_version_matches=True)
+        self.assertNotIn('stale_sample',trial.soak_summary(row)['alerts'])
+        for change in (dict(age_seconds=20.1),dict(publication={}),dict(probe_replies=2),
+                       dict(native_light=dict(native,echo_cli=1)),dict(probe_quorum=False)):
+            self.assertIn('stale_sample',trial.soak_summary(dict(row,last_sample=dict(sample,**change)))['alerts'])
+        self.assertIn('stale_sample',trial.soak_summary(dict(row,health=dict(ready=False)))['alerts'])
+
     def test_recent_cpu_resets_and_gap(self):
         status=dict(version=sqm.VERSION,worker_pid=123,supervisor_pid=456,phase='running')
         rows=[dict(status,mode='apply_service',updated_at=100+i*60,worker_elapsed_seconds=50+i*60,
@@ -883,6 +894,14 @@ class TrialReportTests(unittest.TestCase):
         end=dict(row,outcome='recovered',ts='2026-12-27T18:00:49+00:00')
         stats=trial.fallback_summary([row,end,row,dict(event='isolated_rate_bounds'),end,row])
         self.assertEqual(stats['unmatched_recoveries'],1)
+        self.assertEqual(stats['transport_timing']['unspecified']['unpaired'],2)
+        self.assertIsNone(out['last_paired_transport'])
+        self.assertEqual(out['transport_timing']['network']['paired'],0)
+        pair=trial.fallback_summary([dict(row,transport_kind='descriptor',transport_phase='probe',detail='private'),end])
+        self.assertEqual(pair['last_paired_transport'],dict(kind='descriptor',phase='probe',
+            started_at=row['ts'],recovered_at=end['ts'],seconds=49))
+        self.assertEqual(pair['transport_timing']['descriptor']['total_seconds'],49)
+        self.assertNotIn('private',str(pair))
         self.assertEqual(stats['last_paired_recovery'],dict(transport=dict(seconds=49,recovered_at=end['ts'])))
         self.assertEqual(out['last_paired_recovery'],{})
         self.assertEqual(stats['timing']['transport'],dict(paired=1,unpaired=2,total_seconds=49,longest_seconds=49))

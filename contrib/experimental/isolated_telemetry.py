@@ -39,7 +39,11 @@ class PublicationProbeWindow:
     Legacy ProbeTelemetry remains the reference and unchanged.
     """
     def __init__(self):
+        # Store only a missing count per observation and the most recent
+        # triplet. Edges share immutable numbers with the sorted multiset.
         self._rows=deque()
+        self._edges=deque()
+        self._last=None
         self._ordered=[]
         self._missing=0
         self._recent_masks=0
@@ -50,7 +54,7 @@ class PublicationProbeWindow:
         # a zip iterator, generator frame and pairs twice per sample.
         if None not in a and None not in b:
             return (abs(b[0]-a[0]),abs(b[1]-a[1]),abs(b[2]-a[2]))
-        return (abs(y-x) for x,y in zip(a,b) if x is not None and y is not None)
+        return tuple(abs(y-x) for x,y in zip(a,b) if x is not None and y is not None)
 
     def add(self,replies):
         if (type(replies) not in (list,tuple) or len(replies)!=3 or
@@ -63,23 +67,26 @@ class PublicationProbeWindow:
         # Publisher already validated the triplet through Projector.
         row=tuple(replies)
         if len(self._rows)==120:
-            first=self._rows.popleft()
-            self._missing-=first.count(None)
-            for delta in self.differences(first,self._rows[0]):
+            self._missing-=self._rows.popleft()
+            for delta in self._edges.popleft():
                 i=bisect_left(self._ordered,delta)
                 if i==len(self._ordered) or self._ordered[i]!=delta:
                     raise ValueError('Probe variation window inconsistent')
                 self._ordered.pop(i)
-        if self._rows:
-            for delta in self.differences(self._rows[-1],row):
+        if self._last is not None:
+            edge=self.differences(self._last,row)
+            self._edges.append(edge)
+            for delta in edge:
                 insort(self._ordered,delta)
-        self._rows.append(row)
+        self._last=row
         # A bit per missing target. The five-cycle guard permits misses
         # only for a single target, even across different observations.
         mask=(row[0] is None) | ((row[1] is None)<<1) | ((row[2] is None)<<2)
         # Five three-bit masks, newest in the low bits.
         self._recent_masks=((self._recent_masks<<3)|mask)&0x7fff
-        self._missing+=mask.bit_count()
+        missed=mask.bit_count()
+        self._rows.append(missed)
+        self._missing+=missed
 
     def increase_allowed(self):
         if len(self._rows)<5:
@@ -393,7 +400,10 @@ class Publisher:
             interval=12 if self.steady_samples>=4 else 6
         # Only the replaceable GUI snapshot may wait longer. A changed
         # class starts over, even if both classes qualify for coalescing.
-        stable=(interval==12 and not wake and same_view
+        # Credit the first verified mild interval toward the stable view.
+        # Keep initial publication deadlines, class-change wake and independent
+        # heartbeat. An exit, gain or changed control state resets the streak.
+        stable=((interval==12 or self.mild_samples>=2) and not wake and same_view
                 and self.light_stats['state']=='active' and not row['committed']
                 and not row['gain_confirmed'])
         self.stable_view=min(60,self.stable_view+1) if stable else 0

@@ -92,6 +92,36 @@ class EchoTests(unittest.TestCase):
                 for sock in sockets:
                     sock.close.assert_not_called()
 
+    def test_native_interrupt_budget_covers_send_poll_and_receive(self):
+        import shutil
+        import tempfile
+        from native_counter_source import EchoCodec
+        if not shutil.which('cc'):
+            self.skipTest('No C compiler')
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        self.addCleanup(sys.path.pop,0)
+        from virtual_probe_cost import build_echo_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            api=build_echo_fixture(tmp,synthetic_io=True)
+            codec=EchoCodec(api)
+            def run(mode):
+                api.fixture_reset(mode)
+                return codec.exchange((10,11,12),LOCAL+b''.join(TARGETS),bytes(range(170)),1,0,0)
+            for mode in (7,8,9):
+                code,out=run(mode)
+                self.assertEqual((code,out[:2],api.fixture_sends()),(0,[3,3],3))
+                self.assertTrue(all(0<x<850000000 for x in out[3:]))
+            first=out[:]
+            for mode,error,sends in ((10,echo.errno.EINTR,3),(11,echo.errno.EINTR,0),
+                                     (12,0,3),(13,echo.errno.EINTR,3),(14,echo.errno.EIO,0),
+                                     (15,echo.errno.EBADF,3),(16,echo.errno.ECONNRESET,3),
+                                     (17,echo.errno.EIO,3)):
+                status,result=run(mode)
+                self.assertEqual((status,result[:2],result[3:]),(error,[sends,0],[-1]*3),mode)
+                self.assertLessEqual(api.fixture_polls(),4)
+                self.assertEqual(api.fixture_sends(),sends)
+            self.assertEqual(out[:],first)
+
     def test_native_io_fresh_descriptors_and_partial_accounting(self):
         sockets=tuple(MagicMock() for i in TARGETS)
         transport=echo.ConnectedEchoTransport(sockets)

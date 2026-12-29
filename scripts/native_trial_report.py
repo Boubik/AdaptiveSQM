@@ -209,6 +209,10 @@ def fallback_summary(events):
     from datetime import datetime
     transports={}
     phases={}
+    # Group only unambiguous recovery intervals by sanitized transport kind.
+    transport_start=None
+    transport_durations={}
+    last_transport=None
     durations={}
     last_pair={}
     pending={}
@@ -216,6 +220,7 @@ def fallback_summary(events):
     for event in events:
         if event.get('event') in ('isolated_rate_bounds','supervisor_finished','isolated_runtime_fault'):
             pending.clear()
+            transport_start=None
         if event.get('event')!='isolated_native_light' or event.get('outcome') not in ('fallback','recovered'):
             continue
         safe=diagnostics.project_event(event)
@@ -228,12 +233,18 @@ def fallback_summary(events):
             stamp=None
         if safe['outcome']=='recovered':
             start=pending.pop(reason,None)
+            if reason=='transport':
+                origin=transport_start
+                transport_start=None
             if start is None or stamp is None or stamp<start:
                 unmatched+=1
                 continue
             seconds=(stamp-start).total_seconds()
             durations.setdefault(reason,[]).append(seconds)
             last_pair[reason]=dict(seconds=round(seconds,3),recovered_at=safe['ts'])
+            if reason=='transport' and origin is not None:
+                transport_durations.setdefault(origin['kind'],[]).append(seconds)
+                last_transport=dict(origin,**last_pair[reason])
             continue
         # A second start without an end makes the original interval ambiguous.
         pending[reason]=stamp if reason not in pending else None
@@ -243,13 +254,17 @@ def fallback_summary(events):
             transports[kind]=transports.get(kind,0)+1
             phase=safe.get('transport_phase','unspecified')
             phases[phase]=phases.get(phase,0)+1
-    timing={}
-    for reason,count in reasons.items():
-        samples=durations.get(reason,[])
-        timing[reason]=dict(paired=len(samples),unpaired=count-len(samples),
+            transport_start=(dict(kind=kind,phase=phase,started_at=safe['ts'])
+                             if pending[reason] is not None else None)
+    def intervals(samples,count):
+        return dict(paired=len(samples),unpaired=count-len(samples),
             total_seconds=round(sum(samples),3) if samples else None,
             longest_seconds=round(max(samples),3) if samples else None)
-    return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
+    timing={k:intervals(durations.get(k,[]),n) for k,n in reasons.items()}
+    by_kind={k:intervals(transport_durations.get(k,[]),n) for k,n in transports.items()}
+    return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,
+                last_paired_transport=last_transport,transport_timing=by_kind,
+                transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
                 scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 
@@ -587,8 +602,6 @@ def soak_summary(row):
         alerts.append('version')
     if (row.get('health') or {}).get('ready') is not True:
         alerts.append('not_ready')
-    if not valid(sample.get('age_seconds')) or sample['age_seconds']>15:
-        alerts.append('stale_sample')
     if sample.get('native_issue') in sqm.NATIVE_ISSUES:
         alerts.append(sample['native_issue'])
     failures=native.get('fallbacks',0)
@@ -596,6 +609,15 @@ def soak_summary(row):
         type(native.get(k)) is int and native[k]==0 for k in ('retry_seconds','shaper_cli','echo_cli')))
     recovered=(active and type(failures) is int and failures>0 and
                type(native.get('recoveries')) is int and native['recoveries']==failures)
+    # Stable native publication may intentionally wait 20 seconds. Only
+    # a ready, version-matched sample can use the longer advisory budget.
+    coalesced=(active and (failures==0 or recovered) and not alerts and
+               sample.get('baseline_ready') is True and sample.get('probe_quorum') is True and
+               sample.get('probe_replies')==3 and
+               (sample.get('publication') or {}).get('minimum_interval_seconds')==2)
+    age_budget=20 if coalesced else 15
+    if not valid(sample.get('age_seconds')) or sample['age_seconds']>age_budget:
+        alerts.append('stale_sample')
     if failures and not recovered:
         alerts.append('native_fallback')
     if row.get('promotion_handoff') or (row.get('last_stop') or {}).get('matches_last_reported_session'):
@@ -609,6 +631,7 @@ def soak_summary(row):
     if complete and recent['cpu_percent_one_core']>5:
         alerts.append('recent_cpu_budget')
     return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
+                sample_age_budget_seconds=age_budget,
                 recovered_fallbacks=failures if recovered else 0,
                 ready_for_72h_review=bool(complete and elapsed>=72*3600 and not alerts and active and
                     (recovered or type(failures) is int and native.get('fallbacks')==0) and

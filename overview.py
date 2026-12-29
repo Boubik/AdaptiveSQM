@@ -37,7 +37,7 @@ def activity_rates(row):
         if len(v)>=9:
             out.update({k:n*60000/ms for k,n in zip(('rounds','load','rules','fast'),v[5:])})
         if len(v)>=11:
-            out["ping_calls"]=v[10]*1000/ms
+            out.update(native_sends=v[9]*1000/ms,ping_calls=v[10]*1000/ms)
         if len(v)>=11 and v[9]+v[10]:
             out.update(native_pct=100*v[9]/(v[9]+v[10]),cli_pct=100*v[10]/(v[9]+v[10]))
         if len(v)>=13:

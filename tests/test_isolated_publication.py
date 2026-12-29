@@ -637,6 +637,20 @@ class PublicationTests(unittest.TestCase):
                 self.publish(dict(row,sequence=6,**change))
                 self.assertEqual(p.metrics_replacements,2)
 
+    def test_slow_mild_burst_counts_every_sample_and_wakes_immediately(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(12):
+            self.clock=i*1.5
+            self.publish(sample(sequence=i+1,full_observation=False,probe_replies_ms=[10.,11.,12.],
+                                raw_excess_ms=4.,excess_ms=2.))
+        self.assertEqual((p.metrics_replacements,p.projector.sequence),(1,12))
+        self.clock+=.1
+        self.publish(sample(sequence=13,full_observation=False,probe_replies_ms=[10.,11.,12.],
+                            raw_excess_ms=6.,excess_ms=2.))
+        self.assertEqual((p.metrics_replacements,p.last_metrics),(2,self.clock))
+
     def test_mild_telemetry_budget_and_wakeup(self):
         for change in (dict(raw_excess_ms=6.),dict(excess_ms=3.),dict(low_demand_observation=True),
                        dict(full_observation=True),dict(probe_replies_ms=[10.,None,12.])):

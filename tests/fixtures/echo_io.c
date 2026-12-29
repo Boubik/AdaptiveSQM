@@ -7,8 +7,11 @@
 #include <string.h>
 static int scenario, reads, sends, polls;
 static long ns;
+static int interruptions;
 static unsigned char requests[3][64];
-void fixture_reset(int mode) { scenario=mode; ns=reads=sends=polls=0; }
+void fixture_reset(int mode) { scenario=mode; interruptions=ns=reads=sends=polls=0; }
+int fixture_sends(void) { return sends; }
+int fixture_polls(void) { return polls; }
 int fixture_reads(void) { return reads; }
 static int fake_clock(clockid_t id,struct timespec *ts)
 {
@@ -21,6 +24,9 @@ static ssize_t fake_send(int fd,const void *data,size_t len,int flags)
 {
     if (fd!=10+sends || flags!=MSG_DONTWAIT || len!=64) { errno=EINVAL; return -1; }
     if (scenario==1 && sends==1) { errno=ENOBUFS; return -1; }
+    if ((scenario==7 && sends==1 && !interruptions++) || scenario==11 ||
+        (scenario==13 && sends==0 && !interruptions++)) { errno=EINTR; return -1; }
+    if (scenario==14) return 32;
     memcpy(requests[sends++],data,len);
     return 64;
 }
@@ -30,8 +36,18 @@ static int fake_poll(struct pollfd *p,nfds_t n,int ms)
     if (scenario==2) return 0;
     if (scenario==3) ns=850000000;
     ++polls;
+    if ((scenario==8 && polls==1) || scenario==10 || scenario==12 ||
+        (scenario==13 && polls<=2)) {
+        if (scenario==12) ns=850000000;
+        if (scenario==8) ns+=100000000;
+        errno=EINTR; return -1;
+    }
+    if (scenario==8 && ms>750) { errno=EINVAL; return -1; }
     for (unsigned i=0;i<3;i++)
         p[i].revents=scenario==4 && polls>1 && i!=2 ? 0:POLLIN;
+    if (scenario==15) p[2].revents=POLLNVAL;
+    if (scenario==16) p[2].revents=POLLHUP;
+    if (scenario==17) p[2].revents=POLLERR;
     return scenario==4 && polls>1 ? 1:3;
 }
 static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
@@ -39,6 +55,7 @@ static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
     int i=fd-10;
     if (i<0 || i>=3 || flags!=MSG_DONTWAIT || len<124) { errno=EINVAL; return -1; }
     ++reads;
+    if ((scenario==9 && reads==2) || scenario==13) { errno=EINTR; return -1; }
     if (scenario==5) { errno=EAGAIN; return -1; }
     unsigned char *p=buf;
     memset(p,0,124);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc32 — development candidate
+
+- Bound interrupted native ICMP sends, polls and receives to three retries combined per round within the original deadline. Preserve completed sends and reject descriptor errors before consuming ready replies.
+- Keep one transient socket reopen failure in the current ICMP-only fallback with increasing delay and fresh WAN checks. Report bounded error categories and paired recovery durations by kind.
+- Reuse adjacent RTT differences during eviction, credit matching mild observations toward coalescing and report the applicable advisory sample age budget.
+- Plot native sends and CLI ping calls per second from existing history. Link ICMP charts with fallback events at exact timestamps and show unmatched native sends.
+
 ## 1.21.0-rc31 — development candidate
 
 - Validate shared route checks against route evidence independently of WAN address refreshes. Cover the RC25 snapshot with 118 shared sets.

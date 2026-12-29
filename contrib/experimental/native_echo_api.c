@@ -55,7 +55,7 @@ static int64_t
 echo_tick(void)
 {
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0 ||
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L ||
         ts.tv_sec >= INT64_MAX / 1000000000)
         return -1;
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
@@ -74,10 +74,9 @@ echo_matches(const unsigned char *p, size_t n, const unsigned char *local,
     p += off;
     /* Include every identity and payload byte. Allow the equivalent
      * negative zero checksum only when the expected checksum is zero. */
-    unsigned diff = 0;
-    for (unsigned j = 0; j < 64; ++j)
-        if (j != 2 && j != 3)
-            diff |= p[j] ^ expected[j];
+    unsigned diff = (p[0] ^ expected[0]) | (p[1] ^ expected[1]);
+    for (unsigned j = 4; j < 64; ++j)
+        diff |= p[j] ^ expected[j];
     return diff == 0 && ((p[2] == expected[2] && p[3] == expected[3]) ||
         (!expected[2] && !expected[3] && p[2] == 255 && p[3] == 255));
 }
@@ -104,13 +103,23 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
     }
     if (asqm_echo_triplet_v1(seed,170,seq,wire,sizeof(wire)))
         return EINVAL;
+    /* Share a hard interruption budget across all descriptors and phases.
+     * Retry only EINTR before transfer. Never replay a completed send. */
+    unsigned interrupts = 0;
     for (unsigned i = 0; i < 3; ++i) {
-        sent[i] = echo_tick();
-        if (sent[i] < last || sent[i]-start >= ECHO_NS)
-            return ETIMEDOUT;
-        ssize_t n = send(fds[i],wire+i*64,64,MSG_DONTWAIT);
-        if (n != 64)
-            return n < 0 ? errno : EIO;
+        for (;;) {
+            sent[i] = echo_tick();
+            if (sent[i] < last || sent[i]-start >= ECHO_NS)
+                return ETIMEDOUT;
+            ssize_t n = send(fds[i],wire+i*64,64,MSG_DONTWAIT);
+            if (n == 64)
+                break;
+            if (n >= 0)
+                return EIO;
+            if (errno != EINTR || ++interrupts > 3)
+                return errno;
+            last = sent[i];
+        }
         ++out[0];
         last = echo_tick();
         if (last < sent[i] || last-start >= ECHO_NS)
@@ -126,21 +135,32 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
         last = now;
         int ms = (int)((ECHO_NS-(now-start)+999999)/1000000);
         int ready = poll(slots,3,ms);
-        if (ready < 0)
+        if (ready < 0) {
+            if (errno == EINTR && ++interrupts <= 3)
+                continue; /* recalculate from the original deadline */
             return errno;
+        }
         if (!ready)
             break;
+        for (unsigned i = 0; i < 3; ++i) {
+            if (slots[i].revents & POLLNVAL)
+                return EBADF;
+            if (slots[i].revents & POLLHUP)
+                return ECONNRESET;
+            if (slots[i].revents & POLLERR)
+                return EIO;
+        }
         unsigned base = cursor;
         ++empty;
         for (unsigned k = 0; k < 3 && reads < 96 && out[1] < 3; ++k) {
             unsigned i = (base+k)%3;
-            if (slots[i].revents & (POLLERR|POLLNVAL|POLLHUP))
-                return EIO;
             if (!(slots[i].revents & POLLIN))
                 continue;
             cursor = (i+1)%3;
             ssize_t n = recv(fds[i],packet,sizeof(packet),MSG_DONTWAIT);
             if (n < 0) {
+                if (errno == EINTR && ++interrupts <= 3)
+                    break; /* repoll, do not trust stale readiness */
                 if (errno == EAGAIN || errno == EWOULDBLOCK)
                     continue;
                 return errno;
