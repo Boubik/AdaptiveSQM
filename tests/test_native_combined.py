@@ -476,6 +476,19 @@ class CombinedTests(unittest.TestCase):
         w.clock.return_value=30.
         self.assertFalse(light.Light.anchored_shaper(a))
 
+    def test_mixed_edges_keep_both_kernel_reads_and_refuse_drift(self):
+        from virtual_flow_cost import periodic
+        for pulse,ipfw,route,frames,obs in ((7,57,126,389,454),(14,42,129,419,244)):
+            row=periodic(450,pulse=pulse)
+            self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(frames,obs,0))
+            self.assertLessEqual(row['cli_triplets'],ipfw)
+            self.assertLessEqual(row['route_commands'],route)
+            self.assertLessEqual(row['max_cli_gap'],30)
+        for cause in ('edge_entry','edge_exit'):
+            failed=periodic(450,pulse=7,fault=cause)
+            self.assertEqual(failed['fallbacks'],1,cause)
+            self.assertEqual(failed['frames']+failed['discarded'],450)
+
     def test_late_bursts_keep_native_observations_and_reject_drift(self):
         from virtual_flow_cost import periodic
         row=periodic(750,pulse=15)

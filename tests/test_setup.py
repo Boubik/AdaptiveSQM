@@ -160,7 +160,7 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),expected)
 
     def test_spaced_plugin_runs_preserve_distinct_tail(self):
-        for separator in (', ', ',  ', ',\t', ',', ',\n    ', ','+' '*16, ','+' '*17):
+        for separator in (' , ', '\t ,\n ', ' '*16+', ', ' '*17+', ', ', ', ',  ', ',\t', ',', ',\n    ', ','+' '*16, ','+' '*17):
             for tail in (Q1, Q1+'x', 'x'+Q1, ' '+Q1+' ', P1.upper()+', '+Q1):
                 text=(P1+separator)*1025+tail
                 expected={v.strip() for v in text.split(',') if sqm.UUID_RE.fullmatch(v.strip())}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc26: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc27: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc26"
+VERSION = "1.21.0-rc27"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -668,14 +668,14 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
                 # Set projection only. Skip exact whole duplicate fields in
                 # bounded blocks. Resume normal parsing at the first other
                 # field, including whitespace, case changes or a partial ID.
-                if collapse_runs and end==right and end<len(text):
+                if collapse_runs and end-right<=16 and end<len(text):
                     # Also cover comma-space lists. Only consume identical
-                    # complete fields including their trailing delimiter.
+                    # complete fields including both padding runs and the trailing delimiter.
                     # Bounded indentation handles pretty-printed lists
                     # without copying an arbitrarily large field prefix.
                     start=end+1
                     edge=_XML_SPACE.match(text,start,start+16).end()
-                    token=text[start:edge]+candidate+','
+                    token=text[start:edge]+text[left:end+1]
                     if not text.startswith(token,end+1):
                         continue
                     block=token*32
@@ -2425,9 +2425,9 @@ def history_file(path, flags):
 
 def activity_window(row):
     # Measured milliseconds, broker+reaped block input/output, falls, returns.
-    # Optional native rounds, load, rule and fast reads, native sends and CLI ping calls, route and ipfw calls.
+    # Optional native rounds, load, rule and fast reads, native sends and CLI ping calls, route/ipfw and ifconfig/netstat pairs.
     v=row.get('activity_window')
-    if (type(v) is list and len(v) in (5,9,11,13) and all(type(n) is int and 0<=n<2**53 for n in v)
+    if (type(v) is list and len(v) in (5,9,11,13,15) and all(type(n) is int and 0<=n<2**53 for n in v)
             and 0<v[0]<=3700000):
         return v.copy()
 

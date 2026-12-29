@@ -27,7 +27,7 @@ def history():
         probe_stats=dict(probe_attempts=360,probe_no_reply_pct=0.0,
                          rtt_variation_ms=.28716199164465,increase_allowed=True),
         resource_window=[60000,2100000,16384,76000,32000,17000,20000],
-        activity_window=[60000,0,2,0,0,50,5,9,7,150,30,22,32],
+        activity_window=[60000,0,2,0,0,50,5,9,7,150,30,22,32,8,11],
         aggregate=aggregate.summary())
     payload=0
     with tempfile.TemporaryDirectory() as state:
@@ -56,7 +56,8 @@ def history():
             if (len(records)!=86400//int(step) or
                     sum(r['aggregate']['samples'] for r in records)!=86400 or
                     sum(r['resource_window'][0] for r in records)!=86400000 or
-                    sum(r['activity_window'][-1] for r in records)!=1440*32):
+                    any(sum(r['activity_window'][i] for r in records)!=1440*per_minute
+                        for i,per_minute in enumerate((22,32,8,11),11))):
                 raise ValueError('History coverage mismatch')
         return dict(archive_process_ms=round(elapsed/1e6,3),day_bytes=path.stat().st_size,
                     first_batch_read_peak_bytes=early_peak,replacement_bytes=payload,replacements=batches)

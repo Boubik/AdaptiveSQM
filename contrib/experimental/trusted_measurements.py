@@ -697,7 +697,20 @@ class Collector:
                         not adapter.window.long_window and adapter.window.checked_at is not None and
                         10<=(age:=adapter.window.clock()-adapter.window.checked_at)<25 and
                         (age>=19.5 or adapter.window.left<=5 or
+                         (age>=13.5 and adapter.route_reference is not None and
+                          adapter.route_reference<adapter.window.checked_at) or
                          (age>=14 and adapter.window.left==6) or not adapter.anchored_shaper())):
+                    adapter.window.left=0
+                # At the third mixed comparison the next interval can
+                # otherwise need a strict entry and a separate CLI renewal.
+                # Front-load both on the discarded edge. Never carry age,
+                # credit, counters or RTT over from the old reference.
+                if (fast_entry and not prime_pair and previous_bracketed and
+                        adapter.bounded_routes() is True and adapter.window.mixed_matches==2 and
+                        not adapter.window.long_window and adapter.window.checked_at is not None and
+                        9.5<=adapter.window.clock()-adapter.window.checked_at<20 and
+                        adapter.route_reference is not None and 0<=start-adapter.route_reference<20 and
+                        adapter.echo is not None and adapter.local==adapter.ip):
                     adapter.window.left=0
                 # Only the immediate successor of two checked native reads
                 # may reuse a new or twice-matched mixed CLI reference.

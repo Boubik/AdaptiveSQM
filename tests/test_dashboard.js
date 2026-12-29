@@ -179,20 +179,22 @@ graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;
 const reply=graphs.requests[0];
 reply.success({status:"ok",overview:{available:false,history_available:true,history:[
-    {updated_at:now,diagnostics:{cpu_core_fraction:0.12,activity:{route_calls:0,ipfw_calls:1.2,native_pct:100,cli_pct:0,rounds:52,load:10,rules:14,fast:12,inputs:0,outputs:2,fallbacks:0,recoveries:0},resources:{cpu:2.1,payload:0,peak:56,route:0.1,shaper:0.3,echo:0}},probe_no_reply_pct:0,rtt_variation_ms:null}
+    {updated_at:now,diagnostics:{cpu_core_fraction:0.12,activity:{route_calls:0,ipfw_calls:1.2,ifconfig_calls:0,netstat_calls:0.25,native_pct:100,cli_pct:0,rounds:52,load:10,rules:14,fast:12,inputs:0,outputs:2,fallbacks:0,recoveries:0},resources:{cpu:2.1,payload:0,peak:56,route:0.1,shaper:0.3,echo:0}},probe_no_reply_pct:0,rtt_variation_ms:null}
 ]}});
 reply.complete();
 assert.equal(graphs.control("adapter-panel").props.hidden,false);
-for(const key of ["block","returns","rules","rounds","probe-share","commands"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
+for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
 assert.equal(graphs.control("cpu-panel").props.hidden,false);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,false);
 assert.equal(graphs.control("loss-panel").props.hidden,false,"zero non-response is measured data");
 assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,true);
+graphs.control("commands-chart").events.keydown({key:"End",preventDefault(){}});
+assert.match(graphs.control("wan-cli-chart-inspect").label,/ifconfig: 0.*netstat: 0.25/);
 graphs.event("refresh","click");
 graphs.finish(1);
 assert.equal(graphs.control("adapter-panel").props.hidden,true);
-for(const key of ["block","returns","rules","rounds","probe-share","commands"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
+for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
 assert.equal(graphs.control("cpu-panel").props.hidden,true);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,true);
 assert.equal(graphs.control("loss-panel").props.hidden,true);
@@ -370,6 +372,18 @@ assert.equal((trafficPath.attrs.d.match(/M/g)||[]).length,2,"two separate subpat
 assert.equal((trafficPath.attrs.d.match(/L/g)||[]).length,2,"only adjacent observations connected");
 console.log("SVG series paths preserve measurement gaps");
 
+const denseUI=harness();
+denseUI.nodes.set("asqm-advanced",{open:true});
+const denseRows=Array.from({length:100},(_,i)=>({updated_at:t-(99-i)*60,
+    limit_mbps:[155,30],traffic_mbps:[i===45?null:i,1]}));
+denseUI.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:denseRows}});
+denseUI.requests[0].complete();
+const densePaths=denseUI.nodes.get("asqm-down-chart").children.filter(c=>c.attrs.stroke==="#428bca");
+assert.equal(densePaths.length,2);
+assert.equal((densePaths[0].attrs.d.match(/M/g)||[]).length,2);
+assert.equal(densePaths[1].attrs["stroke-linecap"],"round");
+assert.equal((densePaths[1].attrs.d.match(/h0/g)||[]).length,99);
+assert.equal(denseUI.control("wan-cli-panel").props.hidden,true);
 const learnedUI=harness();
 learnedUI.requests[0].success({status:"ok",overview:{available:true,sample:{
     limit_mbps:[155,30],learned_advice:{target_mbps:[189.3,31],reason:"source_matched_advice",writable:true}},
@@ -449,7 +463,7 @@ assert.equal(scopeUI.control("echo-sent").label,216);
 assert.equal(scopeUI.control("echo-matched").label,209);
 assert.equal(scopeUI.control("boundary-saved").label,9);
 assert.equal(scopeUI.control("retries").label,"2 / 1");
-assert.equal(scopeUI.control("retry-status").label,"Retry in ~30 s · IPFW");
+assert.equal(scopeUI.control("retry-status").label,"IPFW CLI · retry in ~30 s");
 assert.equal(scopeUI.control("coverage-route").label,"75.00");
 assert.equal(scopeUI.control("coverage-shaper").label,"92.50");
 assert.equal(scopeUI.control("pair-minute").label,"180.00");

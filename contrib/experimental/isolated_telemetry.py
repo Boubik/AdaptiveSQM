@@ -333,6 +333,16 @@ class Publisher:
               row['excess_ms'] is not None and row['excess_ms']<3)
         low=calm and row.get('low_demand_observation',False)
         calm=calm and not low
+        # A return below 3 ms in the same telemetry class can share
+        # a recent mild view. Arm the calm wake guard immediately so
+        # even a single renewed excursion or missing reply is visible.
+        if (self.mild_samples>=3 and (calm or low) and self.mild_kind==low
+                and self.light_stats['state']=='active' and 0<=at-self.last_metrics<10):
+            self.mild_samples=0
+            if low:
+                self.light_samples=2
+            else:
+                self.quiet_samples=2
         wake=(self.quiet_samples>=3 and not calm) or (self.light_samples>=3 and not low)
         self.light_samples=min(3,self.light_samples+1) if low else 0
         self.quiet_samples=min(3,self.quiet_samples+1) if calm else 0
@@ -519,8 +529,12 @@ class Publisher:
                         activity.extend((self.light_stats['echo_sent'],calls['ping']))
                         if 'route' in calls and 'ipfw' in calls:
                             activity.extend((calls['route'],calls['ipfw']))
+                            if 'ifconfig' in calls and 'netstat' in calls:
+                                activity.extend((calls['ifconfig'],calls['netstat']))
                 if self.activity_point is not None:
                     diff=[b-a for a,b in zip(self.activity_point,activity)]
+                    if min(diff[13:],default=0)<0:
+                        diff=diff[:13]
                     if min(diff[11:],default=0)<0:
                         diff=diff[:11]
                     if min(diff[9:],default=0)<0:

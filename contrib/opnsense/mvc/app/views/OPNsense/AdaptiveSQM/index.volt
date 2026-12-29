@@ -197,6 +197,12 @@
                 <svg class="asqm-graph" id="asqm-commands-chart" viewBox="0 0 720 210" role="img" aria-label="Route and IPFW commands per second" tabindex="0" aria-describedby="asqm-chart-help asqm-commands-chart-inspect"></svg>
                 <div id="asqm-commands-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
+            <div class="col-md-6" id="asqm-wan-cli-panel" hidden><div class="asqm-card">
+                <h4>WAN interface commands per second</h4><p>Interface and traffic counter checks. Earlier versions leave gaps.</p>
+                <p><span style="color:#428bca">■ ifconfig</span> · <span style="color:#18a999">■ netstat</span></p>
+                <svg class="asqm-graph" id="asqm-wan-cli-chart" viewBox="0 0 720 210" role="img" aria-label="WAN interface commands per second" tabindex="0" aria-describedby="asqm-chart-help asqm-wan-cli-chart-inspect"></svg>
+                <div id="asqm-wan-cli-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
             <div class="col-md-6" id="asqm-probe-share-panel" hidden><div class="asqm-card">
                 <h4>ICMP probe mix (%)</h4><p>Native sends and CLI ping invocations per measured window. Gaps indicate missing counts or no attempts.</p>
                 <p><span style="color:#428bca">■ Native</span> · <span style="color:#18a999">■ CLI</span></p>
@@ -285,7 +291,7 @@ $(function () {
     var inspections=Object.create(null);
     var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
     var costCharts=["asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart",
-                    "asqm-volume-chart","asqm-commands-chart","asqm-adapter-chart","asqm-block-chart"];
+                    "asqm-volume-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-adapter-chart","asqm-block-chart"];
     function linkedGroup(id){
         return linkedCharts.indexOf(id)>=0?linkedCharts:costCharts.indexOf(id)>=0?costCharts:[id];
     }
@@ -418,7 +424,9 @@ $(function () {
             svg.appendChild(svgElement("text",{x:50,y:h+4,"text-anchor":"end",fill:"currentColor","font-size":11},fmt(ymax*fraction)));
         });
         series.forEach(function (line) {
-            var prev=null, segments=[], dots=[];
+            // A single SVG path can draw all dense markers. Preserve
+            // isolated points and breaks without a DOM node per sample.
+            var prev=null, segments=[], dots=[], dense=points.length>64;
             points.forEach(function (r) {
                 var v=line.get(r);
                 if (!numeric(v) || v<0 || r.updated_at<start || r.updated_at>end) { prev=null; return; }
@@ -426,13 +434,20 @@ $(function () {
                     (range>120 ? numeric(r.bucket_start) && r.bucket_start-prev.bucket===rangeStep() : r.updated_at-prev.t<=120);
                 // One path per series rather than hundreds of SVG line nodes.
                 // Start a new subpath across missing/unknown intervals.
-                segments.push((connected?"L":"M")+x(r.updated_at).toFixed(2)+" "+y(v).toFixed(2));
-                var dot=svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color});
-                dots.push(dot);
+                var xy=x(r.updated_at).toFixed(2)+" "+y(v).toFixed(2);
+                segments.push((connected?"L":"M")+xy);
+                if(dense){
+                    dots.push("M"+xy+"h0");
+                }else{
+                    dots.push(svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color}));
+                }
                 prev={t:r.updated_at,v:v,bucket:r.bucket_start};
             });
             if(segments.length){svg.appendChild(svgElement("path",{d:segments.join(" "),fill:"none",stroke:line.color,"stroke-width":2}));}
-            dots.forEach(function(dot){svg.appendChild(dot);});
+            if(dense && dots.length){
+                svg.appendChild(svgElement("path",{d:dots.join(" "),fill:"none",stroke:line.color,
+                    "stroke-linecap":"round","stroke-width":4.8}));
+            }else{dots.forEach(function(dot){svg.appendChild(dot);});}
         });
         svg.appendChild(svgElement("text",{x:58,y:200,fill:"currentColor","font-size":11},at(start)));
         svg.appendChild(svgElement("text",{x:698,y:200,fill:"currentColor","font-size":11,"text-anchor":"end"},at(end)));
@@ -591,15 +606,19 @@ $(function () {
         $("#asqm-retry-detail").prop("hidden",!retryOk);
         $("#asqm-retries").text(retryOk?light.retry_attempts+" / "+light.recoveries:"—");
         var waiting=retryOk && (light.shaper_cli || light.echo_cli || ["active","waiting"].indexOf(light.state)<0);
-        $("#asqm-retry-status").text(!retryOk?"—":waiting?
+        var retryLabel=!retryOk?"—":waiting?
             (light.shaper_cli?"IPFW CLI":light.echo_cli?"ICMP CLI":"CLI")+" · "+(light.retry_seconds?"retry in ~"+light.retry_seconds+" s":"awaiting verification"):
-            (light.state==="active"?"Active":"Waiting"));
+            (light.state==="active"?"Active":"Waiting");
         var causes=["","WAN","interface index","WAN address","scope","route lookup","route identity",
             "CLI route parity","transition","counter bracket","IPFW","counter epoch","counter read",
             "counter parity","ICMP transport","probe quorum","ICMP","counters","multiple components"];
         if (retryOk && Number.isSafeInteger(light.retry_cause) && light.retry_cause>0 && light.retry_cause<causes.length) {
-            $("#asqm-retry-status").text((waiting?(light.retry_seconds?"Retry in ~"+light.retry_seconds+" s":"Awaiting check"):"Last fallback")+" · "+causes[light.retry_cause]);
+            var reason=causes[light.retry_cause];
+            if (!waiting || !(light.shaper_cli && reason==="IPFW" || light.echo_cli && reason==="ICMP")) {
+                retryLabel+=(waiting?" · cause: ":" · last fallback: ")+reason;
+            }
         }
+        $("#asqm-retry-status").text(retryLabel);
         $("#asqm-native-state").text(validLight?(["cli","waiting","active"].indexOf(light.state)>=0?light.state:"CLI fallback ("+light.state+")"):"—");
         $("#asqm-native-counts").text(validLight?[light.rounds,light.reads,light.checks,light.fallbacks].join(" / "):"—");
         var publication=d.publication;
@@ -751,6 +770,7 @@ $(function () {
         var roundsGraph=activityChart("rounds",["rounds","load"],["All rounds","Load rounds"],"/min");
         var rulesGraph=activityChart("rules",["rules","fast"],["Rule reads","Fast shaper reads"],"/min");
         var commandsGraph=activityChart("commands",["route_calls","ipfw_calls"],["route","ipfw"],"/s");
+        var wanGraph=activityChart("wan-cli",["ifconfig_calls","netstat_calls"],["ifconfig","netstat"],"/s");
         var probeShare=activityChart("probe-share",["native_pct","cli_pct"],["Native","CLI"],"%");
         var blocks=activityChart("block",["inputs","outputs"],["Input","Output"],"/min");
         var returns=activityChart("returns",["fallbacks","recoveries"],["Fallback","Recovery"],"events");
@@ -769,7 +789,7 @@ $(function () {
         var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;},"CPU average","%");
         var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;},"ICMP non-response","%");
         var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;},"RTT variation","ms");
-        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || probeShare || adapterData || blocks || returns);
+        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || wanGraph || probeShare || adapterData || blocks || returns);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
@@ -834,7 +854,7 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
-    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-commands-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
+    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
     chartIds.forEach(bindInspection);
     $("#asqm-advanced").on("toggle",function(){
         if(advancedOpen()){history(lastRows,historyAvailable,true);}

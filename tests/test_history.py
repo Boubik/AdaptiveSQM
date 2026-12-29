@@ -230,6 +230,14 @@ class HistoryTests(unittest.TestCase):
     def test_command_deltas_share_only_common_coverage(self):
         import overview
         v=[30000,1,2,0,0,25,10,9,7,90,10,0,15]
+        both=dict(activity_window=v+[3,0])
+        self.assertEqual(overview.activity_rates(both)['netstat_calls'],0)
+        self.assertEqual(overview.activity_rates(both)['ifconfig_calls'],.1)
+        self.assertIsNone(sqm.activity_window(dict(activity_window=v+[1])))
+        self.assertIsNone(sqm.activity_window(dict(activity_window=v+[1,False])))
+        sqm.merge_resources(dict(activity_window=v),both)
+        self.assertEqual(overview.activity_rates(both)['ipfw_calls'],.5)
+        self.assertNotIn('netstat_calls',overview.activity_rates(both))
         row=dict(activity_window=v)
         self.assertEqual(overview.activity_rates(row)['ipfw_calls'],.5)
         self.assertEqual(overview.activity_rates(row)['route_calls'],0)

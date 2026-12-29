@@ -256,21 +256,34 @@ tail2:
  * complete ID words, including on architectures requiring alignment.
  * Accumulate comparisons over blocks so compilers can vectorize the hot
  * loop. Bound work before rejecting a bad ID in a large unrelated list. */
+static inline unsigned
+child_block(const unsigned char *child,size_t n,const uint32_t queues[2])
+{
+    unsigned bad=0;
+    for (size_t j=0;j<n;++j) {
+        uint32_t q;
+        memcpy(&q,child+j*sizeof(q),sizeof(q));
+        bad|=(unsigned)(q-1u>=DN_MAX_ID-1u) |
+             (unsigned)(q==queues[0]) | (unsigned)(q==queues[1]);
+    }
+    return bad;
+}
+
 static int
 other_children(const unsigned char *child,size_t n,const uint32_t queues[2])
 {
     while (n>=32) {
-        unsigned bad=0;
-        for (size_t j=0;j<32;++j) {
-            uint32_t q;
-            memcpy(&q,child+j*sizeof(q),sizeof(q));
-            bad|=(unsigned)(q-1u>=DN_MAX_ID-1u) |
-                 (unsigned)(q==queues[0]) | (unsigned)(q==queues[1]);
-        }
-        if (bad)
+        if (child_block(child,32,queues))
             return -1;
         child+=32*sizeof(uint32_t);
         n-=32;
+    }
+    /* Leave at most seven scalar IDs even in short foreign lists. */
+    while (n>=8) {
+        if (child_block(child,8,queues))
+            return -1;
+        child+=8*sizeof(uint32_t);
+        n-=8;
     }
     for (size_t j=0;j<n;++j) {
         uint32_t q;

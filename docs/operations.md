@@ -656,6 +656,42 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc27 Mixed traffic and WAN command history
+
+Keep the RC25 watch and its checkout intact. In a separate development
+checkout run these offline checks.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+python3 -B scripts/virtual_history_cost.py
+python3 -B scripts/virtual_publication_soak.py --hours 72 --recoveries
+node tests/test_dashboard.js
+```
+
+The matrix starts each case cold. Compare the same 29 patterns of 450
+cycles, including 7 and 14 second bursts. RC26 had 1280 CLI triplets and
+3801 route commands. RC27 has 1266 and 3744 respectively, with 8534
+topology observations, 13326 route observations and 12436 controller
+frames in both runs. These are models, not measured CPU or appliance
+traffic. The per-case CLI gaps include transitions between modes. The
+collector can request parity earlier on a mixed edge. It cannot extend
+an expired reference, skip a kernel observation or authorize a write.
+
+In Advanced graphs, compare ifconfig and netstat calls per second with
+route and ipfw for the same interval. Two extra minute counters share
+the existing history record. Missing or reset counters leave a gap.
+Mixed archives retain only common coverage. Older versions can omit
+the extended activity series. No extra GUI poll or sample file is needed.
+A healthy same-class return below 3 ms can reuse a recent mild view.
+Loss, rising delay, mode and rate changes still interrupt coalescing.
+The publication simulation reports logical replacements and payload,
+not physical disk writes.
+
+Before switching versions repeat stopped acceptance, combined native
+parity, FQ-CoDel and WAN checks on the target FreeBSD build. Stop on
+any mismatch. The C fixture tests cover foreign scheduler ownership and
+malformed records but cannot verify the running kernel ABI.
+
 ### 1.21.0-rc26 Measurement cost windows
 
 Leave any running watch on its matching checkout. New reports use the same

@@ -193,6 +193,11 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if (fault in ('edge_entry','edge_exit') and adapter.window.left==0 and
+                    adapter.window.mixed_matches==2 and adapter.window.checked_at is not None and
+                    9.5<=link.now-adapter.window.checked_at<20 and not kw.get('paired_exit')):
+                drift=ValueError('mixed edge drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='edge_exit' else drift)
             if (fault in ('third_entry','third_exit') and adapter.window.left==0 and
                     adapter.window.mixed_matches==2 and link.now%5==0 and not kw.get('paired_exit')):
                 drift=ValueError('third parity drift')
@@ -244,7 +249,28 @@ def warm_cost(step_ms=1100,pulse=0):
             'cli_triplets','modeled_netstat','modeled_ifconfig','route_commands','fallbacks')}
 
 
+def edge_matrix():
+    """Deterministic counts only, one fresh adapter per traffic pattern."""
+    patterns=[(1000,p) for p in (0,5,6,7,9,10,11,12,13,14,15,16,19,23,29,30,31,34,40,52,60,90,100)]
+    patterns.extend((ms,0) for ms in (1050,1100,1200,1500,1700,2000))
+    keys=('cli_triplets','route_commands','observations','route_observations','frames','fallbacks','modeled_netstat')
+    rows=[]
+    # RC26 gaps between CLI calls include time spent in other modes.
+    # These are replay regressions, never runtime freshness permissions.
+    gaps=(30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 30.0, 28.0, 30.0, 30.0, 30.0, 30.0, 29.0, 30.0, 31.0, 30.0, 31.0, 38.0, 30.0, 31.0, 31.0, 30.45, 30.8, 30.0, 30.0, 30.6, 30.0)
+    for (step,pulse),gap in zip(patterns,gaps,strict=True):
+        r=periodic(450,pulse=pulse,step_ms=step)
+        if (r['fallbacks'] or r['frames']+r['discarded']!=450 or r['max_cli_gap']>gap+1e-6):
+            raise ValueError('Edge coverage changed')
+        rows.append(dict(step_ms=step,pulse=pulse,max_cli_gap=round(r["max_cli_gap"],3),**{k:r[k] for k in keys}))
+    return dict(mode='offline',cycles_per_case=450,cases=rows,
+                totals={k:sum(r[k] for r in rows) for k in keys})
+
+
 if __name__=='__main__':
+    if sys.argv[1:]==['--edge-matrix']:
+        print(json.dumps(edge_matrix()))
+        sys.exit(0)
     mixed=replay(count=1000,sparse=True,mixed=True)
     if (mixed['controller_frames']!=971 or mixed['route_sets']!=738 or mixed['fallbacks'] or
             mixed['max_cli_route_gap']>30 or not 0<mixed['simulated_cli_route_calls']<=120 or

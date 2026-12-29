@@ -38,8 +38,10 @@ def activity_rates(row):
             out.update({k:n*60000/ms for k,n in zip(('rounds','load','rules','fast'),v[5:])})
         if len(v)>=11 and v[9]+v[10]:
             out.update(native_pct=100*v[9]/(v[9]+v[10]),cli_pct=100*v[10]/(v[9]+v[10]))
-        if len(v)==13:
+        if len(v)>=13:
             out.update(route_calls=v[11]*1000/ms,ipfw_calls=v[12]*1000/ms)
+        if len(v)==15:
+            out.update(ifconfig_calls=v[13]*1000/ms,netstat_calls=v[14]*1000/ms)
         return out
 
 

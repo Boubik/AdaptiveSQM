@@ -170,6 +170,13 @@ class TopologyTests(unittest.TestCase):
             foreign=[link(30),sch(30),children(300,301,302)]
             other=dump(2,[fs(300,30),fs(100,10),fs(301,30),fs(200,20),fs(302,30)])
             combined(dump(3,a+foreign+b),other,0)
+            for size in (7,8,9,15,16,24,31,32,39,40,41,63,64,65):
+                foreign_ids=list(range(300,300+size))
+                combined(dump(3,a+foreign[:2]+[children(*foreign_ids)]+b),other,0)
+                for pos in range(size):
+                    bad=foreign_ids.copy()
+                    bad[pos]=(0,100,200,65536)[pos%4]
+                    combined(dump(3,a+foreign[:2]+[children(*bad)]+b),other,-1)
             for child in (0,100,200,65536):
                 combined(dump(3,a+foreign[:2]+[children(300,child,302)]+b),other,-1)
             combined(dump(3,a+[link(30),sch(30,name=b'X'*16),children(300)]+b),other,-1)
@@ -206,7 +213,7 @@ class TopologyTests(unittest.TestCase):
                 combined(dump(3,a+tail+b),dump(2,[fs(100,10)]+tail+[fs(200,20)]),0)
                 combined(dump(3,a+tail+[link(20),sch(20,name=b'X'*16),children(200)]),loaded,-1)
                 combined(busy,dump(2,[fs(100,10)]+tail+[fs(200,30)]),-1)
-            for pos in (*range(33),63,64,65,95,96,97,255,1023,2047):
+            for pos in (*range(98),255,1023,2047):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)
                 for bad in (record(8,bytes(7)),record(129,bytes(8))):

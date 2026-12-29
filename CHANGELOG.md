@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc27 — development candidate
+
+- Renew IPFW parity earlier on selected mixed transitions. Add replay budgets and reject entry and exit drift.
+- Check shorter Dummynet child lists in blocks of eight and skip exact repeated padded UUID fields in set-only XML scans.
+- Coalesce same-class latency improvements in disposable views. Plot WAN CLI rates using shared minute history, batch dense SVG markers and retain the active fallback component alongside the cause.
+
 ## 1.21.0-rc26 — development candidate
 
 - Reuse the validated binding token only on byte-identical private reads. Keep every selection and topology check. Bound short reads and reject non-integer broker or supervisor IDs.

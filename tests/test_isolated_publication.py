@@ -448,10 +448,11 @@ class PublicationTests(unittest.TestCase):
         self.clock=60.
         p.light_stats.update(echo_sent=135)
         with patch.dict(sqm.COMMAND_COUNTS,ping=p.command_start['ping']+15,
-                route=p.command_start['route']+7,ipfw=p.command_start['ipfw']+33):
+                route=p.command_start['route']+7,ipfw=p.command_start['ipfw']+33,
+                ifconfig=p.command_start['ifconfig']+5,netstat=p.command_start['netstat']+9):
             self.publish(sample(sequence=3,probe_replies_ms=[10.,11.,12.]))
         self.assertEqual(p.metrics_replacements,before)
-        self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15,7,33])
+        self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15,7,33,5,9])
 
     def test_activity_delta_and_supervisor_io(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
@@ -604,6 +605,24 @@ class PublicationTests(unittest.TestCase):
             self.publish(dict(row,sequence=61,**change))
             self.assertEqual(p.metrics_replacements,4)
             self.assertEqual(p.steady_samples,0)
+
+    def test_same_class_cooling_coalesces_but_reversal_and_loss_wake(self):
+        for low in (True,False):
+            for change in (dict(raw_excess_ms=4.),dict(probe_replies_ms=[10.,None,12.]),
+                           dict(low_demand_observation=not low),dict(full_observation=True,low_demand_observation=False)):
+                self.clock=0.
+                p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                    clock=lambda:self.clock,metrics_interval=2)
+                p.light_stats['state']='active'
+                for i in range(5):
+                    self.clock=float(i)
+                    row=sample(sequence=i+1,full_observation=False,low_demand_observation=low,
+                               probe_replies_ms=[10.,11.,12.],raw_excess_ms=4. if i<4 else 1.,excess_ms=2.)
+                    self.publish(row)
+                self.assertEqual(p.metrics_replacements,1)
+                self.clock+=.1
+                self.publish(dict(row,sequence=6,**change))
+                self.assertEqual(p.metrics_replacements,2)
 
     def test_mild_telemetry_budget_and_wakeup(self):
         for change in (dict(raw_excess_ms=6.),dict(excess_ms=3.),dict(low_demand_observation=True),
