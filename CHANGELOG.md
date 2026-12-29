@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc7 — development candidate
+
+- Keep six-second counter spacing across a warm load reset only with a primed shaper, three route matches, and a fresh fused WAN read. Exercise index loss during that window.
+- Validate changed Dummynet queues and FQ-CoDel fields independently after a complete batch. Reject partial standalone FQ fills, including omitted ECN values.
+- Copy ICMP challenges while summing them, with two bounded checksum folds. Keep the existing wire format and receive deadlines.
+- Skip UUID list scanning for single XML values. Pack latency fields in private metrics with strict collision checks and preserve the public report and history formats.
+
 ## 1.22.0-rc6 — development candidate
 
 - Avoid early paired CLI renewal on verified slow WAN polls with spare shaper reads. Add a gateway drift replay and tighten sustained command budgets.

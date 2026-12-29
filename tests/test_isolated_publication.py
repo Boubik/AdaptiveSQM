@@ -1005,6 +1005,26 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_private_latency_group_keeps_nullable_rtt_and_checks_quorum(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        valid=[None,None,True,True,3]
+        named=sqm.expand_command_costs(dict(row,latency_v1=valid))
+        self.assertIsNone(named['raw_excess_rtt_ms'])
+        self.assertEqual(sqm.pack_command_costs(named),dict(row,latency_v1=valid))
+        for key in sqm._LATENCY_V1:
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:named[key]})))
+        for key in ('commands_v1','signals_v1'):
+            self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
+        for invalid in (None,[],valid[:-1],valid+[0],[0,0,True,False,3],
+                        [0,-1,True,True,3],[0,0,1,True,3],[0,0,True,True,4]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,latency_v1=invalid)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+
     def test_advice_snapshot_roundtrip_and_refusal(self):
         self.publisher.metrics_interval=2
         self.clock=2.

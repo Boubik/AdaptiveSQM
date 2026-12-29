@@ -275,9 +275,9 @@ def load_matrix():
         rows.append(dict(step_ms=step,**r))
     totals={k:sum(r[k] for r in rows) for k in
             ('frames','cli_triplets','modeled_netstat','modeled_ifconfig','route_commands')}
-    if (totals['cli_triplets']>667 or totals['modeled_netstat']>1262 or
+    if (totals['cli_triplets']>667 or totals['modeled_netstat']>1258 or
             totals['route_commands']>2103 or totals['modeled_ifconfig']>697 or
-            next(r for r in rows if r['step_ms']==1200)['max_cli_gap']>30.001 or rows[0]['modeled_netstat']>66):
+            next(r for r in rows if r['step_ms']==1200)['max_cli_gap']>30.001 or rows[0]['modeled_netstat']>65):
         raise ValueError('Load command budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,totals=totals)
 
@@ -302,7 +302,7 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2960 or totals['cli_triplets']>1245 or
+            totals['route_commands']>3672 or totals['modeled_netstat']>2958 or totals['cli_triplets']>1245 or
             by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,

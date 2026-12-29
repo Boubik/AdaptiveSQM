@@ -749,6 +749,9 @@ def _fq_pair(words):
     return first,first if right==left else fq_checked(right)
 
 
+_FQ_POISON=b'\xff'*(12*8)
+
+
 class FqReader:
     def __init__(self,library):
         self.library=library
@@ -770,17 +773,19 @@ class FqReader:
         local=self.local
         if not hasattr(local,'out'):
             local.out=(ctypes.c_uint64*12)()
-            local.view=memoryview(local.out).cast("B").cast("Q")
+            local.view=memoryview(local.out).cast("B")
             local.last=None
         out=local.out
+        # A short successful ABI fill cannot inherit a prior parameter.
+        local.view[:]=_FQ_POISON
         try:
             if self.read(ids[0],ids[1],out)!=0:
                 raise ValueError('Native FQ-CoDel read refused')
             last=local.last
-            if last is not None and local.view==last[0]:
+            if last is not None and last[0].startswith(local.view):
                 return last[1]
             rows=_fq_pair(out)
-            local.last=(memoryview(bytes(local.view)).cast("Q"),rows)
+            local.last=(bytes(local.view),rows)
             return rows
         except (ValueError,OSError):
             local.last=None
@@ -898,12 +903,17 @@ class ShaperReader:
         if not 0<down<2**32 or not 0<up<2**32:
             raise ValueError('Combined shaper observation refused')
         if self.batch:
-            if previous is not None and previous[0].startswith(block[:26*8]):
-                queues,fq=previous[1],previous[2]
+            # Compare disjoint fields after a fresh successful batch.
+            # A rate change needs no new queue or FQ objects.
+            if previous is not None and previous[0].startswith(block[:14*8]):
+                queues=previous[1]
             else:
                 left,right=parameters[:7],parameters[7:]
                 first=queue_checked(left)
                 queues=(first,first if left==right else queue_checked(right))
+            if previous is not None and previous[0].startswith(block[14*8:26*8],14*8):
+                fq=previous[2]
+            else:
                 fq=_fq_pair(extra[0])
             pair=((down,up),queues,fq)
             self.local.decoded=(bytes(block),queues,fq,pair)

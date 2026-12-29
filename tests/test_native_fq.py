@@ -76,6 +76,24 @@ class FqTests(unittest.TestCase):
             self.assertEqual(pair,(ROW,tuple(values[6:])))
             values[pos]=ROW[i]
 
+    def test_partial_success_after_valid_pair_cannot_reuse_a_word(self):
+        lib=Mock()
+        lib.asqm_fq_abi.return_value=1
+        missing=None
+        def read(a,b,out):
+            for i,v in enumerate(ROW*2):
+                if i!=missing:
+                    out[i]=v
+            return 0
+        lib.asqm_read_fq=read
+        reader=fq.FqReader(lib)
+        for i in range(12):
+            missing=None
+            self.assertEqual(reader.collect((10,20)),(ROW,ROW))
+            missing=i
+            with self.assertRaises(ValueError):
+                reader.collect((10,20))
+
     def test_wrapper_and_pair_validation(self):
         lib=Mock()
         lib.asqm_fq_abi.return_value=1

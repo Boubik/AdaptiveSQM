@@ -133,6 +133,8 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 v.now=n*step_ms/1000
                 link.values=v.counts
                 link.now=wire.now=v.now
+                if fault=='third_index' and adapter.route_matches==3 and adapter.load_streak==25:
+                    link.index=8
                 if fault=='index' and n==count//2:
                     link.index=8
                 if fault=='transport' and n==count//2:

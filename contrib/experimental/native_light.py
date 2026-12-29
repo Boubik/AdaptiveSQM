@@ -795,6 +795,15 @@ class Light:
                         budget=9
                 elif self.route_matches==4 and self.load_count>=2 and 0<=age<18:
                     budget=6
+                # During the third verified route interval the six-second
+                # tier may straddle a load_count reset. Require a live
+                # fused entry and the normal independent endpoint checks.
+                elif (self.route_matches==3 and self.load_streak>=16 and 0<=age<15 and
+                      self.fuse_next is False and self.window is not None and
+                      self.window.primed and self.window.shaper is not None and
+                      self.window.reference is not None and self.window.left>=1 and
+                      (self.recovery is None or self.recovery.stage is None)):
+                    budget=6
                 elif self.load_count>=3 and 0<=age<10:
                     budget=6
             reference=(not self.sparse or (verify and not shared) or self.since_reference>=budget-1 or

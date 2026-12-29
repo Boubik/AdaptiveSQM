@@ -15,8 +15,10 @@
 static void
 echo_sum(unsigned char *dst, uint32_t sum)
 {
-    while (sum >> 16)
-        sum = (sum & 65535u) + (sum >> 16);
+    /* Two folds suffice for every uint32_t, including carry from
+     * the first addition. No data-dependent loop on random bytes. */
+    sum = (sum & 65535u) + (sum >> 16);
+    sum = (sum & 65535u) + (sum >> 16);
     dst[0] = (unsigned char)((~sum) >> 8);
     dst[1] = (unsigned char)~sum;
 }
@@ -34,7 +36,7 @@ echo_encode(const unsigned char *seed, uint16_t seq, unsigned char *out,
         req[5] = seed[1];
         req[6] = (unsigned char)(seq >> 8);
         req[7] = (unsigned char)seq;
-        memcpy(req + 8, seed + 2 + i * 56, 56);
+        const unsigned char *payload = seed + 2 + i * 56;
         /* Seven unaligned loads. Sum alternating bytes in four lanes,
          * each bounded by 7*255. Reducing the lanes cannot exceed 7140.
          * Use the host order of the first byte to place the high sum. */
@@ -42,7 +44,8 @@ echo_encode(const unsigned char *seed, uint16_t seq, unsigned char *out,
         uint64_t even = 0, odd = 0;
         for (unsigned k = 8; k < 64; k += 8) {
             uint64_t word;
-            memcpy(&word, req+k, sizeof(word));
+            memcpy(&word, payload+(k-8), sizeof(word));
+            memcpy(req+k, &word, sizeof(word));
             even += word & mask;
             odd += (word >> 8) & mask;
         }

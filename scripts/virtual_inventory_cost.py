@@ -107,6 +107,14 @@ def measure():
             runs.append(time.process_time_ns()-start)
         result[key]=dict(bytes=len(data),python_peak_bytes=peak,
                          cpu_us=round(statistics.median(runs)/1000,3))
+    # Isolate the post-parse external reference scan from XML parsing.
+    # This one field has many hyphens but cannot contain a UUID list.
+    root=sqm._parse_shaper_config(config(extra='<plugin>-----BEGIN-----'+'abc-'*300000+'</plugin>'))
+    def single_field():
+        if sqm._persistent_shaper_tree(root)['external_target_references']:
+            raise ValueError('Unexpected external reference')
+    result['single_field_projection_us']=round(statistics.median(
+        timeit.repeat(single_field,number=30,repeat=5,timer=time.process_time))*1e6/30,2)
     # Repeated references must not hide a distinct target late in the list.
     for name,ids in [('early',[P1,Q1,P2,Q2]+[P1]*20000),
                      ('indented',[P1,Q1,P2]+['\n    '+P1]*20000+[Q2]),

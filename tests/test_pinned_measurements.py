@@ -261,6 +261,15 @@ class ScopedProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Unsupported'):
                 sqm.persistent_shaper(bad+self.base)
 
+    def test_external_reference_in_large_single_plugin_value(self):
+        key=self.projection['pipes'][0]['uuid']
+        blank='\u2003'*4096
+        for text,present in ((blank+key.upper()+blank,True),(key+blank,True),
+                ('x-'+key+blank,False),(blank+key+blank+'x',False),
+                ('-----BEGIN-----'+'a'*65536,False),('other,'+blank+key,True)):
+            data=self.base.replace(b'<system/>',('<system><ref>'+text+'</ref></system>').encode())
+            self.assertEqual(key in sqm.persistent_shaper(data)['external_target_references'],present)
+
     def test_scoped_projection_parses_xml_once(self):
         with patch.object(sqm.ET,'fromstring',wraps=sqm.ET.fromstring) as parser:
             digest,projection=sqm.runtime_shaper_scope(self.base,self.binding)

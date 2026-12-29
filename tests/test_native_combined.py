@@ -1097,6 +1097,11 @@ class WarmLoadTests(unittest.TestCase):
                 self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(128,2,1))
                 self.assertEqual(row['paired'],1)
 
+    def test_third_route_interval_checks_live_index(self):
+        from virtual_flow_cost import periodic
+        row=periodic(110,step_ms=1000,fault='third_index')
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(108,2,1))
+
     def test_slow_gateway_change_rejects_poll_before_dispatch(self):
         from virtual_flow_cost import periodic
         row=periodic(230,step_ms=1600,fault='slow_gateway')
@@ -1229,9 +1234,10 @@ class BatchTests(unittest.TestCase):
         lib.asqm_batch_abi.return_value=2
         rates=[155000000,30000000]
         fq=list(ROW*2)
+        queues=list(QUEUE_ROW*2)
         def read(a,b,c,d,r,q,f,*rest):
             r[:]=rates
-            q[:]=QUEUE_ROW*2
+            q[:]=queues
             f[:]=fq
             return 0
         lib.asqm_read_batch=read
@@ -1246,7 +1252,15 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(poll()[0],tuple(rates))
             self.assertEqual(pair[0],(155000000,30000000))
         fq[6]+=1
-        self.assertEqual(poll()[2][1][0],5001)
+        changed=poll()
+        self.assertEqual(changed[2][1][0],5001)
+        self.assertIs(changed[1],pair[1])
+        self.assertIsNot(changed[2],pair[2])
+        queues[7]+=1
+        next_pair=poll()
+        self.assertIs(next_pair[2],changed[2])
+        self.assertEqual(next_pair[1][1][0],queues[7])
+        self.assertEqual(pair[1][1][0],QUEUE_ROW[0])
         rates[0]=0
         with self.assertRaises(ValueError):
             poll()

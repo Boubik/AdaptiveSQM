@@ -656,6 +656,32 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc7 counter cadence
+
+Leave RC40 and its matching reporter running during the existing trial.
+Run the RC6 offline commands below plus
+`python3 -B scripts/virtual_inventory_cost.py` and
+`python3 -B scripts/virtual_probe_cost.py` in the candidate checkout.
+
+The additional six-second tier needs 16 successful load exits, three route
+matches, route age below 15 seconds and remaining primed shaper credit.
+An index change before the fourth match must discard the poll. The absolute
+counter endpoint cap and the established steady-state cadence are unchanged.
+The 450-cycle one-second fixture models 65 netstat calls (RC6 used 66).
+Across 15 fixed intervals the budget is 1,258 calls and 6,735 delivered frames.
+The separate edge matrix retains 12,436 frames.
+
+Every batch still queries both schedulers and both FQ parameter sets.
+A previous projection can only supply an immutable group whose complete
+bytes match this successful read. The separate FQ reader poisons all twelve
+outputs before each call. No write permission or recovery path changes.
+
+Use the matching reporter for the private latency_v1 snapshot group.
+The 72-hour compound simulation with advice writes 69 fewer JSON bytes
+per metrics publication from field names alone. This is a payload estimate,
+not physical disk I/O. Repeat stopped native parity and acceptance checks
+on FreeBSD before any deployment.
+
 ### 1.22.0-rc6 WAN renewal
 
 Keep the running RC40 service and reporter together. Use the matching RC6

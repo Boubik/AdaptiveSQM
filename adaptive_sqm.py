@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc7: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc6"
+VERSION = "1.22.0-rc7"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -817,8 +817,19 @@ def _persistent_shaper_tree(root):
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
         if text and len(text)>=36 and '-' in text:
-            if len(text)<=128 and ',' not in text:
-                candidate=text.strip()
+            if ',' not in text:
+                # Single plugin values can be very large (PEM, base64,
+                # log messages). Only one possible UUID follows the
+                # leading whitespace. Do not copy or regex-scan the blob.
+                if len(text)<=128:
+                    candidate=text.strip()
+                else:
+                    start=_XML_SPACE.match(text).end()
+                    end=start+36
+                    if (end>len(text) or text[start+8]!='-' or
+                            _XML_SPACE.match(text,end).end()!=len(text)):
+                        continue
+                    candidate=text[start:end]
                 if len(candidate)==36:
                     value=candidate.lower()
                     if value in targets:
@@ -3344,6 +3355,8 @@ _WRITES_V1=('sample','operating_resume','recovery_rollback')
 _WRITE_VALUES=itemgetter(*_WRITES_V1)
 _USAGE_V1=('worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds')
 _USAGE_VALUES=itemgetter(*_USAGE_V1)
+_LATENCY_V1=('excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum','probe_replies')
+_LATENCY_VALUES=itemgetter(*_LATENCY_V1)
 _PROBES_V1=('probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed')
 _PROBE_VALUES=itemgetter(*_PROBES_V1)
 _OBS_V1=('full_samples','idle_samples','last_full','low_demand_samples','last_low_demand')
@@ -3374,6 +3387,14 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        if 'latency_v1' not in row:
+            try:
+                packed['latency_v1']=list(_LATENCY_VALUES(row))
+            except KeyError:
+                pass
+            else:
+                for key in _LATENCY_V1:
+                    del packed[key]
         advice=row.get('learned_advice')
         if (type(advice) is dict and len(advice)==3 and 'advice_v1' not in row
                 and type(advice.get('target_kbit')) is list and len(advice['target_kbit'])==2
@@ -3402,7 +3423,10 @@ def pack_command_costs(row):
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or 'usage_v1' in row or 'advice_v1' in row) else row
+        if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or
+                'usage_v1' in row or 'advice_v1' in row or 'latency_v1' in row):
+            return None
+        return row
     values=row['commands_v1']
     if (type(values) is not list or len(values)!=10 or
             'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
@@ -3415,6 +3439,12 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'latency_v1' in row:
+        latency=result.pop('latency_v1')
+        if ('signals_v1' not in row or type(latency) is not list or len(latency)!=5
+                or any(k in row for k in _LATENCY_V1)):
+            return None
+        result.update(zip(_LATENCY_V1,latency,strict=True))
     if 'advice_v1' in row:
         advice=result.pop('advice_v1')
         if ('signals_v1' not in row or type(advice) is not list or len(advice)!=4
