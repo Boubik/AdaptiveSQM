@@ -49,6 +49,23 @@ class CombinedTests(unittest.TestCase):
                 core._revalidate_measurement(anchor,persistent)
             self.assertEqual((parse.call_count,check.call_count,persistent.call_count),(1,3,3))
 
+    def test_measurement_reference_retains_only_the_two_shaping_lines(self):
+        from test_inventory import RULES,QUEUES,SCHED
+        core=combined.sqm
+        rules='00400 allow ip from any to any // private\n'*5000+RULES
+        with (patch.object(core,'_snapshot_listings',return_value=(rules,QUEUES,SCHED)) as listing,
+              patch.object(core,'_check_binding_file'),patch.object(core,'binding_rules',return_value=None),
+              patch.object(core,'IFACE','igc0'),patch.object(core,'_bound_snapshot',return_value=LIVE),
+              patch.object(core,'_shaping_lines',wraps=core._shaping_lines) as scan):
+            _,text,reference=core._measurement_reference(None)
+            self.assertEqual(text,RULES.rstrip())
+            self.assertNotIn('private',repr(reference))
+            scan.assert_called_once_with(rules)
+            for extra in ('700 pipe 12 ip from any to any','// queue 123','777 queue broken'):
+                listing.return_value=(rules+extra,QUEUES,SCHED)
+                with self.assertRaisesRegex(ValueError,'Additional shaping rules'):
+                    core._measurement_reference(None)
+
     def test_shaper_quarantine_keeps_wan_and_requires_new_window(self):
         import native_light as light
         stats=dict(rounds=0,reads=0,checks=0,fallbacks=0,rule_wall_us=0)
@@ -1161,8 +1178,8 @@ class BatchTests(unittest.TestCase):
             saved=reader.local.decoded
             guard.check(LIVE,True)
             self.assertIs(saved,reader.local.decoded)
-            self.assertTrue(saved[0].readonly)
-            self.assertEqual(len(saved[0]),28)
+            self.assertIs(type(saved[0]),bytes)
+            self.assertEqual(len(saved[0]),28*8)
             for values in (params,fq_values):
                 for i in range(len(values)):
                     values[i]^=1

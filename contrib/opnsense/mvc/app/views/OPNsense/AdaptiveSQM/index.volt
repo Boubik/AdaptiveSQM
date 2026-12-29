@@ -156,6 +156,7 @@
         <div class="row">
             <div class="col-md-6" id="asqm-cost-cpu-panel" hidden><div class="asqm-card">
                 <h4>Interval CPU (%)</h4><p>Broker and reaped children, percent of one core. Dashed line marks the 5% test budget.</p>
+                <p class="text-muted" id="asqm-cost-cpu-summary" hidden></p>
                 <svg class="asqm-graph" id="asqm-cost-cpu-chart" viewBox="0 0 720 210" role="img" aria-label="Interval CPU" tabindex="0" aria-describedby="asqm-chart-help asqm-cost-cpu-chart-inspect"></svg>
                 <div id="asqm-cost-cpu-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
@@ -207,6 +208,7 @@
             <div class="col-md-6" id="asqm-cli-total-panel" hidden><div class="asqm-card">
                 <h4>CLI commands per second</h4><p>Total includes ping, route, ipfw, ifconfig and netstat. Gaps indicate incomplete coverage.</p>
                 <p><span style="color:#428bca">■ All CLI</span> · <span style="color:#18a999">■ ping</span></p>
+                <p class="text-muted" id="asqm-cli-total-summary" hidden></p>
                 <svg class="asqm-graph" id="asqm-cli-total-chart" viewBox="0 0 720 210" role="img" aria-label="CLI commands per second" tabindex="0" aria-describedby="asqm-chart-help asqm-cli-total-chart-inspect"></svg>
                 <div id="asqm-cli-total-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
@@ -776,7 +778,30 @@ $(function () {
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
         // Sum measured bytes once per distinct measured bucket. No extrapolation.
-        var releases=new Map();
+        var releases=new Map(), cpuBuckets=[], cliBuckets=[];
+        var commands=["ipfw","route","netstat","ifconfig","ping"], commandTotals=[0,0,0,0,0];
+        var commandSeconds=0;
+        // Duration-weighted percentile of measured bucket averages.
+        // Entries with no reading never contribute time or a zero.
+        function summarize(id,buckets,seconds,unit,detail){
+            var box=$("#asqm-"+id+"-summary"), text="";
+            if(seconds>0){
+                text=fmt(seconds/60)+" measured min";
+                if(buckets.length>=20){
+                    buckets.sort(function(a,b){return a[0]-b[0];});
+                    var cutoff=seconds*0.95, covered=0;
+                    for(var i=0;i<buckets.length;i++){
+                        covered+=buckets[i][1];
+                        if(covered>=cutoff){
+                            text+=" · Time-weighted P95 of averages "+fmt(buckets[i][0])+unit;
+                            break;
+                        }
+                    }
+                }
+                text+=detail;
+            }
+            box.prop("hidden",!text).text(text);
+        }
         var totalBytes=0, measuredSeconds=0, cpuSum=0, cpuSeconds=0, maxPeak=null, aboveBudget=0;
         function payloadMiB(r){
             var v=r.diagnostics && r.diagnostics.resources;
@@ -786,6 +811,19 @@ $(function () {
         }
         rows.forEach(function(r){
             var v=r.diagnostics && r.diagnostics.resources;
+            var a=r.diagnostics && r.diagnostics.activity;
+            if(a && numeric(a.seconds) && a.seconds>0 && a.seconds<=3700 &&
+                    numeric(a.total_calls) && a.total_calls>=0 &&
+                    commands.every(function(k){var n=a[k+"_calls"];return numeric(n) && n>=0;})){
+                var sum=0;
+                commands.forEach(function(k){sum+=a[k+"_calls"];});
+                if(numeric(sum) && Math.abs(sum-a.total_calls)<=1e-9*Math.max(1,sum) &&
+                        Number.isSafeInteger(Math.round(sum*a.seconds))){
+                    commandSeconds+=a.seconds;
+                    cliBuckets.push([a.total_calls,a.seconds]);
+                    commands.forEach(function(k,i){commandTotals[i]+=a[k+"_calls"]*a.seconds;});
+                }
+            }
             if(payloadMiB(r)!==null){
                 if(numeric(v.cpu) && v.cpu>=0){
                     if(rangeName()==="recent" && typeof r.release==="string" &&
@@ -796,6 +834,7 @@ $(function () {
                         group.bytes+=v.payload_bytes;
                         releases.set(r.release,group);
                     }
+                    cpuBuckets.push([v.cpu,v.seconds]);
                     cpuSum+=v.cpu*v.seconds;
                     cpuSeconds+=v.seconds;
                     if(v.cpu>5){aboveBudget+=v.seconds;}
@@ -805,6 +844,12 @@ $(function () {
                 measuredSeconds+=v.seconds;
             }
         });
+        var busiest=Math.max.apply(null,commandTotals);
+        var leaders=commands.filter(function(k,i){return commandTotals[i]===busiest;});
+        summarize("cli-total",cliBuckets,commandSeconds,"/s",busiest>0?
+            " · Most frequent "+leaders.join(" / ")+" ("+fmt(busiest/commandSeconds)+"/s)":"");
+        summarize("cost-cpu",cpuBuckets,cpuSeconds,"%",cpuSeconds>0?
+            " · Above 5% for "+fmt(100*aboveBudget/cpuSeconds)+"% of measured time":"");
         var comparison=[];
         releases.forEach(function(g,version){
             if(g.seconds>=60 && Number.isSafeInteger(g.bytes) && numeric(g.cpu)){

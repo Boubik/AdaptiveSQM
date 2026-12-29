@@ -875,7 +875,7 @@ class ShaperReader:
         # 28 words must match a previously validated immutable projection.
         if self.batch:
             previous=self.local.decoded
-            if previous is not None and previous[0].obj.startswith(block):
+            if previous is not None and previous[0].startswith(block):
                 pair=previous[3]
                 if _pair_only:
                     return pair
@@ -884,7 +884,7 @@ class ShaperReader:
         if not 0<down<2**32 or not 0<up<2**32:
             raise ValueError('Combined shaper observation refused')
         if self.batch:
-            if previous is not None and previous[0].obj.startswith(block[:26*8]):
+            if previous is not None and previous[0].startswith(block[:26*8]):
                 queues,fq=previous[1],previous[2]
             else:
                 left,right=parameters[:7],parameters[7:]
@@ -892,7 +892,7 @@ class ShaperReader:
                 queues=(first,first if left==right else queue_checked(right))
                 fq=_fq_pair(extra[0])
             pair=((down,up),queues,fq)
-            self.local.decoded=(memoryview(bytes(block)).cast("Q"),queues,fq,pair)
+            self.local.decoded=(bytes(block),queues,fq,pair)
             if _pair_only:
                 return pair
             return dict(schema=1,ids=list(ids),bps=[down,up],bandwidth_bits=32),queues,fq

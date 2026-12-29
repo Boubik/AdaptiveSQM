@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc38 — development candidate
+
+- Pass only the two selected shaping lines from the full IPFW inventory to the independent parity parser. Keep full-list validation and reject additional shaping lines. Compare immutable Dummynet batch bytes without retaining a second view.
+- Scan long XML indentation in bounded whitespace blocks. Keep exact field boundaries and external target detection.
+- Coalesce repeat WAN fallback snapshots after two healthy intervals. Move steady heartbeat spacing forward while preserving the original ceiling and wake on loss.
+- Add duration-weighted P95 of measured CPU and command rates, time over the CPU budget and the busiest CLI command to the advanced graphs.
+
 ## 1.21.0-rc37 — development candidate
 
 - Use the existing eight-second reference tier earlier on short verified WAN bursts with fused reads and spare rule coverage. Retain the independent endpoint ceiling.

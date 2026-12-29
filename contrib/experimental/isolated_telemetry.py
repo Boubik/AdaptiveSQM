@@ -391,9 +391,11 @@ class Publisher:
         # Keep the first fallback and every recovery visible immediately.
         # Only repeated low-delay CLI samples can share a bounded view.
         fallback=settled and self.light_stats['state']=='wan' and self.light_stats['fallbacks']>0
-        wake=wake or (self.fallback_samples>=3 and not fallback)
+        wake=wake or (self.fallback_samples>=2 and not fallback)
         self.fallback_samples=min(60,self.fallback_samples+1) if fallback else 0
-        if self.fallback_samples>=3:
+        if self.fallback_samples>=2:
+            # Two healthy repeats suffice. The initial failure is already
+            # published and the exit guard above activates on the same tick.
             # Backoff may last minutes. Retain the independent heartbeat
             # and wake immediately on loss, retry, recovery or a new limit.
             interval=(15 if self.fallback_samples==60 else 12 if self.fallback_samples>=30
@@ -714,9 +716,9 @@ class Publisher:
         # Stable native load uses the same bounded spacing as quiet periods.
         # The supervisor still checks the same 30-second deadline.
         spacing=5
-        if self.stable_view>=5 or self.steady_samples>=6 or max(self.quiet_samples,self.light_samples)==3:
+        if self.stable_view>=5 or self.steady_samples>=4 or max(self.quiet_samples,self.light_samples)==3:
             spacing=15 if self.stable_view>=5 else 12
-        elif self.steady_samples>=4:
+        elif self.steady_samples>=2:
             spacing=6
         elif self.mild_samples>=3:
             spacing=self.mild_spacing()

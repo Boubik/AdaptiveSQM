@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc38 measured windows and native parity
+
+Advanced CPU and command panels show the measured minutes for their own series. With at least 20 eligible buckets, P95 is the lowest bucket average covering at least 95% of measured duration when sorted by value. Short spikes can disappear in long archive buckets. CPU time above budget counts durations of buckets averaging strictly above 5% of one core. The command panel requires all five rates with a matching total and ranks commands by duration-weighted calls. Missing intervals contribute no time. These calculations are local to the page.
+
+Run python3 -B scripts/virtual_inventory_cost.py for synthetic selection, Dummynet and XML costs. Only the second scan of the IPFW listing is shortened. The CLI cadence and kernel reads are unchanged. The native reader still checks a complete 28-word response after every query. A long padding run cannot hide an adjacent non-space character.
+
+The 72-hour offline publisher replay with recoveries produced 15,984 metrics replacements versus 16,200 on rc37, with 3,888 archived minutes and 16,920 heartbeats in each run. This simulated schedule has 432 recoveries. Savings depend on fallback frequency and filesystem behavior. No effect on durable recovery writes is intended.
+
 ### 1.21.0-rc37 live publication and short bursts
 
 Use the matching reporter with the installed version. In the private isolated-metrics.json snapshot, publication.io_v1 holds the field count (9, 11 or 13), the corresponding base and supervisor counters, then five destination byte totals. Older reports with named fields remain readable. The public projection retains named fields. Extra keys, wrong length, mismatched counts or invalid values reject publication. There is no migration of persistent state.

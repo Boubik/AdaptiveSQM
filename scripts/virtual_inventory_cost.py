@@ -48,6 +48,19 @@ def measure():
             raise ValueError('Lost selected rules')
     runs=timeit.repeat(select,number=30,repeat=5,timer=time.process_time)
     result['selected_cli_us']=round(statistics.median(runs)*1e6/30,3)
+    # Include the complete inventory and native grammar pass. No binding
+    # authority, file reads or kernel calls in this selection-only fixture.
+    from test_inventory import RULES,QUEUES,SCHED
+    lines='500 allow ip from any to any // unrelated line\n'*5000+RULES
+    def parity_input():
+        shaping=[]
+        inventory,verified=sqm._inventory_and_snapshot(lines,QUEUES,SCHED,'igc0',
+            ('igc0',)*len(sqm.TARGETS),_capture=shaping)
+        selected=sqm._shaping_lines('\n'.join(shaping))
+        if selected!=RULES.splitlines() or len(native._cli_rule_lines(selected))!=2:
+            raise ValueError('Changed native parity input')
+    runs=timeit.repeat(parity_input,number=5,repeat=5,timer=time.process_time)
+    result['inventory_and_parity_lines_us']=round(statistics.median(runs)*200000,3)
     def hot_read():
         reader.collect((10,20),(100,200),_pair_only=True)
     hot_read()
@@ -77,7 +90,7 @@ def measure():
             raise ValueError('Invalid FQ fixture')
         runs=timeit.repeat(fn,number=5000,repeat=7,timer=time.process_time)
         result[name+'_us']=round(statistics.median(runs)*200,3)
-    for key,text in [('blob','a'*1200000),('list','non-reference,'*85000)]:
+    for key,text in [('blob','a'*1200000),('list','non-reference,'*85000),('indent',' '*100000+Q1)]:
         data=config(extra=f'<plugin>{text}, {Q1}, {P1}</plugin>')
         def check():
             if sqm.persistent_shaper(data)['external_target_references']!=sorted([P1,Q1]):

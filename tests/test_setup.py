@@ -136,6 +136,12 @@ class SetupTests(unittest.TestCase):
         extra='<plugin><value>'+' '*100000+Q1.upper()+'\u2003</value></plugin>'
         self.assertEqual(sqm.persistent_shaper(config(extra=extra))['external_target_references'],[Q1])
 
+    def test_external_uuid_block_boundaries_preserve_nonspace_prefixes(self):
+        for count in (255,256,257,511,512,513,100000):
+            pad='\u2003'*count
+            text=f'not-a-field{pad}{Q1}, {pad}{Q2.upper()} ,x{pad}{P1}, {pad}{P2}y'
+            self.assertEqual(list(sqm._reference_fields(text,uuid_only=True)),[Q2.upper()])
+
     def test_only_the_selected_model_is_excluded_from_external_scan(self):
         data=config(extra=f'<OPNsense><other><TrafficShaper>{P2}</TrafficShaper></other></OPNsense>')
         root=sqm._parse_shaper_config(data)

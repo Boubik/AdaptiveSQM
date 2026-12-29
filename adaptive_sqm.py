@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc37: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc38: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc37"
+VERSION = "1.21.0-rc38"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -309,8 +309,12 @@ def _measurement_reference(persistent_reader):
     rules,queues,sched=_snapshot_listings()
     _check_binding_file()
     selected=binding_rules(BINDING)
-    inventory,verified=_inventory_and_snapshot(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected)
-    return _bound_snapshot(inventory,verified,selected,persistent_reader),rules,(inventory,verified)
+    # The full listing still goes through both grammar and binding checks.
+    # Return only the exact candidate lines to the native parity checker.
+    shaping=[]
+    inventory,verified=_inventory_and_snapshot(rules,queues,sched,IFACE,(IFACE,)*len(TARGETS),selected,
+                                               _capture=shaping)
+    return _bound_snapshot(inventory,verified,selected,persistent_reader),'\n'.join(shaping),(inventory,verified)
 
 
 def _revalidate_measurement(reference,persistent_reader):
@@ -502,7 +506,7 @@ def inventory_from_text(rules, queues, sched, requested, probe_interfaces, selec
     return _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, selected)[0]
 
 
-def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, selected=None):
+def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, selected=None, *, _capture=None):
     """Return a verified snapshot only from this exact native text triplet.
 
     Reuse the result within one observation; no cache across native reads.
@@ -510,6 +514,10 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
     """
     all_rules = []
     lines=_shaping_lines(rules)
+    if _capture is not None:
+        if len(lines)!=2:
+            raise ValueError('Additional shaping rules')
+        _capture.extend(lines)
     for line in lines:
         m = re.match(r'^\s*(\d+)\s+(queue|pipe)\s+(\d+)\b', line)
         if not m:
@@ -663,6 +671,12 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
             # Check nearest non-space character on each side. Walking
             # outward avoids rescanning a long prefix of malformed fields.
             pos=left
+            # Large plugin fields may contain a long indentation run.
+            # Skip only complete whitespace blocks. The last partial
+            # block still has to terminate at a comma or the start.
+            if pos>=256 and text[pos-1].isspace():
+                while pos>=256 and text[pos-256:pos].isspace():
+                    pos-=256
             while pos and text[pos-1].isspace():
                 pos-=1
             if pos and text[pos-1]!=',':

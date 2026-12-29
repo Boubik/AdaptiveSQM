@@ -154,6 +154,23 @@ assert.ok(view.indexOf("Connection history") < view.indexOf('id="asqm-runtime"')
     "primary charts precede technical runtime diagnostics");
 console.log("Native disclosure affordance and no-extra-request tests passed");
 
+const costs38=harness({"adaptivesqm.range":"1440"});
+costs38.nodes.set("asqm-advanced",{open:true});
+const rows38=Array.from({length:20},(_,i)=>{
+    const seconds=i===0?900:60, cpu=i===0?8:1, ipfw=i===0?5:0;
+    return {updated_at:Date.now()/1000-60-900*i,diagnostics:{
+        resources:{seconds,cpu,payload_bytes:100,peak:70},
+        activity:{seconds,ipfw_calls:ipfw,route_calls:1,total_calls:ipfw+1,
+                  ping_calls:0,netstat_calls:0,ifconfig_calls:0}}};
+});
+rows38.push({updated_at:rows38[19].updated_at-900,diagnostics:{
+    activity:{seconds:900,total_calls:800,ipfw_calls:800}}});
+costs38.requests[0].success({status:"ok",overview:{available:false,history_available:true,
+    history_range:"day",history:rows38}});
+costs38.requests[0].complete();
+assert.match(costs38.control("cost-cpu-summary").label,/34.00 measured min.*P95 of averages 8.00%.*44.12%/);
+assert.match(costs38.control("cli-total-summary").label,/34.00 measured min.*P95 of averages 6.00.*ipfw .*2.21/);
+assert.equal(costs38.requests.length,1);
 const dayCosts=harness({"adaptivesqm.range":"1440"});
 dayCosts.nodes.set("asqm-advanced",{open:true});
 const stamp=Date.now()/1000-60;
@@ -163,6 +180,8 @@ dayCosts.requests[0].success({status:"ok",overview:{available:false,history_avai
 dayCosts.requests[0].complete();
 assert.match(dayCosts.control("day-bytes").label,/1.00 MiB over 0.33 measured hours \(3.00 MiB\/h\). Weighted CPU 3.00% over 0.33 h. Buckets averaging above 5% CPU cover 5.00 measured min. Peak RSS 70.00 MiB/);
 assert.equal(dayCosts.control("volume-panel").props.hidden,false);
+assert.equal(dayCosts.control("cli-total-summary").props.hidden,true);
+assert.doesNotMatch(dayCosts.control("cost-cpu-summary").label,/P95/);
 const resourceKey=key=>dayCosts.control("cost-cpu-chart").events.keydown({key,preventDefault(){}});
 resourceKey("End");
 assert.match(dayCosts.control("volume-chart-inspect").label,/Recorded payload: 1 MiB/);

@@ -511,7 +511,7 @@ class PublicationTests(unittest.TestCase):
                            raw_excess_ms=4.,excess_ms=2.)
                 self.publish(row)
                 self.assertLess(self.clock-p.last_metrics,5)
-            self.assertEqual((p.metrics_replacements,p.last_metrics),(4,12.))
+            self.assertEqual((p.metrics_replacements,p.last_metrics),(3,10.))
             if change=='loss':
                 row.update(probe_quality=False,probe_replies_ms=[None,11.,12.])
             elif change=='latency':
@@ -528,6 +528,25 @@ class PublicationTests(unittest.TestCase):
             self.publish(dict(row,sequence=15))
             self.assertEqual((p.last_metrics,p.fallback_samples),(13.1,0),change)
 
+    def test_early_fallback_exit_wakes_on_unhealthy_or_retry(self):
+        for retry in (True,False):
+            self.clock=0.
+            p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+                clock=lambda:self.clock,metrics_interval=2)
+            p.light_stats.update(state='wan',fallbacks=1,retry_attempts=0)
+            for i in range(3):
+                self.clock=float(i)
+                row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
+                self.publish(row)
+            self.assertEqual((p.metrics_replacements,p.fallback_samples),(1,2))
+            self.clock=2.1
+            if retry:
+                p.light_stats['retry_attempts']=1
+            else:
+                row.update(raw_excess_ms=10.)
+            self.publish(dict(row,sequence=4))
+            self.assertEqual((p.last_metrics,p.fallback_samples),(2.1,0))
+
     def test_extended_fallback_only_coalesces_replaceable_metrics(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -539,7 +558,7 @@ class PublicationTests(unittest.TestCase):
             self.publish(row)
             self.assertLess(self.clock-p.last_metrics,15 if i>=60 else 12 if i>=30 else 8)
             self.assertLess(self.clock-p.last_heartbeat,5)
-        self.assertEqual(p.metrics_replacements,12)
+        self.assertEqual(p.metrics_replacements,11)
         p.light_stats.update(state='active',recoveries=1)
         self.clock=119.1
         self.publish(dict(row,sequence=121))
@@ -604,6 +623,21 @@ class PublicationTests(unittest.TestCase):
         p.light_stats.update(state='wan',fallbacks=1)
         self.publish(sample(sequence=10,full_observation=True,probe_replies_ms=[10.,11.,12.]))
         self.assertEqual((p.last_metrics,p.steady_samples),(9.,0))
+
+    def test_steady_heartbeat_resets_spacing_on_loss(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(7):
+            self.clock=float(i)
+            row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
+            self.publish(row)
+            p.progress()
+        self.assertEqual(p.last_heartbeat,0.)
+        self.clock=6.1
+        self.publish(dict(row,sequence=8,probe_replies_ms=[None,11.,12.],probe_quality=False))
+        p.progress()
+        self.assertEqual((p.last_metrics,p.last_heartbeat),(6.1,6.1))
 
     def test_steady_heartbeat_across_slower_samples(self):
         self.clock=0.
