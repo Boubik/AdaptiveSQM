@@ -111,6 +111,13 @@ class SetupTests(unittest.TestCase):
         p=sqm.persistent_shaper(config(transform=lambda s:s.replace('<enabled>1</enabled>','<enabled>0</enabled>',1)))
         self.assertFalse(sqm.setup_plan(p,live())['ready'])
 
+    def test_exact_width_plugin_references(self):
+        uid='abcdefab-1234-4345-8abc-abcdefabcdef'
+        for value,expected in ((uid.upper(),[uid]),(' '+uid+' ',[uid]),
+                               (uid[:35]+',',[]),(' '+uid[1:],[]),('x'*36,[])):
+            data=config(extra=f'<plugin>{value}</plugin>',transform=lambda s:s.replace(Q1,uid))
+            self.assertEqual(sqm.persistent_shaper(data)['external_target_references'],expected)
+
     def test_external_references_without_secret_export(self):
         p=sqm.persistent_shaper(config(extra=f'<filter><rule><shaper1>{Q1}</shaper1><password>not-for-output</password></rule></filter>'))
         self.assertEqual(p['external_target_references'],[Q1])

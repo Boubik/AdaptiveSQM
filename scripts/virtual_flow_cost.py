@@ -234,10 +234,13 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     22<=(kw.get('renew_streak') or 0)<30 and not kw.get('paired_exit')):
                 drift=ValueError('first paired boundary drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='early_exit' else drift)
-            if (fault in ('slow_entry','slow_exit') and
+            if (fault in ('slow_entry','slow_exit','slow_index') and
                     12<=(kw.get('renew_streak') or 0)<16 and not kw.get('paired_exit')):
-                drift=ValueError('slow load drift')
-                adapter.window.shaper.check.side_effect=([None,drift] if fault=='slow_exit' else drift)
+                if fault=='slow_index':
+                    link.index=8
+                else:
+                    drift=ValueError('slow load drift')
+                    adapter.window.shaper.check.side_effect=([None,drift] if fault=='slow_exit' else drift)
             if fault=='dip_shaper' and link.now>120 and link.now%5==0:
                 adapter.window.shaper.check.side_effect=ValueError('dip topology drift')
             if kw.get('renew_streak') and not kw.get('paired_exit'):
@@ -283,7 +286,7 @@ def load_matrix():
         rows.append(dict(step_ms=step,**r))
     totals={k:sum(r[k] for r in rows) for k in
             ('frames','cli_triplets','modeled_netstat','modeled_ifconfig','route_commands')}
-    if (totals['cli_triplets']>667 or totals['modeled_netstat']>1258 or
+    if (totals['cli_triplets']>666 or totals['modeled_netstat']>1257 or
             totals['route_commands']>2103 or totals['modeled_ifconfig']>697 or
             next(r for r in rows if r['step_ms']==1200)['max_cli_gap']>30.001 or rows[0]['modeled_netstat']>65):
         raise ValueError('Load command budget changed')
@@ -310,7 +313,7 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2894 or totals['cli_triplets']>1243 or
+            totals['route_commands']>3672 or totals['modeled_netstat']>2893 or totals['cli_triplets']>1242 or
             by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,

@@ -1129,11 +1129,11 @@ class WarmLoadTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         row=periodic(450,step_ms=2000)
         self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(449,1,0))
-        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,111))
+        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,54,110))
         self.assertEqual((row['observations'],row['route_observations']),(482,876))
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['max_counter_gap'],12)
-        for fault in ('slow_entry','slow_exit'):
+        for fault in ('slow_entry','slow_exit','slow_index'):
             with self.subTest(fault=fault):
                 row=periodic(200,step_ms=2000,fault=fault)
                 self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(198,2,1))

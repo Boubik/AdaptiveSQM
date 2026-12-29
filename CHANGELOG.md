@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc9 — development candidate
+
+- Permit a scheduled slow-load renewal after twelve uninterrupted exits with four route matches and an independently renewed shaper pair. Test interface drift as well as both shaper edges.
+- Check exact two-flow Dummynet tails together and avoid a repeated type check following eight flows. Keep ordered fallback decoding for mixed objects.
+- Filter exact-width plugin references before normalizing UUIDs. Cover case, whitespace, truncated fields and unrelated plugin values.
+- Reach the existing 26-second supervisor refresh tier after 30 minutes of healthy continuous operation. Retain the watchdog, terminal writes and stall reset.
+
 ## 1.22.0-rc8 — development candidate
 
 - Pair a required netstat observation with new indexed native reads after a short dip. Consume the last two mixed shaper reads only with recent route and topology evidence. Keep independent entry and exit checks.

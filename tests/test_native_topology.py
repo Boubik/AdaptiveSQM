@@ -243,7 +243,7 @@ class TopologyTests(unittest.TestCase):
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
             # Force an exact tail before a second inventory object.
-            for n in (4,8,16,24,40,48,56,64,68):
+            for n in (2,4,6,8,10,16,18,24,40,48,56,64,66,68):
                 tail=[flow]*n
                 combined(dump(3,a+tail+b),dump(2,[fs(100,10)]+tail+[fs(200,20)]),0)
                 combined(dump(3,a+tail+[link(20),sch(20,name=b'X'*16),children(200)]),loaded,-1)

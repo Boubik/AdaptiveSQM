@@ -79,7 +79,8 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.run_monitor(tick,count=None),0)
         gaps=[b-a for a,b in zip(times,times[1:])]
         self.assertEqual(max(gaps),26)
-        self.assertTrue(all(b-a<=25 for a,b in zip(times,times[1:]) if b<3600))
+        self.assertIn(26,[b-a for a,b in zip(times,times[1:]) if 1800<=a<2100])
+        self.assertTrue(all(b-a<=25 for a,b in zip(times,times[1:]) if b<1800))
         self.assertTrue(all(b-a<=20 for a,b in zip(times,times[1:]) if a>=3816))
         self.assertTrue(all(b-a<=24 for a,b in zip(times,times[1:]) if b<900))
         self.assertEqual(gaps[-3:],[20,20,20])

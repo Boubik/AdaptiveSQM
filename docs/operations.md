@@ -656,6 +656,21 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc9 sustained load and supervisor status
+
+The scheduled long-window threshold is now 12 successful exits with four
+route matches. The full CLI entry remains compulsory and the existing
+reference deadline and read count still apply. The two-second simulation
+over 450 cycles retains 449 frames and 482 shaper observations. CLI shaper
+triplets change from 55 to 54 and modeled netstat calls from 111 to 110.
+The one-second case is unchanged. Use the same offline commands as rc8.
+
+Continuous isolated operation reaches the 26-second status interval at
+30 healthy minutes instead of one hour. This only changes early status
+refreshes. Progress checks, the 30-second freshness limit, terminal state
+and recovery persistence are unchanged. Keep the current RC40 trial
+running separately until stopped-service validation on FreeBSD.
+
 ### 1.22.0-rc8 load transitions and publication
 
 Run these offline comparisons from the source directory without touching a running service.

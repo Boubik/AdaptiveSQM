@@ -238,18 +238,13 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 goto tail2;
             }
             off+=8*stride;
-            /* The next complete header may be a queue/scheduler.
-             * Leave it intact for full validation by the caller. */
-            if (len-off>=sizeof(struct dn_id) &&
-                buf[off+offsetof(struct dn_id,type)]!=DN_FLOW) {
-                *offset=off;
-                return 0;
-            }
+            /* The shared tail checks the next object exactly once. */
         }
 tail4:
         /* A verified eight-flow prefix may stop exactly at the next
          * scheduler. Do not fetch three more strides from its body. */
-        if (len-off>=sizeof(struct dn_id) && buf[off+offsetof(struct dn_id,type)]!=DN_FLOW) {
+        if (off==len || (len-off>=sizeof(struct dn_id) &&
+            buf[off+offsetof(struct dn_id,type)]!=DN_FLOW)) {
             *offset=off;
             return 0;
         }
@@ -267,6 +262,12 @@ tail2:
             uint32_t a,b;
             memcpy(&a,buf+off,sizeof(a));
             memcpy(&b,buf+off+stride,sizeof(b));
+            /* End the common two-flow tail with one masked comparison.
+             * Mixed tails still require ordered prefix validation. */
+            if (len-off==2*stride && !(((a^expected)|(b^expected))&mask)) {
+                *offset=len;
+                return 0;
+            }
             /* Consume the verified prefix once. A queue or scheduler
              * after an odd run belongs to the outer decoder. */
             if ((a^expected)&mask) {

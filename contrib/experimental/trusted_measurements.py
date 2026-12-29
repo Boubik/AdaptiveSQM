@@ -810,7 +810,7 @@ class Collector:
             # second comparison at the next load entry. Never use the
             # tentative light counter as the busy endpoint.
             elif (self.periodic_cli is True and self.verified_counters is None and
-                    ((renew>=15 and adapter.window.long_window) or
+                    ((renew>=12 and adapter.window.long_window) or
                      (native_boundary and native is adapter and fast_entry and not self.native_tail
                       and previous_bracketed and not refresh and counters is not None
                       and .5<=gap<=2.5 and adapter.window.mixed_matches==3

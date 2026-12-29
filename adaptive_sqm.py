@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc8: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc9: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc8"
+VERSION = "1.22.0-rc9"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -816,7 +816,20 @@ def _persistent_shaper_tree(root):
         # UUIDs have hyphens and exactly 36 characters. Avoid splitting and
         # lowercasing unrelated large plugin values, certificates and blobs.
         text=node.text
-        if text and len(text)>=36 and '-' in text:
+        # At exactly UUID width neither trimming nor splitting can
+        # produce a different 36-character candidate. Avoid allocating
+        # lowercase copies for unrelated fixed-width plugin values.
+        if not text or (width:=len(text))<36:
+            continue
+        if width==36:
+            if text[8]=='-' and text[13]=='-' and text[18]=='-' and text[23]=='-':
+                value=text.lower()
+                if value in targets:
+                    external.add(value)
+                    if len(external)==len(targets):
+                        break
+            continue
+        if '-' in text:
             if ',' not in text:
                 # Single plugin values can be very large (PEM, base64,
                 # log messages). Only one possible UUID follows the
