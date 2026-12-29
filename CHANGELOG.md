@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc36 — development candidate
+
+- Encode chart data in batches of 32 points. Discard earlier batches on a late projection failure and keep live metrics independent.
+- Allow a checked third WAN comparison to reuse the interface spelling with fresh native equality and a recent reference. No extra authority for rate changes.
+- Group paired transport recovery times by phase. Compare all five external commands alongside the original three, and reject ambiguous JSON comparison inputs.
+
 ## 1.21.0-rc35 — development candidate
 
 - Pair a mandatory indexed counter check with fresh native reads after the first qualifying mixed reference. Preserve route checks and hard expiry.

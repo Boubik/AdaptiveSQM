@@ -245,6 +245,30 @@ class CombinedTests(unittest.TestCase):
             window.observe(None,**hot)
             self.assertEqual(ref.call_count,20)
 
+    def test_third_address_comparison_requires_recent_route(self):
+        import native_light as light
+        for age,count,route,force,retry,expected in (
+                (12.99,11,30.,False,None,0),(13,0,30.,False,None,1),
+                (5,12,30.,False,None,1),(-1,0,30.,False,None,1),
+                (5,0,29.,False,None,1),(5,0,None,False,None,1),
+                (5,0,36.,False,None,1),(5,0,31.,True,None,1),
+                (5,0,31.,False,Mock(stage='pending'),1)):
+            a=Mock(native_address=True,route_index=7,address_anchor=(7,ADDRESSES,'old'),
+                   sparse=True,route_matches=2,address_at=30.,address_count=count,
+                   route_reference=route,force_parity=force,window=Mock(primed=True),
+                   recovery=retry,stats=None)
+            a.counter.clock.return_value=30+age
+            with (patch.object(light.sqm,'wan_interface_observation',return_value='new') as cli,
+                  patch.object(light,'cli_addresses',return_value=ADDRESSES)):
+                result=light.Light.address_observation(a,True,(7,ADDRESSES))
+                self.assertEqual(cli.call_count,expected)
+                self.assertEqual(result,'new' if expected else 'old')
+                if not expected:
+                    self.assertEqual((a.address_at,a.address_count),(30.,12))
+                    a.address_count=0
+                    with self.assertRaises(ValueError):
+                        light.Light.address_observation(a,True,(8,ADDRESSES))
+
     def test_fourth_address_comparison_has_no_sliding_credit(self):
         import native_light as light
         for age,used,force,expected in ((14.99,28,False,0),(15,0,False,1),

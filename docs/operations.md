@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc36 history memory and soak review
+
+The overview CLI validates all history before emitting JSON. Each encoded batch holds up to 32 projected points. On a synthetic 720-point month, peak traced Python allocations dropped from 4,899,313 to 2,789,481 bytes with a 1,425,984-byte response. This measures neither process RSS nor disk writes. Consumers must ignore JSON object key order.
+
+In sparse mode the third route comparison may share the verified WAN spelling for less than 13 seconds and fewer than 12 previous uses. It requires a matching native observation, a primed shaper window and a route reference at or after the address reference. Forced checks and recovery bypass this shortcut. Sharing does not extend the reference lifetime. In the 29-case offline edge matrix, modeled ifconfig calls fell from 1212 to 1207. Route commands (3687), ipfw triplets (1249), modeled netstat calls (3025) and controller frames (12436) were unchanged.
+
+For matched watches inspect all_command_impact alongside command_impact. A drop in ipfw, route and netstat can coincide with a larger increase in ping and ifconfig. The cost verdict now accounts for both totals. Missing breakdowns stay unknown. Compare UTF-8 reports without duplicate keys or nonfinite numbers. The fallback_history.transport_phase_timing field uses the phase at fallback onset and excludes ambiguous durations. These summaries confer no service or shaper permissions.
+
 ### 1.21.0-rc35 recent version comparison
 
 The advanced two-hour view groups measured recent rows by validated release label. It displays two to four groups with at least one measured minute each. CPU is weighted by measured seconds. MiB/h counts broker payload only. Missing observations carry no weight. Multiple sessions of the same version are combined. Archive buckets lack reliable release attribution. Compare like traffic mixes before drawing performance conclusions.

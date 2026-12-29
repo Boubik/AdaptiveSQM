@@ -211,7 +211,11 @@ def project(row):
                 profile=row.get('profile') if isinstance(row.get('profile'),str) and row['profile'] in sqm.PROFILES else None,
                 mode=row.get('mode') if row.get('mode') in ('apply_service','observe') else None)
 
-def overview(state=STATE,range_name='recent'):
+def _encode(data):
+    return json.dumps(data,allow_nan=False,separators=(',',':'))
+
+
+def overview(state=STATE,range_name='recent',*,_chunks=None):
     if range_name not in ('recent','live') and range_name not in sqm.ARCHIVE_RANGES:
         raise ValueError('Unknown overview range')
     sample=sqm.load_metrics(state,display_only=True)
@@ -259,15 +263,34 @@ def overview(state=STATE,range_name='recent'):
                     re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?',version)):
                 point['release']=version
             history.append(point)
-        result['history']=history
+            if _chunks is not None and len(history)==32:
+                _chunks.append(_encode(history)[1:-1])
+                history.clear()
+        if _chunks is None:
+            result['history']=history
+        elif history:
+            _chunks.append(_encode(history)[1:-1])
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        if _chunks is not None:
+            _chunks.clear()
         result['history_available']=False
     return result
 
 def main():
     if len(sys.argv)>2 or (len(sys.argv)==2 and sys.argv[1]!='live' and sys.argv[1] not in sqm.ARCHIVE_RANGES):
         return 2
-    print(json.dumps(overview(range_name=sys.argv[1] if len(sys.argv)==2 else 'recent'),allow_nan=False,separators=(',',':')))
+    # Keep one bounded projected batch at a time. Finish validation
+    # and encoding before sending any bytes to configd.
+    chunks=[]
+    data=overview(range_name=sys.argv[1] if len(sys.argv)==2 else 'recent',_chunks=chunks)
+    del data['history']
+    header=_encode(data)
+    sys.stdout.write(header[:-1]+',"history":[')
+    for i,chunk in enumerate(chunks):
+        if i:
+            sys.stdout.write(',')
+        sys.stdout.write(chunk)
+    sys.stdout.write(']}\n')
     return 0
 
 if __name__=='__main__':

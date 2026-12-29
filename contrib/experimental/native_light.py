@@ -450,13 +450,16 @@ class Light:
         if warm:
             age=now-self.address_at
             reference=not 0<=age<30 or self.address_count>=59
-        elif (verify and self.sparse and self.route_matches==3 and not self.force_parity and
+        elif (verify and self.sparse and self.route_matches in (2,3) and not self.force_parity and
               self.address_at is not None and self.address_anchor is not None and
               self.window is not None and self.window.primed is True and
               self.window.reference is not None and self.window.shaper is not None and
               (self.recovery is None or self.recovery.stage is None) and
-              0<=now-self.address_at<15 and self.address_count<29):
-            # A fourth route comparison may use the pinned spelling after
+              0<=now-self.address_at<15 and self.address_count<29 and
+              (self.route_matches==3 or (self.address_count<12 and
+               0<=now-self.address_at<13 and self.route_reference is not None and
+               self.address_at<=self.route_reference<=now))):
+            # An early third or fourth comparison may use the pinned spelling after
             # fresh binary equality. Do not refresh address age or count.
             reference=False
         self.address_count=min(60,self.address_count+1)

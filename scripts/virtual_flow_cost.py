@@ -261,7 +261,7 @@ def edge_matrix():
     """Deterministic counts only, one fresh adapter per traffic pattern."""
     patterns=[(1000,p) for p in (0,5,6,7,9,10,11,12,13,14,15,16,19,23,29,30,31,34,40,52,60,90,100)]
     patterns.extend((ms,0) for ms in (1050,1100,1200,1500,1700,2000))
-    keys=('cli_triplets','route_commands','observations','route_observations','frames','fallbacks','modeled_netstat')
+    keys=('cli_triplets','route_commands','observations','route_observations','frames','fallbacks','modeled_netstat','modeled_ifconfig')
     rows=[]
     # RC26 gaps between CLI calls include time spent in other modes.
     # These are replay regressions, never runtime freshness permissions.

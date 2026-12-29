@@ -7,6 +7,31 @@ import overview
 import adaptive_sqm as sqm
 
 class OverviewTests(unittest.TestCase):
+    def test_encoded_batches_are_complete_or_discarded(self):
+        import contextlib
+        import io
+        rows=[dict(updated_at=i,traffic_mbps=[i,0]) for i in reversed(range(65))]
+        rows.append(dict(updated_at=32,traffic_mbps=[0.25,1]))
+        original=overview.project
+        def fail(row):
+            if row['updated_at']==63:
+                raise ValueError('invalid late point')
+            return original(row)
+        def run():
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(overview.main(),0)
+                return json.loads(out.getvalue())
+        with (patch.object(sqm,'load_metrics',return_value=None),
+              patch.object(overview,'supervisor_status',return_value=None),
+              patch.object(sqm,'availability_summary',return_value=None),
+              patch.object(sqm,'read_archive',return_value=rows),
+              patch.object(overview.sys,'argv',['overview.py','month'])):
+            expected=overview.overview(range_name='month')
+            self.assertEqual(len(expected['history']),65)
+            self.assertEqual(run(),expected)
+            with patch.object(overview,'project',side_effect=fail):
+                self.assertEqual(run(),dict(expected,history_available=False,history=[]))
+
     def test_optional_native_issue_is_live_only_and_allowlisted(self):
         for issue in ('native_shared_routes','secret'):
             row=dict(limit_mbps=[185.9,38.1],native_issue=issue)

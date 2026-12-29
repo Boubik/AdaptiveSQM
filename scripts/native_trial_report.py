@@ -212,6 +212,7 @@ def fallback_summary(events):
     # Group only unambiguous recovery intervals by sanitized transport kind.
     transport_start=None
     transport_durations={}
+    phase_durations={}
     last_transport=None
     durations={}
     last_pair={}
@@ -244,6 +245,7 @@ def fallback_summary(events):
             last_pair[reason]=dict(seconds=round(seconds,3),recovered_at=safe['ts'])
             if reason=='transport' and origin is not None:
                 transport_durations.setdefault(origin['kind'],[]).append(seconds)
+                phase_durations.setdefault(origin['phase'],[]).append(seconds)
                 last_transport=dict(origin,**last_pair[reason])
             continue
         # A second start without an end makes the original interval ambiguous.
@@ -265,6 +267,8 @@ def fallback_summary(events):
     return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,
                 last_paired_transport=last_transport,transport_timing=by_kind,
                 transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
+                transport_phase_timing={k:intervals(phase_durations.get(k,[]),n)
+                                        for k,n in phases.items()},
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
                 scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 
@@ -1694,6 +1698,15 @@ def compare_watches(first,second):
                                                    for name,k in zip(focus,keys)},
                       savings_percent=round(100*(old-new)/old,3) if old else None,
                       increased=[name for name,k in zip(focus,keys) if b[k]>a[k]])
+    # Keep the original three-command view for existing consumers.
+    # A shift back to ping or ifconfig must count in the overall verdict.
+    overall=dict(comparable=comparable,reason=impact['reason'])
+    if comparable:
+        deltas={name:round(a[name+'_calls_per_1000_samples']-
+                           b[name+'_calls_per_1000_samples'],3) for name in COMMANDS}
+        overall.update(avoided_per_1000=round(sum(deltas.values()),3),
+                       avoided_by_command_per_1000=deltas,
+                       increased=[name for name in COMMANDS if deltas[name]<0])
     resources=dict(scope='Per 1000 samples, before minus after. Payload and OS block counts are not physical disk bytes.')
     for source,label,factor in (
             ('cpu_ms_per_sample','cpu_seconds',1),
@@ -1709,12 +1722,12 @@ def compare_watches(first,second):
     if not review and comparable and all(resources[k] is not None for k in
                                          ('cpu_seconds','broker_payload_kib','output_blocks')):
         gains=(resources['cpu_seconds'],resources['broker_payload_kib'],
-               resources['output_blocks'],impact['avoided_per_1000'])
+               resources['output_blocks'],impact['avoided_per_1000'],overall['avoided_per_1000'])
         outcome=('unchanged' if not any(gains) else 'lower_cost' if min(gains)>=0
                  else 'higher_cost' if max(gains)<=0 else 'tradeoff')
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         cost_outcome=outcome,
-        command_impact=impact,resource_impact=resources,
+        command_impact=impact,all_command_impact=overall,resource_impact=resources,
         savings_percent=savings,
         workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,
         versions=[r['installed_version'] for r in (first,second)],
@@ -1725,22 +1738,37 @@ def compare_watches(first,second):
         note='After minus before. Traffic mixes may differ. Only shared metrics have deltas.')
 
 
+def _comparison_object(pairs):
+    result=dict(pairs)
+    if len(result)!=len(pairs):
+        raise ValueError('Duplicate comparison field')
+    return result
+
+
+def _comparison_number(token):
+    number=float(token)
+    if not math.isfinite(number):
+        raise ValueError('Nonfinite comparison number')
+    return number
+
+
 def compare_stream(stream,*,watches=False):
+    decoder=json.JSONDecoder(object_pairs_hook=_comparison_object,
+                             parse_constant=_comparison_number,parse_float=_comparison_number)
     if watches:
         data=stream.read(131073)
         if len(data)>131072:
             raise ValueError('Oversize watch input')
         text=data.decode('utf-8').strip()
-        decoder=json.JSONDecoder()
         before,end=decoder.raw_decode(text)
-        after=json.loads(text[end:].lstrip())
+        after=decoder.decode(text[end:].lstrip())
         return compare_watches(before,after)
     rows=[]
     for _ in range(2):
         data=stream.readline(65537)
         if not data or len(data)>65536:
             raise ValueError('Expected two bounded compact reports')
-        rows.append(json.loads(data))
+        rows.append(decoder.decode(data.decode('utf-8')))
     if stream.read(1):
         raise ValueError('Unexpected trailing input')
     return compare_intervals(*rows)

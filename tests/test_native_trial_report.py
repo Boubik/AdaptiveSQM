@@ -901,6 +901,9 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(pair['last_paired_transport'],dict(kind='descriptor',phase='probe',
             started_at=row['ts'],recovered_at=end['ts'],seconds=49))
         self.assertEqual(pair['transport_timing']['descriptor']['total_seconds'],49)
+        self.assertEqual(pair['transport_phase_timing']['probe']['total_seconds'],49)
+        self.assertEqual(stats['transport_phase_timing']['unspecified']['unpaired'],2)
+        self.assertIsNone(out['transport_phase_timing']['probe']['total_seconds'])
         self.assertNotIn('private',str(pair))
         self.assertEqual(stats['last_paired_recovery'],dict(transport=dict(seconds=49,recovered_at=end['ts'])))
         self.assertEqual(out['last_paired_recovery'],{})
@@ -935,6 +938,13 @@ class TrialReportTests(unittest.TestCase):
                                        output_blocks_per_1000_samples=100)
         self.assertEqual(trial.compare_watches(old,new)['cost_outcome'],'lower_cost')
         self.assertEqual(trial.compare_watches(old,old)['cost_outcome'],'unchanged')
+        # Combined small increases can reverse a win even below per-command thresholds.
+        counts=dict(old['watch_costs']['command_calls_per_1000_samples'],ipfw=590,ping=20)
+        shift=trial.compare_watches(old,dict(old,watch_costs=dict(old['watch_costs'],
+                                    command_calls_per_1000_samples=counts)))
+        self.assertEqual(shift['cost_outcome'],'tradeoff')
+        self.assertEqual(shift['all_command_impact']['avoided_per_1000'],-10)
+        self.assertEqual(shift['all_command_impact']['increased'],['ping'])
         new['watch_costs']['broker_bytes_per_sample']=513
         self.assertEqual(trial.compare_watches(old,new)['cost_outcome'],'tradeoff')
         self.assertIsNone(impact(report('1.20.0-rc26',0,0,0),new)['savings_percent'])
@@ -951,6 +961,11 @@ class TrialReportTests(unittest.TestCase):
         b=dict(a,installed_commit='b'*40,installed_version='1.20.0-rc2',cpu_percent_one_core=3.,
                watch_costs=dict(broker_payload_mib_per_hour=4.5))
         stream=io.BytesIO((json.dumps(a,indent=2)+'\n'+json.dumps(b)).encode())
+        for bad in ('{"x":0,"x":1}','NaN','1e9999','Infinity'):
+            for watches in (True,False):
+                raw=(json.dumps(a)+'\n'+json.dumps(b)[:-1]+',"extra":'+bad+'}').encode()
+                with self.assertRaisesRegex(ValueError,'comparison'):
+                    trial.compare_stream(io.BytesIO(raw),watches=watches)
         result=trial.compare_stream(stream,watches=True)
         self.assertEqual(result['delta']['cpu_percent_one_core'],-1.)
         self.assertNotIn('broker_payload_mib_per_hour',result['delta'])
