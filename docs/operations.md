@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc39 native checks and archive memory
+
+Run `python3 -B scripts/virtual_flow_cost.py --edge-matrix` offline. Across 29 synthetic cases of 450 cycles, modeled netstat calls fall from 3,025 to 3,013. The five-cycle burst accounts for all 12 saved calls. The 3,687 route commands, 13,326 route observations, 12,436 controller frames and zero fallbacks match rc38. The ten-second counter deadline, forced CLI checks and route verification remain in effect. These counts do not measure appliance CPU.
+
+The dashboard processes each validated archive day before opening the next one. It buffers encoded output until all days succeed. A bad later day invalidates the entire history response and leaves live metrics independent. There is no archive format migration.
+
+The report field `fallback_history.transport_by_phase_kind` groups paired recovery seconds and unpaired starts by sanitized phase and kind. Missing detail is unspecified. The bounded log tail may span sessions and does not establish WAN downtime.
+
+XML prefix reuse still compares each byte under the descriptor checks. Temporary suffix reads are capped at one quarter of the file (minimum allowance 48 KiB, maximum 384 KiB). The early revision filter can only reject. Acceptance still requires parsing both documents.
+
 ### 1.21.0-rc38 measured windows and native parity
 
 Advanced CPU and command panels show the measured minutes for their own series. With at least 20 eligible buckets, P95 is the lowest bucket average covering at least 95% of measured duration when sorted by value. Short spikes can disappear in long archive buckets. CPU time above budget counts durations of buckets averaging strictly above 5% of one core. The command panel requires all five rates with a matching total and ranks commands by duration-weighted calls. Missing intervals contribute no time. These calculations are local to the page.

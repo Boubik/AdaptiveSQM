@@ -346,7 +346,12 @@ static int
 scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     const uint32_t queues[2],uint64_t rates[2])
 {
-    if (header(buf,len,DN_SCH)!=0)
+    /* Both selected groups require a LINK, SCH and one child. At the
+     * exact minimum size there is no room for any other record. Keep
+     * the same field checks as for an occupied scheduler. */
+    const size_t pair_size=sizeof(struct dn_id)+2*(sizeof(struct dn_link)+
+        sizeof(struct dn_sch)+sizeof(struct dn_id)+sizeof(uint32_t));
+    if (len<pair_size || header(buf,len,DN_SCH)!=0)
         return -1;
     /* Zero bandwidth is invalid, so each nonzero slot also marks a
      * selected link. A link can only be followed by a new link or EOF
@@ -376,12 +381,14 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                     return -1;
                 off+=sizeof(link);
                 if (selected_tail(buf,len,&off,current,queues[i])!=0 ||
-                    flow_run(buf,len,&off)!=0)
+                    (len!=pair_size && flow_run(buf,len,&off)!=0))
                     return -1;
                 found[i]=link.bandwidth;
                 phase=3;
                 continue;
             }
+            if (len==pair_size)
+                return -1;
             profile_seen=internal_seen=0;
             phase=1;
             break;
@@ -496,12 +503,13 @@ static int
 queue_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
     const uint32_t queues[2],int64_t *parameters)
 {
-    if (header(buf,len,DN_FS)!=0)
+    const size_t pair_size=sizeof(struct dn_id)+2*sizeof(struct dn_fs);
+    if (len<pair_size || header(buf,len,DN_FS)!=0)
         return -1;
     unsigned seen=0;
     /* Both selected queues are required. At exactly two record widths
      * no flow or unrelated record could be part of a valid response. */
-    if (len==sizeof(struct dn_id)+2*sizeof(struct dn_fs)) {
+    if (len==pair_size) {
         const unsigned char *first=buf+sizeof(struct dn_id);
         if (queue_record(first,ids,queues,parameters,&seen)!=0 ||
             queue_record(first+sizeof(struct dn_fs),ids,queues,parameters,&seen)!=0)

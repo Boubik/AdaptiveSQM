@@ -43,7 +43,7 @@ class SystemIdentityTests(unittest.TestCase):
             path=Path(directory)/'cfg'
             opened=s.os.fdopen
             for chunks,index,trim in ((20,19,0),(20,19,2),(20,16,0),(20,16,2),
-                                      (64,56,0),(64,56,2)):
+                                      (32,24,0),(32,24,2),(64,56,0),(64,56,2)):
                 old=b'x'*(chunks*chunk+123)
                 offset=index*chunk
                 changed=old[:offset]+b'y'+old[offset+1:-1]+b'z'
@@ -374,7 +374,8 @@ class SystemIdentityTests(unittest.TestCase):
         rich=before.replace(b'<system/>',b''.join(b'<tag%d/>'%i for i in range(12000)))
         masked=s.revision_neutral(rich)
         self.assertEqual(masked,rich[:rich.index(b'<time>')]+rich[rich.index(b'</revision>'):])
-        self.assertFalse(s.revision_only_change(rich,rich.replace(b'tag11999',b'tag11998')))
+        with patch.object(s,'_revision_span',side_effect=AssertionError):
+            self.assertFalse(s.revision_only_change(rich,rich.replace(b'tag11999',b'tag11998')))
         big=before.replace(b'<system/>',b'<system>'+b'a'*300000+b'</system>')
         with patch.object(s,'_revision_span',side_effect=AssertionError):
             for token in (b'system',b'rule'):

@@ -245,27 +245,35 @@ def overview(state=STATE,range_name='recent',*,_chunks=None):
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['availability_history']=None
     try:
-        rows=sqm.read_history(state,120) if range_name=='recent' else sqm.read_archive(state,range_name)
-        # Preserve raw records in storage/diagnostics; only chart projection
-        # selects the latest physical row for each exact timestamp.
-        latest={row['updated_at']:row for row in rows}
-        del rows
-        # Release each raw window while building its compact chart point.
         history=[]
-        for stamp in sorted(latest):
-            raw=latest.pop(stamp)
-            point=project(raw)
-            # Archive buckets may mix versions. Never label them with
-            # the last writer or infer a missing historical version.
-            version=raw.get('version')
-            if (range_name=='recent' and point['diagnostics']['resources'] and
-                    type(version) is str and len(version)<=32 and
-                    re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?',version)):
-                point['release']=version
-            history.append(point)
-            if _chunks is not None and len(history)==32:
-                _chunks.append(_encode(history)[1:-1])
-                history.clear()
+        def consume(rows):
+            # Preserve raw records in storage/diagnostics; only chart projection
+            # selects the latest physical row for each exact timestamp.
+            latest={row['updated_at']:row for row in rows}
+            del rows
+            # Release each raw window while building its compact chart point.
+            for stamp in sorted(latest):
+                raw=latest.pop(stamp)
+                point=project(raw)
+                # Archive buckets may mix versions. Never label them with
+                # the last writer or infer a missing historical version.
+                version=raw.get('version')
+                if (range_name=='recent' and point['diagnostics']['resources'] and
+                        type(version) is str and len(version)<=32 and
+                        re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?',version)):
+                    point['release']=version
+                history.append(point)
+                if _chunks is not None and len(history)==32:
+                    _chunks.append(_encode(history)[1:-1])
+                    history.clear()
+        if range_name=='recent':
+            consume(sqm.read_history(state,120))
+        elif _chunks is None:
+            consume(sqm.read_archive(state,range_name))
+        else:
+            for day in sqm.archive_days(state,range_name):
+                consume(day)
+                del day
         if _chunks is None:
             result['history']=history
         elif history:

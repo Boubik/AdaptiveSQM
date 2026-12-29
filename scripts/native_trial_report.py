@@ -213,6 +213,7 @@ def fallback_summary(events):
     transport_start=None
     transport_durations={}
     phase_durations={}
+    breakdown={}
     last_transport=None
     durations={}
     last_pair={}
@@ -246,6 +247,7 @@ def fallback_summary(events):
             if reason=='transport' and origin is not None:
                 transport_durations.setdefault(origin['kind'],[]).append(seconds)
                 phase_durations.setdefault(origin['phase'],[]).append(seconds)
+                breakdown[origin['phase']][origin['kind']][1].append(seconds)
                 last_transport=dict(origin,**last_pair[reason])
             continue
         # A second start without an end makes the original interval ambiguous.
@@ -256,6 +258,7 @@ def fallback_summary(events):
             transports[kind]=transports.get(kind,0)+1
             phase=safe.get('transport_phase','unspecified')
             phases[phase]=phases.get(phase,0)+1
+            breakdown.setdefault(phase,{}).setdefault(kind,[0,[]])[0]+=1
             transport_start=(dict(kind=kind,phase=phase,started_at=safe['ts'])
                              if pending[reason] is not None else None)
     def intervals(samples,count):
@@ -266,6 +269,8 @@ def fallback_summary(events):
     by_kind={k:intervals(transport_durations.get(k,[]),n) for k,n in transports.items()}
     return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,
                 last_paired_transport=last_transport,transport_timing=by_kind,
+                transport_by_phase_kind={phase:{kind:intervals(times,count)
+                    for kind,(count,times) in kinds.items()} for phase,kinds in breakdown.items()},
                 transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 transport_phase_timing={k:intervals(phase_durations.get(k,[]),n)
                                         for k,n in phases.items()},

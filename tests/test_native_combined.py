@@ -125,6 +125,16 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
 
+    def test_counter_pair_cannot_truncate_the_minimum(self):
+        import native_light as light
+        for minimum,values in (((1,2),(2,)),((1,),(2,2)),((1,2),(2,2,2)),((1,2),(2,1))):
+            a=Mock(closed=False,load_enabled=True,validate=False,force_parity=False,stats=None)
+            a.counter.read.return_value=values
+            a.counter.last_bracketed=False
+            a.counter.failure=None
+            self.assertIsNone(light.Light.read(a,minimum,verify=True))
+            a.disable.assert_called_once_with('counter','counter')
+
     def test_short_burst_counter_spacing_needs_two_rule_reads(self):
         import native_light as light
         class Fused:
@@ -1034,6 +1044,13 @@ class WarmLoadTests(unittest.TestCase):
             self.assertEqual(row['cli_triplets'],triplets)
             self.assertEqual(row['modeled_netstat'],counters)
             self.assertEqual(row['route_commands'],routes)
+
+    def test_five_cycle_burst_reference_cost(self):
+        from virtual_flow_cost import periodic
+        row=periodic(450,pulse=5)
+        self.assertEqual(row['fallbacks'],0)
+        self.assertLessEqual(row['modeled_netstat'],175)
+        self.assertLessEqual(row['max_cli_gap'],30)
 
     def test_seven_cycle_bursts_and_counter_handoff(self):
         from virtual_flow_cost import periodic,warm_cost

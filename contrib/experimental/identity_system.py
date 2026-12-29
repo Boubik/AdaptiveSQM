@@ -126,12 +126,9 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
                     # bounded suffix. Early changes still use a single read
                     # to avoid allocating a second large copy of the file.
                     tail=remaining-len(block)
-                    # Beyond the original single chunk, allow a suffix
-                    # of at most 25% of the file, capped at 192 KiB.
-                    # Larger configurations can reuse a verified prefix
-                    # with up to 1/8 of the document left (384 KiB cap).
-                    suffix_limit=max(chunk,min(4*chunk,st.st_size//4),
-                                     min(8*chunk,st.st_size//8))
+                    # A verified prefix saves a second pass even for
+                    # medium files. Keep the existing 384 KiB upper bound.
+                    suffix_limit=max(chunk,min(8*chunk,st.st_size//4))
                     if offset and tail<=suffix_limit:
                         suffix=stream.read(tail+1)
                         if len(suffix)!=tail:
@@ -365,7 +362,7 @@ def revision_only_change(before,after):
         # A literal tag in a comment can only expand this outer bound.
         # This is a rejection filter only. Never infer XML identity here.
         left=right=-1
-        if type(before) is bytes and 262144<=len(before)<=LIMIT:
+        if type(before) is bytes and 65536<=len(before)<=LIMIT:
             left=before.find(b'<revision>')
             right=before.rfind(b'</revision>')
             outer=memoryview(before)

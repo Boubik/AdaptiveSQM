@@ -756,8 +756,8 @@ class Light:
                 elif continuous and 0<=age<25:
                     budget=8
                 elif (self.route_matches==4 and self.load_count>=2 and
-                      self.load_streak>=4 and 0<=age<27 and self.bounded_routes() is True):
-                    # Start conservatively after a burst. Leave the final
+                      self.load_streak>=3 and 0<=age<27 and self.bounded_routes() is True):
+                    # Three completed exits and two load reads. Leave the final
                     # three seconds for a fresh independent reference.
                     # With a fused entry and two remaining rule reads
                     # the short burst can use the existing eight-second
@@ -985,7 +985,10 @@ class Light:
                 self.validate=True
                 if self.stats is not None:
                     self.stats['checks']+=1
-            if any(a<b for a,b in zip(values,minimum)):
+            # Require both directions. zip silently accepted short rows.
+            down,up=values
+            floor_down,floor_up=minimum
+            if down<floor_down or up<floor_up:
                 raise ValueError('Counter below verified endpoint')
             return values
         except ERRORS:

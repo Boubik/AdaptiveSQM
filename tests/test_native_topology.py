@@ -144,6 +144,12 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
+            # Equal byte length alone cannot establish identity or shape.
+            combined(dump(3,a+group(30,300)),good_q,-1)
+            combined(good_s,dump(2,[fs(100,10),fs(300,30)]),-1)
+            for cut in (1,4,8):
+                combined(dump(3,a+b[:2]+[b[-1][:-cut]]),good_q,-1)
+                combined(good_s,dump(2,[fs(100,10),fs(200,20)[:-cut]]),-1)
             # Both selected tails must validate every header in
             # either order, including when a single field is damaged.
             internal=fs(300,10)

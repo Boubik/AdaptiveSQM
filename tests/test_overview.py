@@ -25,12 +25,27 @@ class OverviewTests(unittest.TestCase):
               patch.object(overview,'supervisor_status',return_value=None),
               patch.object(sqm,'availability_summary',return_value=None),
               patch.object(sqm,'read_archive',return_value=rows),
+              patch.object(sqm,'archive_days',return_value=[rows]),
               patch.object(overview.sys,'argv',['overview.py','month'])):
             expected=overview.overview(range_name='month')
             self.assertEqual(len(expected['history']),65)
             self.assertEqual(run(),expected)
             with patch.object(overview,'project',side_effect=fail):
                 self.assertEqual(run(),dict(expected,history_available=False,history=[]))
+
+    def test_archive_day_batches_fail_closed_after_late_corruption(self):
+        def days(*args):
+            for start in (0,24,48):
+                yield [dict(updated_at=i,traffic_mbps=[i,0]) for i in range(start,start+24)]
+            raise ValueError('bad final archive')
+        with (patch.object(sqm,'archive_days',side_effect=days),
+              patch.object(sqm,'load_metrics',return_value=None),
+              patch.object(overview,'supervisor_status',return_value=None),
+              patch.object(sqm,'availability_summary',return_value=None)):
+            chunks=[]
+            data=overview.overview(range_name='month',_chunks=chunks)
+            self.assertFalse(data['history_available'])
+            self.assertEqual(chunks,[])
 
     def test_optional_native_issue_is_live_only_and_allowlisted(self):
         for issue in ('native_shared_routes','secret'):

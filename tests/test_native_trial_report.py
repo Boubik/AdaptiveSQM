@@ -900,6 +900,9 @@ class TrialReportTests(unittest.TestCase):
         pair=trial.fallback_summary([dict(row,transport_kind='descriptor',transport_phase='probe',detail='private'),end])
         self.assertEqual(pair['last_paired_transport'],dict(kind='descriptor',phase='probe',
             started_at=row['ts'],recovered_at=end['ts'],seconds=49))
+        self.assertEqual(pair['transport_by_phase_kind']['probe']['descriptor'],
+                         dict(paired=1,unpaired=0,total_seconds=49,longest_seconds=49))
+        self.assertEqual(stats['transport_by_phase_kind']['unspecified']['unspecified']['unpaired'],2)
         self.assertEqual(pair['transport_timing']['descriptor']['total_seconds'],49)
         self.assertEqual(pair['transport_phase_timing']['probe']['total_seconds'],49)
         self.assertEqual(stats['transport_phase_timing']['unspecified']['unpaired'],2)

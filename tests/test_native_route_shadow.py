@@ -170,6 +170,13 @@ class RouteShadowTests(unittest.TestCase):
                 self.assertEqual(index.value,99 if mode else 7)
                 self.assertEqual(list(flags),[99 if mode else 1]*3)
                 self.assertEqual(bytes(gateways),bytes([99]*12) if mode else targets)
+            for i,j in ((0,4),(0,8),(4,8)):
+                duplicate=bytearray(targets)
+                duplicate[j:j+4]=targets[i:i+4]
+                handle.fixture_batch(0)
+                self.assertEqual(batch(bytes(duplicate),ctypes.byref(index),flags,gateways),-1)
+                self.assertEqual(handle.fixture_counts(),0)
+                self.assertEqual((index.value,bytes(flags),bytes(gateways)),(99,b'c'*3,b'c'*12))
             decode=handle.fixture_decode
             decode.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_int32,ctypes.c_int32,
                 ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint8),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc38: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc39: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc38"
+VERSION = "1.21.0-rc39"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2919,18 +2919,25 @@ def _append_archive_day(state,day,observations):
     _atomic_json_bytes(path,data,durable=True)
 
 
-def read_archive(state,range_name,now=None):
+def archive_days(state,range_name,now=None):
     if range_name not in ARCHIVE_RANGES:
         raise ValueError('Unknown history range')
     duration,step=ARCHIVE_RANGES[range_name]
     now=time.time() if now is None else now
     start=now-duration
-    rows=[]
     for day in range(max(0,int(start//86400)),int(now//86400)+1):
         doc=archive_document(archive_path(state,day),day)
-        rows.extend(row for row in doc['tiers'][str(step)] if start<=row['updated_at']<=now)
-        del doc  # release the unselected tier before decoding another day
-    return rows
+        # archive_document verifies strictly increasing buckets and day
+        # membership. No timestamp can recur in a later validated day.
+        selected=[row for row in doc['tiers'][str(step)] if start<=row['updated_at']<=now]
+        del doc
+        if selected:
+            yield selected
+        del selected
+
+
+def read_archive(state,range_name,now=None):
+    return list(chain.from_iterable(archive_days(state,range_name,now)))
 
 
 class MetricsPublisher:

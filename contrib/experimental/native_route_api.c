@@ -318,7 +318,11 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
     uint32_t selected = 0;
     uint8_t flags[3];
     unsigned char addresses[12];
-    if (!targets || !index || !has || !gateways)
+    /* Mirror the three-distinct-target contract at the native boundary,
+     * before opening a socket or changing any output slot. */
+    if (!targets || !index || !has || !gateways ||
+        !memcmp(targets,targets+4,4) || !memcmp(targets,targets+8,4) ||
+        !memcmp(targets+4,targets+8,4))
         return -1;
     struct route_query query;
     prepare_query(&query);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc39 — development candidate
+
+- Reject undersized Dummynet pairs and skip flow scanning at the exact minimum pair width. Keep both identity checks, independent FQ parameters and staged output.
+- Reject duplicate IPv4 targets before opening the native routing socket. Require two complete counter directions. Use the existing short-burst counter tier after three successful exits on a verified WAN.
+- Decode dashboard archive days incrementally and discard pending chart output on any late failure. Reject unrelated changes in medium XML documents earlier and reuse verified prefixes on more same-size reads.
+- Break down transport fallback timing by both phase and kind.
+
 ## 1.21.0-rc38 — development candidate
 
 - Pass only the two selected shaping lines from the full IPFW inventory to the independent parity parser. Keep full-list validation and reject additional shaping lines. Compare immutable Dummynet batch bytes without retaining a second view.
