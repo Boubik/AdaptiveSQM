@@ -242,6 +242,7 @@
             <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history" tabindex="0" aria-describedby="asqm-chart-help asqm-loss-chart-inspect"></svg><div id="asqm-loss-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
             <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history" tabindex="0" aria-describedby="asqm-chart-help asqm-variation-chart-inspect"></svg><div id="asqm-variation-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
         </div>
+        <p id="asqm-release-costs" class="text-muted" hidden></p>
         <p id="asqm-day-bytes" class="text-muted" hidden></p>
         <p id="asqm-advanced-empty" class="text-muted" hidden>No advanced measurements in this range. Earlier samples may not include these metrics.</p>
         <div class="table-responsive asqm-scroll">
@@ -775,6 +776,7 @@ $(function () {
         if(!advancedOpen()){return;}
         var body = $("#asqm-history").empty();
         // Sum measured bytes once per distinct measured bucket. No extrapolation.
+        var releases=new Map();
         var totalBytes=0, measuredSeconds=0, cpuSum=0, cpuSeconds=0, maxPeak=null, aboveBudget=0;
         function payloadMiB(r){
             var v=r.diagnostics && r.diagnostics.resources;
@@ -786,6 +788,14 @@ $(function () {
             var v=r.diagnostics && r.diagnostics.resources;
             if(payloadMiB(r)!==null){
                 if(numeric(v.cpu) && v.cpu>=0){
+                    if(rangeName()==="recent" && typeof r.release==="string" &&
+                            /^[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?$/.test(r.release)){
+                        var group=releases.get(r.release) || {seconds:0,bytes:0,cpu:0};
+                        group.seconds+=v.seconds;
+                        group.cpu+=v.cpu*v.seconds;
+                        group.bytes+=v.payload_bytes;
+                        releases.set(r.release,group);
+                    }
                     cpuSum+=v.cpu*v.seconds;
                     cpuSeconds+=v.seconds;
                     if(v.cpu>5){aboveBudget+=v.seconds;}
@@ -795,6 +805,16 @@ $(function () {
                 measuredSeconds+=v.seconds;
             }
         });
+        var comparison=[];
+        releases.forEach(function(g,version){
+            if(g.seconds>=60 && Number.isSafeInteger(g.bytes) && numeric(g.cpu)){
+                comparison.push(version+" · "+fmt(g.seconds/60)+" min · CPU "+fmt(g.cpu/g.seconds)+
+                    "% · "+fmt(g.bytes*3600/1048576/g.seconds)+" MiB/h");
+            }
+        });
+        var compare=comparison.length>=2 && comparison.length<=4;
+        $("#asqm-release-costs").prop("hidden",!compare).text(compare?
+            "Recent measured windows by version (broker payload, workloads may differ) — "+comparison.join(" | "):"");
         var showDay=measuredSeconds>0 && Number.isSafeInteger(totalBytes);
         $("#asqm-day-bytes").prop("hidden",!showDay).text(showDay?
             "Broker JSON + history in selected buckets: "+fmt(totalBytes/1048576)+" MiB over "+

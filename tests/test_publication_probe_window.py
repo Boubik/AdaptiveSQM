@@ -42,5 +42,15 @@ class PublicationProbeWindowTests(unittest.TestCase):
                 win.add(bad)
             self.assertEqual(win.summary(),before)
 
+    def test_equal_edges_still_advance_loss_history(self):
+        ref=sqm.ProbeTelemetry()
+        win=PublicationProbeWindow()
+        for row in ([(8.,10.,11.)]*250+[(None,None,None)]*130+
+                    [(10.,None,11.),(8.,None,11.)]*150+[(9.,10.,11.)]*130):
+            ref.add(dict(zip(sqm.TARGETS,row)))
+            win.add(row)
+            self.assertEqual(win.summary(),ref.summary())
+            self.assertEqual(len(win._ordered),sum(map(len,win._edges)))
+
     def test_benchmark_digest(self):
         self.assertTrue(fixture.run()['match'])

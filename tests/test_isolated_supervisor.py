@@ -78,7 +78,9 @@ class MonitorTests(unittest.TestCase):
         with patch.object(supervise,'isolated_heartbeat',side_effect=stamp):
             self.assertEqual(self.run_monitor(tick,count=None),0)
         gaps=[b-a for a,b in zip(times,times[1:])]
-        self.assertEqual(max(gaps),25)
+        self.assertEqual(max(gaps),26)
+        self.assertTrue(all(b-a<=25 for a,b in zip(times,times[1:]) if b<3600))
+        self.assertTrue(all(b-a<=20 for a,b in zip(times,times[1:]) if a>=3816))
         self.assertTrue(all(b-a<=24 for a,b in zip(times,times[1:]) if b<900))
         self.assertEqual(gaps[-3:],[20,20,20])
 

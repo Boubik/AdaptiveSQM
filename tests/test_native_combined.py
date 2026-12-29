@@ -655,12 +655,15 @@ class CombinedTests(unittest.TestCase):
 
     def test_quiet_burst_cost_and_index_fault(self):
         from virtual_flow_cost import periodic
-        for pulse,routes,counters,frames in ((20,129,113,524),(40,141,105,525)):
+        for pulse,routes,counters,frames in ((20,129,113,524),(40,141,104,525)):
             r=periodic(550,pulse=pulse)
             self.assertEqual((r['frames'],r['fallbacks']),(frames,0))
             self.assertLessEqual(r['route_commands'],routes)
             self.assertLessEqual(r['modeled_netstat'],counters)
             self.assertLessEqual(r['max_cli_gap'],30.)
+        for fault in ('first_index','first_exit'):
+            r=periodic(160,pulse=40,fault=fault)
+            self.assertEqual((r['fallbacks'],r['discarded'],r['frames']),(1,3,157))
         for fault in ('second_index','second_exit'):
             r=periodic(160,pulse=20,fault=fault)
             self.assertEqual(r['fallbacks'],1)

@@ -120,7 +120,9 @@ class EchoTests(unittest.TestCase):
             for mode,error,sends in ((10,echo.errno.EINTR,3),(11,echo.errno.EINTR,0),
                                      (12,0,3),(13,echo.errno.EINTR,3),(14,echo.errno.EIO,0),
                                      (15,echo.errno.EBADF,3),(16,echo.errno.ECONNRESET,3),
-                                     (17,echo.errno.EIO,3)):
+                                     (17,echo.errno.EIO,3),(20,echo.errno.EHOSTUNREACH,3),
+                                     (21,echo.errno.EIO,3),(22,echo.errno.EIO,3),
+                                     (23,echo.errno.EMSGSIZE,3),(24,echo.errno.EIO,3)):
                 status,result=run(mode)
                 self.assertEqual((status,result[:2],result[3:]),(error,[sends,0],[-1]*3),mode)
                 self.assertLessEqual(api.fixture_polls(),4)

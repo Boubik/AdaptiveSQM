@@ -174,6 +174,17 @@ assert.match(dayCosts.control("volume-chart-inspect").label,/Recorded payload: �
 resourceKey("Escape");
 assert.equal(dayCosts.control("volume-chart-inspect").label,"");
 assert.equal(dayCosts.requests.length,1);
+const versions=harness();
+versions.nodes.set("asqm-advanced",{open:true});
+const measured=(age,release,seconds,cpu,payload_bytes)=>({updated_at:stamp-age,release,
+    diagnostics:{resources:{seconds,cpu,payload_bytes}}});
+versions.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    measured(240,"1.21.0-rc25",120,1,1048576),measured(120,"1.21.0-rc25",60,4,0),
+    measured(60,"<script>",60,3,1024),measured(0,"1.21.0-rc35",60,0,0)]}});
+versions.requests[0].complete();
+assert.match(versions.control("release-costs").label,/rc25 · 3.00 min · CPU 2.00% · 20.00 MiB.h.*rc35 · 1.00 min · CPU 0.00% · 0.00 MiB.h/);
+assert.ok(!versions.control("release-costs").label.includes("script>"));
+assert.equal(dayCosts.control("release-costs").props.hidden,true);
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;

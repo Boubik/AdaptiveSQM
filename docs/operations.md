@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc35 recent version comparison
+
+The advanced two-hour view groups measured recent rows by validated release label. It displays two to four groups with at least one measured minute each. CPU is weighted by measured seconds. MiB/h counts broker payload only. Missing observations carry no weight. Multiple sessions of the same version are combined. Archive buckets lack reliable release attribution. Compare like traffic mixes before drawing performance conclusions.
+
+After an hour of healthy uninterrupted isolated supervision the normal status refresh can take 26 s (4 s nominal headroom to the unchanged 30 s freshness check). Stalled progress resets the tier. A long scheduler stall can still invalidate status. This affects neither the journal nor the independent heartbeat.
+
+The first qualifying mixed follow-up now pairs an indexed CLI counter with native endpoints when the previous check is 8–12 s old. All four route comparisons and both shaper boundaries are still required. Offline edge matrix RC34 to RC35 reduced modeled netstat from 3027 to 3025 with the same 12436 frames, 3687 route commands and 1249 CLI shaper triplets. Use `python3 -B scripts/virtual_flow_cost.py --edge-matrix` and `python3 -B scripts/virtual_publication_soak.py --hours 72 --recoveries` for offline regression checks. Simulated pause notices exercise publication only. Test real reloads, timing and transport on FreeBSD separately.
+
 ### 1.21.0-rc34 quiet checks and probe history
 
 The quiet route path may defer the 27-second reference to 30 seconds only on a warmed, lightly used mixed window with aligned comparison timestamps. Native lookups continue. A second mixed epoch can schedule an indexed counter reference between direct reads. Index changes and exit faults still invalidate evidence. No new write authority or changes to recovery policy.
@@ -928,7 +936,7 @@ consecutive load rounds when the long window has been earned. A bad
 index, counter or shaper result still discards the observation.
 
 After one hour of uninterrupted healthy progress, continuous isolated
-supervision publishes ordinary status every 25 seconds. A stall clears
+supervision publishes ordinary status every 26 seconds. A stall clears
 the accumulated healthy time. Heartbeat polling, terminal events and
 recovery writes retain their prior deadlines.
 

@@ -66,6 +66,15 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual(r['history'][0]['updated_at'],1)
             read.assert_called_once_with(overview.STATE,120)
 
+    def test_release_labels_only_on_measured_recent_windows(self):
+        rows=[dict(updated_at=i,version=v,resource_window=[60000,123,456,789,0,0,0])
+              for i,v in enumerate(('1.21.0-rc25','1.21.0','1.21.0-rcX','<script>',42,'1.2.3\n'))]
+        rows.append(dict(updated_at=6,version='1.21.0'))
+        with patch.object(sqm,'load_metrics',return_value=None),patch.object(sqm,'read_history',return_value=rows),patch.object(sqm,'read_archive',return_value=rows):
+            self.assertEqual([r.get('release') for r in overview.overview()['history']],
+                             ['1.21.0-rc25','1.21.0',None,None,None,None,None])
+            self.assertFalse(any('release' in r for r in overview.overview(range_name='day')['history']))
+
     def test_history_failure_is_explicit(self):
         with patch.object(sqm,'load_metrics',return_value=dict(updated_at=1)),patch.object(sqm,'read_history',side_effect=OSError('bad')):
             r=overview.overview()

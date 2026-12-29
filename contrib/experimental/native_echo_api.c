@@ -147,8 +147,17 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
                 return EBADF;
             if (slots[i].revents & POLLHUP)
                 return ECONNRESET;
-            if (slots[i].revents & POLLERR)
+            if (slots[i].revents & POLLERR) {
+                /* A pending socket error is consumed once. Always retire
+                 * this round, including on an empty or malformed result.
+                 * Only actual send/recv ENOBUFS may trigger buffer policy. */
+                int error = 0;
+                socklen_t len = sizeof(error);
+                if (getsockopt(fds[i], SOL_SOCKET, SO_ERROR, &error, &len) == 0 &&
+                    len == sizeof(error) && error > 0 && error != ENOBUFS)
+                    return error;
                 return EIO;
+            }
         }
         unsigned base = cursor;
         ++empty;

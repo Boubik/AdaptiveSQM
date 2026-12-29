@@ -54,7 +54,7 @@ static int fake_poll(struct pollfd *p,nfds_t n,int ms)
     }
     if (scenario==15) p[2].revents=POLLNVAL;
     if (scenario==16) p[2].revents=POLLHUP;
-    if (scenario==17) p[2].revents=POLLERR;
+    if (scenario==17 || scenario>=20) p[2].revents=POLLERR;
     return scenario==4 && polls>1 ? 1:3;
 }
 static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
@@ -81,5 +81,16 @@ static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
 #define clock_gettime fake_clock
 #define send fake_send
 #define recv fake_recv
+static int fake_error(int fd,int level,int opt,void *value,socklen_t *len)
+{
+    if (fd!=12 || level!=SOL_SOCKET || opt!=SO_ERROR || *len!=sizeof(int))
+        return -1;
+    *(int *)value=scenario==20 ? EHOSTUNREACH : scenario==21 ? ENOBUFS :
+                  scenario==22 ? ECONNREFUSED : scenario==23 ? EMSGSIZE : 0;
+    if (scenario==22) *len=1;
+    if (scenario==24) { errno=ENOBUFS; return -1; }
+    return 0;
+}
+#define getsockopt fake_error
 #define poll fake_poll
 #include "../../contrib/experimental/native_echo_api.c"

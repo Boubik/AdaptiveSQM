@@ -2,6 +2,7 @@
 """Fixed read-only configd entry point; never accepts request parameters."""
 import json
 import math
+import re
 import os
 import time
 import sys
@@ -246,7 +247,19 @@ def overview(state=STATE,range_name='recent'):
         latest={row['updated_at']:row for row in rows}
         del rows
         # Release each raw window while building its compact chart point.
-        result['history']=[project(latest.pop(stamp)) for stamp in sorted(latest)]
+        history=[]
+        for stamp in sorted(latest):
+            raw=latest.pop(stamp)
+            point=project(raw)
+            # Archive buckets may mix versions. Never label them with
+            # the last writer or infer a missing historical version.
+            version=raw.get('version')
+            if (range_name=='recent' and point['diagnostics']['resources'] and
+                    type(version) is str and len(version)<=32 and
+                    re.fullmatch(r'[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?',version)):
+                point['release']=version
+            history.append(point)
+        result['history']=history
     except (OSError,ValueError,TypeError,KeyError,OverflowError,RecursionError):
         result['history_available']=False
     return result

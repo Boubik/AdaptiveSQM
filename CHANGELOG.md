@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc35 — development candidate
+
+- Pair a mandatory indexed counter check with fresh native reads after the first qualifying mixed reference. Preserve route checks and hard expiry.
+- Read SO_ERROR on a native echo poll error. Fail the entire round even if the kernel reports no specific cause. Keep buffer recovery limited to direct transport I/O.
+- Avoid redundant median updates for identical entering and leaving probe differences. Reduce routine supervisor status replacements after an hour of continuous progress.
+- Compare CPU and broker JSON/history payload rates by version in the advanced recent view using measured durations.
+
 ## 1.21.0-rc34 — development candidate
 
 - Align quiet route comparisons within the original 30-second ceiling and reuse the indexed counter comparison schedule on a verified follow-up. Keep fresh native observations and discard failed boundaries.

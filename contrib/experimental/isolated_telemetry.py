@@ -66,16 +66,22 @@ class PublicationProbeWindow:
     def _add_checked(self,replies):
         # Publisher already validated the triplet through Projector.
         row=tuple(replies)
+        edge=self.differences(self._last,row) if self._last is not None else None
+        expired=None
         if len(self._rows)==120:
             self._missing-=self._rows.popleft()
-            for delta in self._edges.popleft():
-                i=bisect_left(self._ordered,delta)
-                if i==len(self._ordered) or self._ordered[i]!=delta:
-                    raise ValueError('Probe variation window inconsistent')
-                self._ordered.pop(i)
-        if self._last is not None:
-            edge=self.differences(self._last,row)
+            expired=self._edges.popleft()
+        if edge is not None:
             self._edges.append(edge)
+        # Identical incoming and expired differences leave the median
+        # multiset unchanged. Still advance loss masks and edge ordering.
+        if expired!=edge:
+            if expired:
+                for delta in expired:
+                    i=bisect_left(self._ordered,delta)
+                    if i==len(self._ordered) or self._ordered[i]!=delta:
+                        raise ValueError('Probe variation window inconsistent')
+                    self._ordered.pop(i)
             for delta in edge:
                 insort(self._ordered,delta)
         self._last=row
