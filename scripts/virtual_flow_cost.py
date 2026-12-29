@@ -258,7 +258,7 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                 drift=ValueError('first paired boundary drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='early_exit' else drift)
             if (fault in ('slow_entry','slow_exit','slow_index') and
-                    12<=(kw.get('renew_streak') or 0)<16 and not kw.get('paired_exit')):
+                    11<=(kw.get('renew_streak') or 0)<16 and not kw.get('paired_exit')):
                 if fault=='slow_index':
                     link.index=8
                 else:
@@ -336,8 +336,8 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2893 or totals['cli_triplets']>1242 or
-            by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
+            totals['route_commands']>3672 or totals['modeled_netstat']>2892 or totals['cli_triplets']>1242 or
+            by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2459):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,
                 totals=totals,by_step_ms=by_step)

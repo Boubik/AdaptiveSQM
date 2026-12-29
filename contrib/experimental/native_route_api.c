@@ -120,9 +120,9 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
         !(h.rtm_addrs & RTA_DST) || !(h.rtm_addrs & RTA_IFP))
         return -1;
     size_t off = sizeof(h);
-    for (unsigned i=0, bits=(unsigned)h.rtm_addrs; bits; ++i,bits>>=1) {
-        if (!(bits & 1u))
-            continue;
+    /* Sockaddrs are packed in ascending slot order, with absent slots omitted. */
+    for (unsigned bits=(unsigned)h.rtm_addrs; bits; bits &= bits-1u) {
+        const unsigned slot = bits & (0u-bits);
         if (len - off < 2)
             return -1;
         size_t n = buf[off];
@@ -130,10 +130,10 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
         size_t aligned = n ? (n + sizeof(long)-1) & ~(sizeof(long)-1) : sizeof(long);
         if (aligned > len-off || (n && n < 2))
             return -1;
-        if (i == RTAX_DST) {
+        if (slot == RTA_DST) {
             if (family != AF_INET || n < offsetof(struct sockaddr_in, sin_addr)+4)
                 return -1;
-        } else if (i == RTAX_IFP) {
+        } else if (slot == RTA_IFP) {
             struct sockaddr_dl dl = {0};
             size_t base = offsetof(struct sockaddr_dl, sdl_data);
             if (family != AF_LINK || n < base)
@@ -144,7 +144,7 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
                 base + dl.sdl_nlen + dl.sdl_alen + dl.sdl_slen > n)
                 return -1;
             const unsigned char *label=buf+off+base;
-            if (memchr(label,0,dl.sdl_nlen))
+            if ((!name || !name->length) && memchr(label,0,dl.sdl_nlen))
                 return -1;
             if (name) {
                 if (!name->length) {
@@ -155,7 +155,7 @@ decode(const unsigned char *buf, size_t len, int32_t pid, int32_t seq,
                     return -1;
             }
             ifindex = dl.sdl_index;
-        } else if (i == RTAX_GATEWAY && (h.rtm_flags & RTF_GATEWAY)) {
+        } else if (slot == RTA_GATEWAY && (h.rtm_flags & RTF_GATEWAY)) {
             if (family != AF_INET || n < offsetof(struct sockaddr_in, sin_addr)+4)
                 return -1; /* IPv6 and link-layer gateways not yet supported */
             memcpy(gw, buf+off+offsetof(struct sockaddr_in, sin_addr), 4);
@@ -287,10 +287,10 @@ open_route(void)
     return socket(PF_ROUTE, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 }
 
-static void
+static int
 close_route(int fd)
 {
-    close(fd);
+    return close(fd);
 }
 #endif
 
@@ -298,14 +298,23 @@ EXPORT int
 asqm_route_lookup(const unsigned char target[4], uint32_t *index,
     uint8_t *has_gateway, unsigned char gateway[4])
 {
+    if (!target || !index || !has_gateway || !gateway)
+        return -1;
     struct route_query query;
     prepare_query(&query);
     int fd = open_route();
     if (fd < 0)
         return -1;
-    int result = lookup_fd(fd, &query, target, index, has_gateway, gateway,NULL);
-    close_route(fd);
-    return result;
+    uint32_t selected;
+    uint8_t flag;
+    unsigned char address[4];
+    int result = lookup_fd(fd, &query, target, &selected, &flag, address, NULL);
+    if (close_route(fd) != 0 || result != 0)
+        return -1;
+    *index = selected;
+    *has_gateway = flag;
+    memcpy(gateway, address, sizeof(address));
+    return 0;
 }
 
 /* One short-lived socket per observation boundary, never across samples.
@@ -340,7 +349,8 @@ asqm_route_batch(const unsigned char targets[12], uint32_t *index,
         }
         selected = current;
     }
-    close_route(fd);
+    if (close_route(fd) != 0)
+        return -1;
     *index = selected;
     memcpy(has, flags, sizeof(flags));
     memcpy(gateways, addresses, sizeof(addresses));

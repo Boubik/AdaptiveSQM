@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc10"
+VERSION = "1.22.0-rc11"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3366,6 +3366,8 @@ _COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
 _COMMAND_VALUES=itemgetter(*_COMMAND_V1)
 _WRITES_V1=('sample','operating_resume','recovery_rollback')
 _WRITE_VALUES=itemgetter(*_WRITES_V1)
+_RATES_V1=('limit_mbps','traffic_mbps')
+_RATES_VALUES=itemgetter(*_RATES_V1)
 _PROGRESS_V1=('samples_total','writes_total','independently_confirmed_gains')
 _PROGRESS_VALUES=itemgetter(*_PROGRESS_V1)
 _USAGE_V1=('worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds')
@@ -3402,6 +3404,9 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        if 'rates_v1' not in row and 'limit_mbps' in row and 'traffic_mbps' in row:
+            packed['rates_v1']=list(_RATES_VALUES(row))
+            del packed['limit_mbps'],packed['traffic_mbps']
         if 'progress_v1' not in row:
             try:
                 packed['progress_v1']=list(_PROGRESS_VALUES(row))
@@ -3446,7 +3451,7 @@ def pack_command_costs(row):
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        if type(row) is dict and ('signals_v1' in row or 'progress_v1' in row or 'totals_v1' in row or
+        if type(row) is dict and ('signals_v1' in row or 'rates_v1' in row or 'progress_v1' in row or 'totals_v1' in row or
                 'usage_v1' in row or 'advice_v1' in row or 'latency_v1' in row):
             return None
         return row
@@ -3462,6 +3467,12 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'rates_v1' in row:
+        rates=result.pop('rates_v1')
+        if ('signals_v1' not in row or type(rates) is not list or len(rates)!=2
+                or 'limit_mbps' in row or 'traffic_mbps' in row):
+            return None
+        result['limit_mbps'],result['traffic_mbps']=rates
     if 'progress_v1' in row:
         progress=result.pop('progress_v1')
         if ('signals_v1' not in row or type(progress) is not list or len(progress)!=3

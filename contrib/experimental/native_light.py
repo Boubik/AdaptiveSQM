@@ -913,9 +913,9 @@ class Light:
             streak=renew_streak or self.load_streak
             # A scheduled CLI renewal can start the long tier earlier
             # after uninterrupted load. Never grant reads to an old epoch.
-            # At 12 exits the fourth comparison must already have
+            # At 11 exits the fourth comparison must already have
             # succeeded. Only the scheduled pair may start this tier.
-            continuous=streak>=60 or (streak>=12 and self.native_address and
+            continuous=streak>=60 or (streak>=11 and self.native_address and
                     (renew_streak or self.window.long_window) and self.bounded_routes() is True)
             extended=self.sparse and self.native_address and (streak>=16 or continuous)
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,

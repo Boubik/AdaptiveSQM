@@ -665,7 +665,7 @@ class Collector:
                 # before sixteen exits. Carry only the successful count
                 # through a fresh paired poll on a fully qualified WAN.
                 if (adapter.load_streak>=16 or
-                        (12<=adapter.load_streak<16 and self.periodic_cli is True and
+                        (11<=adapter.load_streak<16 and self.periodic_cli is True and
                          self.verified_counters is None and adapter.native_address and
                          adapter.bounded_routes() is True and adapter.renewable_shaper() and
                          adapter.echo is not None and adapter.ip is not None and
@@ -810,7 +810,7 @@ class Collector:
             # second comparison at the next load entry. Never use the
             # tentative light counter as the busy endpoint.
             elif (self.periodic_cli is True and self.verified_counters is None and
-                    ((renew>=12 and adapter.window.long_window) or
+                    ((renew>=11 and adapter.window.long_window) or
                      (native_boundary and native is adapter and fast_entry and not self.native_tail
                       and previous_bracketed and not refresh and counters is not None
                       and .5<=gap<=2.5 and adapter.window.mixed_matches==3
@@ -822,14 +822,15 @@ class Collector:
                       adapter.window is not None and (adapter.window.mixed_matches==3 or
                       (adapter.window.mixed_matches in (1,2) and fresh and
                        adapter.counter.last_parity_at is not None and
-                       8<=start-adapter.counter.last_parity_at<=12)) and
+                       4<=start-adapter.counter.last_parity_at<=12)) and
                       adapter.anchored_shaper() and adapter.echo is not None and
                       adapter.local==adapter.ip)) and
                     adapter.bounded_routes() is True and adapter.native_address and
                     adapter.validate is False):
                 # Even the first eligible mixed epoch has four successful
                 # route comparisons. Pair its mandatory CLI counter with native reads
-                # only near expiry. No earlier counter is reused.
+                # when the last parity is at least four seconds old on
+                # a fresh follow-up. No earlier counter is reused.
                 # Same CLI endpoint as the continuous CLI source, now also
                 # bracketed by native counters on the selected interface.
                 counters=adapter.periodic_reference(old)

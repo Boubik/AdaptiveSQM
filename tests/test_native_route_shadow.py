@@ -160,7 +160,7 @@ class RouteShadowTests(unittest.TestCase):
             batch.argtypes=[ctypes.c_void_p]*4
             targets=bytes(range(12))
             handle.fixture_wrap()
-            for mode,counts in enumerate((113,100,112,113,111,111,112,113,112,112,113,113)):
+            for mode,counts in enumerate((113,100,112,113,111,111,112,113,112,112,113,113,113)):
                 handle.fixture_batch(mode)
                 index=ctypes.c_uint32(99)
                 flags=(ctypes.c_uint8*3)(99,99,99)
@@ -177,6 +177,19 @@ class RouteShadowTests(unittest.TestCase):
                 self.assertEqual(batch(bytes(duplicate),ctypes.byref(index),flags,gateways),-1)
                 self.assertEqual(handle.fixture_counts(),0)
                 self.assertEqual((index.value,bytes(flags),bytes(gateways)),(99,b'c'*3,b'c'*12))
+            one=handle.asqm_route_lookup
+            one.argtypes=batch.argtypes
+            args=[targets,ctypes.byref(index),flags,gateways]
+            handle.fixture_batch(12)
+            for i in range(4):
+                self.assertEqual(one(*(args[:i]+[None]+args[i+1:])),-1)
+            self.assertEqual(handle.fixture_counts(),0)
+            self.assertEqual(one(*args),-1)
+            self.assertEqual(handle.fixture_counts(),111)
+            self.assertEqual((index.value,bytes(flags),bytes(gateways)),(99,b'c'*3,b'c'*12))
+            handle.fixture_batch(0)
+            self.assertEqual(one(*args),0)
+            self.assertEqual((index.value,flags[0],bytes(gateways[:4])),(7,1,targets[:4]))
             decode=handle.fixture_decode
             decode.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_int32,ctypes.c_int32,
                 ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint8),

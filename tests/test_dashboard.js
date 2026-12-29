@@ -204,6 +204,19 @@ versions.requests[0].complete();
 assert.match(versions.control("release-costs").label,/rc25 · 3.00 min · CPU 2.00% · 20.00 MiB.h.*rc35 · 1.00 min · CPU 0.00% · 0.00 MiB.h/);
 assert.ok(!versions.control("release-costs").label.includes("script>"));
 assert.equal(dayCosts.control("release-costs").props.hidden,true);
+for(const [activity,hidden] of [
+    [{rules:0,fast:0,ipfw_calls:0,netstat_calls:0,total_calls:0},true],
+    [{rules:1,fast:2,ipfw_calls:2,netstat_calls:1,total_calls:1},true],
+    [{rules:1,fast:null,ipfw_calls:1,total_calls:1},true],
+    [{rules:1,fast:0,ipfw_calls:0,netstat_calls:0,total_calls:1},false]
+]){
+    const shares=harness();
+    shares.nodes.set("asqm-advanced",{open:true});
+    shares.requests[0].success({status:"ok",overview:{available:false,history_available:true,
+        history:[{updated_at:Date.now()/1000-1,diagnostics:{activity}}]}});
+    shares.requests[0].complete();
+    for(const id of ["fast-share-panel","cli-share-panel"]) assert.equal(shares.control(id).props.hidden,hidden);
+}
 const graphs=harness();
 graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;
@@ -213,13 +226,15 @@ reply.success({status:"ok",overview:{available:false,history_available:true,hist
 ]}});
 reply.complete();
 assert.equal(graphs.control("adapter-panel").props.hidden,false);
-for(const key of ["block","returns","rules","rounds","probe-share","probe-rate","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
+for(const key of ["fast-share","cli-share","block","returns","rules","rounds","probe-share","probe-rate","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
 assert.equal(graphs.control("cpu-panel").props.hidden,false);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,false);
 assert.equal(graphs.control("loss-panel").props.hidden,false,"zero non-response is measured data");
 assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,true);
 graphs.control("commands-chart").events.keydown({key:"End",preventDefault(){}});
+assert.match(graphs.control("fast-share-chart-inspect").label,/Fast reads: 85.71/);
+assert.match(graphs.control("cli-share-chart-inspect").label,/netstat: 100/);
 assert.match(graphs.control("cli-total-chart-inspect").label,/All CLI: 1.45.*ping: 0/);
 graphs.control("returns-chart").events.keydown({key:"End",preventDefault(){}});
 assert.match(graphs.control("probe-share-chart-inspect").label,/Native: 100.*CLI: 0/);
@@ -228,7 +243,7 @@ assert.match(graphs.control("wan-cli-chart-inspect").label,/ifconfig: 0.*netstat
 graphs.event("refresh","click");
 graphs.finish(1);
 assert.equal(graphs.control("adapter-panel").props.hidden,true);
-for(const key of ["block","returns","rules","rounds","probe-share","probe-rate","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
+for(const key of ["fast-share","cli-share","block","returns","rules","rounds","probe-share","probe-rate","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
 assert.equal(graphs.control("cpu-panel").props.hidden,true);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,true);
 assert.equal(graphs.control("loss-panel").props.hidden,true);

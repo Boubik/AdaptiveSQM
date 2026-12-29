@@ -1125,6 +1125,20 @@ class WarmLoadTests(unittest.TestCase):
             row=periodic(260,step_ms=1100,fault=fault)
             self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(258,2,1))
 
+    def test_last_supported_cadence_renews_on_both_edges(self):
+        from virtual_flow_cost import periodic
+        row=periodic(300,step_ms=2500)
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(298,2,0))
+        self.assertEqual((row['paired'],row['observations']),(22,330))
+        self.assertLessEqual(row['cli_triplets'],48)
+        self.assertLessEqual(row['modeled_netstat'],115)
+        self.assertLessEqual(row['max_cli_gap'],30)
+        for cause in ('slow_entry','slow_exit','slow_index'):
+            with self.subTest(fault=cause):
+                failed=periodic(120,step_ms=2500,fault=cause)
+                self.assertEqual((failed['frames'],failed['discarded'],failed['fallbacks']),(117,3,1))
+                self.assertEqual(failed['paired'],1)
+
     def test_slow_load_and_both_reference_edges(self):
         from virtual_flow_cost import periodic
         row=periodic(450,step_ms=2000)

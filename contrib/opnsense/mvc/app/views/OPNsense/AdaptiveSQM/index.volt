@@ -230,6 +230,16 @@
                 <svg class="asqm-graph" id="asqm-returns-chart" viewBox="0 0 720 210" role="img" aria-label="Native fallback and recovery" tabindex="0" aria-describedby="asqm-chart-help asqm-returns-chart-inspect"></svg>
                 <div id="asqm-returns-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
             </div></div>
+            <div class="col-md-6" id="asqm-fast-share-panel" hidden><div class="asqm-card">
+                <h4>Fast shaper reads (%)</h4><p>Share of native rule reads using the fast path. Gaps indicate missing or zero rule volume.</p>
+                <svg class="asqm-graph" id="asqm-fast-share-chart" viewBox="0 0 720 210" role="img" aria-label="Fast shaper reads (%)" tabindex="0" aria-describedby="asqm-chart-help asqm-fast-share-chart-inspect"></svg>
+                <div id="asqm-fast-share-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
+            <div class="col-md-6" id="asqm-cli-share-panel" hidden><div class="asqm-card">
+                <h4>IPFW and netstat share (%)</h4><p>Combined share of external commands by count. Missing or zero totals leave a gap.</p>
+                <svg class="asqm-graph" id="asqm-cli-share-chart" viewBox="0 0 720 210" role="img" aria-label="IPFW and netstat share (%)" tabindex="0" aria-describedby="asqm-chart-help asqm-cli-share-chart-inspect"></svg>
+                <div id="asqm-cli-share-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div>
+            </div></div>
             <div class="col-md-6" id="asqm-adapter-panel" hidden><div class="asqm-card">
                 <h4>Selected adapter CPU (% of one core)</h4>
                 <p>Broker thread only, excluding child processes and waits</p>
@@ -307,7 +317,7 @@ $(function () {
     var inspections=Object.create(null);
     var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
     var costCharts=["asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart",
-                    "asqm-volume-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-adapter-chart","asqm-block-chart"];
+                    "asqm-volume-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-fast-share-chart","asqm-cli-share-chart","asqm-adapter-chart","asqm-block-chart"];
     var probeCharts=["asqm-probe-rate-chart","asqm-probe-share-chart","asqm-returns-chart","asqm-loss-chart","asqm-variation-chart"];
     function linkedGroup(id){
         if(probeCharts.indexOf(id)>=0){return probeCharts;}
@@ -898,6 +908,18 @@ $(function () {
         $("#asqm-adapter-panel").prop("hidden",!adapterData);
         if(adapterData){draw("asqm-adapter-chart",rows,adapters);}
         else{delete inspections["asqm-adapter-chart"];clearInspection("asqm-adapter-chart",false);}
+        function portion(part,total){
+            return numeric(total) && total>0 && numeric(part) && part>=0 && part<=total ? (part/total)*100 : null;
+        }
+        var fastShare=optionalChart("fast-share-panel","asqm-fast-share-chart",rows,function(r){
+            var a=r.diagnostics && r.diagnostics.activity;
+            return a?portion(a.fast,a.rules):null;
+        },"Fast reads","%");
+        var cliShare=optionalChart("cli-share-panel","asqm-cli-share-chart",rows,function(r){
+            var a=r.diagnostics && r.diagnostics.activity;
+            if(!a || !numeric(a.ipfw_calls) || !numeric(a.netstat_calls) || a.ipfw_calls<0 || a.netstat_calls<0){return null;}
+            return portion(a.ipfw_calls+a.netstat_calls,a.total_calls);
+        },"IPFW + netstat","%");
         var cost_cpu=optionalChart("cost-cpu-panel","asqm-cost-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.resources;return v?v.cpu:null;},"Interval CPU","%");
         var cost_payload=optionalChart("cost-payload-panel","asqm-cost-payload-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.resources;return v?v.payload:null;},"Broker file writes","MiB/h");
         var volume=optionalChart("volume-panel","asqm-volume-chart",rows,payloadMiB,"Recorded payload","MiB");
@@ -905,7 +927,7 @@ $(function () {
         var cpu=optionalChart("cpu-panel","asqm-cpu-chart",rows,function(r){var v=r.diagnostics && r.diagnostics.cpu_core_fraction;return numeric(v)?v*100:null;},"CPU average","%");
         var loss=optionalChart("loss-panel","asqm-loss-chart",rows,function(r){return r.probe_no_reply_pct;},"ICMP non-response","%");
         var variation=optionalChart("variation-panel","asqm-variation-chart",rows,function(r){return r.rtt_variation_ms;},"RTT variation","ms");
-        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || wanGraph || totalGraph || probeShare || probeRate || adapterData || blocks || returns);
+        $("#asqm-advanced-empty").prop("hidden",cpu || loss || variation || cost_cpu || cost_peak || volume || cost_payload || roundsGraph || rulesGraph || commandsGraph || wanGraph || totalGraph || probeShare || probeRate || adapterData || fastShare || cliShare || blocks || returns);
         rows.slice(-12).reverse().forEach(function (r) {
             var tr = $("<tr>");
             [at(r.updated_at),val(r,"limit_mbps",0),val(r,"limit_mbps",1),val(r,"traffic_mbps",0),val(r,"traffic_mbps",1),val(r.aggregate,"traffic_peak_mbps",0),val(r.aggregate,"traffic_peak_mbps",1),fmt(r.excess_rtt_ms),r.probe_quorum ? "OK" : "Missing"].forEach(function (v) {
@@ -970,7 +992,7 @@ $(function () {
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});
     $("#asqm-interval").on("change",function(){var v=Number(this.value);if(intervals.indexOf(v)>=0){interval=v;store("interval",v);schedule();}});
     $("#asqm-range").on("change",function(){var v=Number(this.value);if(ranges.indexOf(v)>=0){range=v;store("range",v);if(loadedRange===rangeName()){history(lastRows,historyAvailable);schedule();}else{history([],false);refresh();}}});
-    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-probe-rate-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
+    var chartIds=["asqm-down-chart","asqm-up-chart","asqm-chart","asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart","asqm-volume-chart","asqm-fast-share-chart","asqm-cli-share-chart","asqm-adapter-chart","asqm-block-chart","asqm-rounds-chart","asqm-rules-chart","asqm-probe-share-chart","asqm-probe-rate-chart","asqm-commands-chart","asqm-wan-cli-chart","asqm-cli-total-chart","asqm-returns-chart","asqm-cpu-chart","asqm-loss-chart","asqm-variation-chart"];
     chartIds.forEach(bindInspection);
     $("#asqm-advanced").on("toggle",function(){
         if(advancedOpen()){history(lastRows,historyAvailable,true);}

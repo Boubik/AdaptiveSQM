@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc11 — development candidate
+
+- Pair mandatory CLI checks at the slow sampling boundary after eleven verified load exits and four matching route sets. Bracket more fresh transition counters with native reads.
+- Walk only present routing address slots. Reject missing single-query outputs and withhold single and batch results if socket close fails.
+- Share equal RTT variation tuples and pack rate pairs in replaceable private metrics. Preserve named public metrics and durable state formats.
+- Plot fast shaper share and the combined ipfw and netstat share in advanced history using existing measurements.
+
 ## 1.22.0-rc10 — development candidate
 
 - Reduce 64 Dummynet flow headers in four ordered quarters. Exercise uneven flow distributions and refuse corrupt final lengths without publishing either rate.

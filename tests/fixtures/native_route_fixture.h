@@ -43,7 +43,10 @@ void fixture_batch(unsigned mode) {
 }
 unsigned fixture_counts(void) { return opens*100 + closes*10 + requests; }
 static int open_route(void) { ++opens; return failure == 1 ? -1 : 42; }
-static void close_route(int fd) { if (fd == 42) ++closes; }
+static int close_route(int fd) {
+    if (fd == 42) ++closes;
+    return failure == 12 ? -1 : 0;
+}
 /* Intercept only the syscall boundary. Echo the requested address as
  * a synthetic gateway so callers can verify order and target replacement. */
 #include <unistd.h>

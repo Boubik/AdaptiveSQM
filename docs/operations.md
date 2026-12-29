@@ -656,6 +656,27 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc11 slow load and adapter costs
+
+Run the RC10 replays below plus `python3 -B scripts/virtual_flow_cost.py --edge-matrix`,
+`python3 -B -m unittest discover -s tests -p test_native_combined.py` and
+`node tests/test_dashboard.js`. At exactly 2500 ms the synthetic 300-cycle
+run makes 48 CLI triplets (RC10 made 90), with 330 observations, 298
+controller frames and two discarded transitions in both runs. That is the
+maximum accepted interval. Keep the normal one-second schedule. A longer
+gap remains invalid. A paired renewal always takes a new CLI reference.
+A fresh mixed follow-up may bracket its mandatory CLI counter after four
+seconds, without extending the counter lifetime.
+
+The two new advanced charts use ratios of recorded rates within each
+bucket. Fast share uses native rule reads as its denominator. Command
+share uses all external calls. Neither estimates CPU time. Missing values,
+zero denominators and inconsistent shares leave gaps. No extra polling
+or history fields are required. Use the matching reporter for the private
+rates_v1 snapshot. The 72-hour backoff simulation measures JSON bytes,
+excluding filesystem overhead. Check real routing socket behaviour,
+fallbacks, CPU and write rates on FreeBSD before deployment.
+
 ### 1.22.0-rc10 high occupancy and publication
 
 Run these simulations on a development checkout. Neither requires live firewall access.

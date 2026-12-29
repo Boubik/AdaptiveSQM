@@ -1024,11 +1024,18 @@ class PublicationTests(unittest.TestCase):
         path=self.state/'isolated-metrics.json'
         env=sqm.bounded_private_json(path,65536)
         row=env['metrics']
+        self.assertEqual(row['rates_v1'],[[200.,40.],[195.,1.]])
         self.assertEqual(row['progress_v1'],[1,0,0])
         named=sqm.expand_command_costs(row)
         self.assertEqual(sqm.pack_command_costs(named),row)
         self.assertEqual(sqm.expand_command_costs(named),named)
-        for key in sqm._PROGRESS_V1:
+        legacy=dict(row)
+        legacy['limit_mbps'],legacy['traffic_mbps']=legacy.pop('rates_v1')
+        self.assertEqual(sqm.expand_command_costs(legacy),named)
+        for invalid in (None,[],[1,0],[[],[]],[[200,40],[1,2],[]],[[200,40],[1,-1]]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,rates_v1=invalid)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+        for key in sqm._PROGRESS_V1+sqm._RATES_V1:
             self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:named[key]})))
         for key in ('commands_v1','signals_v1'):
             self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
@@ -1234,6 +1241,17 @@ class PublicationTests(unittest.TestCase):
         path.chmod(0o644)
         self.assertFalse(sqm.publish_ephemeral_json(self.state,'heartbeat',row,refresh=True))
         self.assertEqual(path.stat().st_mode&0o777,0o600)
+
+    def test_equal_nonzero_variations_share_storage_without_losing_weight(self):
+        window=telemetry.PublicationProbeWindow()
+        for i in range(250):
+            window.add([1.+i,2.+i,3.+i])
+        self.assertEqual(len(window._edges),119)
+        self.assertEqual(len({id(edge) for edge in window._edges}),1)
+        self.assertEqual(window._ordered,[1.]*357)
+        for i in range(120):
+            window.add([None]*3)
+        self.assertEqual(window._ordered,[])
 
     def test_mask_rollover_all_five_observation_combinations(self):
         from itertools import product

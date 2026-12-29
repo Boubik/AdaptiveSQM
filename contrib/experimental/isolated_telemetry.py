@@ -78,6 +78,12 @@ class PublicationProbeWindow:
             self._missing-=self._rows.pop(0)
             expired=self._edges.popleft()
         if edge is not None:
+            # Reuse an equal immutable edge. Keep one slot per sample and
+            # preserve multiplicity in the sorted window, including zeros.
+            if expired==edge:
+                edge=expired
+            elif self._edges and self._edges[-1]==edge:
+                edge=self._edges[-1]
             self._edges.append(edge)
         # Identical incoming and expired differences leave the median
         # multiset unchanged. Still advance loss masks and edge ordering.
