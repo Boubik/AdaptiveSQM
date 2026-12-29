@@ -179,6 +179,13 @@ class SetupTests(unittest.TestCase):
                 expected={v.strip() for v in text.split(',') if sqm.UUID_RE.fullmatch(v.strip())}
                 self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),expected)
 
+    def test_duplicate_uuid_run_preserves_adjacent_distinct_fields(self):
+        for count in (1,2,3,31,32,33,34,35,65,66,67):
+            for sep in (',',', ', ',\t', ',\n    '):
+                text=(P1+sep)*count+Q1.upper()+sep+P1+sep+Q2
+                self.assertEqual(set(sqm._reference_fields(text,uuid_only=True,collapse_runs=True)),
+                                 {P1,Q1.upper(),Q2})
+
     def test_reference_fields_preserve_edges_and_long_fields(self):
         for size in (16383,16384,16385,50000):
             text=','.join(['-'*size,P1,' '*size+Q1+' '*size,'',P2.upper(),Q2+'suffix'])

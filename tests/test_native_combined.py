@@ -1169,11 +1169,14 @@ class WarmLoadTests(unittest.TestCase):
     def test_route_only_transition_keeps_both_checks(self):
         from virtual_flow_cost import periodic
         row=periodic(450,pulse=40)
-        self.assertEqual((row['frames'],row['route_observations'],row['cli_triplets']),(429,184,37))
+        self.assertEqual((row['frames'],row['route_observations'],row['cli_triplets']),(429,184,34))
         self.assertEqual((row['route_commands'],row['modeled_ifconfig']),(120,39))
         self.assertEqual(row['fallbacks'],0)
         self.assertLessEqual(row['max_cli_gap'],30)
         for edge in ('entry','exit'):
+            drift=periodic(100,pulse=40,fault='rearm_'+edge)
+            self.assertEqual(drift['fallbacks'],1)
+            self.assertGreater(drift['discarded'],periodic(100,pulse=40)['discarded'])
             failed=periodic(450,pulse=40,fault='route_only_'+edge)
             self.assertEqual(failed['fallbacks'],1)
             self.assertEqual(failed['frames']+failed['discarded'],450)

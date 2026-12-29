@@ -54,7 +54,7 @@ def decode_cost(*,pressure=False):
             ids=(c.c_uint32*2)(10,20)
             children_ids=(c.c_uint32*2)(100,200)
             for down,up in ((32,32),(128,128),(2048,2048),(8192,8192),(30000,30000),
-                            (32767,1),(1,32767),(29999,30001)):
+                            (32767,1),(1,32767),(29999,30001),(63,65),(120,136),(248,264)):
                 left,right=[flow]*down,[flow]*up
                 sch=dump(3,group(10,100)+left+group(20,200,30000000)+right)
                 queues=dump(2,[fs(100,10)]+left+[fs(200,20)]+right)
@@ -218,6 +218,10 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
             adapter.periodic_reference=change_index
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
+            if (fault in ('rearm_entry','rearm_exit') and link.now==81 and
+                    adapter.window.left==0 and adapter.window.mixed_matches==1):
+                drift=ValueError('transition topology drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='rearm_exit' else drift)
             nonlocal renewals
             if (fault in ('last_entry','last_exit','last_index') and link.now%5==0
                     and adapter.window.left==2 and adapter.window.mixed_matches==3
@@ -336,8 +340,8 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2892 or totals['cli_triplets']>1242 or
-            by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2459):
+            totals['route_commands']>3672 or totals['modeled_netstat']>2891 or totals['cli_triplets']>1239 or
+            by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2458):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,
                 totals=totals,by_step_ms=by_step)

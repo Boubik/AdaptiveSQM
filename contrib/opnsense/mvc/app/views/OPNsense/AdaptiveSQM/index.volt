@@ -793,21 +793,22 @@ $(function () {
         var commandSeconds=0;
         // Duration-weighted percentile of measured bucket averages.
         // Entries with no reading never contribute time or a zero.
+        function weightedP95(buckets,seconds){
+            if(buckets.length<20 || !(seconds>0)){return null;}
+            buckets.sort(function(a,b){return a[0]-b[0];});
+            var cutoff=seconds*0.95, covered=0;
+            for(var i=0;i<buckets.length;i++){
+                covered+=buckets[i][1];
+                if(covered>=cutoff){return buckets[i][0];}
+            }
+            return null;
+        }
         function summarize(id,buckets,seconds,unit,detail){
             var box=$("#asqm-"+id+"-summary"), text="";
             if(seconds>0){
                 text=fmt(seconds/60)+" measured min";
-                if(buckets.length>=20){
-                    buckets.sort(function(a,b){return a[0]-b[0];});
-                    var cutoff=seconds*0.95, covered=0;
-                    for(var i=0;i<buckets.length;i++){
-                        covered+=buckets[i][1];
-                        if(covered>=cutoff){
-                            text+=" · Time-weighted P95 of averages "+fmt(buckets[i][0])+unit;
-                            break;
-                        }
-                    }
-                }
+                var p95=weightedP95(buckets,seconds);
+                if(p95!==null){text+=" · Time-weighted P95 of averages "+fmt(p95)+unit;}
                 text+=detail;
             }
             box.prop("hidden",!text).text(text);
@@ -836,15 +837,18 @@ $(function () {
             }
             if(payloadMiB(r)!==null){
                 if(numeric(v.cpu) && v.cpu>=0){
+                    var bucket=[v.cpu,v.seconds];
+                    cpuBuckets.push(bucket);
                     if(rangeName()==="recent" && typeof r.release==="string" &&
                             /^[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?$/.test(r.release)){
-                        var group=releases.get(r.release) || {seconds:0,bytes:0,cpu:0};
+                        var group=releases.get(r.release) || {seconds:0,bytes:0,cpu:0,above:0,buckets:[]};
+                        group.buckets.push(bucket);
+                        if(v.cpu>5){group.above+=v.seconds;}
                         group.seconds+=v.seconds;
                         group.cpu+=v.cpu*v.seconds;
                         group.bytes+=v.payload_bytes;
                         releases.set(r.release,group);
                     }
-                    cpuBuckets.push([v.cpu,v.seconds]);
                     cpuSum+=v.cpu*v.seconds;
                     cpuSeconds+=v.seconds;
                     if(v.cpu>5){aboveBudget+=v.seconds;}
@@ -863,8 +867,11 @@ $(function () {
         var comparison=[];
         releases.forEach(function(g,version){
             if(g.seconds>=60 && Number.isSafeInteger(g.bytes) && numeric(g.cpu)){
+                var p95=weightedP95(g.buckets,g.seconds);
                 comparison.push(version+" · "+fmt(g.seconds/60)+" min · CPU "+fmt(g.cpu/g.seconds)+
-                    "% · "+fmt(g.bytes*3600/1048576/g.seconds)+" MiB/h");
+                    "% · "+fmt(g.bytes*3600/1048576/g.seconds)+" MiB/h"+
+                    " · Above 5% CPU for "+fmt(100*g.above/g.seconds)+"% of measured time"+
+                    (p95===null?"":" · Time-weighted CPU P95 of averages "+fmt(p95)+"%"));
             }
         });
         var compare=comparison.length>=2 && comparison.length<=4;

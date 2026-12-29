@@ -122,27 +122,38 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             *offset=len;
             return 0;
         }
-        /* Dense accounting runs. Test all 64 strides before advancing.
-         * Retain only the four quarter masks. A mixed block resumes
-         * at the first uncertain quarter with at most 15 good flows. */
+        /* Retain the first eight-flow reduction of each quarter. On a
+         * mixed block, descend to the first uncertain eighth without
+         * reloading a verified prefix. No header after a boundary can
+         * authorize a skip or change the error priority. */
         while (len-off>=64*stride) {
             const unsigned char *p=buf+off;
             if (p[offsetof(struct dn_id,type)]!=DN_FLOW) {
                 *offset=off;
                 return 0;
             }
-            uint32_t a=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected);
-            uint32_t b=flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
-            uint32_t c=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected);
-            uint32_t d=flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
+            uint32_t first=flow_diff8(p,expected);
+            uint32_t third=flow_diff8(p+16*stride,expected);
+            uint32_t fifth=flow_diff8(p+32*stride,expected);
+            uint32_t seventh=flow_diff8(p+48*stride,expected);
+            uint32_t a=first|flow_diff8(p+8*stride,expected);
+            uint32_t b=third|flow_diff8(p+24*stride,expected);
+            uint32_t c=fifth|flow_diff8(p+40*stride,expected);
+            uint32_t d=seventh|flow_diff8(p+56*stride,expected);
             if ((a|b|c|d)&mask) {
                 if (!((a|b)&mask)) {
                     off+=32*stride;
                     a=c;
+                    first=fifth;
+                    third=seventh;
                 }
-                if (!(a&mask))
+                if (!(a&mask)) {
                     off+=16*stride;
-                goto tail8;
+                    first=third;
+                }
+                if (!(first&mask))
+                    off+=8*stride;
+                goto tail4;
             }
             off+=64*stride;
         }
@@ -210,7 +221,6 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 return 0;
             }
         }
-tail8:
         /* At a group boundary, only consume a complete matching prefix.
          * Leave the first different type to the enclosing parser. */
         if (len-off>=8*stride) {

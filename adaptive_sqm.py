@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc11: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc11"
+VERSION = "1.22.0-rc12"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -719,12 +719,16 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
                     token=text[start:edge]+text[left:end+1]
                     if not text.startswith(token,end+1):
                         continue
-                    block=token*32
-                    cursor=end+1
-                    while text.startswith(block,cursor):
-                        cursor+=len(block)
+                    # The first repeat is already verified. Avoid a 32-token
+                    # allocation for short lists and isolated duplicates.
+                    size=len(token)
+                    cursor=start+size
+                    if len(text)-cursor>=32*size and text.startswith(token,cursor):
+                        block=token*32
+                        while text.startswith(block,cursor):
+                            cursor+=len(block)
                     while text.startswith(token,cursor):
-                        cursor+=len(token)
+                        cursor+=size
         return
     start=0
     size=len(text)
@@ -834,8 +838,11 @@ def _persistent_shaper_tree(root):
                 # Single plugin values can be very large (PEM, base64,
                 # log messages). Only one possible UUID follows the
                 # leading whitespace. Do not copy or regex-scan the blob.
-                if len(text)<=128:
+                if width<=128:
                     candidate=text.strip()
+                    if (len(candidate)!=36 or candidate[8]!='-' or candidate[13]!='-' or
+                            candidate[18]!='-' or candidate[23]!='-'):
+                        continue
                 else:
                     start=_XML_SPACE.match(text).end()
                     end=start+36

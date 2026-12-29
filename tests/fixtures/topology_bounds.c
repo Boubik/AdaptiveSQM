@@ -272,7 +272,7 @@ int main(void)
     compare(large,bytes,1);
     /* A later malformed flow must not displace a scheduler boundary
      * in any earlier eighth. Reverse the faults to test error priority. */
-    for (size_t j=0;j<127;++j) {
+    for (size_t j=0;j<255;++j) {
         struct dn_id next=h,short_flow=h;
         next.type=DN_SCH;
         --short_flow.len;
@@ -280,7 +280,7 @@ int main(void)
         for (unsigned order=0;order<2;++order) {
             memcpy(pos,order?&next:&short_flow,sizeof(h));
             memcpy(pos+stride,order?&short_flow:&next,sizeof(h));
-            compare(large,1+128*stride,1);
+            compare(large,1+256*stride,1);
         }
         memcpy(pos,&h,sizeof(h));
         memcpy(pos+stride,&h,sizeof(h));

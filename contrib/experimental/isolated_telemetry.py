@@ -419,7 +419,10 @@ class Publisher:
             # and wake immediately on loss, retry, recovery or a new limit.
             # A settled backoff can share a ten-second view after
             # 12 healthy repeats. Keep the independent 5 s heartbeat.
-            interval=(15 if self.fallback_samples>=30 else 12 if self.fallback_samples>=20
+            # Only after 60 consecutive healthy CLI repeats use the same
+            # 20 s ceiling as native telemetry. Preserve all wake guards.
+            interval=(20 if self.fallback_samples==60 else 15 if self.fallback_samples>=30
+                      else 12 if self.fallback_samples>=20
                       else 10 if self.fallback_samples>=12 else 5)
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0

@@ -673,6 +673,7 @@ class Collector:
                     carry=adapter.load_streak
             adapter.load_streak=0
         renew=0
+        rearm=False
         fresh=mixed_follow=final_pair=False
         # A tentative quiet counter may have completed an indexed CLI
         # sandwich just as traffic rose. Consume its pending WAN check
@@ -788,6 +789,15 @@ class Collector:
                         # parity before either edge can use the new epoch.
                         w.left=0
                         fast_entry=True
+                # A discarded transition may consume the last shaper read.
+                # On its immediate successor pair a compulsory CLI triplet
+                # with fresh kernel reads. No old credit or RTT survives.
+                if (route_only and native_boundary and self.periodic_cli is True and
+                        self.verified_counters is None and adapter.window.mixed_matches in (1,2) and
+                        not adapter.window.long_window and adapter.renewable_shaper() and
+                        adapter.bounded_routes() is True):
+                    adapter.window.left=0
+                    rearm=fast_entry=True
                 # Combine the mandatory periodic CLI entry and native parity
                 # only after uninterrupted verified load. No extra entry on
                 # prime, mixed telemetry, forced checks or quarantined paths.
@@ -822,14 +832,14 @@ class Collector:
                       adapter.window is not None and (adapter.window.mixed_matches==3 or
                       (adapter.window.mixed_matches in (1,2) and fresh and
                        adapter.counter.last_parity_at is not None and
-                       4<=start-adapter.counter.last_parity_at<=12)) and
+                       3<=start-adapter.counter.last_parity_at<=12)) and
                       adapter.anchored_shaper() and adapter.echo is not None and
                       adapter.local==adapter.ip)) and
                     adapter.bounded_routes() is True and adapter.native_address and
                     adapter.validate is False):
                 # Even the first eligible mixed epoch has four successful
                 # route comparisons. Pair its mandatory CLI counter with native reads
-                # when the last parity is at least four seconds old on
+                # when the last parity is at least three seconds old on
                 # a fresh follow-up. No earlier counter is reused.
                 # Same CLI endpoint as the continuous CLI source, now also
                 # bracketed by native counters on the selected interface.
@@ -917,7 +927,7 @@ class Collector:
             # rules, queues and schedulers again via the checked window.
             # If ICMP waited past the eligible burst deadline,
             # insist on a strict exit for the reused mixed reference.
-            fast_exit=native_boundary and not route_only and quorum and (adapter.anchored_shaper() or
+            fast_exit=native_boundary and (not route_only or rearm) and quorum and (adapter.anchored_shaper() or
                 (not mixed_follow and adapter.renewable_shaper()))
             if final_pair:
                 w=adapter.window

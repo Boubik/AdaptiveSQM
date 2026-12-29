@@ -656,6 +656,28 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc12 transition parity and long backoff
+
+Use the RC11 offline checks below. In the 450-cycle, one-second replay with
+four busy samples every 40 cycles after warm-up, CLI shaper triplets fall
+from 37 to 34. Both runs deliver 429 controller frames and 184 route
+observations. The 100-cycle pulse pattern saves one modeled netstat call.
+The 15 sustained profiles retain the RC11 command counts. The fresh
+entry still checks CLI against the native reader and the exit reads the
+kernel again. Forced polls, writes and recovery retain their guards.
+
+The 72-hour backoff simulation with advice publishes 12,888 metrics files
+instead of 12,960 with the same 252,720 samples and 4,248 archived minutes.
+Only the replaceable view during prolonged healthy WAN fallback waits
+up to 20 seconds after 60 repeats. The heartbeat is independent.
+Logical payload excludes filesystem overhead and physical device writes.
+
+Recent version comparisons include time above 5% of one core. P95 needs
+at least 20 eligible buckets per version and weights bucket averages by
+duration. Compare similar traffic mixes. The release summaries do not
+measure instantaneous peaks. Validate the synthetic routing and shaper
+results on FreeBSD before adopting this candidate.
+
 ### 1.22.0-rc11 slow load and adapter costs
 
 Run the RC10 replays below plus `python3 -B scripts/virtual_flow_cost.py --edge-matrix`,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.22.0-rc12 — development candidate
+
+- Re-establish shaper parity on the immediate successor of a discarded mixed transition with a verified WAN. Exercise topology drift at both edges. Bracket the compulsory counter earlier on fresh follow-ups.
+- Locate the first uncertain eight-flow group inside dense 64-flow Dummynet blocks. Extend ordered corruption checks across four blocks and replay uneven scheduler and queue occupancy.
+- Avoid allocating a repeated UUID block for short XML lists. Preserve whitespace and duplicate handling.
+- Coalesce disposable metrics up to 20 seconds after 60 healthy full fallback samples. Keep loss, retries, rate changes and recovery visible immediately.
+- Compare time above budget and duration-weighted CPU P95 by release using existing recent history.
+
 ## 1.22.0-rc11 — development candidate
 
 - Pair mandatory CLI checks at the slow sampling boundary after eleven verified load exits and four matching route sets. Bracket more fresh transition counters with native reads.

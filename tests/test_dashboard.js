@@ -204,6 +204,15 @@ versions.requests[0].complete();
 assert.match(versions.control("release-costs").label,/rc25 · 3.00 min · CPU 2.00% · 20.00 MiB.h.*rc35 · 1.00 min · CPU 0.00% · 0.00 MiB.h/);
 assert.ok(!versions.control("release-costs").label.includes("script>"));
 assert.equal(dayCosts.control("release-costs").props.hidden,true);
+assert.doesNotMatch(versions.control("release-costs").label,/P95/);
+const percentiles=harness();
+percentiles.nodes.set("asqm-advanced",{open:true});
+const seriesByRelease=Array.from({length:20},(_,i)=>measured((21-i)*60,"1.22.0-rc11",60,i===0?9:5,0));
+seriesByRelease.push(measured(60,"1.22.0-rc12",60,0,0));
+percentiles.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:seriesByRelease}});
+percentiles.requests[0].complete();
+assert.match(percentiles.control("release-costs").label,/rc11 .*Above 5% CPU for 5.00%.*P95 of averages 5.00%.*rc12 .*Above 5% CPU for 0.00%/);
+assert.equal(percentiles.control("release-costs").label.match(/P95/g).length,1);
 for(const [activity,hidden] of [
     [{rules:0,fast:0,ipfw_calls:0,netstat_calls:0,total_calls:0},true],
     [{rules:1,fast:2,ipfw_calls:2,netstat_calls:1,total_calls:1},true],
