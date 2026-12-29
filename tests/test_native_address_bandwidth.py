@@ -34,7 +34,8 @@ class AddressTests(unittest.TestCase):
         library=Mock()
         library.asqm_address_abi.return_value=1
         row=address.cli_addresses(PPP)[0]
-        changed=row[:15]+b'\x08'+row[16:]
+        changed=address.cli_addresses(PPP.replace('192.0.2.1 ','192.0.2.8 '))[0]
+        self.assertNotEqual(row,changed)
         observations=iter([(7,row),(7,row),(8,row),(8,changed),(8,changed[:-1]),(0,row)])
         def read(name,index,count,buf,capacity):
             self.assertEqual(name,b'pppoe0')
