@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc30 — development candidate
+
+- Reject incomplete native Dummynet batches even when the adapter reports success. Compare all 224 output bytes before reusing a checked projection.
+- Select candidate IPFW lines once during parity checks and avoid splitting active flow rows for scheduler header validation.
+- Avoid rereading a verified XML prefix on bounded late changes. Reduce redundant archive window checks and omit unavailable excess RTT in recent JSONL records.
+
 ## 1.21.0-rc29 — development candidate
 
 - Align expiring shaper and fourth route comparisons after 22 verified load rounds. Preserve independent checks and the long-window threshold.

@@ -126,7 +126,9 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
                     # bounded suffix. Early changes still use a single read
                     # to avoid allocating a second large copy of the file.
                     tail=remaining-len(block)
-                    if offset and tail<=chunk:
+                    # Beyond the original single chunk, allow a suffix
+                    # of at most 25% of the file, capped at 192 KiB.
+                    if offset and tail<=max(chunk,min(4*chunk,st.st_size//4)):
                         suffix=stream.read(tail+1)
                         if len(suffix)!=tail:
                             raise IdentitySourceError('source_changed')

@@ -989,6 +989,28 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             poll()
 
+    def test_partial_success_cannot_replay_any_of_the_28_previous_words(self):
+        lib=Mock()
+        lib.asqm_batch_abi.return_value=2
+        missing=None
+        def read(a,b,c,d,r,q,f,*rest):
+            for start,buf,values in ((0,q,QUEUE_ROW*2),(14,f,ROW*2),(26,r,(155000000,30000000))):
+                for i,v in enumerate(values):
+                    if start+i!=missing:
+                        buf[i]=v
+            return 0
+        lib.asqm_read_batch=read
+        reader=combined.BatchReader(lib)
+        def poll():
+            return reader.collect((10,20),(100,200),_pair_only=True)
+        pair=poll()
+        for index in range(28):
+            missing=index
+            with self.subTest(index=index),self.assertRaises(ValueError):
+                poll()
+            missing=None
+            self.assertEqual(poll(),pair)
+
     def test_batch_guard_checks_each_fresh_result(self):
         from native_counter_source import ShaperGuard
         lib=Mock()

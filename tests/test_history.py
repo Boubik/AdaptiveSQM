@@ -60,6 +60,17 @@ class HistoryTests(unittest.TestCase):
             self.assertIsNone(rows[0]['excess_rtt_ms'])
             self.assertEqual(json.loads((Path(d)/'metrics.json').read_text())['updated_at'],3)
 
+    def test_sparse_recent_latency_round_trips_missing_and_zero(self):
+        with tempfile.TemporaryDirectory() as state:
+            sqm.append_history(state,sample(1))
+            sqm.append_history(state,dict(sample(2),excess_rtt_ms=0.))
+            path=Path(state)/'history.jsonl'
+            first,second=map(json.loads,path.read_text().splitlines())
+            self.assertNotIn('excess_rtt_ms',first)
+            self.assertEqual(second['excess_rtt_ms'],0.)
+            first['excess_rtt_ms']=None
+            self.assertEqual(sqm.read_history(state,2),[first,second])
+
     def test_rotation_bounded_and_ordered(self):
         with tempfile.TemporaryDirectory() as d,patch.object(sqm,'HISTORY_BYTES',1200):
             for i in range(20): sqm.append_history(d,sample(i))
@@ -226,6 +237,18 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(overview.activity_rates(new)['load'],20)
         sqm.merge_resources(dict(activity_window=[60000,1,1,0,0]),new)
         self.assertNotIn('load',overview.activity_rates(new))
+
+    def test_merged_windows_reject_duration_and_counter_overflow(self):
+        for key,data in [('activity_window',[1800000,1,1,0,0]),('resource_window',[1800000,1,1,100,0,0,0])]:
+            for i,n in ((0,1900001),(1,2**53-1)):
+                row={key:data.copy()}
+                row[key][i]=n
+                sqm.merge_resources({key:data},row)
+                self.assertNotIn(key,row)
+            row={key:data.copy()}
+            sqm.merge_resources({key:data},row)
+            self.assertEqual(row[key][0],3600000)
+            self.assertEqual(row[key][3],data[3])
 
     def test_command_deltas_share_only_common_coverage(self):
         import overview

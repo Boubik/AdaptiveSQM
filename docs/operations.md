@@ -656,6 +656,30 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc30 Native batch validation and history
+
+Keep an ongoing appliance test on its matching source. No installation or
+policy change is required for these offline development checks.
+
+```sh
+python3 -B scripts/virtual_inventory_cost.py
+python3 -B scripts/virtual_xml_cost.py
+python3 -B scripts/virtual_history_cost.py
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+```
+
+The selected CLI timing covers line selection and grammar checks for 5,000
+unrelated rules and two queue rules. It excludes process startup, kernel
+work and full inventory validation. The CLI cadence is unchanged. Each native
+batch starts with invalid output words and still requires both schedulers,
+both queue records and both FQ-CoDel parameter sets. No new write operations.
+
+Recent JSONL can omit a missing excess_rtt_ms. Treat absence as unknown.
+A measured zero remains explicit. The history reader restores the nullable
+field on probe records. The daily archive schema, retention, sync cadence,
+stop checks and recovery journal are unchanged. Compare JSON payload bytes
+separately from physical device writes.
+
 ### 1.21.0-rc29 Sustained load and WAN reads
 
 Keep the RC25 watcher on its matching source. Run the existing offline

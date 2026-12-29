@@ -6,7 +6,7 @@ import errno
 from broker_policy import ProbeBufferFault
 import time
 import hashlib
-from native_counter_source import RuleReader, cli_rules, parity, BatchReader, batch_source, ShaperGuard
+from native_counter_source import RuleReader, _cli_rule_lines, parity, BatchReader, batch_source, ShaperGuard
 import json
 import subprocess
 
@@ -179,8 +179,8 @@ class RuleWindow:
                 live,text=sqm.snapshot_with_rules(persistent_reader=persistent)
             else:
                 live,text,reference=sqm._measurement_reference(persistent)
-            refs=cli_rules(text)
             shaping=sqm._shaping_lines(text)
+            refs=_cli_rule_lines(shaping)
             if len(refs)!=2 or len(shaping)!=2:
                 raise ValueError('Additional shaping rules')
         else:

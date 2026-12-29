@@ -98,6 +98,17 @@ class RuleTests(unittest.TestCase):
         adapter.disable.assert_called_once_with('wan')
         reader.snapshot.assert_not_called()
 
+    def test_selected_lines_keep_unknown_actions_and_unrelated_comments(self):
+        import adaptive_sqm as sqm
+        from native_counter_source import _cli_rule_lines
+        prefix='500 allow ip from any to any\n'*5000+DOWN+'\n'+UP+'\n'
+        for extra in ('100 queue tablearg ip from any to any','123 skipto 5 pipe 12','400 pipe 0'):
+            with self.assertRaises(ValueError):
+                _cli_rule_lines(sqm._shaping_lines(prefix+extra))
+        with_comment=prefix+'400 allow ip from any to any // pipe 15'
+        self.assertEqual(_cli_rule_lines(sqm._shaping_lines(with_comment)),rules.cli_rules(prefix))
+        self.assertEqual(len(sqm._shaping_lines(with_comment)),3)
+
     def test_cli_and_exclusive_selected_reference_parity(self):
         first=rules.cli_rules(DOWN+'\n'+UP+'\n65535 deny ip from any to any')
         self.assertEqual(first,((100,1,1000),(200,1,2000)))

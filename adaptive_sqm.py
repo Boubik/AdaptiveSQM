@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc29: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc30: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc29"
+VERSION = "1.21.0-rc30"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -329,6 +329,10 @@ def _shaping_lines(rules):
     return [line for line in rules.splitlines() if 'queue' in line or 'pipe' in line]
 
 
+# Match Python splitlines boundaries without copying every active flow.
+_LINE_END=re.compile(r'[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]')
+
+
 def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
     ids, rates = _parse_shaper(rules,queues,blocks,iface,selected)
     signatures = []
@@ -354,7 +358,9 @@ def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
             raise ValueError('Scheduler child does not match the selected rule')
         if not re.search(r'\bsched\s+'+str(sid)+r'\b',queue_line[0]):
             raise ValueError('Scheduler child has inconsistent queue mapping')
-        if not re.match(r'^\d+:\s+[\d.]+\s+[KMG]bit/s\s+0 ms burst 0\s*$', block.splitlines()[0]):
+        end=_LINE_END.search(block)
+        header=block[:end.start()] if end else block
+        if not re.match(r'^\d+:\s+[\d.]+\s+[KMG]bit/s\s+0 ms burst 0\s*$',header):
             raise ValueError('Unexpected pipe delay or burst')
         signatures.append((param[1].strip(), q, matching[0], re.sub(r'\d+ flows', '<dynamic> flows', queue_line[0].strip())))
     return ids, rates, tuple(signatures)
@@ -2453,16 +2459,19 @@ def _merge_windows(old,new,a,b,item):
         # Mixed generations retain common counters without diluting coverage.
         total=[a+b for a,b in zip(old,new)] if new else old
         item.pop('activity_window',None)
-        if activity_window({'activity_window':total}):
+        # Both inputs already have validated positive duration, shape
+        # and unsigned integers. Only overflow can invalidate their sum.
+        if total[0]<=3700000 and max(total)<2**53:
             item['activity_window']=total
     if a is None:
         return
     if b is None:
         item['resource_window']=a
         return
-    merged=[max(x,y) if i==3 else x+y for i,(x,y) in enumerate(zip(a,b))]
+    merged=[x+y for x,y in zip(a,b)]
+    merged[3]=max(a[3],b[3])
     item.pop('resource_window',None)
-    if resource_window({'resource_window':merged}):
+    if merged[0]<=3700000 and max(merged)<2**53:
         item['resource_window']=merged
 
 
@@ -2501,7 +2510,12 @@ def append_history(state, sample):
     state=Path(state)
     path=state/'history.jsonl'
     previous=state/'history.previous.jsonl'
-    data=(_history_encode(history_record(sample))+'\n').encode()
+    projected=history_record(sample)
+    # Omit only unavailable latency. Keep measured zero and all fields
+    # used by stop eligibility. Restore the nullable key when reading.
+    if projected['excess_rtt_ms'] is None:
+        del projected['excess_rtt_ms']
+    data=(_history_encode(projected)+'\n').encode()
     if len(data)>4096:
         raise ValueError('History record too large')
     fd=history_file(path,os.O_WRONLY|os.O_CREAT|os.O_APPEND)
@@ -2598,6 +2612,8 @@ def read_history(state, limit):
                             tag=row.get(field)
                             if type(tag) is str and len(tag)<=48 and len(tags)<32:
                                 row[field]=tags.setdefault(tag,tag)
+                        if 'probe_quorum' in row:
+                            row.setdefault('excess_rtt_ms',None)
                         records.append(row)
                 except (ValueError,UnicodeError,TypeError,OverflowError,RecursionError):
                     pass
@@ -2681,11 +2697,9 @@ def archive_document(path,day):
     if len(data)!=size:
         raise ValueError('Archive day changed during read')
     def unique(pairs):
-        row={}
-        for key,value in pairs:
-            if key in row:
-                raise ValueError('Duplicate archive field')
-            row[key]=value
+        row=dict(pairs)
+        if len(row)!=len(pairs):
+            raise ValueError('Duplicate archive field')
         return row
     def invalid_constant(value):
         raise ValueError('Nonfinite archive constant')

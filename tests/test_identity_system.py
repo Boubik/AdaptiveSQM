@@ -36,12 +36,13 @@ class SystemIdentityTests(unittest.TestCase):
         from unittest.mock import MagicMock
         chunk=48*1024
         old=b'x'*(20*chunk+123)
-        changed=old[:19*chunk]+b'y'+old[19*chunk+1:-1]+b'z'
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'cfg'
-            path.write_bytes(changed)
             opened=s.os.fdopen
-            for trim in (0,2):
+            for index,trim in ((19,0),(19,2),(16,0),(16,2)):
+                offset=index*chunk
+                changed=old[:offset]+b'y'+old[offset+1:-1]+b'z'
+                path.write_bytes(changed)
                 def checked(fd,*args,**kwargs):
                     stream=opened(fd,*args,**kwargs)
                     wrapped=MagicMock(wraps=stream)

@@ -518,8 +518,16 @@ RULE_WIDTH=5
 
 
 def cli_rules(text):
+    return _cli_rule_lines(text.splitlines())
+
+
+def _cli_rule_lines(lines):
     rows=[]
-    for line in text.splitlines():
+    for line in lines:
+        # Both supported and forbidden shaping actions contain a
+        # literal keyword. Preserve the same comment and grammar checks.
+        if 'queue' not in line and 'pipe' not in line:
+            continue
         body=line.split('//',1)[0].strip()
         if not body:
             continue
@@ -599,14 +607,14 @@ class RuleReader:
             # Reuse only the input template, never a kernel result. A new
             # immutable signature object always goes through full parsing.
             ids,_,sigs=live
-            cacheable=(type(ids) is tuple and type(sigs) is tuple and type(iface) is str
-                and all(type(s) is tuple and type(s[1]) is str and type(s[2]) is str for s in sigs))
             cached=self.expected
-            if (cacheable and cached is not None and ids is cached[0] and
-                    sigs is cached[1] and iface==cached[2]):
+            if (cached is not None and ids is cached[0] and sigs is cached[1]
+                    and type(iface) is str and iface==cached[2]):
                 pair=cached[3]
             else:
                 pair=selected_rules(live,iface)
+                cacheable=(type(ids) is tuple and type(sigs) is tuple and
+                    all(type(s) is tuple and type(s[1]) is str and type(s[2]) is str for s in sigs))
                 self.expected=(ids,sigs,iface,pair) if cacheable else None
             buf=self.pair_buffer
             code=self.checked(buf,2,ctypes.byref(count),pair,self.scratch,len(self.scratch))
@@ -780,6 +788,10 @@ def batch_source(topology,fq):
     return b'#define ASQM_BATCH 1\n'+fq+b'\n'+topology
 
 
+# Invalid as either signed or unsigned in every output position.
+_BATCH_POISON=b'\x80'*(28*8)
+
+
 class ShaperReader:
     """One scheduler dump and one queue dump, with no partial publication."""
     batch=False
@@ -823,12 +835,14 @@ class ShaperReader:
                     self.local.outputs=((ctypes.c_uint64*2).from_buffer(block,26*8),
                                         (ctypes.c_int64*14).from_buffer(block),
                                         ((ctypes.c_uint64*12).from_buffer(block,14*8),scratch,len(scratch)),
-                                        memoryview(block).cast("B").cast("Q"))
+                                        memoryview(block).cast("B"))
                     self.local.decoded=None
                     self.local.scratch=scratch
                 rates,parameters,extra,block=self.local.outputs
                 call=self.local.call=(ids,queues,(*ids,*queues,rates,parameters,*extra),self.local.outputs)
             rates,parameters,extra,block=call[3]
+            # No native word may survive a partial fill, even on success.
+            block[:]=_BATCH_POISON
             try:
                 result=self.read(*call[2])
             except OSError:
@@ -847,7 +861,7 @@ class ShaperReader:
         # 28 words must match a previously validated immutable projection.
         if self.batch:
             previous=self.local.decoded
-            if previous is not None and previous[0]==block:
+            if previous is not None and previous[0].obj.startswith(block):
                 pair=previous[3]
                 if _pair_only:
                     return pair
@@ -856,7 +870,7 @@ class ShaperReader:
         if not 0<down<2**32 or not 0<up<2**32:
             raise ValueError('Combined shaper observation refused')
         if self.batch:
-            if previous is not None and previous[0][:26]==block[:26]:
+            if previous is not None and previous[0].obj.startswith(block[:26*8]):
                 queues,fq=previous[1],previous[2]
             else:
                 left,right=parameters[:7],parameters[7:]

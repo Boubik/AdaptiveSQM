@@ -38,6 +38,16 @@ def measure():
         raise ValueError('Unstable batch')
     result=dict(mode='offline',batch_python_peak_bytes=peak,
                 note='Python allocation peaks exclude mapped pages and kernel memory. Synthetic inputs only.')
+    # Time both the static selection and independent CLI grammar check.
+    # This fixture has many unrelated rules and only two shaping actions.
+    from test_native_rules import DOWN,UP
+    text='500 allow ip from any to any\n'*5000+DOWN+'\n'+UP
+    def select():
+        shaping=sqm._shaping_lines(text)
+        if native._cli_rule_lines(shaping)!=((100,1,1000),(200,1,2000)):
+            raise ValueError('Lost selected rules')
+    runs=timeit.repeat(select,number=30,repeat=5,timer=time.process_time)
+    result['selected_cli_us']=round(statistics.median(runs)*1e6/30,3)
     def hot_read():
         reader.collect((10,20),(100,200),_pair_only=True)
     hot_read()

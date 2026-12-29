@@ -33,6 +33,13 @@ class InventoryTests(unittest.TestCase):
             self.assertFalse(self.inspect(rules+'60100 '+conflict+' ip from any to any\n')['ready'])
         self.assertTrue(self.inspect(rules)['ready'])
 
+    def test_busy_scheduler_header_is_checked_before_flow_rows(self):
+        rows='  0 ip 192.0.2.1/1 192.0.2.2/2 1 32 0 0 0\n'*5000
+        busy=SCHED.replace('flowsets: 10010\n','flowsets: 10010\n'+rows)
+        self.assertEqual(self.inspect(sched=busy),self.inspect())
+        for marker in ('1 ms burst 0','0 ms burst 1','0 ms burst 0 extra'):
+            self.assertFalse(self.inspect(sched=busy.replace('0 ms burst 0',marker,1))['ready'])
+
     def test_distinct_queue_and_scheduler_ids(self):
         r=self.inspect()
         self.assertTrue(r['ready'])
