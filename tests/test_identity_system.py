@@ -343,6 +343,17 @@ class SystemIdentityTests(unittest.TestCase):
                         b'<!--! --><!DOCTYPE opnsense><opnsense/>'):
                 with self.assertRaises((s.IdentitySourceError,ValueError)): parse(prefix+doc)
 
+    def test_sparse_and_dense_markers_match_full_declaration_scan(self):
+        import adaptive_sqm as sqm
+        for count in (3,4,5,39,40,63,64,65):
+            for spacing in (0,32768):
+                prefix=(b'x'*spacing+b'!')*count
+                for suffix in (b'<! DoCtYpE x>',b'<!ENTITY x>',b'<!ENTITYmore>',b'<!-- -->'):
+                    data=prefix+suffix
+                    expected=bool(s._XML_DECLARATION.search(data))
+                    for module in (s,sqm):
+                        self.assertEqual(module._unsupported_declaration(data),expected)
+
     def test_large_revision_decoy_does_not_hide_plugin_changes(self):
         real=b'<revision><time>1</time><username>x</username><description>d</description></revision>'
         decoy=b'<!--<revision>comment</revision>-->'

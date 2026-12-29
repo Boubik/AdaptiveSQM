@@ -1630,6 +1630,10 @@ def compare_watches(first,second):
                 warm=resource['rss_after_warmup']
                 if type(warm) is not dict:
                     raise ValueError('Invalid RSS trend')
+                if 'hours' in warm:
+                    if type(warm['hours']) is not int or row['hours']<24 or warm['hours']!=row['hours']-1:
+                        raise ValueError('Invalid RSS window')
+                    values[role+'_rss_hours']=warm['hours']
                 for edge in ('first','last'):
                     field=edge+'_six_median_kib'
                     if field in warm:
@@ -1706,6 +1710,19 @@ def compare_watches(first,second):
                if 'full_sample_percent' in a and 'full_sample_percent' in b else None)
     if mix_delta is not None and abs(mix_delta)>10:
         workload='different'
+    # Compare like-for-like growth after the first hour. A higher
+    # startup footprint is independent of growth during the watch.
+    memory={}
+    for role in ('broker','supervisor'):
+        keys=[role+'_rss_'+field for field in ('hours','first_six_median_kib','last_six_median_kib')]
+        if workload!='similar' or not all(k in a and k in b for k in keys):
+            memory[role]=None
+            continue
+        hours,start,end=keys
+        previous=a[end]-a[start]
+        current=b[end]-b[start]
+        memory[role]=dict(hours=a[hours],before_growth_kib=previous,
+            after_growth_kib=current,delta_growth_kib=current-previous)
     regressions=[]
     for key in ('cpu_percent_one_core','commands_per_sample','combined_replacements_per_hour',
                 'broker_payload_mib_per_hour','tracked_mib_per_hour','broker_rss_p95_kib','broker_bytes_per_sample','output_blocks_per_1000_samples'):
@@ -1806,7 +1823,7 @@ def compare_watches(first,second):
                  else 'higher_cost' if max(gains)<=0 else 'tradeoff')
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
         observation_comparison=_observation_comparison(first,second),
-        cost_outcome=outcome,
+        cost_outcome=outcome,rss_growth_comparison=memory,
         command_impact=impact,all_command_impact=overall,resource_impact=resources,
         savings_percent=savings,
         workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,

@@ -291,6 +291,7 @@ class Collector:
         self.lean_idle=lean_idle
         self.lean_demand=lean_demand
         self.transition_end=None
+        self.route_transition=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -336,6 +337,7 @@ class Collector:
         self.previous=None
         self.native_tail=False
         self.transition_end=None
+        self.route_transition=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -452,6 +454,7 @@ class Collector:
         self.previous=None
         self.native_tail=False
         self.transition_end=None
+        self.route_transition=None
         self.last_full=None
         self.was_idle=False
         self.was_low_demand=False
@@ -495,6 +498,7 @@ class Collector:
         # One use only, including after any error. This timestamp can
         # select fresh route brackets, never a single snapshot or delta.
         transition_end,self.transition_end=self.transition_end,None
+        route_transition,self.route_transition=self.route_transition,None
         old_at,old,rates_before=self.previous
         if self.recovery is not None and self.recovery.tick(rates,old,
                 not force_full and not self.native_tail and rates==rates_before and previous_bracketed):
@@ -603,11 +607,21 @@ class Collector:
             and self.last_full is None and 0<=start-transition_end<=start-old_at<=2.5
             and adapter is not None and not adapter.closed and adapter.load_enabled is True
             and not adapter.force_parity and adapter.anchored_shaper())
+        # A mixed poll can exhaust shaper credit while its WAN is still
+        # verified. Permit two fresh native route reads only on the next
+        # poll. Neither shaper snapshot nor any counter is carried across.
+        route_only=(route_transition is not None and not follow and previous_bracketed
+            and self.last_full is None and not self.native_tail and adapter is not None
+            and route_transition[0] is adapter and 0<=start-route_transition[1]<=start-old_at<=2.5
+            and not adapter.closed and adapter.native_address and adapter.ip is not None
+            and adapter.local==adapter.ip and adapter.echo is not None and not adapter.validate
+            and adapter.bounded_routes() is True and adapter.route_reference is not None
+            and 0<=start-adapter.route_reference<20)
         native_boundary=(self.compact_poll and not light and not single and not force_full
             and adapter is not None and not adapter.closed and adapter.sparse is True
             and adapter.load_enabled is True and adapter.address_anchor is not None
             and adapter.route_reference is not None and rates==rates_before
-            and (self.last_full is not None or follow))
+            and (self.last_full is not None or follow or route_only))
         # Only the final idle calibration samples of a new fast session.
         # Pair each compulsory CLI entry with a fresh native read. Never
         # borrow an endpoint from a previous calibration interval.
@@ -631,7 +645,7 @@ class Collector:
         if load and rates!=rates_before:
             adapter.load_streak=0
         if adapter is not None and not load:
-            if (native_boundary and not follow and not self.native_tail and not self.was_idle and
+            if (native_boundary and self.last_full is not None and not self.native_tail and not self.was_idle and
                     not self.was_low_demand and previous_bracketed and
                     (align or start-self.last_full>=IDLE_RECHECK_SECONDS) and
                     not adapter.force_parity and adapter.last_load_end is not None and
@@ -870,7 +884,7 @@ class Collector:
             # rules, queues and schedulers again via the checked window.
             # If ICMP waited past the eligible burst deadline,
             # insist on a strict exit for the reused mixed reference.
-            fast_exit=native_boundary and quorum and (adapter.anchored_shaper() or
+            fast_exit=native_boundary and not route_only and quorum and (adapter.anchored_shaper() or
                 (not mixed_follow and adapter.renewable_shaper()))
             if calibrating:
                 fast_exit=missing==0 and adapter.anchored_shaper()
@@ -907,6 +921,8 @@ class Collector:
             # The full endpoint has already passed independent state checks.
             self.reset_interval()
             self.previous=(at,counters,rates)
+            if mixed_exit and previous_bracketed and adapter.bounded_routes() is True:
+                self.route_transition=(adapter,end)
             # Only a discarded mixed interval with two verified native
             # shaper reads may qualify. Distinguish an unchanged prior
             # reference from a CLI check acquired inside this bracket.

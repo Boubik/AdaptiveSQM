@@ -656,6 +656,44 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc4 verified transitions
+
+Leave an ongoing RC40 watch and its checkout intact. Later, repeat stopped
+acceptance, native parity and installation checks from the same commit.
+The following comparisons are offline. They cannot establish FreeBSD kernel
+compatibility, live CPU savings, disk endurance or production readiness.
+
+A discarded mixed interval can nominate its adapter for the next poll only.
+Require an unchanged rate pair, the same adapter, a bracketed prior endpoint,
+a primed WAN with four successful route comparisons, CLI age below 20 seconds
+and an interval at most 2.5 seconds. The route-only path still obtains both
+native observations, both strict shaper snapshots and independent counters.
+A gateway mismatch at either boundary discards the sample. Forced polls,
+recovery, changed adapters and cold paths receive no new fast path.
+
+- scripts/virtual_flow_cost.py --edge-matrix replays 13050 cycles. Relative
+  to rc3, the pulse-40 case fell from 132 to 120 CLI route calls. Overall
+  route calls fell from 3684 to 3672 and modeled ifconfig from 1207 to 1203.
+  Frames (12436), route observations (13326), modeled netstat (2967) and
+  IPFW triplets (1247) stayed equal. No simulated fallbacks without faults.
+- scripts/virtual_publication_soak.py --hours 72 --compound reports the saved
+  JSON bytes separately for each layout. The signals group saved 2099049
+  bytes in 12096 publications. There were 3888 archived minutes.
+- scripts/virtual_xml_cost.py separates declaration scan cost from read pairs.
+  The filter still precedes complete parsing and never authorizes reuse.
+
+Private signals_v1 accompanies commands_v1 only. It carries attempts, no-reply
+percentage, RTT variation and increase guard, then full and idle counts and
+the last-full flag. The extended form appends low-demand count and last-low
+flag. Never fill in missing measurements. Use the matching reader. Named
+history, heartbeat, recovery and command authority are unchanged.
+
+The --compare-watches report includes rss_growth_comparison in KiB for
+broker and supervisor. Each growth is the last six-hour median minus the first
+six-hour median after excluding startup hour one. Delta is after minus before.
+Missing windows or dissimilar workloads yield null. A positive delta alone
+does not establish a leak.
+
 ### 1.22.0-rc3 echo and reference cadence
 
 Keep the RC40 watch running on its original checkout. No migration or policy

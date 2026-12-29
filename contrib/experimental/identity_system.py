@@ -201,13 +201,17 @@ def _unsupported_declaration(data):
     # exclamation mark (passwords, messages) avoid scanning every XML tag
     # in the regex engine. Bound the number of Python probes on dense input.
     start=0
-    for _ in range(4):
+    # Allow more single-byte scans on large sparse plugin documents.
+    # Dense runs switch immediately after four nearby markers.
+    for index in range(4+min(60,len(data)>>15)):
         pos=data.find(b'!',start)
         if pos<0:
             return False
         if pos and data[pos-1]==ord('<') and _XML_DECLARATION.match(data,pos-1):
             return True
         start=pos+1
+        if index>=3 and start<(index+1)*1024:
+            break
     return _XML_DECLARATION.search(data,start-1) is not None
 
 

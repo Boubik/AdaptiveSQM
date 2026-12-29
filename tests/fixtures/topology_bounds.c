@@ -1,7 +1,85 @@
 /* Standalone sanitizer fixture. No sockets, privileges or appliance state. */
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <stdint.h>
+static int fake_open(int,int,int);
+static int fake_get(int,int,int,void *,socklen_t *);
+static int fake_close(int);
+#define socket fake_open
+#define getsockopt fake_get
+#define close fake_close
+#ifndef IP_DUMMYNET3
+#define IP_DUMMYNET3 777
+#endif
+#define DN_API_VERSION 12500000u
+#define ASQM_TOPOLOGY_IO_FIXTURE
 #define ASQM_TOPOLOGY_FIXTURE
 #include "../../contrib/experimental/native_topology_api.c"
 #include <assert.h>
+#undef socket
+#undef getsockopt
+#undef close
+
+static unsigned reads,closes,fail;
+static int fake_open(int family,int type,int proto)
+{
+    assert(family==AF_INET && type==(SOCK_RAW|SOCK_CLOEXEC) && proto==IPPROTO_RAW);
+    return 42;
+}
+static int fake_close(int fd)
+{
+    assert(fd==42 && !closes);
+    ++closes;
+    return fail==3 ? -1 : 0;
+}
+static int fake_get(int fd,int level,int opt,void *buf,socklen_t *len)
+{
+    assert(fd==42 && level==IPPROTO_IP && opt==IP_DUMMYNET3 && *len==LIMIT);
+    struct dn_id h;
+    memcpy(&h,buf,sizeof(h));
+    assert(h.id==DN_API_VERSION && h.type==DN_CMD_GET && reads<2);
+    assert(h.subtype==(reads ? DN_FS : DN_SCH));
+    if (++reads==fail)
+        return -1;
+    unsigned char *p=(unsigned char *)buf+sizeof(h);
+    for (unsigned i=0;i<2;++i) {
+        uint32_t child=100+i;
+        if (h.subtype==DN_SCH) {
+            struct dn_link l={.oid={.len=sizeof(l),.type=DN_LINK},.link_nr=10+i,.bandwidth=100+i};
+            struct dn_sch s={.oid={.len=sizeof(s),.type=DN_SCH},.sched_nr=10+i,.name="FQ_CODEL"};
+            struct dn_id t={.len=sizeof(t)+sizeof(child),.type=DN_TEXT};
+            memcpy(p,&l,sizeof(l)); p+=sizeof(l);
+            memcpy(p,&s,sizeof(s)); p+=sizeof(s);
+            memcpy(p,&t,sizeof(t)); p+=sizeof(t);
+            memcpy(p,&child,sizeof(child)); p+=sizeof(child);
+        } else {
+            struct dn_fs q={.oid={.len=sizeof(q),.type=DN_FS},.fs_nr=child,.sched_nr=10+i,.qsize=50+i};
+            memcpy(p,&q,sizeof(q)); p+=sizeof(q);
+        }
+    }
+    *len=h.id=(uint32_t)(p-(unsigned char *)buf);
+    memcpy(buf,&h,sizeof(h));
+    return 0;
+}
+static void io_bounds(void)
+{
+    for (fail=0;fail<=3;++fail) {
+        reads=closes=0;
+        uint64_t out[2]={7,8};
+        int64_t rows[14];
+        for (unsigned i=0;i<14;++i) rows[i]=-99;
+        assert((asqm_read_shaper(10,11,100,101,out,rows)==0)==(fail==0));
+        assert(closes==1 && reads==(fail==1 ? 1u : 2u));
+        if (fail) {
+            assert(out[0]==7 && out[1]==8);
+            for (unsigned i=0;i<14;++i) assert(rows[i]==-99);
+        } else {
+            assert(out[0]==100 && out[1]==101 && rows[0]==50 && rows[7]==51);
+        }
+    }
+}
 
 static int
 scalar(const unsigned char *p,size_t n,size_t *end)
@@ -177,6 +255,7 @@ static void selected_bounds(int internal)
 
 int main(void)
 {
+    io_bounds();
     child_bounds();
     queue_bounds();
     selected_bounds(0);
@@ -191,6 +270,21 @@ int main(void)
         memcpy(large+1+j*stride,&h,sizeof(h));
     compare(large,bytes+1,1);
     compare(large,bytes,1);
+    /* A later malformed flow must not displace a scheduler boundary
+     * in any earlier eighth. Reverse the faults to test error priority. */
+    for (size_t j=0;j<127;++j) {
+        struct dn_id next=h,short_flow=h;
+        next.type=DN_SCH;
+        --short_flow.len;
+        unsigned char *pos=large+1+j*stride;
+        for (unsigned order=0;order<2;++order) {
+            memcpy(pos,order?&next:&short_flow,sizeof(h));
+            memcpy(pos+stride,order?&short_flow:&next,sizeof(h));
+            compare(large,1+128*stride,1);
+        }
+        memcpy(pos,&h,sizeof(h));
+        memcpy(pos+stride,&h,sizeof(h));
+    }
     const size_t indices[]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,47,48,55,56,62,63,64,65,95,96,127,128,129,4095,8192,count-2,count-1};
     for (size_t j=0;j<sizeof(indices)/sizeof(indices[0]);++j) {
         unsigned char *pos=large+1+indices[j]*stride;

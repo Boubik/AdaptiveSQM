@@ -20,10 +20,10 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False):
     peak_table=peak_expanded=0
     hourly=[]
     peak_pending=0
-    saved=command_saved=0
+    saved=command_saved=signal_saved=0
     payload={'heartbeat':0,'isolated-metrics.json':0}
     def sink(state,name,value,*,refresh=False):
-        nonlocal saved,command_saved
+        nonlocal saved,command_saved,signal_saved
         # Model the supported private-fd path with unchanged session bytes.
         if refresh and name=='heartbeat' and payload[name]:
             return True
@@ -32,14 +32,19 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False):
             named=sqm.expand_command_costs(metrics)
             if named is None or sqm.pack_command_costs(named)!=metrics:
                 raise ValueError('Command costs round trip failed')
-            command_saved+=len(json.dumps(named,separators=(',',':')))-len(
-                json.dumps(metrics,separators=(',',':')))
+            previous=metrics
+            if 'signals_v1' in metrics:
+                previous=dict(metrics,probe_stats=named['probe_stats'],observation=named['observation'])
+                del previous['signals_v1']
+            size=len(json.dumps(previous,separators=(',',':')))
+            command_saved+=len(json.dumps(named,separators=(',',':')))-size
+            signal_saved+=size-len(json.dumps(metrics,separators=(',',':')))
             expanded=sqm.project_publication(metrics)
             if expanded is None or sqm.pack_publication(expanded)!=metrics['publication']:
                 raise ValueError('Publication round trip failed')
             saved+=len(json.dumps(expanded,separators=(',',':')))-len(
                 json.dumps(metrics['publication'],separators=(',',':')))
-            if value['metrics']['probe_stats']['increase_allowed'] is not value['probe_quality']:
+            if named['probe_stats']['increase_allowed'] is not value['probe_quality']:
                 raise ValueError('Inconsistent published probe guard')
         payload[name]+=len(json.dumps(value,separators=(',',':'),allow_nan=False).encode())
     def history(kind,writer,row,at):
@@ -110,7 +115,7 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False):
         pub.finish()
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 2340 if bursts else 3510):
             raise ValueError('Incomplete publication replay')
-        return dict(mode='offline_publisher',command_key_bytes_saved=command_saved,publication_key_bytes_saved=saved,hours=hours,samples=sequence,simulated_pauses=interruptions,
+        return dict(mode='offline_publisher',signal_key_bytes_saved=signal_saved,command_key_bytes_saved=command_saved,publication_key_bytes_saved=saved,hours=hours,samples=sequence,simulated_pauses=interruptions,
                     simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=batches,
                     pending_container_bytes=peak_table,equivalent_dict_bytes=peak_expanded,
                     process_maxrss_hourly=hourly,

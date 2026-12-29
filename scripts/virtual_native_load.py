@@ -144,6 +144,15 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 # A/B run with the same traffic and strict calibration.
                 if strict_calibration:
                     c.periodic_cli=c.calibrated_reference()
+                if (fault in ('route_only_entry','route_only_exit') and
+                        c.route_transition is not None and
+                        (c.transition_end is None or not adapter.anchored_shaper())):
+                    original_boundary=adapter.boundary_route
+                    def change_gateway(entry,**kw):
+                        if entry==(fault=='route_only_entry'):
+                            link.routes.collect_set.side_effect=lambda hosts:((cfg.interface,'192.0.2.3',7),)*3
+                        return original_boundary(entry,**kw)
+                    adapter.boundary_route=change_gateway
                 previous=client.sequence
                 row=cycle.step()
                 if row is LIGHT_REPRIMED:

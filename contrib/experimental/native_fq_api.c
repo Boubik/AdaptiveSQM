@@ -106,9 +106,11 @@ EXPORT int asqm_read_fq(uint32_t first,uint32_t second,uint64_t out[12])
         return -1;
     uint64_t rows[12];
     int result=read_fq_fd(fd,first,second,rows);
+    /* Do not retry close on a possibly recycled descriptor. */
+    if (close(fd)!=0)
+        return -1;
     if (!result)
         memcpy(out,rows,sizeof(rows));
-    close(fd);
     return result;
 }
 #endif

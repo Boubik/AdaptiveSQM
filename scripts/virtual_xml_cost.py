@@ -11,6 +11,24 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'contrib/experimental'
 import identity_system as identity
 
 
+def marker_cost():
+    # Time the rejection filter separately from full XML parsing.
+    timings={}
+    for label,raw in (('plain',b'<item>data</item>'*70000),
+                      ('sparse',(b'<plugin>!</plugin>'+b'<item>data</item>'*3500)*20),
+                      ('dense',b'!'*1200000)):
+        samples=[]
+        for _ in range(31):
+            start=time.process_time_ns()
+            if identity._unsupported_declaration(raw):
+                raise ValueError('Unexpected declaration match')
+            samples.append(time.process_time_ns()-start)
+        if not identity._unsupported_declaration(raw+b'<!ENTITY x>'):
+            raise ValueError('Missed trailing declaration')
+        timings[label]=statistics.median(samples)/1000
+    return timings
+
+
 def measure():
     data=b'<opnsense><system/><plugin>'+b'a'*1200000+b'</plugin></opnsense>'
     identity.parse_config(data)
@@ -81,13 +99,13 @@ def measure():
         replacement.replace(path)
         if read(first)[1]==data:
             raise ValueError('Missed replacement')
-    return dict(mode='offline',bytes_per_document=len(data),pairs=len(cpu[0]),
+    return dict(mode='offline',declaration_median_us=marker_cost(),bytes_per_document=len(data),pairs=len(cpu[0]),
                 compared_pair_us=statistics.median(compared)/1000,revision_peak_bytes=revision_peak,
                 rich_comparison_peak_bytes=rich_peak,rich_neutral_peak_bytes=neutral_peak,rich_bytes=len(rich),
                 full_read_peak_bytes=peaks[0],compared_read_peak_bytes=peaks[1],
                 strict_median_us=statistics.median(cpu[0])/1000,
                 reused_median_us=statistics.median(cpu[1])/1000,replacement_detected=True,
-                note='Local process CPU for two locked reads and content checks only.')
+                note='Local process CPU for locked read pairs and separate declaration scans. No live configuration.')
 
 
 if __name__=='__main__':

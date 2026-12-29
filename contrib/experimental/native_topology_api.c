@@ -121,21 +121,29 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 *offset=off;
                 return 0;
             }
-            /* Keep quarter reductions to locate a boundary without
-             * scanning the mismatching half again. Subtype/id are ignored
-             * only after applying the same ABI mask as the scalar path. */
-            uint32_t a=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected);
-            uint32_t b=flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
-            uint32_t c=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected);
-            uint32_t d=flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
+            /* Keep the left eighth of each quarter. At a scheduler
+             * boundary locate the first bad eighth without rereading
+             * any eight-header group. Ignore subtype/id as before. */
+            uint32_t a0=flow_diff8(p,expected);
+            uint32_t b0=flow_diff8(p+16*stride,expected);
+            uint32_t c0=flow_diff8(p+32*stride,expected);
+            uint32_t d0=flow_diff8(p+48*stride,expected);
+            uint32_t a=a0|flow_diff8(p+8*stride,expected);
+            uint32_t b=b0|flow_diff8(p+24*stride,expected);
+            uint32_t c=c0|flow_diff8(p+40*stride,expected);
+            uint32_t d=d0|flow_diff8(p+56*stride,expected);
             if ((a|b|c|d)&mask) {
                 if (!((a|b)&mask)) {
                     off+=32*stride;
                     a=c;
+                    a0=c0;
+                    b0=d0;
                 }
-                if (!(a&mask))
+                if (!(a&mask)) {
                     off+=16*stride;
-                if (!(flow_diff8(buf+off,expected)&mask))
+                    a0=b0;
+                }
+                if (!(a0&mask))
                     off+=8*stride;
                 goto tail4;
             }
@@ -600,7 +608,8 @@ EXPORT int fixture_shaper(const unsigned char *sch,size_t sl,
         return -1;
     return decode(sch,sl,fs,fl,ids,queues,out,parameters);
 }
-#else
+#endif
+#if !defined(ASQM_TOPOLOGY_FIXTURE) || defined(ASQM_TOPOLOGY_IO_FIXTURE)
 static int
 get_dump(int fd,uint8_t subtype,unsigned char *buf,socklen_t *len)
 {
@@ -641,21 +650,23 @@ read_shaper(uint32_t down,uint32_t up,uint32_t dq,uint32_t uq,uint64_t out[2],in
                     clear=len;
                     /* Batch outputs are private staging arrays. Decode
                      * directly into them, with no second 14-field copy. */
-                    if (fq)
-                        result=queue_dump(buf,len,ids,queues,parameters);
-                    else
-                        result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+                    result=fq ? queue_dump(buf,len,ids,queues,parameters) : 0;
                 }
             }
         }
 #ifdef ASQM_BATCH
-        if (!result && fq) {
+        if (!result && fq)
             result=read_fq_fd(fd,down,up,fq);
-            if (!result)
-                memcpy(out,rates,sizeof(rates));
-        }
 #endif
-        close(fd);
+        /* No partial publication on close failure. Never retry close. */
+        if (close(fd)!=0)
+            result=-1;
+        if (!result) {
+            if (fq)
+                memcpy(out,rates,sizeof(rates));
+            else
+                result=finish_dump(rates,buf,len,ids,queues,out,parameters);
+        }
         /* A complete dump bounds the dirty range even on decoder or
          * FQ failure. Unknown lengths still require clearing all pages. */
         if (scratch)

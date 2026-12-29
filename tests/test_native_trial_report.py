@@ -1007,6 +1007,19 @@ class TrialReportTests(unittest.TestCase):
         def memory(n):
             return dict(a,watch_costs=dict(mean_mbps=[50,2]),resources=dict(
                 supervisor=dict(rss_after_warmup=dict(last_six_median_kib=n))))
+        before,after=memory(15000),memory(14000)
+        for row,initial in ((before,14000),(after,14500)):
+            row['resources']['supervisor']['rss_after_warmup'].update(hours=71,first_six_median_kib=initial)
+        growth=trial.compare_watches(before,after)['rss_growth_comparison']
+        self.assertIsNone(growth['broker'])
+        self.assertEqual(growth['supervisor'],dict(hours=71,before_growth_kib=1000,
+                        after_growth_kib=-500,delta_growth_kib=-1500))
+        after['watch_costs']['mean_mbps']=[100,10]
+        self.assertIsNone(trial.compare_watches(before,after)['rss_growth_comparison']['supervisor'])
+        for bad in (True,70,72):
+            after['resources']['supervisor']['rss_after_warmup']['hours']=bad
+            with self.assertRaises(ValueError):
+                trial.compare_watches(before,after)
         key='supervisor_rss_last_six_median_kib'
         self.assertEqual(trial.compare_watches(memory(10000),memory(15000))['regressions'],[key])
         self.assertEqual(trial.compare_watches(memory(15000),memory(12000))['savings_percent'][key],20)

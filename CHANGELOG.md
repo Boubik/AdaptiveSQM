@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc4 — development candidate
+
+- Check native WAN paths twice on eligible post-transition polls even after the shaper reference expires. Keep both strict shaper snapshots.
+- Locate Dummynet flow boundaries using the first eight-header result per quarter. Reject incomplete socket cleanup before publishing FQ-CoDel or queue results.
+- Extend sparse XML marker scans on large configurations. Exercise the dense fallback and declaration boundaries.
+- Pack complete probe and observation groups in replaceable broker snapshots. Compare post-warmup RSS growth for matched watches.
+
 ## 1.22.0-rc3 — development candidate
 
 - Reuse sent request slots for native echo validation and test oversized replies with valid prefixes.

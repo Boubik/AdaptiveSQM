@@ -35,7 +35,7 @@ static int fake_close(int fd)
 {
     assert(fd==42);
     ++closes;
-    return 0;
+    return fault==14 ? -1 : 0;
 }
 static int fake_get(int fd,int level,int option,void *buffer,socklen_t *length)
 {
@@ -74,13 +74,13 @@ static void pair_checks(void)
     assert(asqm_read_fq(1,DN_MAX_ID,out)!=0 && asqm_read_fq(1,2,NULL)!=0);
     assert(opens==0);
     for (fail_at=1;fail_at<=2;++fail_at) {
-        for (fault=0;fault<=13;++fault) {
+        for (fault=0;fault<=14;++fault) {
             opens=reads=closes=0;
             memset(out,0xff,sizeof(out));
             int valid=fault==0 || fault==10;
             assert((asqm_read_fq(10000,10001,out)==0)==valid);
             assert(opens==1 && closes==(fault!=5));
-            assert(reads==(fault==5 ? 0 : valid ? 2 : fail_at));
+            assert(reads==(fault==5 ? 0 : (valid || fault==14) ? 2 : fail_at));
             if (!valid) {
                 for (unsigned i=0;i<12;++i) assert(out[i]==UINT64_MAX);
             } else {

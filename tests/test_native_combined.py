@@ -1127,6 +1127,18 @@ class WarmLoadTests(unittest.TestCase):
             self.assertEqual(row['modeled_netstat'],counters)
             self.assertEqual(row['route_commands'],routes)
 
+    def test_route_only_transition_keeps_both_checks(self):
+        from virtual_flow_cost import periodic
+        row=periodic(450,pulse=40)
+        self.assertEqual((row['frames'],row['route_observations'],row['cli_triplets']),(429,184,37))
+        self.assertEqual((row['route_commands'],row['modeled_ifconfig']),(120,39))
+        self.assertEqual(row['fallbacks'],0)
+        self.assertLessEqual(row['max_cli_gap'],30)
+        for edge in ('entry','exit'):
+            failed=periodic(450,pulse=40,fault='route_only_'+edge)
+            self.assertEqual(failed['fallbacks'],1)
+            self.assertEqual(failed['frames']+failed['discarded'],450)
+
     def test_five_cycle_burst_reference_cost(self):
         from virtual_flow_cost import periodic
         row=periodic(450,pulse=5)

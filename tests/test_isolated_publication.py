@@ -1005,6 +1005,27 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_signal_snapshot_round_trip_and_rejection(self):
+        self.publisher.metrics_interval=2
+        path=self.state/'isolated-metrics.json'
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True))
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        values=row['signals_v1']
+        self.assertEqual(len(values),7)
+        self.assertTrue(sqm.load_metrics(self.state,self.now+2)['observation']['last_full'])
+        extended=dict(row,signals_v1=values+[0,False])
+        self.assertEqual(sqm.pack_command_costs(sqm.expand_command_costs(extended)),extended)
+        for bad in (None,values[:-1],values+[0],values+[0,True],[True]+values[1:],
+                    values[:3]+[False]+values[4:],values[:4]+[0,0,True]):
+            env['metrics']=dict(row,signals_v1=bad)
+            sqm.atomic_json(path,env)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+        for key in ('observation','probe_stats'):
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:{}})))
+        self.assertIsNone(sqm.expand_command_costs(dict(signals_v1=values)))
+
     def test_command_snapshot_is_lossless_and_strict(self):
         self.publisher.metrics_interval=2
         self.clock=2.

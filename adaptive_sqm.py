@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc3"
+VERSION = "1.22.0-rc4"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -633,13 +633,17 @@ def _unsupported_declaration(data):
     # exclamation mark (passwords, messages) avoid scanning every XML tag
     # in the regex engine. Bound the number of Python probes on dense input.
     start=0
-    for _ in range(4):
+    # Allow more single-byte scans on large sparse plugin documents.
+    # Dense runs switch immediately after four nearby markers.
+    for index in range(4+min(60,len(data)>>15)):
         pos=data.find(b'!',start)
         if pos<0:
             return False
         if pos and data[pos-1]==ord('<') and _XML_DECLARATION.match(data,pos-1):
             return True
         start=pos+1
+        if index>=3 and start<(index+1)*1024:
+            break
     return _XML_DECLARATION.search(data,start-1) is not None
 
 
@@ -3335,6 +3339,10 @@ def project_publication(row):
 # public command inventory grows. No default zeros or partial projections.
 _COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
 _COMMAND_VALUES=itemgetter(*_COMMAND_V1)
+_PROBES_V1=('probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed')
+_PROBE_VALUES=itemgetter(*_PROBES_V1)
+_OBS_V1=('full_samples','idle_samples','last_full','low_demand_samples','last_low_demand')
+_OBS_VALUES={n:itemgetter(*_OBS_V1[:n]) for n in (3,5)}
 
 
 def pack_command_costs(row):
@@ -3350,18 +3358,36 @@ def pack_command_costs(row):
     packed=row.copy()
     del packed['subprocess_calls_total'],packed['subprocess_wall_seconds_total']
     packed['commands_v1']=values
+    # Reuse the detached copy. Keep unknown shapes named and untouched.
+    obs=row.get('observation')
+    probes=row.get('probe_stats')
+    if (type(obs) is dict and len(obs) in _OBS_VALUES and type(probes) is dict
+            and len(probes)==4 and 'signals_v1' not in row):
+        try:
+            signals=[*_PROBE_VALUES(probes),*_OBS_VALUES[len(obs)](obs)]
+        except KeyError:
+            return packed
+        del packed['probe_stats'],packed['observation']
+        packed['signals_v1']=signals
     return packed
 
 
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        return row
+        return None if type(row) is dict and 'signals_v1' in row else row
     values=row['commands_v1']
     if (type(values) is not list or len(values)!=10 or
             'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
         return None
     result=row.copy()
+    if 'signals_v1' in row:
+        signals=result.pop('signals_v1')
+        if (type(signals) is not list or len(signals) not in (7,9) or
+                'observation' in row or 'probe_stats' in row):
+            return None
+        result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
+        result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
     del result['commands_v1']
     result['subprocess_calls_total']=dict(zip(_COMMAND_V1,values[:5],strict=True))
     result['subprocess_wall_seconds_total']=dict(zip(_COMMAND_V1,values[5:],strict=True))
