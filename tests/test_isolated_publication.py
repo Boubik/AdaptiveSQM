@@ -1005,6 +1005,28 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_command_snapshot_is_lossless_and_strict(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.]))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        original=row['commands_v1']
+        decoded=sqm.expand_command_costs(row)
+        self.assertEqual(sqm.pack_command_costs(decoded),row)
+        self.assertEqual(sqm.load_metrics(self.state,self.now+2)['subprocess_calls_total'],
+                         decoded['subprocess_calls_total'])
+        for bad in (original[:-1],original+[0],None,[True]+original[1:],
+                    original[:5]+[-1]+original[6:],[0]*5+[1.]*5):
+            env['metrics']=dict(row,commands_v1=bad)
+            sqm.atomic_json(path,env)
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+        for key in ('subprocess_calls_total','subprocess_wall_seconds_total'):
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:decoded[key]})))
+            extra=dict(decoded,**{key:dict(decoded[key],unexpected=0)})
+            self.assertIs(sqm.pack_command_costs(extra),extra)
+
     def test_native_command_counts_are_session_deltas_and_bounded(self):
         with patch.object(sqm,'COMMAND_COUNTS',{'route':50,'ping':60,'private':1}):
             self.publisher.command_start=self.publisher.command_counts()

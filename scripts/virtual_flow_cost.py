@@ -271,8 +271,17 @@ def edge_matrix():
         if (r['fallbacks'] or r['frames']+r['discarded']!=450 or r['max_cli_gap']>gap+1e-6):
             raise ValueError('Edge coverage changed')
         rows.append(dict(step_ms=step,pulse=pulse,max_cli_gap=round(r["max_cli_gap"],3),**{k:r[k] for k in keys}))
+    totals={k:sum(r[k] for r in rows) for k in keys}
+    by_step={ms:{k:sum(r[k] for r in rows if r['step_ms']==ms) for k in keys}
+             for ms in sorted({r['step_ms'] for r in rows})}
+    # Keep one-second traffic visible independently of slow-load gains.
+    # A lower call count cannot compensate for lost controller frames.
+    if (totals['frames']!=12436 or totals['route_observations']!=13326 or
+            totals['route_commands']>3684 or totals['modeled_netstat']>2967 or
+            by_step[1000]['route_commands']>2850 or by_step[1000]['modeled_netstat']>2460):
+        raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,
-                totals={k:sum(r[k] for r in rows) for k in keys})
+                totals=totals,by_step_ms=by_step)
 
 
 if __name__=='__main__':

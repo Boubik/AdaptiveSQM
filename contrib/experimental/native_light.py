@@ -752,7 +752,10 @@ class Light:
             # load_count restarts on short verification boundaries. Use
             # consecutive successful exits for the longest tier only.
             continuous=self.load_streak>=60
-            budget=4
+            # A primed path with four CLI matches may span one more
+            # counter read. Never defer a forced or unshared reference.
+            bounded=shared and self.bounded_routes() is True
+            budget=5 if bounded else 4
             if shared and not route_check and self.route_reference is not None:
                 age=now-self.route_reference
                 # A warm fused WAN with repeated route matches can retain
@@ -766,7 +769,7 @@ class Light:
                 # spacing with the new paired cadence. Route renewal always
                 # wins, and the counter endpoint enforces its own deadline.
                 aligned=(warm and continuous and self.window.long_window is True
-                         and self.bounded_routes() is True)
+                         and bounded)
                 if warm and 0<=age<(30 if aligned else 27):
                     budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
                     if aligned and self.window.left>0 and self.window.paired_credit==1:
@@ -778,7 +781,7 @@ class Light:
                 elif continuous and 0<=age<25:
                     budget=8
                 elif (self.route_matches==4 and self.load_count>=2 and
-                      self.load_streak>=3 and 0<=age<27 and self.bounded_routes() is True):
+                      self.load_streak>=3 and 0<=age<27 and bounded):
                     # Three completed exits and two load reads. Leave the final
                     # three seconds for a fresh independent reference.
                     # With a fused entry and two remaining rule reads

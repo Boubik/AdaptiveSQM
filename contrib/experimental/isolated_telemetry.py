@@ -484,7 +484,8 @@ class Publisher:
                 metrics['publication']=sqm.pack_publication(metrics['publication'])
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
                 session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
-                metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],
+                metrics=sqm.pack_command_costs(metrics) if self.metrics_interval==2 else metrics,
+                observed_rates_kbit=row['observed_rates_kbit'],
                 probe_quality=row['probe_quality']))
             self.metrics_replacements+=1
             self.last_metrics=at

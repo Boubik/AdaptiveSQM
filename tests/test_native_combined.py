@@ -125,6 +125,26 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
 
+    def test_fifth_read_requires_live_primed_path(self):
+        import native_light as light
+        for changes,verify in (({},False),({'force_parity':True},True),
+                ({'since_reference':4},True),({'reference_at':95.},True),
+                ({'reference_at':101.},True),({'route_matches':3},True),
+                ({'recovery':Mock(stage='pending')},True),({'window':None},True)):
+            with self.subTest(changes=changes):
+                a=Mock(sparse=True,native_address=True,force_parity=False,load_streak=0,
+                    last_load_end=99.,load_at=99.,load_count=0,route_matches=4,
+                    route_reference=99.,reference_at=96.,since_reference=3,recovery=None,
+                    window=Mock(primed=True),entry_count=0,route_index=7,stats=None)
+                a.configure_mock(**changes)
+                a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+                a.route_due.return_value=False
+                a.counter.index=7
+                a.counter.last_bracketed=verify
+                a.read.return_value=(100,100)
+                self.assertEqual(light.Light.begin_load(a,None,100.),(100,100))
+                a.read.assert_called_once_with(None,verify=verify)
+
     def test_counter_pair_cannot_truncate_the_minimum(self):
         import native_light as light
         for minimum,values in (((1,2),(2,)),((1,),(2,2)),((1,2),(2,2,2)),((1,2),(2,1))):
@@ -1084,7 +1104,7 @@ class WarmLoadTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         row=periodic(450,step_ms=2000)
         self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(449,1,0))
-        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,136))
+        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,111))
         self.assertEqual((row['observations'],row['route_observations']),(482,876))
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['max_counter_gap'],12)

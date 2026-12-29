@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.22.0-rc3 — development candidate
+
+- Reuse sent request slots for native echo validation and test oversized replies with valid prefixes.
+- Space base counter references on primed paths. Enforce separate replay budgets for one-second traffic and the full matrix.
+- Pack only complete command totals in disposable snapshots. Avoid an intermediate copy for complete history lines.
+- Track fallback duration aggregates by category and report the longest paired transport outage.
+- Enable candidate archive verification on the echo cadence branch without publishing releases.
+
 ## 1.22.0-rc2 — development candidate
 
 - Preserve validated quarter prefixes at Dummynet flow boundaries and exercise every first mismatch across two unaligned groups.

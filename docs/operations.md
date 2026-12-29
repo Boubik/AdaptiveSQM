@@ -656,6 +656,39 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc3 echo and reference cadence
+
+Keep the RC40 watch running on its original checkout. No migration or policy
+change is needed during the watch. Use matching code for candidate reports
+and repeat stopped acceptance in a later maintenance window.
+
+For sparse native WAN observations with four route matches, a primed shaper
+reference and no active recovery or forced parity, the base counter budget
+can reach five reads or five seconds. Other warm tiers and the independent
+endpoint limits remain in force. Each ICMP request slot becomes a reply
+template only after a full send. The receive buffer retains one byte beyond
+the largest valid response so that oversized datagrams cannot be mistaken
+for valid replies. No change to source binding, deadlines or write authority.
+
+The disposable broker snapshot can encode commands_v1 as ten values. The
+first five are counts for route, ifconfig, netstat, ping and ipfw, followed
+by cumulative wall seconds in the same order. Readers reject mixed or
+incorrectly sized layouts. Named history and command validation stay intact.
+The report includes longest_paired_transport within the bounded event tail.
+Missing or ambiguous recovery pairs never supply a duration.
+
+Offline comparisons to rc2, without kernel traffic or storage amplification
+
+- python3 -B scripts/virtual_flow_cost.py --edge-matrix replays 29 cases.
+  Modeled netstat fell from 3011 to 2967 (136 to 111 at two seconds and
+  2461 to 2460 across the one-second cases). Route remained 3684, with
+  13326 route observations, 12436 frames and zero simulated fallbacks.
+  Compare by_step_ms separately. Most savings are at slower cadence.
+- python3 -B scripts/virtual_publication_soak.py --hours 72 --compound
+  saved 1584576 JSON bytes across 12096 metric snapshots. This is a
+  synthetic payload difference. Measure CPU, actual storage and recovery
+  behavior separately under comparable WAN demand.
+
 ### 1.22.0-rc2 native counters and read-only checks
 
 Leave RC40 and its checkout intact for the running watch. Use the rc1 stopped

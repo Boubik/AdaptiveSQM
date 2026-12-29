@@ -64,6 +64,9 @@ class EchoTests(unittest.TestCase):
                     codec.exchange(*args,1,0,0)
             for fds,data in [((10,11,10),seed),((10,11,12),bytes(170))]:
                 self.assertEqual(codec.exchange(fds,scope,data,1,0,0)[0],echo.errno.EINVAL)
+            api.fixture_reset(28)
+            code,out=codec.exchange((10,11,12),scope,seed,65535,0,0)
+            self.assertEqual((code,list(out[:2]),api.fixture_reads()),(0,[3,3],6))
             for mode,count in enumerate((3,0,0,0,96,12,6)):
                 api.fixture_reset(mode)
                 sockets=tuple(MagicMock() for i in TARGETS)

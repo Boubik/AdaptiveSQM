@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc3: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc2"
+VERSION = "1.22.0-rc3"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2616,7 +2616,11 @@ def history_tail(fd):
             start=data.rfind(b'\n',0,end)+1
             if fragment is not None:
                 if end-start+len(fragment)<=4096:
-                    fragment=data[start:end]+fragment
+                    # The LF is already in this block for complete lines.
+                    if fragment==b'\n' and end<count:
+                        fragment=data[start:end+1]
+                    else:
+                        fragment=data[start:end]+fragment
                     if start or not offset:
                         yield fragment
                 else:
@@ -3327,6 +3331,43 @@ def project_publication(row):
     return result
 
 
+# Private, replaceable snapshot only. Keep the v1 order fixed even if the
+# public command inventory grows. No default zeros or partial projections.
+_COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
+_COMMAND_VALUES=itemgetter(*_COMMAND_V1)
+
+
+def pack_command_costs(row):
+    counts=row.get('subprocess_calls_total')
+    wall=row.get('subprocess_wall_seconds_total')
+    if (type(counts) is not dict or type(wall) is not dict or
+            len(counts)!=5 or len(wall)!=5 or 'commands_v1' in row):
+        return row
+    try:
+        values=[*_COMMAND_VALUES(counts),*_COMMAND_VALUES(wall)]
+    except KeyError:
+        return row
+    packed=row.copy()
+    del packed['subprocess_calls_total'],packed['subprocess_wall_seconds_total']
+    packed['commands_v1']=values
+    return packed
+
+
+def expand_command_costs(row):
+    """Expand structure only. Consumers still validate types, bounds and pairs."""
+    if type(row) is not dict or 'commands_v1' not in row:
+        return row
+    values=row['commands_v1']
+    if (type(values) is not list or len(values)!=10 or
+            'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
+        return None
+    result=row.copy()
+    del result['commands_v1']
+    result['subprocess_calls_total']=dict(zip(_COMMAND_V1,values[:5],strict=True))
+    result['subprocess_wall_seconds_total']=dict(zip(_COMMAND_V1,values[5:],strict=True))
+    return result
+
+
 def isolated_metrics(state,status,now,*,trace=None,display_only=False):
     """Select only a matching broker session, never fall back to stale legacy data."""
     if trace is not None: trace.append('status')
@@ -3361,7 +3402,7 @@ def isolated_metrics(state,status,now,*,trace=None,display_only=False):
     if envelope['broker_pid']==envelope['supervisor_pid']:
         return None
     if trace is not None: trace.append('sample')
-    row=envelope['metrics']
+    row=expand_command_costs(envelope['metrics'])
     keys={'schema','version','updated_at','mode','limit_mbps','traffic_mbps',
           'excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum',
           'samples_total','writes_total','independently_confirmed_gains'}

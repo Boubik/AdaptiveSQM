@@ -214,11 +214,22 @@ def fallback_summary(events):
     transport_durations={}
     phase_durations={}
     breakdown={}
+    by_pair={}
     last_transport=None
     durations={}
     last_pair={}
     pending={}
     unmatched=0
+    # Constant storage per sanitized category, including repeated outages.
+    longest_transport=None
+    def record(table,key,seconds):
+        item=table.get(key)
+        if item is None:
+            table[key]=[1,seconds,seconds]
+        else:
+            item[0]+=1
+            item[1]+=seconds
+            item[2]=max(item[2],seconds)
     for event in events:
         if event.get('event') in ('isolated_rate_bounds','supervisor_finished','isolated_runtime_fault'):
             pending.clear()
@@ -242,13 +253,15 @@ def fallback_summary(events):
                 unmatched+=1
                 continue
             seconds=(stamp-start).total_seconds()
-            durations.setdefault(reason,[]).append(seconds)
+            record(durations,reason,seconds)
             last_pair[reason]=dict(seconds=round(seconds,3),recovered_at=safe['ts'])
             if reason=='transport' and origin is not None:
-                transport_durations.setdefault(origin['kind'],[]).append(seconds)
-                phase_durations.setdefault(origin['phase'],[]).append(seconds)
-                breakdown[origin['phase']][origin['kind']][1].append(seconds)
+                record(transport_durations,origin['kind'],seconds)
+                record(phase_durations,origin['phase'],seconds)
+                record(by_pair,(origin['phase'],origin['kind']),seconds)
                 last_transport=dict(origin,**last_pair[reason])
+                if longest_transport is None or last_transport['seconds']>longest_transport['seconds']:
+                    longest_transport=last_transport
             continue
         # A second start without an end makes the original interval ambiguous.
         pending[reason]=stamp if reason not in pending else None
@@ -258,19 +271,22 @@ def fallback_summary(events):
             transports[kind]=transports.get(kind,0)+1
             phase=safe.get('transport_phase','unspecified')
             phases[phase]=phases.get(phase,0)+1
-            breakdown.setdefault(phase,{}).setdefault(kind,[0,[]])[0]+=1
+            counts=breakdown.setdefault(phase,{})
+            counts[kind]=counts.get(kind,0)+1
             transport_start=(dict(kind=kind,phase=phase,started_at=safe['ts'])
                              if pending[reason] is not None else None)
     def intervals(samples,count):
-        return dict(paired=len(samples),unpaired=count-len(samples),
-            total_seconds=round(sum(samples),3) if samples else None,
-            longest_seconds=round(max(samples),3) if samples else None)
+        paired,total,longest=samples or (0,None,None)
+        return dict(paired=paired,unpaired=count-paired,
+            total_seconds=round(total,3) if paired else None,
+            longest_seconds=round(longest,3) if paired else None)
     timing={k:intervals(durations.get(k,[]),n) for k,n in reasons.items()}
     by_kind={k:intervals(transport_durations.get(k,[]),n) for k,n in transports.items()}
     return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,
-                last_paired_transport=last_transport,transport_timing=by_kind,
-                transport_by_phase_kind={phase:{kind:intervals(times,count)
-                    for kind,(count,times) in kinds.items()} for phase,kinds in breakdown.items()},
+                last_paired_transport=last_transport,longest_paired_transport=longest_transport,
+                transport_timing=by_kind,
+                transport_by_phase_kind={phase:{kind:intervals(by_pair.get((phase,kind)),count)
+                    for kind,count in kinds.items()} for phase,kinds in breakdown.items()},
                 transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 transport_phase_timing={k:intervals(phase_durations.get(k,[]),n)
                                         for k,n in phases.items()},
@@ -491,7 +507,7 @@ def report(state=STATE,metadata=METADATA,now=None,*,compact=False):
     status=read(state/'status.json')
     phase=status.get('phase')
     envelope=read(state/'isolated-metrics.json')
-    last=envelope.get('metrics')
+    last=sqm.expand_command_costs(envelope.get('metrics'))
     sample=None
     identity=isolated_status_identity(status)
     if (identity is not None and envelope.get('session')==identity[0] and

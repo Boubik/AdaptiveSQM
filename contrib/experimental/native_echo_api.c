@@ -21,16 +21,13 @@ echo_sum(unsigned char *dst, uint32_t sum)
     dst[1] = (unsigned char)~sum;
 }
 
-EXPORT int
-asqm_echo_triplet_v1(const unsigned char *seed, size_t seed_len, uint16_t seq,
-    unsigned char *out, size_t out_len)
+static void
+echo_encode(const unsigned char *seed, uint16_t seq, unsigned char *out,
+    unsigned char checks[6])
 {
-    if (!seed || !out || seed_len != 170 || out_len != 384)
-        return -1;
     const uint32_t base = ((uint32_t)seed[0] << 8) + seed[1] + seq;
     for (unsigned i = 0; i < 3; i++) {
         unsigned char *req = out + i * 64;
-        unsigned char *reply = req + 192;
         req[0] = 8;
         req[1] = 0;
         req[4] = seed[0];
@@ -42,9 +39,23 @@ asqm_echo_triplet_v1(const unsigned char *seed, size_t seed_len, uint16_t seq,
         for (unsigned k = 8; k < 64; k += 2)
             sum += ((uint32_t)req[k] << 8) + req[k + 1];
         echo_sum(req + 2, sum + 0x0800u);
-        memcpy(reply, req, 64);
+        echo_sum(checks + 2*i, sum);
+    }
+}
+
+EXPORT int
+asqm_echo_triplet_v1(const unsigned char *seed, size_t seed_len, uint16_t seq,
+    unsigned char *out, size_t out_len)
+{
+    if (!seed || !out || seed_len != 170 || out_len != 384)
+        return -1;
+    unsigned char checks[6];
+    echo_encode(seed, seq, out, checks);
+    memcpy(out+192, out, 192);
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned char *reply = out+192+64*i;
         reply[0] = 0;
-        echo_sum(reply + 2, sum);
+        memcpy(reply+2, checks+2*i, 2);
     }
     return 0;
 }
@@ -87,7 +98,9 @@ EXPORT int
 asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
     const unsigned char seed[170], uint16_t seq, int64_t start, int64_t out[6])
 {
-    unsigned char wire[384], packet[256];
+    /* One byte beyond the maximum IPv4 header plus 64-byte message.
+     * A truncated oversized datagram must still fail the length check. */
+    unsigned char wire[192], checks[6], packet[125];
     struct pollfd slots[3];
     int64_t sent[3], last = start, rtt[3] = {-1,-1,-1};
     if (!fds || !scope || !seed || !out || start < 0 || out[2] < 0 || out[2] > 2)
@@ -101,8 +114,7 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
             return EINVAL;
         slots[i] = (struct pollfd){.fd=fds[i],.events=POLLIN};
     }
-    if (asqm_echo_triplet_v1(seed,170,seq,wire,sizeof(wire)))
-        return EINVAL;
+    echo_encode(seed, seq, wire, checks);
     /* Share a hard interruption budget across all descriptors and phases.
      * Retry only EINTR before transfer. Never replay a completed send. */
     unsigned interrupts = 0;
@@ -120,6 +132,10 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
                 return errno;
             last = sent[i];
         }
+        /* Only after a complete send, reuse its slot as the expected
+         * reply. Interrupted sends always retry the unmodified request. */
+        wire[i*64] = 0;
+        memcpy(wire+i*64+2, checks+2*i, 2);
         ++out[0];
         last = echo_tick();
         if (last < sent[i] || last-start >= ECHO_NS)
@@ -191,7 +207,7 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
             last = now;
             ++reads;
             empty = 0;
-            if (echo_matches(packet,(size_t)n,scope,scope+4+4*i,wire+192+64*i)) {
+            if (echo_matches(packet,(size_t)n,scope,scope+4+4*i,wire+64*i)) {
                 /* A completed target cannot add quorum twice. Stop
                  * requesting data for it, but retain the fd for error
                  * reporting. The next round starts with a fresh challenge. */

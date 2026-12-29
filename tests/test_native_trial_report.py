@@ -903,6 +903,11 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(pair['transport_by_phase_kind']['probe']['descriptor'],
                          dict(paired=1,unpaired=0,total_seconds=49,longest_seconds=49))
         self.assertEqual(stats['transport_by_phase_kind']['unspecified']['unspecified']['unpaired'],2)
+        repeated=trial.fallback_summary([row,end]*100+[row,dict(end,ts=row['ts'])])
+        self.assertEqual(repeated['longest_paired_transport']['seconds'],49)
+        self.assertEqual(repeated['last_paired_transport']['seconds'],0)
+        self.assertEqual(repeated['timing']['transport']['total_seconds'],4900)
+        self.assertIsNone(out['longest_paired_transport'])
         self.assertEqual(pair['transport_timing']['descriptor']['total_seconds'],49)
         self.assertEqual(pair['transport_phase_timing']['probe']['total_seconds'],49)
         self.assertEqual(stats['transport_phase_timing']['unspecified']['unpaired'],2)
