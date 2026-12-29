@@ -1358,7 +1358,7 @@ struct dn_extra_parms { struct dn_id oid; char name[16]; uint32_t nr; int64_t pa
         prefix+="""
 int opens,closes,reads,fail_at;
 #define socket(a,b,c) (opens++,reads=0,42)
-#define close(fd) do { if ((fd)==42) closes++; } while(0)
+#define close(fd) ((fd)==42 ? (closes++, fail_at==17 ? -1 : 0) : -1)
 #define getsockopt(a,b,c,d,e) query(a,d,e)
 static int query(int fd,void *data,socklen_t *len) {
     struct dn_id *req=data;
@@ -1452,7 +1452,7 @@ static int query(int fd,void *data,socklen_t *len) {
             different=reader.collect((10,20),(100,200))[2]
             self.assertEqual((different[0][3],different[1][3]),(1492,1500))
             value('fail_at').value=0
-            for fault,queries in ((9,1),(10,2),(11,4),(12,4),(14,4),(15,4),(16,4)):
+            for fault,queries in ((9,1),(10,2),(11,4),(12,4),(14,4),(15,4),(16,4),(17,4)):
                 value('fail_at').value=fault
                 self.assertEqual(reader.read(10,20,100,200,*buffers,scratch,len(scratch)),-1)
                 self.assertEqual(value('reads').value,queries)
