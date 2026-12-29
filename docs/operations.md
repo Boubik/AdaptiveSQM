@@ -656,6 +656,14 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc37 live publication and short bursts
+
+Use the matching reporter with the installed version. In the private isolated-metrics.json snapshot, publication.io_v1 holds the field count (9, 11 or 13), the corresponding base and supervisor counters, then five destination byte totals. Older reports with named fields remain readable. The public projection retains named fields. Extra keys, wrong length, mismatched counts or invalid values reject publication. There is no migration of persistent state.
+
+The 72-hour offline publisher replay with recoveries measured 3,920,400 fewer JSON bytes in 16,200 snapshots compared with encoding the same counters as objects. Timing, number of writes, history, heartbeat and recovery durability are unchanged. This measures serialized payload only. Physical storage writes depend on filesystem behavior.
+
+In the 1,000-cycle mixed replay, modeled netstat processes fell from 181 to 178 with 971 controller frames. The 29-case edge matrix was unchanged. No elapsed or read-count limit on the independent counter endpoint changes. The ICMP fixture covers timeout after partial success, a backwards clock and simultaneous descriptor errors. Verify actual CPU and traffic mix on FreeBSD before drawing performance conclusions.
+
 ### 1.21.0-rc36 history memory and soak review
 
 The overview CLI validates all history before emitting JSON. Each encoded batch holds up to 32 projected points. On a synthetic 720-point month, peak traced Python allocations dropped from 4,899,313 to 2,789,481 bytes with a 1,425,984-byte response. This measures neither process RSS nor disk writes. Consumers must ignore JSON object key order.

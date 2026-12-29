@@ -159,6 +159,15 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
                 return EIO;
             }
         }
+        /* Readiness is not a timestamp. A late wakeup must not
+         * consume even one datagram after expiry. Socket faults above
+         * retain priority, including on already matched descriptors. */
+        now = echo_tick();
+        if (now < last)
+            return EIO;
+        if (now-start >= ECHO_NS)
+            break;
+        last = now;
         unsigned base = cursor;
         ++empty;
         for (unsigned k = 0; k < 3 && reads < 96 && out[1] < 3; ++k) {

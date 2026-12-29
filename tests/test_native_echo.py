@@ -64,7 +64,7 @@ class EchoTests(unittest.TestCase):
                     codec.exchange(*args,1,0,0)
             for fds,data in [((10,11,10),seed),((10,11,12),bytes(170))]:
                 self.assertEqual(codec.exchange(fds,scope,data,1,0,0)[0],echo.errno.EINVAL)
-            for mode,count in enumerate((3,0,0,1,96,12,6)):
+            for mode,count in enumerate((3,0,0,0,96,12,6)):
                 api.fixture_reset(mode)
                 sockets=tuple(MagicMock() for i in TARGETS)
                 for i,sock in enumerate(sockets):
@@ -92,6 +92,23 @@ class EchoTests(unittest.TestCase):
                 for sock in sockets:
                     sock.close.assert_not_called()
 
+    def test_native_descriptor_vector_tracks_order_and_never_reuses_output(self):
+        from native_counter_source import EchoCodec
+        codec=EchoCodec.__new__(EchoCodec)
+        codec._descriptor_vector=None
+        codec.run=MagicMock(return_value=0)
+        def run(fds):
+            return codec.exchange(fds,LOCAL+b''.join(TARGETS),bytes(range(170)),1,0,1)[1]
+        first=run((10,11,12))
+        first[0]=3
+        self.assertEqual(run((10,11,12))[0],0)
+        run((12,10,11))
+        with self.assertRaises(ValueError):
+            run((12,10,False))
+        a,b,c=[call.args[0] for call in codec.run.call_args_list]
+        self.assertIs(a,b)
+        self.assertEqual((list(a),list(c)),([10,11,12],[12,10,11]))
+
     def test_native_interrupt_budget_covers_send_poll_and_receive(self):
         import shutil
         import tempfile
@@ -111,6 +128,11 @@ class EchoTests(unittest.TestCase):
                 code,out=run(mode)
                 self.assertEqual((code,out[:2],api.fixture_sends()),(0,[3,3],3))
                 self.assertTrue(all(0<x<850000000 for x in out[3:]))
+            for mode,error,reads,matches in ((25,echo.errno.EIO,0,0),
+                                              (26,echo.errno.ECONNRESET,0,0),(27,0,3,2)):
+                code,out=run(mode)
+                self.assertEqual((code,api.fixture_reads(),out[1]),(error,reads,matches))
+                self.assertEqual(out[5],-1)
             code,out=run(18)
             self.assertEqual((code,out[:2],api.fixture_reads(),api.fixture_polls()),(0,[3,3],4,2))
             first=out[:]

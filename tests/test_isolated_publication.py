@@ -454,6 +454,29 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(p.metrics_replacements,before)
         self.assertEqual(sqm.read_history(self.state,3)[-1]['activity_window'][9:],[135,15,7,33,5,9])
 
+    def test_packed_publication_exact_layout_and_legacy_reader(self):
+        value=dict(metrics_replacements=3,minimum_interval_seconds=2,heartbeat_replacements=1,
+                   heartbeat_refreshes=2,emit_bytes=17,broker_inblock=11,broker_oublock=12,
+                   children_inblock=13,children_oublock=14,
+                   write_bytes=dict(metrics=1,heartbeat=2,recent=3,archive=4,other_atomic=5))
+        def decode(pub):
+            return sqm.project_publication(dict(samples_total=4,publication=pub))
+        for extra in ({},dict(supervisor_emit_bytes=15,supervisor_atomic_bytes=16),
+                      dict(supervisor_inblock=18,supervisor_oublock=19)):
+            value.update(extra)
+            packed=sqm.pack_publication(value)
+            fields=packed['io_v1']
+            self.assertEqual(decode(packed),value)
+            self.assertEqual(decode(value),value)
+            self.assertEqual(fields[-5:],[1,2,3,4,5])
+            self.assertIsNone(decode(dict(packed,emit_bytes=0)))
+            for bad in (None,[],fields[:-2],fields+[1,2],[True]+fields[1:],
+                        fields[:-1]+[False],fields[:-1]+[2**53],fields[:1]+[5]+fields[2:]):
+                self.assertIsNone(decode(dict(io_v1=bad)))
+        unknown=dict(value,unexpected=7)
+        self.assertIs(sqm.pack_publication(unknown),unknown)
+        self.assertIsNone(decode(unknown))
+
     def test_activity_delta_and_supervisor_io(self):
         self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -470,7 +493,9 @@ class PublicationTests(unittest.TestCase):
         self.assertNotIn('activity_window',rows[0])
         self.assertEqual(rows[-1]['activity_window'],[60000,120,240,1,0])
         self.assertEqual(rows[-1]['resource_window'][1],1200000)
-        pub=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)['metrics']['publication']
+        raw=sqm.bounded_private_json(self.state/'isolated-metrics.json',65536)['metrics']
+        self.assertIn('io_v1',raw['publication'])
+        pub=sqm.project_publication(raw)
         self.assertEqual([pub[k] for k in sqm.IO_FIELDS],[60,120,60,120,3,7])
         self.assertIsNone(sqm.project_publication(dict(samples_total=2,publication=dict(pub,broker_inblock=True))))
 

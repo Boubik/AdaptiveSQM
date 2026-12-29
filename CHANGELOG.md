@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc37 — development candidate
+
+- Use the existing eight-second reference tier earlier on short verified WAN bursts with fused reads and spare rule coverage. Retain the independent endpoint ceiling.
+- Check time immediately after ICMP readiness. Preserve socket errors on late wakeups and avoid consuming expired replies. Reuse only the C descriptor vector after checking all three live descriptor numbers.
+- Encode live publication accounting in a versioned vector. Decode and validate both layouts for the dashboard, runtime health and trial reports. Measure the exact JSON size difference in offline publication runs.
+
 ## 1.21.0-rc36 — development candidate
 
 - Encode chart data in batches of 32 points. Discard earlier batches on a late projection failure and keep live metrics independent.

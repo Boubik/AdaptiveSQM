@@ -759,7 +759,11 @@ class Light:
                       self.load_streak>=4 and 0<=age<27 and self.bounded_routes() is True):
                     # Start conservatively after a burst. Leave the final
                     # three seconds for a fresh independent reference.
-                    budget=7 if age<18 else 8
+                    # With a fused entry and two remaining rule reads
+                    # the short burst can use the existing eight-second
+                    # tier from the start. Never borrow a future exit.
+                    paired_entry=self.fuse_next is False and self.window.left>=2
+                    budget=8 if paired_entry or age>=18 else 7
                 elif self.route_matches==4 and self.load_count>=2 and 0<=age<18:
                     budget=6
                 elif self.load_count>=3 and 0<=age<10:

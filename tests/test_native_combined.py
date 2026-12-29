@@ -108,6 +108,30 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
                 adapter.read.assert_called_once_with(None,verify=verify)
 
+    def test_short_burst_counter_spacing_needs_two_rule_reads(self):
+        import native_light as light
+        class Fused:
+            def collect_link(self):
+                raise AssertionError
+        for left,gap,count,forced,fused,expected in (
+                (2,7.99,6,False,True,False),(1,7,6,False,True,True),
+                (2,7,6,False,False,True),(2,8,6,False,True,True),
+                (2,7,7,False,True,True),(2,7,6,True,True,True)):
+            adapter=Mock(sparse=True,native_address=True,force_parity=forced,
+                load_streak=4,last_load_end=99.,load_at=99.,load_count=2,
+                route_reference=90.,reference_at=100.-gap,since_reference=count,
+                route_matches=4,recovery=None,reader=Fused() if fused else object(),
+                fuse_next=None,stats=None,window=Mock(primed=True,left=left),
+                entry_count=0,route_index=7)
+            adapter.route_due.return_value=False
+            adapter.bounded_routes.return_value=True
+            adapter.counter.index=7
+            adapter.counter.last_bracketed=expected
+            adapter.read.return_value=(100,100)
+            self.assertEqual(light.Light.begin_load(adapter,None,100.),(100,100))
+            adapter.read.assert_called_once_with(None,verify=expected)
+            self.assertIsNone(adapter.fuse_next)
+
     def test_fused_counter_headroom_requires_unbroken_evidence(self):
         import native_light as light
         class Fused:
@@ -412,7 +436,8 @@ class CombinedTests(unittest.TestCase):
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['adapter_ifconfig'],44)
         self.assertLessEqual(row['modeled_ifconfig'],58)
-        self.assertLessEqual(row['adapter_netstat'],117)
+        self.assertLessEqual(row['adapter_netstat'],113)
+        self.assertLessEqual(row['modeled_netstat'],178)
         self.assertLessEqual(row['max_counter_gap'],12)
         self.assertLessEqual(row['cli_triplets'],62)
         self.assertLessEqual(row['route_commands'],204)

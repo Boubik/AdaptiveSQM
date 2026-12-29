@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc36: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc37: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc36"
+VERSION = "1.21.0-rc37"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3196,8 +3196,41 @@ IO_FIELDS=('broker_inblock','broker_oublock','children_inblock','children_oubloc
            'supervisor_inblock','supervisor_oublock')
 
 
+# Private, replaceable snapshot only. Never infer a missing supervisor
+# counter as zero. Append-only layouts are distinguished by exact length.
+_PUB_BASE=('metrics_replacements','minimum_interval_seconds','heartbeat_replacements',
+           'heartbeat_refreshes','emit_bytes','broker_inblock','broker_oublock',
+           'children_inblock','children_oublock')
+_PUB_SUP=('supervisor_atomic_bytes','supervisor_emit_bytes',
+          'supervisor_inblock','supervisor_oublock')
+_PUB_SINKS=('metrics','heartbeat','recent','archive','other_atomic')
+_PUB_LAYOUTS={len(_PUB_BASE)+len(_PUB_SINKS)+n:_PUB_BASE+_PUB_SUP[:n] for n in (0,2,4)}
+
+
+def pack_publication(value):
+    keys=_PUB_LAYOUTS.get(len(value)-1+len(_PUB_SINKS))
+    counts=value.get('write_bytes')
+    if keys is None or type(counts) is not dict or counts.keys()!=WRITE_BYTES.keys() or len(counts)!=len(_PUB_SINKS):
+        return value
+    try:
+        fields=[len(keys),*(value[k] for k in keys)]
+        fields.extend(counts[k] for k in _PUB_SINKS)
+    except KeyError:
+        return value
+    return {'io_v1':fields}
+
+
 def project_publication(row):
     value=row.get('publication')
+    if type(value) is dict and 'io_v1' in value:
+        fields=value['io_v1']
+        if len(value)!=1 or type(fields) is not list:
+            return None
+        keys=_PUB_LAYOUTS.get(len(fields)-1)
+        if keys is None or type(fields[0]) is not int or fields[0]!=len(keys):
+            return None
+        value=dict(zip(keys,fields[1:]))
+        value['write_bytes']=dict(zip(_PUB_SINKS,fields[1+len(keys):]))
     if (type(value) is not dict or set(value)-set(IO_FIELDS)-{'heartbeat_replacements','heartbeat_refreshes','write_bytes','emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes'}!={'metrics_replacements','minimum_interval_seconds'} or
             ('heartbeat_refreshes' in value and ('heartbeat_replacements' not in value or
                 type(value['heartbeat_refreshes']) is not int or not 0<=value['heartbeat_refreshes']<2**53)) or
@@ -3303,8 +3336,11 @@ def isolated_metrics(state,status,now,*,trace=None,display_only=False):
             row=dict(row,native_issue=issues[-1])
             del row['native_light']
     if trace is not None: trace.append('publication')
-    if 'publication' in row and project_publication(row) is None:
-        return None
+    if 'publication' in row:
+        publication=project_publication(row)
+        if publication is None:
+            return None
+        row['publication']=publication
     if trace is not None: trace.append('advice')
     if 'learned_advice' in row and not valid_learned_advice(row['learned_advice']):
         return None

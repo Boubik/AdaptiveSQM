@@ -477,6 +477,7 @@ class Publisher:
                 metrics['publication']['heartbeat_refreshes']=self.heartbeat_refreshes
                 metrics['publication']['write_bytes']={k:n-self.byte_start[k]
                     for k,n in sqm.WRITE_BYTES.items()}
+                metrics['publication']=sqm.pack_publication(metrics['publication'])
             sqm.publish_ephemeral_json(self.state,'isolated-metrics.json',dict(schema=1,
                 session=self.session,broker_pid=self.broker_pid,supervisor_pid=self.supervisor_pid,
                 metrics=metrics,observed_rates_kbit=row['observed_rates_kbit'],

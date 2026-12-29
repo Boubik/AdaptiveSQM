@@ -54,7 +54,10 @@ static int fake_poll(struct pollfd *p,nfds_t n,int ms)
     }
     if (scenario==15) p[2].revents=POLLNVAL;
     if (scenario==16) p[2].revents=POLLHUP;
-    if (scenario==17 || scenario>=20) p[2].revents=POLLERR;
+    if (scenario==17 || (scenario>=20 && scenario<=24)) p[2].revents=POLLERR;
+    if (scenario==25) ns=0;
+    if (scenario==26) { ns=850000000; p[1].revents=POLLHUP; }
+    if (scenario==27 && polls==2) ns=850000000;
     return scenario==4 && polls>1 ? 1:3;
 }
 static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
@@ -74,7 +77,7 @@ static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
     for (int j=64;j<124;j+=2) sum+=256*p[j]+p[j+1];
     while (sum>>16) sum=(sum&65535)+(sum>>16);
     p[62]=(~sum)>>8; p[63]=~sum;
-    if ((scenario==4 || ((scenario==18 || scenario==19) && polls==1)) && i==2) p[123]^=1;
+    if ((scenario==4 || scenario==27 || ((scenario==18 || scenario==19) && polls==1)) && i==2) p[123]^=1;
     if (scenario==6 && polls==1) p[(int[]){6,15,67}[i]]^=1;
     return 124;
 }

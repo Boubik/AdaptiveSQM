@@ -307,6 +307,7 @@ class EchoCodec:
         self.encode.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_uint16,
                               ctypes.c_void_p,ctypes.c_size_t]
         self.encode.restype=ctypes.c_int
+        self._descriptor_vector=None
         self.run=library.asqm_echo_run_v1
         self.run.argtypes=[ctypes.POINTER(ctypes.c_int),ctypes.c_char_p,ctypes.c_char_p,
                            ctypes.c_uint16,ctypes.c_int64,ctypes.POINTER(ctypes.c_int64)]
@@ -334,7 +335,13 @@ class EchoCodec:
         # The pinned ABI initializes sends, matches and all three RTT slots.
         out=_EchoResult()
         out[2]=cursor
-        code=self.run(_EchoFds(*fds),scope,seed,sequence,start,out)
+        # Cache only the immutable input representation. The caller
+        # obtains all three current filenos every round. A local tuple
+        # pins this vector across concurrent calls and descriptor changes.
+        cached=self._descriptor_vector
+        if cached is None or cached[0]!=fds:
+            cached=self._descriptor_vector=(fds,_EchoFds(*fds))
+        code=self.run(cached[1],scope,seed,sequence,start,out)
         return code,out
 
     def triplet(self,seed,sequence):
