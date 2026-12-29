@@ -696,7 +696,7 @@ class Collector:
                         adapter.bounded_routes() is True and adapter.window.mixed_matches==3 and
                         not adapter.window.long_window and adapter.window.checked_at is not None and
                         10<=(age:=adapter.window.clock()-adapter.window.checked_at)<25 and
-                        (age>=19.5 or adapter.window.left<=5 or
+                        (age>=18.5 or adapter.window.left<=5 or
                          (age>=13.5 and adapter.route_reference is not None and
                           adapter.route_reference<adapter.window.checked_at) or
                          (age>=14 and adapter.window.left==6) or not adapter.anchored_shaper())):

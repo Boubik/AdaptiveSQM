@@ -656,6 +656,41 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc28 Selected FQ-CoDel pair and history
+
+Keep the RC25 watcher on its matching source. No changes to the appliance
+are needed for these development checks.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+python3 -B scripts/virtual_history_cost.py
+python3 -B scripts/virtual_publication_soak.py --hours 72 --recoveries
+```
+
+The scheduler reader checks the selected link, optional internal flowset,
+FQ_CODEL scheduler and single child in sequence. Both selected links must
+still be present exactly once. Every flow, unrelated scheduler and queue
+attachment remains subject to validation. Reject truncated records before
+accessing their fields. The independent FQ parameter check remains required.
+
+In the 19-second burst replay the mature mixed comparison starts up to one
+second earlier. The collector discards remaining credit and requires fresh
+parity. Over 450 cycles the RC27 and RC28 CLI triplet counts are 51 and 44,
+and route counts are 165 and 123. The other 28 replay cases are unchanged.
+Continuous load retains its existing safety checks. Synthetic counts do not
+predict appliance CPU.
+
+The recent-history fixture reports JSONL bytes across both bounded segments.
+Missing optional fields are omitted. Measured zeros are preserved. Compare
+like-for-like probe coverage. Complete rows may see no reduction. Count
+archive replacement bytes separately from physical device I/O. Both archive
+resolutions reuse merged counters only for identical input objects. A stable
+WAN fallback can space GUI snapshots to 15 seconds after 60 eligible samples.
+Retries and recovery still wake the publisher and the heartbeat is independent.
+
+Before deployment repeat stopped acceptance, combined native parity, FQ-CoDel
+and WAN checks with the target FreeBSD kernel. Stop on any mismatch.
+
 ### 1.21.0-rc27 Mixed traffic and WAN command history
 
 Keep the RC25 watch and its checkout intact. In a separate development

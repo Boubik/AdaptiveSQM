@@ -144,6 +144,26 @@ class TopologyTests(unittest.TestCase):
                 self.assertEqual(list(out),[155000000,30000000] if expected==0 else [99,98])
                 self.assertEqual(list(params),[50,0,0,100,0,0,0]*2 if expected==0 else [97]*14)
             combined(good_s,good_q,0)
+            # Both selected tails must validate every header in
+            # either order, including when a single field is damaged.
+            internal=fs(300,10)
+            combined(dump(3,[a[0],internal]+a[1:]+b),good_q,0)
+            combined(dump(3,a+[b[0],internal,internal]+b[1:]),good_q,-1)
+            combined(dump(3,a+[b[0],record(2,b'x')]+b[1:]),good_q,-1)
+            combined(dump(3,b+a),dump(2,[fs(200,20),fs(100,10)]),0)
+            for records in (a+b,b+a):
+                for idx,part in enumerate(records):
+                    for byte in (0,1,2):
+                        bad=records.copy()
+                        changed=bytearray(part)
+                        changed[byte]^=128
+                        bad[idx]=bytes(changed)
+                        combined(dump(3,bad),good_q,-1)
+                        combined(dump(3,bad+[record(8,bytes(8))]),good_q,-1)
+            for invalid in (sch(20,buckets=1),sch(20,name=b'FQ_CODELX'),sch(10)):
+                combined(dump(3,a+[b[0],invalid,b[2]]),good_q,-1)
+            combined(dump(3,b+b),good_q,-1)
+            combined(dump(3,b+[a[0],a[1],children(200)]),good_q,-1)
             # Exercise exact and partial block tails at high occupancy.
             # Neither a short header nor an invalid second group may
             # publish the first group's rates or FQ parameters.

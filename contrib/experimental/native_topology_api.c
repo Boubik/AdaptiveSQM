@@ -294,6 +294,52 @@ other_children(const unsigned char *child,size_t n,const uint32_t queues[2])
     return 0;
 }
 
+static inline int
+plain_fq(const unsigned char *record)
+{
+    struct dn_sch sch;
+    memcpy(&sch.flags,record+offsetof(struct dn_sch,flags),sizeof(sch.flags));
+    memcpy(&sch.buckets,record+offsetof(struct dn_sch,buckets),sizeof(sch.buckets));
+    return !sch.flags && !sch.buckets && sizeof(sch.name)>=sizeof("FQ_CODEL") &&
+        memcmp(record+offsetof(struct dn_sch,name),"FQ_CODEL",sizeof("FQ_CODEL"))==0;
+}
+
+/* A selected link can have one internal FS, then exactly one FQ
+ * scheduler and its single child. Check the entire fixed tail fits
+ * before touching any offset. A flow run is validated separately. */
+static inline int
+selected_tail(const unsigned char *buf,size_t len,size_t *off,uint32_t id,uint32_t queue)
+{
+    const size_t width=sizeof(struct dn_sch)+sizeof(struct dn_id)+sizeof(uint32_t);
+    size_t pos=*off;
+    struct dn_id h;
+    struct dn_sch sch;
+    uint32_t q;
+    if (pos>len || len-pos<width)
+        return -1;
+    memcpy(&h,buf+pos,sizeof(h));
+    if (h.type==DN_FS) {
+        if (h.len!=sizeof(struct dn_fs) || len-pos-width<sizeof(struct dn_fs))
+            return -1;
+        pos+=sizeof(struct dn_fs);
+        memcpy(&h,buf+pos,sizeof(h));
+    }
+    if (h.type!=DN_SCH || h.len!=sizeof(sch))
+        return -1;
+    memcpy(&sch.sched_nr,buf+pos+offsetof(struct dn_sch,sched_nr),sizeof(sch.sched_nr));
+    if (sch.sched_nr!=id || !plain_fq(buf+pos))
+        return -1;
+    const unsigned char *text=buf+pos+sizeof(sch);
+    memcpy(&h,text,sizeof(h));
+    if (h.type!=DN_TEXT || h.len!=sizeof(h)+sizeof(q))
+        return -1;
+    memcpy(&q,text+sizeof(h),sizeof(q));
+    if (q!=queue)
+        return -1;
+    *off=pos+width;
+    return 0;
+}
+
 /* Kernel copy_data_helper exports LINK, optional PROFILE/internal FS,
  * SCH, TEXT(child IDs), then FLOW instances for each scheduler. */
 static int
@@ -307,7 +353,6 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
      * after exactly one scheduler and its checked child list (phase 3). */
     uint64_t found[2]={0};
     uint32_t current=0;
-    int i=-1;
     int phase=0,profile_seen=0,internal_seen=0;
     for (size_t off=sizeof(struct dn_id);off<len;) {
         struct dn_id h;
@@ -322,21 +367,27 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             if (link.link_nr<=0 || (uint32_t)link.link_nr>=DN_MAX_ID)
                 return -1;
             current=(uint32_t)link.link_nr;
-            i=selected(current,ids);
+            int i=selected(current,ids);
             if (i>=0) {
                 memcpy(&link.bandwidth,buf+off+offsetof(struct dn_link,bandwidth),sizeof(link.bandwidth));
                 memcpy(&link.delay,buf+off+offsetof(struct dn_link,delay),sizeof(link.delay));
                 memcpy(&link.burst,buf+off+offsetof(struct dn_link,burst),sizeof(link.burst));
                 if (found[i]!=0 || !link.bandwidth || link.delay || link.burst)
                     return -1;
+                off+=sizeof(link);
+                if (selected_tail(buf,len,&off,current,queues[i])!=0 ||
+                    flow_run(buf,len,&off)!=0)
+                    return -1;
                 found[i]=link.bandwidth;
+                phase=3;
+                continue;
             }
             profile_seen=internal_seen=0;
             phase=1;
             break;
         }
         case DN_PROFILE:
-            if (phase!=1 || i>=0 || profile_seen++)
+            if (phase!=1 || profile_seen++)
                 return -1;
             break;
         case DN_FS:
@@ -353,15 +404,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
             const unsigned char *name=buf+off+offsetof(struct dn_sch,name);
             if (sch.sched_nr!=current)
                 return -1;
-            if (i>=0) {
-                memcpy(&sch.flags,buf+off+offsetof(struct dn_sch,flags),sizeof(sch.flags));
-                memcpy(&sch.buckets,buf+off+offsetof(struct dn_sch,buckets),sizeof(sch.buckets));
-                /* Exact match already includes the terminating NUL. */
-                if (sch.flags || sch.buckets ||
-                    sizeof(sch.name)<sizeof("FQ_CODEL") ||
-                    memcmp(name,"FQ_CODEL",sizeof("FQ_CODEL"))!=0)
-                    return -1;
-            } else if (!memchr(name,0,sizeof(sch.name)))
+            if (!memchr(name,0,sizeof(sch.name)))
                 return -1;
             phase=2;
             break;
@@ -371,14 +414,7 @@ scheduler_dump(const unsigned char *buf,size_t len,const uint32_t ids[2],
                 return -1;
             size_t n=(h.len-sizeof(h))/sizeof(uint32_t);
             const unsigned char *child=buf+off+sizeof(h);
-            if (i>=0) {
-                uint32_t q;
-                if (n!=1)
-                    return -1;
-                memcpy(&q,child,sizeof(q));
-                if (q!=queues[i]) /* caller already checked both queue IDs */
-                    return -1;
-            } else if (other_children(child,n,queues)!=0)
+            if (other_children(child,n,queues)!=0)
                 return -1;
             phase=3;
             off+=h.len;

@@ -280,7 +280,9 @@ class HistoryTests(unittest.TestCase):
             for i,ts in enumerate((700,760,820,880,940,1000,1060,1120)):
                 a=sqm.HistoryAggregate()
                 a.add([float(i+1),2.],[200.,41.])
-                observations.append(dict(sample(ts),aggregate=a.summary()))
+                observations.append(dict(sample(ts),aggregate=a.summary(),
+                    resource_window=[60000,1000,20,110+i,1,2,3],
+                    activity_window=[60000,1,2,0,0]+([1,1,2,2] if i!=3 else [])))
             with patch.object(sqm.os,'fsync') as sync:
                 sqm.append_archive_batch(batched,observations)
                 self.assertEqual(sync.call_count,2)
@@ -357,6 +359,17 @@ class HistoryTests(unittest.TestCase):
             sqm.append_archive(d,dict(sample(172900),aggregate=a.summary()))
             self.assertFalse(old.exists())
             self.assertTrue(sqm.archive_path(d,2).exists())
+
+    def test_sparse_minute_preserves_zero_and_optional_projection(self):
+        import overview
+        data=sample(100)
+        data.update(latency_windows={'rtt_p90_10s':0,'rtt_p90_30s':None},
+                    raw_excess_rtt_ms=None,probe_stats={})
+        minute=sqm.history_record(data)
+        self.assertNotIn('raw_excess_rtt_ms',minute)
+        self.assertNotIn('probe_stats',minute)
+        self.assertEqual(minute['latency_windows'],{'rtt_p90_10s':0})
+        self.assertEqual(overview.project(minute),overview.project(data))
 
     def test_compact_archive_preserves_dashboard_and_recent_identity(self):
         import overview

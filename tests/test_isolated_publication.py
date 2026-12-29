@@ -512,9 +512,9 @@ class PublicationTests(unittest.TestCase):
             row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.],
                        raw_excess_ms=4.,excess_ms=2.)
             self.publish(row)
-            self.assertLess(self.clock-p.last_metrics,12 if i>=30 else 8)
+            self.assertLess(self.clock-p.last_metrics,15 if i>=60 else 12 if i>=30 else 8)
             self.assertLess(self.clock-p.last_heartbeat,5)
-        self.assertEqual(p.metrics_replacements,13)
+        self.assertEqual(p.metrics_replacements,12)
         p.light_stats.update(state='active',recoveries=1)
         self.clock=119.1
         self.publish(dict(row,sequence=121))
@@ -524,14 +524,14 @@ class PublicationTests(unittest.TestCase):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
         p.light_stats.update(state='wan',fallbacks=1,retry_attempts=0)
-        for i in range(40):
+        for i in range(80):
             self.clock=float(i)
             row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
             self.publish(row)
-        self.assertEqual(p.fallback_samples,30)
+        self.assertEqual(p.fallback_samples,60)
         p.light_stats.update(retry_attempts=1)
         self.clock+=.1
-        self.publish(dict(row,sequence=41))
+        self.publish(dict(row,sequence=81))
         self.assertEqual((p.last_metrics,p.fallback_samples),(self.clock,0))
 
     def test_status_rejects_non_integer_identity_and_boolean_clock(self):

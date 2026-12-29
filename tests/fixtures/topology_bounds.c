@@ -141,10 +141,46 @@ static void child_bounds(void)
     }
 }
 
+/* Deliberately unaligned. Put every truncated prefix immediately
+ * against the end of its allocation so ASan can see speculative reads. */
+static void selected_bounds(int internal)
+{
+    const struct dn_fs fs={.oid={.len=sizeof(fs),.type=DN_FS}};
+    const struct dn_sch sch={.oid={.len=sizeof(sch),.type=DN_SCH},
+                            .sched_nr=10000,.name="FQ_CODEL"};
+    const uint32_t q=10000;
+    const struct dn_id text={.len=sizeof(text)+sizeof(q),.type=DN_TEXT};
+    unsigned char data[sizeof(fs)+sizeof(sch)+sizeof(text)+sizeof(q)];
+    size_t n=0;
+    if (internal) {
+        memcpy(data,&fs,sizeof(fs));
+        n+=sizeof(fs);
+    }
+    memcpy(data+n,&sch,sizeof(sch));
+    n+=sizeof(sch);
+    memcpy(data+n,&text,sizeof(text));
+    n+=sizeof(text);
+    memcpy(data+n,&q,sizeof(q));
+    n+=sizeof(q);
+    for (size_t size=0;size<=n;++size) {
+        unsigned char *p=malloc(size+1);
+        assert(p);
+        memcpy(p+1,data,size);
+        size_t off=1;
+        assert((selected_tail(p,size+1,&off,10000,q)==0)==(size==n));
+        assert(off==(size==n?n+1:1));
+        off=1;
+        assert(selected_tail(p,size+1,&off,10000,10001)==-1 && off==1);
+        free(p);
+    }
+}
+
 int main(void)
 {
     child_bounds();
     queue_bounds();
+    selected_bounds(0);
+    selected_bounds(1);
     const struct dn_id h={.len=sizeof(struct dn_flow),.type=DN_FLOW};
     const size_t stride=sizeof(struct dn_flow);
     const size_t count=32768,bytes=count*stride;

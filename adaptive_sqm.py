@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc27: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc28: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc27"
+VERSION = "1.21.0-rc28"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2478,11 +2478,14 @@ def history_record(sample):
         del row['missed_quorum_total']
     if 'latency_windows' in sample:
         windows=sample['latency_windows']
-        selected={key:windows.get(key) for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')}
-        if any(v is not None for v in selected.values()):
+        selected={key:windows[key] for key in ('rtt_p90_10s','rtt_p90_30s','rtt_p90_120s','observed_capacity_p90_15m')
+                  if windows.get(key) is not None}
+        if selected:
             row['latency_windows']=selected
-    row['raw_excess_rtt_ms']=sample.get('raw_excess_rtt_ms')
-    row['probe_stats']=sample.get('probe_stats',{})
+    if sample.get('raw_excess_rtt_ms') is not None:
+        row['raw_excess_rtt_ms']=sample['raw_excess_rtt_ms']
+    if sample.get('probe_stats'):
+        row['probe_stats']=sample['probe_stats']
     activity=activity_window(sample)
     if activity:
         row['activity_window']=activity
@@ -2626,15 +2629,18 @@ class HistoryAggregate:
 
     def limits(self,rates):
         for i,v in enumerate(rates):
-            self.low[i]=v if self.low[i] is None else min(self.low[i],v)
-            self.high[i]=self.maximum(self.high[i],v)
+            if self.low[i] is None or v<self.low[i]:
+                self.low[i]=v
+            if self.high[i] is None or v>self.high[i]:
+                self.high[i]=v
 
     def add(self,traffic,rates,delay=None,raw=None):
         self.count+=1
         self.limits(rates)
         for i,v in enumerate(traffic):
             self.sums[i]+=v
-            self.peaks[i]=self.maximum(self.peaks[i],v)
+            if self.peaks[i] is None or v>self.peaks[i]:
+                self.peaks[i]=v
         if delay is not None:
             self.delay_count+=1
             self.delay_peak=self.maximum(self.delay_peak,delay)
@@ -2783,24 +2789,34 @@ def _append_archive_day(state,day,observations):
         # The long-range API projects neither executable version nor PIDs.
         # Recent session history retains these. Never omit a measured zero.
         projected.pop("version",None)
-        for key in ('raw_excess_rtt_ms','excess_rtt_ms'):
-            if projected.get(key) is None:
-                projected.pop(key,None)
-        if projected.get('probe_stats')=={}:
-            projected.pop('probe_stats')
+        if projected['excess_rtt_ms'] is None:
+            del projected['excess_rtt_ms']
         activity=projected.get('activity_window')
         resources=projected.get('resource_window')
         # When both tiers opened on the same minute, they share the
         # exact same aggregate until the next quarter-hour boundary.
-        prior=combined=None
+        prior=combined=prior_windows=merged_row=None
         for i,(step,rows) in enumerate(tiers):
             bucket=int(ts//step)*step
             # The last tier owns the temporary projection.
             item=projected if i==len(tiers)-1 else projected.copy()
             item['bucket_start']=bucket
             if rows and rows[-1]['bucket_start']==bucket:
+                # Shared tails are immutable for this iteration. Reuse
+                # only identical objects, never matching timestamps alone.
                 old_activity,old_resources=tails[i]
-                _merge_windows(old_activity,activity,old_resources,resources,item)
+                if (prior_windows is not None and old_activity is prior_windows[0]
+                        and old_resources is prior_windows[1]):
+                    for key in ("activity_window","resource_window"):
+                        value=merged_row.get(key)
+                        if value is None:
+                            item.pop(key,None)
+                        else:
+                            item[key]=value
+                else:
+                    _merge_windows(old_activity,activity,old_resources,resources,item)
+                    prior_windows=tails[i]
+                    merged_row=item
                 source=rows[-1]['aggregate']
                 if combined is None or source is not prior:
                     prior=source

@@ -489,6 +489,19 @@ class CombinedTests(unittest.TestCase):
             self.assertEqual(failed['fallbacks'],1,cause)
             self.assertEqual(failed['frames']+failed['discarded'],450)
 
+    def test_mature_transition_renews_before_expensive_followup(self):
+        from virtual_flow_cost import periodic
+        row=periodic(450,pulse=19)
+        self.assertEqual((row['frames'],row['observations'],row['route_observations'],row['fallbacks']),
+                         (428,186,254,0))
+        self.assertLessEqual(row['cli_triplets'],44)
+        self.assertLessEqual(row['route_commands'],123)
+        for cause in ('mature_entry','mature_exit','gateway','index','quorum'):
+            with self.subTest(cause=cause):
+                failed=periodic(450,pulse=19,fault=cause)
+                self.assertEqual(failed['fallbacks'],1)
+                self.assertEqual(failed['frames']+failed['discarded'],450)
+
     def test_late_bursts_keep_native_observations_and_reject_drift(self):
         from virtual_flow_cost import periodic
         row=periodic(750,pulse=15)

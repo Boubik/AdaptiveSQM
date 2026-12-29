@@ -91,7 +91,8 @@ def tail_cost():
             retained,peak=tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-        return dict(rows=len(rows),median_cpu_ms=statistics.median(times[1:])/1e6,
+        payload=sum(path.stat().st_size for path in Path(state).glob('history*.jsonl'))
+        return dict(rows=len(rows),jsonl_bytes=payload,median_cpu_ms=statistics.median(times[1:])/1e6,
                     python_retained_bytes=retained,python_peak_bytes=peak)
 
 

@@ -193,6 +193,11 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if (fault in ('mature_entry','mature_exit') and adapter.window.left==0 and
+                    adapter.window.mixed_matches==3 and adapter.window.checked_at is not None and
+                    18.5<=link.now-adapter.window.checked_at<19.5 and not kw.get('paired_exit')):
+                drift=ValueError('mature transition drift')
+                adapter.window.shaper.check.side_effect=([None,drift] if fault=='mature_exit' else drift)
             if (fault in ('edge_entry','edge_exit') and adapter.window.left==0 and
                     adapter.window.mixed_matches==2 and adapter.window.checked_at is not None and
                     9.5<=link.now-adapter.window.checked_at<20 and not kw.get('paired_exit')):

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc28 — development candidate
+
+- Decode selected Dummynet scheduler tails directly, including optional internal flowsets. Check every truncated prefix under sanitizers.
+- Pair mature mixed CLI checks earlier and include the 29-case replay in CI. Reject drift on either observation.
+- Reduce per-sample history comparisons, share compatible rollups and omit missing optional minute fields. Report recent JSONL bytes. Space stable WAN fallback snapshots after 60 samples.
+
 ## 1.21.0-rc27 — development candidate
 
 - Renew IPFW parity earlier on selected mixed transitions. Add replay budgets and reject entry and exit drift.
