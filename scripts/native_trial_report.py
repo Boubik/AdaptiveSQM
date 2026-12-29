@@ -1046,7 +1046,7 @@ def rss_long_growth(hourly):
                 sustained_growth=delta>=4096 and 4*rising>=3*(len(hourly)-1))
 
 
-def watch_progress(expected,slot,missed,points,counters,degraded):
+def watch_progress(expected,slot,missed,points,counters,degraded,*,adjacent=False):
     """Numeric partial evidence only. Never a completed watch or a resume token."""
     span,cpu,count=(b-a for a,b in zip(points[0][0],points[-1][0]))
     def delta(name):
@@ -1054,7 +1054,15 @@ def watch_progress(expected,slot,missed,points,counters,degraded):
         if missed or any(row[name] is None for row in counters):
             return None
         return counters[-1][name]-counters[0][name]
+    recent=None
+    if adjacent:
+        keys={k for k in counters[-1] if counters[-1][k] is not None and counters[-2][k] is not None}
+        if {'full_samples','fallbacks','recoveries'}<=keys:
+            window=observation_costs(points[-2:],counters[-2:],degraded[-2:],keys)
+            label,values=next(iter(window.items()))
+            recent=dict(group=label,**values)
     return dict(schema=1,kind='watch_progress',partial=True,installed_commit=expected,
+                recent_interval=recent,
                 scheduled_minutes=slot*15,observations=len(points),missed=missed,
                 elapsed_seconds=round(span,2),samples=count,
                 cpu_percent_one_core=round(100*cpu/span,3) if span else None,
@@ -1067,6 +1075,49 @@ def watch_progress(expected,slot,missed,points,counters,degraded):
 
 def emit_progress(row):
     print(json.dumps(row,separators=(',',':'),allow_nan=False),file=sys.stderr,flush=True)
+
+
+def observation_costs(points,counters,degraded,totals):
+    """Classify whole adjacent intervals, only for uninterrupted watches."""
+    groups={}
+    tracked=tuple('bytes_'+k for k in sqm.WRITE_BYTES)+(
+        'emit_bytes','supervisor_atomic_bytes','supervisor_emit_bytes')
+    outputs=tuple(k for k in sqm.IO_FIELDS if k.endswith('_oublock'))
+    for i in range(1,len(points)):
+        span,cpu,count=(b-a for a,b in zip(points[i-1][0],points[i][0]))
+        delta={k:counters[i][k]-counters[i-1][k] for k in totals}
+        full=delta['full_samples']
+        if full>count:
+            raise ValueError('Invalid interval observation count')
+        affected=degraded[i-1] or degraded[i] or delta['fallbacks'] or delta['recoveries']
+        key=('affected' if affected else 'mostly_telemetry' if 5*full<count else
+             'mostly_full' if 5*full>=4*count else 'mixed')
+        group=groups.setdefault(key,dict(intervals=0,seconds=0.,cpu=0.,samples=0,
+                                         sums=dict.fromkeys(totals,0)))
+        group['intervals']+=1
+        group['seconds']+=span
+        group['cpu']+=cpu
+        group['samples']+=count
+        for k,v in delta.items():
+            group['sums'][k]+=v
+    for group in groups.values():
+        summed=group.pop('sums')
+        span=group['seconds']
+        count=group['samples']
+        cpu=group.pop('cpu')
+        group.update(seconds=round(span,3),cpu_percent_one_core=round(100*cpu/span,3),
+            cpu_ms_per_sample=round(1000*cpu/count,3),
+            full_sample_percent=round(100*summed['full_samples']/count,3),
+            calls_per_second={k:round(summed[k]/span,4) for k in COMMANDS if k in summed})
+        if all(k in summed for k in COMMANDS):
+            group['commands_per_second']=round(sum(summed[k] for k in COMMANDS)/span,4)
+        if all(k in summed for k in tracked):
+            group['tracked_bytes_per_sample']=round(sum(summed[k] for k in tracked)/count,2)
+        if outputs and all(k in summed for k in outputs):
+            group['output_blocks_per_1000_samples']=round(sum(summed[k] for k in outputs)*1000/count,3)
+        if 'metrics_replacements' in summed:
+            group['metrics_per_hour']=round(3600*summed['metrics_replacements']/span,2)
+    return groups
 
 
 def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time.sleep,
@@ -1085,12 +1136,18 @@ def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time
     counters=[]
     degraded=[]
     milestones=[]
+    last_slot=None
+    def gap(reason):
+        if progress is not None and (i==1 or i%4==0):
+            progress(dict(schema=1,kind='watch_gap',partial=True,installed_commit=expected,
+                scheduled_minutes=i*15,observations=len(points),missed=missed,reason=reason))
     for i in range(4*hours+1):
         due=start+i*900
         if i:
             sleep(max(0,due-clock()))
         if clock()-due>60:
             missed+=1
+            gap('late')
             continue
         try:
             (key,m),identity,resources=capture()
@@ -1098,10 +1155,13 @@ def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time
             if not i:
                 raise
             missed+=1
+            gap('capture')
             continue
         if key[3]!=expected or (first is not None and first!=(key,identity)):
             raise ValueError('Watch session changed')
         first=(key,identity)
+        if type(m['samples_total']) is not int:
+            raise ValueError('Invalid watch sample count')
         values=(m['worker_elapsed_seconds'],m['worker_cpu_seconds'],m['samples_total'])
         if (any(type(v) not in (int,float) or not 0<=v<=2**53-1 for v in values)
                 or points and (values[0]<=points[-1][0][0] or values[1]<points[-1][0][1]
@@ -1139,7 +1199,8 @@ def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time
         points.append((values,resources))
         # Reuse successful scheduled reads, without new kernel calls or timers.
         if progress is not None and (i==1 or i%4==0):
-            progress(watch_progress(expected,i,missed,points,counters,degraded))
+            progress(watch_progress(expected,i,missed,points,counters,degraded,adjacent=last_slot==i-1))
+        last_slot=i
         if i in (96,192,288,672):
             span,used,count=(b-a for a,b in zip(points[0][0],values))
             milestones.append(dict(hours=i//4,elapsed_seconds=round(span,2),missed=missed,
@@ -1189,6 +1250,11 @@ def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time
                cpu_ms_per_sample=round(cpu*1000/samples,3),
                note='Observed interval only. Replacements count metrics and heartbeat files, not physical disk writes.')
     if not missed and 'fallbacks' in totals and 'recoveries' in totals:
+        if 'full_samples' in totals:
+            costs['observation_windows']=observation_costs(points,counters,degraded,totals)
+            costs['observation_scope']=('Quarter-hours grouped by full sample share (<20%, 20 to <80%, >=80%). '
+                'Degraded endpoints or fallback/recovery changes take priority. Not link utilization. '
+                'Logical bytes and OS blocks are not physical writes.')
         # Keep whole adjacent intervals. No interpolation through missed
         # captures or attribution of CPU seconds to individual faults.
         groups={}

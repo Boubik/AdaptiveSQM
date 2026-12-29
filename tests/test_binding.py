@@ -37,6 +37,47 @@ class BindingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'changed'):
                 sqm.configure_binding(d,token)
 
+    def test_binding_projection_rechecks_private_bytes_and_current_pin(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(sqm,'_binding_projection',None):
+            path=Path(d)/'binding.json'
+            binding=sqm.binding_from_plan(plan())
+            sqm.atomic_json(path,binding)
+            token=sqm.configure_binding(d)
+            with patch.object(sqm,'validate_binding',wraps=sqm.validate_binding) as check:
+                for _ in range(4):
+                    sqm._check_binding_file()
+                self.assertEqual(check.call_count,1)
+                sqm.BINDING_TOKEN='legacy'
+                with self.assertRaises(RuntimeError): sqm._check_binding_file()
+                sqm.BINDING_TOKEN=token
+                path.chmod(0o644)
+                with self.assertRaises(ValueError): sqm._check_binding_file()
+                before=path.stat().st_size
+                binding['pairs'][0]['rule_uuid']='f'*8+'-ffff-4fff-8fff-ffffffffffff'
+                sqm.atomic_json(path,binding)
+                self.assertEqual(path.stat().st_size,before)
+                with self.assertRaises(RuntimeError): sqm._check_binding_file()
+                sqm.atomic_json(path,{'schema':1})
+                with self.assertRaises(ValueError): sqm._check_binding_file()
+                path.unlink()
+                with self.assertRaises(RuntimeError): sqm._check_binding_file()
+                sqm.BINDING_TOKEN='legacy'
+                sqm._check_binding_file()
+
+    def test_private_read_fragmentation_limit_and_close(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'raw'
+            data=b'a'*8193
+            path.write_bytes(data)
+            path.chmod(0o600)
+            read=sqm.os.read
+            with patch.object(sqm.os,'read',side_effect=lambda fd,n:read(fd,min(n,137))):
+                self.assertEqual(sqm._bounded_private_bytes(path,len(data)),data)
+                with self.assertRaises(ValueError): sqm._bounded_private_bytes(path,len(data)-1)
+            with patch.object(sqm.os,'read',side_effect=OSError()) as call:
+                with self.assertRaises(OSError): sqm._bounded_private_bytes(path,8193)
+                with self.assertRaises(OSError): sqm.os.fstat(call.call_args.args[0])
+
     def test_invalid_or_insecure_binding_never_defaults(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'binding.json'

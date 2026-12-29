@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc25: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc26: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc25"
+VERSION = "1.21.0-rc26"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -252,8 +252,29 @@ def _snapshot_listings():
     return rules,queues,sched
 
 
+_binding_projection=None
+
+
 def _check_binding_file():
-    if BINDING_PATH is not None and binding_token(load_binding(BINDING_PATH))!=BINDING_TOKEN:
+    # Keep one immutable bytes -> token projection. Each edge still opens
+    # and checks the private file and compares with the current session pin.
+    global _binding_projection
+    if BINDING_PATH is None:
+        return
+    try:
+        raw=_bounded_private_bytes(BINDING_PATH,16384)
+        cached=_binding_projection
+        if cached is not None and cached[0]==raw:
+            token=cached[1]
+        else:
+            token=binding_token(validate_binding(_decode_private_json(raw)))
+            if token==BINDING_TOKEN:
+                _binding_projection=(raw,token)
+    except FileNotFoundError:
+        token='legacy'
+    except (OSError,TypeError,KeyError,UnicodeError,RecursionError) as exc:
+        raise ValueError('Invalid saved binding') from exc
+    if token!=BINDING_TOKEN:
         raise RuntimeError('Saved binding changed during session; stop and inspect')
 
 
@@ -2866,11 +2887,24 @@ def bounded_private_json(path,limit):
 
 def _bounded_private_bytes(path,limit):
     fd=history_file(path,os.O_RDONLY)
-    with os.fdopen(fd,'rb') as stream:
-        data=stream.read(limit+1)
-    if len(data)>limit:
-        raise ValueError('Private JSON exceeds size limit')
-    return data
+    try:
+        # Most receipts and status files fit in one page. Probe EOF even
+        # on short reads and never allocate the maximum for a tiny file.
+        data=os.read(fd,min(limit+1,4096))
+        if len(data)>limit:
+            raise ValueError('Private JSON exceeds size limit')
+        more=os.read(fd,min(limit+1-len(data),4096))
+        if not more:
+            return data
+        buf=bytearray(data)
+        while more:
+            buf.extend(more)
+            if len(buf)>limit:
+                raise ValueError('Private JSON exceeds size limit')
+            more=os.read(fd,min(limit+1-len(buf),65536))
+        return bytes(buf)
+    finally:
+        os.close(fd)
 
 
 def _decode_private_json(data):

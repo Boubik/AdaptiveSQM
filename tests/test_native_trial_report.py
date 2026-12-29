@@ -1038,6 +1038,48 @@ class TrialReportTests(unittest.TestCase):
             run([*rows[:4],point(4,'other')],partial.append)
         self.assertEqual(partial,lines[:2])
 
+        for i,entry in enumerate(rows):
+            m=entry[0][1]
+            m['observation']=dict(full_samples=i*720)
+            m['native_light'].update(recoveries=1)
+        events=[]
+        run([rows[0],ValueError('private'),*rows[2:]],events.append)
+        self.assertEqual(events[1]['kind'],'watch_gap')
+        self.assertEqual(events[1]['reason'],'capture')
+        self.assertNotIn('private',str(events))
+        self.assertIsNone(events[-1]['changes']['ipfw'])
+        self.assertEqual(events[-1]['recent_interval']['group'],'mostly_full')
+        self.assertEqual(events[-1]['recent_interval']['calls_per_second'],{'ipfw':.05})
+        events=[]
+        run([*rows[:3],ValueError(),rows[4]],events.append)
+        self.assertIsNone(events[-1]['recent_interval'])
+        events=[]
+        run([*rows[:4],ValueError()],events.append)
+        self.assertEqual(events[-1]['kind'],'watch_gap')
+        self.assertNotIn('recent_interval',events[-1])
+
+    def test_watch_window_costs_weight_intervals_and_keep_unknowns(self):
+        points=[((900*i,cpu,n),{}) for i,(cpu,n) in enumerate(
+            [(0,0),(9,100),(36,400),(45,500),(81,600),(90,700)])]
+        counters=[dict(full_samples=full,ipfw=calls,route=calls*3,
+            fallbacks=int(i==5),recoveries=int(i==5),metrics_replacements=i*45)
+            for i,(full,calls) in enumerate([(0,0),(19,90),(19,270),(39,540),(119,900),(119,950)])]
+        groups=trial.observation_costs(points,counters,[False]*6,counters[-1])
+        self.assertEqual(set(groups),{'mostly_telemetry','mixed','mostly_full','affected'})
+        quiet=groups['mostly_telemetry']
+        self.assertEqual(quiet['intervals'],2)
+        self.assertEqual(quiet['cpu_ms_per_sample'],90)
+        self.assertEqual(quiet['cpu_percent_one_core'],2)
+        self.assertEqual(quiet['calls_per_second'],dict(ipfw=.15,route=.45))
+        self.assertEqual(quiet['metrics_per_hour'],180)
+        for key in ('commands_per_second','tracked_bytes_per_sample','output_blocks_per_1000_samples'):
+            self.assertNotIn(key,quiet)
+        self.assertEqual(groups['mixed']['full_sample_percent'],20)
+        self.assertEqual(groups['mostly_full']['full_sample_percent'],80)
+        counters[1]['full_samples']=101
+        with self.assertRaises(ValueError):
+            trial.observation_costs(points,counters,[False]*6,counters[-1])
+
     def test_watch_growth_gap_and_session(self):
         from unittest.mock import Mock
         def point(i,session='private'):
@@ -1089,6 +1131,10 @@ class TrialReportTests(unittest.TestCase):
         self.assertNotIn('native_review',out['alerts'])
         costs=out['watch_costs']
         self.assertEqual(costs['prior_fallbacks'],3)
+        mixed_window=costs['observation_windows']['mixed']
+        self.assertEqual(mixed_window['commands_per_second'],5)
+        self.assertEqual(mixed_window['tracked_bytes_per_sample'],round(8*1048576/900,2))
+        self.assertEqual(mixed_window['output_blocks_per_1000_samples'],16.667)
         self.assertEqual(costs['fallback_windows']['quiet']['intervals'],4)
         self.assertNotIn('affected',costs['fallback_windows'])
         import copy
@@ -1103,7 +1149,9 @@ class TrialReportTests(unittest.TestCase):
         self.assertEqual(windows['quiet']['cpu_percent_one_core'],2)
         self.assertEqual(windows['affected']['commands_per_sample'],5)
         burst[1]=ValueError('missed')
-        self.assertNotIn('fallback_windows',run(burst)['watch_costs'])
+        incomplete=run(burst)['watch_costs']
+        self.assertNotIn('fallback_windows',incomplete)
+        self.assertNotIn('observation_windows',incomplete)
         self.assertEqual(costs['heartbeat_refreshes_per_hour'],240)
         self.assertEqual(costs['full_sample_percent'],20)
         mixed=trial.compare_watches(out,dict(out,watch_costs=dict(costs,full_sample_percent=31)))

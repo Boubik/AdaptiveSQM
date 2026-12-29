@@ -656,6 +656,39 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc26 Measurement cost windows
+
+Leave any running watch on its matching checkout. New reports use the same
+watch options as RC24. No existing results are converted. In the final JSON,
+inspect `watch_costs.observation_windows` when the entire watch has uninterrupted
+full-sample and fallback accounting. Each quarter-hour contributes once.
+
+- `affected` includes a degraded endpoint or any change to the fallback or
+  recovery counters, even if the native path recovered between observations.
+- `mostly_telemetry` means fewer than 20% full measurements. `mixed` covers
+  20% to below 80%. `mostly_full` covers 80% and higher. These measure the
+  sampling path. They do not measure WAN saturation or identify a fault cause.
+
+Rates use total duration or total samples in each group. Compare CPU, calls
+per second by command, logical payload bytes per sample and output blocks
+per thousand samples across similar groups. Missing fields are unknown.
+Output blocks cannot establish physical SSD writes.
+
+The optional progress stream adds `recent_interval` for the preceding
+quarter-hour if both endpoints are present and classified. A missed scheduled
+progress checkpoint emits `watch_gap` with a fixed reason. It has no numeric
+cost estimate. After a gap, adjacent evidence can return while cumulative
+command changes remain unknown. No extra sampling, sidecar or resume token
+is involved. A completed report remains separate from partial evidence.
+
+During prolonged healthy CLI measurement after WAN fallback, the disposable
+view can wait 12 seconds after 30 qualifying full measurements. Retry count
+changes, recovery, loss, spikes and verified changes wake the view. Probe,
+heartbeat, history, transaction and journal deadlines remain unchanged.
+The broker reopens the private binding on each check and caches only one
+exact raw representation and its validated token. It compares the token
+with the current pin each time, independently of live topology verification.
+
 ### 1.21.0-rc25 Repeated vendor changes
 
 Continuous isolated mode can defer the seventh verified generation change

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc26 — development candidate
+
+- Reuse the validated binding token only on byte-identical private reads. Keep every selection and topology check. Bound short reads and reject non-integer broker or supervisor IDs.
+- Space replaceable GUI updates to 12 seconds after 30 stable WAN fallback samples. Publish retries immediately, including retries that stay in fallback.
+- Group uninterrupted watch costs by full measurement share and separate affected intervals. Include the latest adjacent quarter-hour or explicit gap evidence at existing progress checkpoints.
+
 ## 1.21.0-rc25 — development candidate
 
 - Pause continuous isolated regulation on excess pre-dispatch vendor changes after independent settled verification. Reap the worker and keep the original journal. The six-per-five-minute limit still applies.

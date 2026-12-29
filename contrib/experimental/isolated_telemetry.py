@@ -293,7 +293,10 @@ class Publisher:
         raw=sqm._bounded_private_bytes(self.state/'status.json',16384)
         cached=self._status_cache
         status=cached[1] if cached and cached[0]==raw else sqm._decode_private_json(raw)
-        if (status.get('runtime')!='isolated' or status.get('runtime_session')!=self.session or
+        if (type(status) is not dict or type(status.get('worker_pid')) is not int or
+                type(status.get('supervisor_pid')) is not int or
+                type(status.get('updated_at')) not in (int,float) or
+                status.get('runtime')!='isolated' or status.get('runtime_session')!=self.session or
                 status.get('phase')!='running' or status.get('version')!=sqm.VERSION or
                 status.get('worker_pid')!=self.broker_pid or
                 status.get('supervisor_pid')!=self.supervisor_pid or
@@ -350,7 +353,8 @@ class Publisher:
             interval=self.mild_spacing()
         view_state=(row['baseline_ready'],row.get('learned_advice'),
                     row['probe_quality'],self.projector.previous,healthy,self.light_stats['state'],
-                    self.light_stats['fallbacks'],self.light_stats.get('recoveries'))
+                    self.light_stats['fallbacks'],self.light_stats.get('recoveries'),
+                    self.light_stats.get('retry_attempts'))
         same_view=view_state==self.last_metrics_state
         # Stable full measurements remain at control cadence. Coalesce only
         # disposable GUI output, and wake immediately on leaving this state.
@@ -362,14 +366,14 @@ class Publisher:
                 row['excess_ms'] is not None and row['excess_ms']<5)
         steady=settled and self.light_stats['state']=='active'
         # Keep the first fallback and every recovery visible immediately.
-        # Only repeated low-delay CLI samples can share a five-second view.
+        # Only repeated low-delay CLI samples can share a bounded view.
         fallback=settled and self.light_stats['state']=='wan' and self.light_stats['fallbacks']>0
         wake=wake or (self.fallback_samples>=3 and not fallback)
-        self.fallback_samples=min(15,self.fallback_samples+1) if fallback else 0
+        self.fallback_samples=min(30,self.fallback_samples+1) if fallback else 0
         if self.fallback_samples>=3:
             # Backoff may last minutes. Retain the independent heartbeat
             # and wake immediately on loss, retry, recovery or a new limit.
-            interval=8 if self.fallback_samples==15 else 5
+            interval=12 if self.fallback_samples==30 else 8 if self.fallback_samples>=15 else 5
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:
