@@ -723,7 +723,8 @@ def _reference_fields(text,*,uuid_only=False,collapse_runs=False):
                     # allocation for short lists and isolated duplicates.
                     size=len(token)
                     cursor=start+size
-                    if len(text)-cursor>=32*size and text.startswith(token,cursor):
+                    if len(text)-start>=32*size and text.startswith(token,cursor):
+                        cursor=start  # align complete groups from the first repeat
                         block=token*32
                         while text.startswith(block,cursor):
                             cursor+=len(block)
