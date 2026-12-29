@@ -141,6 +141,9 @@ class CombinedTests(unittest.TestCase):
             def collect_link(self):
                 raise AssertionError
         for left,gap,count,forced,fused,expected in (
+                (4,8.99,7,False,True,False),(4,9.,7,False,True,True),
+                (4,8.,8,False,True,True),(3,8.,7,False,True,True),
+                (4,8.,7,True,True,True),(4,8.,7,False,False,True),
                 (2,7.99,6,False,True,False),(1,7,6,False,True,True),
                 (2,7,6,False,False,True),(2,8,6,False,True,True),
                 (2,7,7,False,True,True),(2,7,6,True,True,True)):
@@ -746,6 +749,48 @@ class CombinedTests(unittest.TestCase):
         self.assertTrue(check(30.,entries=8))
         self.assertFalse(check(30.,reject=True))
 
+    def test_telemetry_cli_latency_cannot_create_newer_load_evidence(self):
+        import native_light as light
+        a=Mock(closed=False,load_enabled=True,interface=IFACE,hosts=TARGETS,
+               ip=None,path_key=None,parsed_address=None,route='verified',
+               route_matches=3,route_index=7,stats=None)
+        a.address_observation.return_value='inet 192.0.2.2'
+        a.routes.collect_set.return_value=native(100,200)['routes']
+        a.counter.index=7
+        a.counter.last_read_at=2.
+        a.counter.clock.return_value=2.1
+        with patch.object(light.sqm,'IFACE',IFACE),patch.object(light.sqm,'TARGETS',TARGETS), \
+                patch.object(light.hashlib,'sha256') as digest, \
+                patch.object(light.sqm,'route_from_observation',return_value='verified'):
+            digest.return_value.hexdigest.return_value='verified'
+            self.assertTrue(light.Light._load_route(a,True,telemetry=True))
+            self.assertEqual(a.route_reference,2.)
+            self.assertTrue(light.Light._load_route(a,True))
+            self.assertEqual(a.route_reference,2.1)
+            self.assertEqual(a.routes.collect_set.call_count,2)
+
+    def test_newer_load_route_covers_one_mature_telemetry_check(self):
+        import native_light as light
+        for age,left,matched,entries,expected in (
+                (26.99,4,3,11,False),(27.,4,3,11,True),(26.,3,3,11,True),
+                (26.,4,2,11,True),(26.,4,3,12,True)):
+            a=Mock(sparse=True,native_address=True,light_verified=2,route_matches=4,
+                   light_reference_at=1.,route_reference=5.,entry_count=entries,
+                   light_since_reference=4,force_parity=False,recovery=None,stats={})
+            a.window=Mock(mixed_matches=matched,left=left,primed=True,checked_at=4.)
+            a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+            a.counter.last_bracketed=True
+            a.counter.last_read_at=5.+age
+            a.load_route.return_value=True
+            self.assertTrue(light.Light.verify_light_path(a))
+            a.load_route.assert_called_once_with(expected,telemetry=True)
+            if not expected:
+                self.assertEqual(a.light_reference_at,5.)
+                self.assertEqual(a.stats['light_shared_sets'],1)
+                a.light_since_reference=4
+                self.assertTrue(light.Light.verify_light_path(a))
+                a.load_route.assert_called_with(True,telemetry=True)
+
     def test_quiet_burst_cost_and_index_fault(self):
         from virtual_flow_cost import periodic
         for pulse,routes,counters,frames in ((20,129,113,524),(40,141,104,525)):
@@ -1039,7 +1084,7 @@ class WarmLoadTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         row=periodic(450,step_ms=2000)
         self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(449,1,0))
-        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,137))
+        self.assertEqual((row['paired'],row['cli_triplets'],row['modeled_netstat']),(26,55,136))
         self.assertEqual((row['observations'],row['route_observations']),(482,876))
         self.assertLessEqual(row['max_cli_gap'],30)
         self.assertLessEqual(row['max_counter_gap'],12)

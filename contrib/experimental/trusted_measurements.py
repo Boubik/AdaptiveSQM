@@ -771,7 +771,7 @@ class Collector:
                 if counters is None:
                     return self.reject_load(rates,old)
             elif (self.periodic_cli is True and self.verified_counters is None and
-                    ((renew>=24 and adapter.window.long_window) or
+                    ((renew>=22 and adapter.window.long_window) or
                      (follow and native_boundary and fast_entry and previous_bracketed and
                       adapter.window is not None and (adapter.window.mixed_matches==3 or
                       (adapter.window.mixed_matches in (1,2) and fresh and

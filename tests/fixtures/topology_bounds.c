@@ -212,6 +212,21 @@ int main(void)
             compare(large,16*stride+1,1);
         memcpy(pos,&h,sizeof(h));
     }
+    /* Exercise every quarter, including adjacent malformed headers in
+     * the following group. The first non-flow must always win. */
+    for (size_t j=0;j<128;++j) {
+        unsigned char *pos=large+1+j*stride;
+        struct dn_id stop=h,bad=h;
+        stop.type=DN_SCH;
+        bad.len--;
+        memcpy(pos,&stop,sizeof(stop));
+        memcpy(pos+stride,&bad,sizeof(bad));
+        compare(large,bytes+1,1);
+        memcpy(pos,&bad,sizeof(bad));
+        compare(large,bytes+1,1);
+        memcpy(pos,&h,sizeof(h));
+        memcpy(pos+stride,&h,sizeof(h));
+    }
     free(large);
     for (size_t shift=0;shift<8;++shift) {
         size_t end=shift+129*stride;

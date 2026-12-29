@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc1: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc2: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
+from operator import itemgetter
 import ipaddress
 import threading
 from collections import deque
@@ -36,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc1"
+VERSION = "1.22.0-rc2"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -627,9 +628,25 @@ CONFIG_LIMIT = 32 * 1024 * 1024
 _XML_DECLARATION=re.compile(br'<!\s*(?:DOCTYPE|ENTITY)\b',re.I)
 
 
+def _unsupported_declaration(data):
+    # Quickly skip documents with no markup declarations. With a sparse
+    # exclamation mark (passwords, messages) avoid scanning every XML tag
+    # in the regex engine. Bound the number of Python probes on dense input.
+    start=0
+    for _ in range(4):
+        pos=data.find(b'!',start)
+        if pos<0:
+            return False
+        if pos and data[pos-1]==ord('<') and _XML_DECLARATION.match(data,pos-1):
+            return True
+        start=pos+1
+    return _XML_DECLARATION.search(data,start-1) is not None
+
+
+
 def _parse_shaper_config(data):
     """Parse bounded configuration once, rejecting unsupported XML."""
-    if len(data)>CONFIG_LIMIT or b'\x00' in data or ((bang:=data.find(b'!'))>=0 and _XML_DECLARATION.search(data,max(0,bang-1))):
+    if len(data)>CONFIG_LIMIT or b'\x00' in data or _unsupported_declaration(data):
         raise ValueError('Unsupported or oversized configuration XML')
     try:
         if len(data)>=1<<20:
@@ -3114,6 +3131,32 @@ NATIVE_ISSUES=('native_schema','native_echo','native_recovery','native_routes',
                'native_shaper','native_counters','native_shared_routes','native_coverage')
 
 
+# Private, replaceable broker snapshot only. Layout IDs are immutable.
+# Different optional counters may appear after the first shared route
+# or sustained load. Never synthesize missing counters.
+_NATIVE_BASE=(
+    'state','rounds','reads','checks','fallbacks','echo_sent','echo_matched',
+    'retry_cause','cli_echo_rounds','retry_attempts','recoveries','retry_seconds',
+    'shaper_cli','echo_cli','shaper_fast_reads','transition_exits','route_entries',
+    'route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us',
+    'rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us',
+    'fused_reads','address_reads','address_references','load_rounds','route_sets',
+    'light_route_sets','light_cli_sets','transition_rounds','echo_c_rounds','echo_io_rounds')
+_NATIVE_LAYOUTS=tuple(_NATIVE_BASE+tail for tail in (
+    (),('long_rule_checks',),('light_shared_sets',),('long_rule_checks','light_shared_sets')))
+_NATIVE_VALUES=tuple(itemgetter(*keys) for keys in _NATIVE_LAYOUTS)
+
+
+def pack_native_light(value):
+    layout=int('long_rule_checks' in value)+2*int('light_shared_sets' in value)
+    if len(value)==len(_NATIVE_LAYOUTS[layout]):
+        try:
+            return {'native_v1':[layout,*_NATIVE_VALUES[layout](value)]}
+        except KeyError:
+            pass
+    return value.copy()
+
+
 def project_native_light(row,*,trace=None):
     def reject(code='native_schema'):
         if trace is not None:
@@ -3121,6 +3164,15 @@ def project_native_light(row,*,trace=None):
         return None
 
     value=row.get('native_light')
+    if type(value) is dict and 'native_v1' in value:
+        fields=value['native_v1']
+        if (len(value)!=1 or type(fields) is not list or not fields or
+                type(fields[0]) is not int or not 0<=fields[0]<len(_NATIVE_LAYOUTS)):
+            return reject()
+        keys=_NATIVE_LAYOUTS[fields[0]]
+        if len(fields)!=len(keys)+1:
+            return reject()
+        value=dict(zip(keys,fields[1:]))
     counters=('rounds','reads','checks','fallbacks')
     if type(value) is dict and 'retry_attempts' in value:
         counters+=('retry_attempts','recoveries','retry_seconds','shaper_cli','echo_cli','cli_echo_rounds','retry_cause')
@@ -3347,7 +3399,10 @@ def isolated_metrics(state,status,now,*,trace=None,display_only=False):
     if trace is not None: trace.append('native')
     if 'native_light' in row:
         issues=[]
-        if project_native_light(row,trace=issues) is None:
+        native=project_native_light(row,trace=issues)
+        if native is not None:
+            row['native_light']=native
+        else:
             if trace is not None:
                 trace.extend(issues)
             if not display_only:

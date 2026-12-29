@@ -609,7 +609,10 @@ class Light:
                 stage="route_cli"
                 if sqm.route_from_observation(observation)!=self.route:
                     raise ValueError('Route parity failed')
-                self.route_reference=self.counter.clock()
+                # One physical CLI triplet must not earn two references.
+                # Anchor telemetry to its earlier bracket, even if the
+                # three subprocesses took measurable time.
+                self.route_reference=self.counter.last_read_at if telemetry else self.counter.clock()
                 self.route_matches=min(4,self.route_matches+1)
                 self.entry_count=0
             stage='index'
@@ -663,13 +666,20 @@ class Light:
                    not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover
         # one due light check. Keep its original time; no sliding expiry.
-        share_budget=(20 if self.route_matches==4 else 15) if warm else 10
-        if bounded and self.light_verified>=2:
-            share_budget=25
-        shared=(reference and self.sparse and self.native_address and
+        shared=False
+        if (reference and self.sparse and self.native_address and
                 self.light_reference_at is not None and self.route_reference is not None and
-                self.light_reference_at<self.route_reference<=now and
-                now-self.route_reference<share_budget and self.entry_count<share_budget-1)
+                self.light_reference_at<self.route_reference<=now):
+            share_budget=(20 if self.route_matches==4 else 15) if warm else 10
+            if bounded and self.light_verified>=2:
+                share_budget=25
+                # A mature window can use the 27 s mixed horizon. Keep
+                # the original timestamp and all native destination checks.
+                if (self.window.mixed_matches==3 and self.window.left>=4 and
+                        self.entry_count<12 and self.window.checked_at is not None and
+                        self.window.checked_at<=self.route_reference):
+                    share_budget=27
+            shared=now-self.route_reference<share_budget and self.entry_count<share_budget-1
         if not self.load_route(reference and not shared,telemetry=True):
             return False
         # A completed indexed sandwich with verified WAN identity is
@@ -776,6 +786,9 @@ class Light:
                     # tier from the start. Never borrow a future exit.
                     paired_entry=self.fuse_next is False and self.window.left>=2
                     budget=8 if paired_entry or age>=18 else 7
+                    # Keep two complete rule pairs and a second of counter headroom.
+                    if paired_entry and self.window.left>=4 and age<18:
+                        budget=9
                 elif self.route_matches==4 and self.load_count>=2 and 0<=age<18:
                     budget=6
                 elif self.load_count>=3 and 0<=age<10:
@@ -887,7 +900,8 @@ class Light:
             streak=renew_streak or self.load_streak
             # A scheduled CLI renewal can start the long tier earlier
             # after uninterrupted load. Never grant reads to an old epoch.
-            continuous=streak>=60 or (streak>=24 and self.native_address and
+            # Align with the fourth WAN comparison at 22 completed exits.
+            continuous=streak>=60 or (streak>=22 and self.native_address and
                     (renew_streak or self.window.long_window) and self.bounded_routes() is True)
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
                                      extended=streak>=16 and self.sparse and self.native_address,

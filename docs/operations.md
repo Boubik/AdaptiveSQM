@@ -656,6 +656,41 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc2 native counters and read-only checks
+
+Leave RC40 and its checkout intact for the running watch. Use the rc1 stopped
+checks below in a later maintenance window. Revalidate native parity and
+explicitly enable fast measurement after installation. No new kernel writes
+or permissions are introduced.
+
+The private isolated-metrics.json native_light group may contain native_v1.
+The first integer selects the exact field order in _NATIVE_LAYOUTS. The last
+two optional counters distinguish four layouts. No missing counter is filled
+in. Unknown field sets continue to use named objects and all existing semantic
+checks run after unpacking. Consumers should use project_native_light or the
+matching trial report, not parse the private representation. A stale reporter
+may reject it. Persistent history, heartbeat, recovery and rate records retain
+their formats. The sample native group used for the offline comparison fell
+from 746 to 168 compact JSON bytes. This does not measure storage amplification.
+
+Telemetry stamps its route comparison with the counter bracket time, preventing
+the same CLI result from being counted again just because the subprocesses
+finished later. A newer load comparison may cover one light check below 27 s
+with a mature window, four spare reads and fewer than twelve entries. Forced
+checks, independent deadlines and fresh lookups of all three targets remain.
+With two spare pairs and a route younger than 18 s, a fused short burst may
+use the nine-second counter tier. Pair scheduled long renewals with the
+fourth route comparison after 22 completed load exits.
+
+Run python3 -B scripts/virtual_flow_cost.py --edge-matrix for the offline
+comparison. Against rc1, 29 cases of 450 cycles retained 12,436 controller
+frames and 13,326 native route observations, with zero fallbacks. CLI route
+calls stayed at 3,684. IPFW triplets went from 1,248 to 1,247 and modeled
+netstat calls from 3,013 to 3,011. These differences are small. Synthetic
+clocks do not reproduce the real time between the bracket and CLI completion.
+Compare actual CLI counts, fresh samples, fallback duration and payload by
+sink in equal workload windows before drawing conclusions.
+
 ### 1.22.0-rc1 acceptance and watch identity
 
 Keep the active RC40 checkout unchanged while its watch runs. An earlier watch

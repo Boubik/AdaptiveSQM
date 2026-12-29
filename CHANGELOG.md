@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc2 — development candidate
+
+- Preserve validated quarter prefixes at Dummynet flow boundaries and exercise every first mismatch across two unaligned groups.
+- Prevent a delayed CLI result from counting twice. Share only newer route evidence and align independent counter and shaper checks with verified load.
+- Pack complete native metric layouts only in disposable snapshots and restore named fields through the same validators.
+- Check sparse XML declaration markers before falling back to the full scan. Retain document bounds, NUL refusal and full parsing.
+
 ## 1.22.0-rc1 — development candidate
 
 - Make negative publication and native source tests independent of caller umask and temporary directory layout. Preserve runtime permission checks.

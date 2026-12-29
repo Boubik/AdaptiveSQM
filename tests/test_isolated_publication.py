@@ -916,6 +916,21 @@ class PublicationTests(unittest.TestCase):
                    address_references=1227,load_rounds=818,route_sets=8926,
                    light_route_sets=3181,light_cli_sets=1139,transition_rounds=1810,
                    echo_c_rounds=35853,echo_io_rounds=35853,light_shared_sets=118)
+        import json
+        for omit in ((),('long_rule_checks',),('light_shared_sets',),('long_rule_checks','light_shared_sets')):
+            raw={k:v for k,v in light.items() if k not in omit}
+            packed=sqm.pack_native_light(raw)
+            self.assertLess(len(json.dumps(packed)),len(json.dumps(raw))//2)
+            self.assertEqual(sqm.project_native_light(dict(native_light=packed)),raw)
+        data['metrics']['native_light']=sqm.pack_native_light(light)
+        sqm.atomic_json(path,data)
+        self.assertEqual(sqm.isolated_metrics(self.state,self.status,self.now+1)['native_light'],light)
+        fields=data['metrics']['native_light']['native_v1']
+        for bad in ([],fields[1:],fields[:-1],fields+[1],[True,*fields[1:]],
+                    [9,*fields[1:]],[3,'active',False,*fields[3:]]):
+            self.assertIsNone(sqm.project_native_light(dict(native_light=dict(native_v1=bad))))
+        self.assertIsNone(sqm.project_native_light(dict(native_light=dict(native_v1=fields,reads=1))))
+        self.assertIsNone(sqm.project_native_light(dict(native_light=sqm.pack_native_light(dict(light,echo_matched=999999)))))
         data['metrics']['native_light']=light
         sqm.atomic_json(path,data)
         self.assertEqual(sqm.project_native_light(data['metrics']),light)

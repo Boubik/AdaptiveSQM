@@ -196,11 +196,27 @@ def read_config_snapshot(local,cached=None,*,compare=None):
 _XML_DECLARATION=re.compile(br'<!\s*(?:DOCTYPE|ENTITY)\b',re.I)
 
 
+def _unsupported_declaration(data):
+    # Quickly skip documents with no markup declarations. With a sparse
+    # exclamation mark (passwords, messages) avoid scanning every XML tag
+    # in the regex engine. Bound the number of Python probes on dense input.
+    start=0
+    for _ in range(4):
+        pos=data.find(b'!',start)
+        if pos<0:
+            return False
+        if pos and data[pos-1]==ord('<') and _XML_DECLARATION.match(data,pos-1):
+            return True
+        start=pos+1
+    return _XML_DECLARATION.search(data,start-1) is not None
+
+
+
 def parse_config(data):
     # Shared bounded parser for trusted local configuration. No DTD or entity
     # expansion, and no config contents in diagnostics.
     if (type(data) is not bytes or not 0<len(data)<=LIMIT or b'\x00' in data or
-            (bang:=data.find(b'!'))>=0 and _XML_DECLARATION.search(data,max(0,bang-1))):
+            _unsupported_declaration(data)):
         raise IdentitySourceError('xml_unsupported')
     try:
         # Feed large documents in bounded chunks through ElementTree.

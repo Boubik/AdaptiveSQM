@@ -333,6 +333,12 @@ class SystemIdentityTests(unittest.TestCase):
         prefix=b' '*1200000
         for parse in (s.parse_config,sqm._parse_shaper_config):
             self.assertEqual(parse(prefix+b'<opnsense><note>!</note></opnsense>').tag,'opnsense')
+            for count in range(10):
+                # Include the exact switch from sparse scan to dense fallback.
+                doc=b'<!--'+b'!'*count+b'-->'
+                self.assertEqual(parse(doc+b'<opnsense/>').tag,'opnsense')
+                with self.assertRaises((s.IdentitySourceError,ValueError)):
+                    parse(doc+b'<!DOCTYPE opnsense><opnsense/>')
             for doc in (b'<!DOCTYPE opnsense><opnsense/>',
                         b'<!--! --><!DOCTYPE opnsense><opnsense/>'):
                 with self.assertRaises((s.IdentitySourceError,ValueError)): parse(prefix+doc)

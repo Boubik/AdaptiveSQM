@@ -464,7 +464,7 @@ class Publisher:
         # Continue processing every measurement, gain, probe and history
         # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
         if due:
-            metrics['native_light']=self.light_stats.copy()
+            metrics['native_light']=sqm.pack_native_light(self.light_stats)
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)
             if self.metrics_interval==2:

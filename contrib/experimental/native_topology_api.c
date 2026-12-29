@@ -121,14 +121,23 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 *offset=off;
                 return 0;
             }
-            uint32_t first=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected)|
-                flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
-            uint32_t second=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected)|
-                flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
-            if ((first|second)&mask) {
-                if (!(first&mask))
+            /* Keep quarter reductions to locate a boundary without
+             * scanning the mismatching half again. Subtype/id are ignored
+             * only after applying the same ABI mask as the scalar path. */
+            uint32_t a=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected);
+            uint32_t b=flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
+            uint32_t c=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected);
+            uint32_t d=flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
+            if ((a|b|c|d)&mask) {
+                if (!((a|b)&mask)) {
                     off+=32*stride;
-                break;
+                    a=c;
+                }
+                if (!(a&mask))
+                    off+=16*stride;
+                if (!(flow_diff8(buf+off,expected)&mask))
+                    off+=8*stride;
+                goto tail4;
             }
             off+=64*stride;
         }
