@@ -425,13 +425,15 @@ class RouteReader:
         buf,index,pointer,flags,gateways,view=state.buffers
         index.value=0
         view[:]=b'\xff'*3+b'\x00'*12
-        if self.batch(buf,pointer,flags,gateways)!=0 or not index.value:
+        status=self.batch(buf,pointer,flags,gateways)
+        ifindex=index.value
+        if status!=0 or not ifindex:
             raise ValueError('Native route batch failed')
-        name=self.ifname(index.value)
+        name=self.ifname(ifindex)
         if type(name) is not str:
             raise ValueError('Invalid batch interface')
         previous=state.previous
-        if (previous is not None and previous[0]==index.value and
+        if (previous is not None and previous[0]==ifindex and
                 previous[1]==name and previous[2]==view):
             return previous[3]
         if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',name):
@@ -441,9 +443,9 @@ class RouteReader:
             raw=bytes(gateways[4*i:4*i+4])
             if flag not in (0,1) or (not flag and any(raw)):
                 raise ValueError('Invalid batch gateway')
-            rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',index.value))
+            rows.append((name,str(ipaddress.IPv4Address(raw)) if flag else '',ifindex))
         decoded=tuple(rows)
-        state.previous=(index.value,name,bytes(view),decoded)
+        state.previous=(ifindex,name,bytes(view),decoded)
         return decoded
 
 
@@ -849,11 +851,11 @@ class ShaperReader:
         # of built-in ints passed validation before. Equal floats, bools
         # and subclasses must still be rejected before any kernel call.
         call=getattr(self.local,'call',None) if self.batch else None
-        if call is None or call[0] is not ids or call[1] is not queues:
-            if not valid_pair(ids) or not valid_pair(queues):
-                raise ValueError('Invalid selected shaper')
+        same=call is not None and call[0] is ids and call[1] is queues
+        if not same and (not valid_pair(ids) or not valid_pair(queues)):
+            raise ValueError('Invalid selected shaper')
         if self.batch:
-            if call is None or call[0]!=ids or call[1]!=queues:
+            if not same and (call is None or call[0]!=ids or call[1]!=queues):
                 # ctypes releases the GIL during kernel reads. Never share scratch.
                 scratch=getattr(self.local,'scratch',None)
                 if scratch is None:

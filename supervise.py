@@ -28,7 +28,12 @@ class AvailabilityWriter:
 
     @staticmethod
     def batch_size(clean):
-        return sqm.AVAILABILITY_BATCH if clean>=9 else 10 if clean>=6 else 8 if clean>=3 else 5
+        # Only the sampled availability history can wait for 20 quorum
+        # minutes, after four complete 15-minute batches. Other states
+        # still force a boundary and are recorded immediately.
+        if clean>=13:
+            return sqm.AVAILABILITY_BATCH
+        return 15 if clean>=9 else 10 if clean>=6 else 8 if clean>=3 else 5
 
     def flush(self):
         if self.pending:
@@ -41,7 +46,7 @@ class AvailabilityWriter:
             if sqm.availability_record(self.state,self.scope,batch[-1]*60,'Q',prior=tuple(batch[:-1])):
                 self.last=batch[-1]
                 if len(batch)==self.batch_size(prior):
-                    self.clean_batches=min(9,prior+1)
+                    self.clean_batches=min(13,prior+1)
 
     def boundary(self):
         try:

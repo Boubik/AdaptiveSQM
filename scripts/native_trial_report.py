@@ -232,6 +232,16 @@ def fallback_summary(events):
     last_pair={}
     pending={}
     unmatched=0
+    # A recovered incident from a previous run can appear in the same
+    # tail. Track the newest visible segment separately. The union clock
+    # runs while any reason is open, including overlapping transport and
+    # quorum events. Never extrapolate past the last paired observation.
+    boundary=None
+    segment_counts={}
+    segment_pairs=segment_unmatched=0
+    segment_ok=True
+    previous_stamp=None
+    covered=0.
     # Constant storage per sanitized category, including repeated outages.
     longest_transport=None
     def record(table,key,seconds):
@@ -246,6 +256,12 @@ def fallback_summary(events):
         if event.get('event') in ('isolated_rate_bounds','supervisor_finished','isolated_runtime_fault'):
             pending.clear()
             transport_start=None
+            boundary=event['event']
+            segment_counts.clear()
+            segment_pairs=segment_unmatched=0
+            segment_ok=True
+            previous_stamp=None
+            covered=0.
         if event.get('event')!='isolated_native_light' or event.get('outcome') not in ('fallback','recovered'):
             continue
         safe=diagnostics.project_event(event)
@@ -256,6 +272,11 @@ def fallback_summary(events):
             stamp=datetime.fromisoformat(safe['ts'].replace('Z','+00:00'))
         except (ValueError,OverflowError):
             stamp=None
+        if stamp is None or (previous_stamp is not None and stamp<previous_stamp):
+            segment_ok=False
+        elif segment_ok and pending and previous_stamp is not None:
+            covered+=(stamp-previous_stamp).total_seconds()
+        previous_stamp=stamp
         if safe['outcome']=='recovered':
             start=pending.pop(reason,None)
             if reason=='transport':
@@ -263,7 +284,10 @@ def fallback_summary(events):
                 transport_start=None
             if start is None or stamp is None or stamp<start:
                 unmatched+=1
+                segment_unmatched+=1
+                segment_ok=False
                 continue
+            segment_pairs+=1
             seconds=(stamp-start).total_seconds()
             record(durations,reason,seconds)
             last_pair[reason]=dict(seconds=round(seconds,3),recovered_at=safe['ts'])
@@ -276,6 +300,9 @@ def fallback_summary(events):
                     longest_transport=last_transport
             continue
         # A second start without an end makes the original interval ambiguous.
+        if reason in pending:
+            segment_ok=False
+        segment_counts[reason]=segment_counts.get(reason,0)+1
         pending[reason]=stamp if reason not in pending else None
         reasons[reason]=reasons.get(reason,0)+1
         if reason=='transport':
@@ -294,7 +321,11 @@ def fallback_summary(events):
             longest_seconds=round(longest,3) if paired else None)
     timing={k:intervals(durations.get(k,[]),n) for k,n in reasons.items()}
     by_kind={k:intervals(transport_durations.get(k,[]),n) for k,n in transports.items()}
+    latest=dict(after=boundary,counts=segment_counts,paired=segment_pairs,
+                unmatched_recoveries=segment_unmatched,
+                union_seconds=round(covered,3) if segment_ok and segment_pairs and not pending else None)
     return dict(counts=reasons,last_paired_recovery=last_pair,transport_kinds=transports,
+                latest_segment=latest,
                 last_paired_transport=last_transport,longest_paired_transport=longest_transport,
                 transport_timing=by_kind,
                 transport_by_phase_kind={phase:{kind:intervals(by_pair.get((phase,kind)),count)
@@ -307,7 +338,7 @@ def fallback_summary(events):
                 pending_in_tail={k:v.isoformat() if v is not None else None
                                  for k,v in pending.items()},
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
-                scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
+                scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Per-reason intervals may overlap. Latest segment counts from the last visible boundary or tail start. Its union covers complete pairs only. No live state or CPU attribution.')
 
 
 def compact_events(events):

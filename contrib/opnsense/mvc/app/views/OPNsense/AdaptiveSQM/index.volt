@@ -11,6 +11,16 @@
     #asqm-overview .asqm-toolbar .text-muted { overflow-wrap:anywhere; }
     #asqm-overview #asqm-wan-status:empty, #asqm-overview #asqm-summary:empty { display:none; }
     #asqm-overview .asqm-card h4 { margin-top:0; }
+    #asqm-release-costs .asqm-release-row { display:grid; grid-template-columns:minmax(155px,1fr) repeat(3,minmax(120px,1fr)); gap:8px 20px; align-items:start; border-top:1px solid rgba(128,128,128,.25); padding:12px 0; font-variant-numeric:tabular-nums; }
+    #asqm-release-costs .asqm-release-row:last-child { padding-bottom:0; }
+    #asqm-release-costs small { display:block; margin-top:3px; }
+    #asqm-release-costs svg { display:block; width:100%; height:6px; margin:6px 0; border-radius:3px; background:rgba(128,128,128,.18); }
+    @media (max-width:1000px) {
+        #asqm-release-costs .asqm-release-row { grid-template-columns:repeat(2,minmax(0,1fr)); overflow-wrap:anywhere; }
+    }
+    @media (max-width:520px) {
+        #asqm-release-costs .asqm-release-row { grid-template-columns:minmax(0,1fr); }
+    }
     @media (max-width:767px) {
         #asqm-overview { padding:8px 8px 40px; }
         #asqm-overview .asqm-card { padding:10px 12px; }
@@ -254,7 +264,11 @@
             <div class="col-md-6" id="asqm-loss-panel" hidden><div class="asqm-card"><h4>ICMP non-response (%)</h4><p>Up to 120 recorded measurement cycles; outages without samples are not counted.</p><svg class="asqm-graph" id="asqm-loss-chart" viewBox="0 0 720 210" role="img" aria-label="ICMP non-response history" tabindex="0" aria-describedby="asqm-chart-help asqm-loss-chart-inspect"></svg><div id="asqm-loss-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
             <div class="col-md-6" id="asqm-variation-panel" hidden><div class="asqm-card"><h4>RTT variation (ms)</h4><p>Median absolute successive RTT difference</p><svg class="asqm-graph" id="asqm-variation-chart" viewBox="0 0 720 210" role="img" aria-label="RTT variation history" tabindex="0" aria-describedby="asqm-chart-help asqm-variation-chart-inspect"></svg><div id="asqm-variation-chart-inspect" class="asqm-chart-inspect" aria-live="off"></div></div></div>
         </div>
-        <p id="asqm-release-costs" class="text-muted" hidden></p>
+        <section id="asqm-release-costs" class="asqm-card" aria-labelledby="asqm-release-heading" hidden>
+            <h4 id="asqm-release-heading">Recent performance by version</h4>
+            <p class="text-muted">Each column starts at zero and scales to its highest average. CPU uses one core. Payload covers broker JSON and history. Workloads and measured time may differ.</p>
+            <div id="asqm-release-rows"></div>
+        </section>
         <p id="asqm-day-bytes" class="text-muted" hidden></p>
         <p id="asqm-advanced-empty" class="text-muted" hidden>No advanced measurements in this range. Earlier samples may not include these metrics.</p>
         <div class="table-responsive asqm-scroll">
@@ -766,6 +780,53 @@ $(function () {
         if(gaps){label+=" · Recording gaps: "+gaps+" · Longest interval between records: "+Math.round(longest)+" s";}
         return label;
     }
+    function releaseCosts(groups) {
+        var root=document.getElementById("asqm-release-rows");
+        while(root.firstChild){root.removeChild(root.firstChild);}
+        var rows=[], maxCpu=0, maxPayload=0, maxCalls=0;
+        groups.forEach(function(g,version){
+            if(g.seconds<60 || !Number.isSafeInteger(g.bytes) || !numeric(g.cpu)){return;}
+            var cpu=g.cpu/g.seconds, payload=g.bytes*3600/1048576/g.seconds;
+            var calls=g.cliSeconds>=60 && numeric(g.calls) ? g.calls/g.cliSeconds : null;
+            if(!numeric(cpu) || !numeric(payload)){return;}
+            maxCpu=Math.max(maxCpu,cpu);
+            maxPayload=Math.max(maxPayload,payload);
+            if(calls!==null){maxCalls=Math.max(maxCalls,calls);}
+            rows.push({version:version,group:g,cpu:cpu,payload:payload,calls:calls});
+        });
+        var show=rows.length>=2 && rows.length<=4;
+        $("#asqm-release-costs").prop("hidden",!show);
+        if(!show){return;}
+        function add(parent,tag,text){
+            var e=document.createElement(tag);
+            if(text!==undefined){e.textContent=text;}
+            parent.appendChild(e);
+            return e;
+        }
+        function bar(parent,label,value,units,maximum,color){
+            var cell=add(parent,"div",label+" ");
+            add(cell,"strong",value===null?"—":fmt(value)+units);
+            if(value!==null){
+                var svg=svgElement("svg",{"aria-hidden":"true",focusable:"false"});
+                svg.appendChild(svgElement("rect",{width:(maximum?100*(value/maximum):0)+"%",height:"100%",fill:color}));
+                cell.appendChild(svg);
+            }
+            return cell;
+        }
+        rows.forEach(function(r){
+            var row=add(root,"div"), g=r.group;
+            row.setAttribute("class","asqm-release-row");
+            var name=add(row,"div");
+            add(name,"strong",r.version);
+            add(name,"small",fmt(g.seconds/60)+" measured min");
+            var cpu=bar(row,"CPU",r.cpu,"%",maxCpu,"#428bca");
+            add(cpu,"small",fmt(100*g.above/g.seconds)+"% of time above 5%");
+            if(g.p95!==null){add(cpu,"small","P95 of averages "+fmt(g.p95)+"%");}
+            bar(row,"Payload",r.payload," MiB/h",maxPayload,"#28a99e");
+            var cli=bar(row,"CLI",r.calls," calls/s",maxCalls,"#d69a38");
+            if(r.calls!==null){add(cli,"small",fmt(g.cliSeconds/60)+" measured min");}
+        });
+    }
     var chartEnd;
     function history(rows, available, advancedOnly) {
         var now=Date.now()/1000;
@@ -823,6 +884,13 @@ $(function () {
         rows.forEach(function(r){
             var v=r.diagnostics && r.diagnostics.resources;
             var a=r.diagnostics && r.diagnostics.activity;
+            var eligible=rangeName()==="recent" && typeof r.release==="string" &&
+                /^[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?$/.test(r.release);
+            var group=eligible ? releases.get(r.release) : null;
+            if(eligible && !group){
+                group={seconds:0,bytes:0,cpu:0,above:0,buckets:[],calls:0,cliSeconds:0};
+                releases.set(r.release,group);
+            }
             if(a && numeric(a.seconds) && a.seconds>0 && a.seconds<=3700 &&
                     numeric(a.total_calls) && a.total_calls>=0 &&
                     commands.every(function(k){var n=a[k+"_calls"];return numeric(n) && n>=0;})){
@@ -830,6 +898,10 @@ $(function () {
                 commands.forEach(function(k){sum+=a[k+"_calls"];});
                 if(numeric(sum) && Math.abs(sum-a.total_calls)<=1e-9*Math.max(1,sum) &&
                         Number.isSafeInteger(Math.round(sum*a.seconds))){
+                    if(group){
+                        group.cliSeconds+=a.seconds;
+                        group.calls+=a.total_calls*a.seconds;
+                    }
                     commandSeconds+=a.seconds;
                     cliBuckets.push([a.total_calls,a.seconds]);
                     commands.forEach(function(k,i){commandTotals[i]+=a[k+"_calls"]*a.seconds;});
@@ -839,15 +911,12 @@ $(function () {
                 if(numeric(v.cpu) && v.cpu>=0){
                     var bucket=[v.cpu,v.seconds];
                     cpuBuckets.push(bucket);
-                    if(rangeName()==="recent" && typeof r.release==="string" &&
-                            /^[0-9]{1,4}(?:\.[0-9]{1,4}){2}(?:-rc[0-9]{1,4})?$/.test(r.release)){
-                        var group=releases.get(r.release) || {seconds:0,bytes:0,cpu:0,above:0,buckets:[]};
+                    if(group){
                         group.buckets.push(bucket);
                         if(v.cpu>5){group.above+=v.seconds;}
                         group.seconds+=v.seconds;
                         group.cpu+=v.cpu*v.seconds;
                         group.bytes+=v.payload_bytes;
-                        releases.set(r.release,group);
                     }
                     cpuSum+=v.cpu*v.seconds;
                     cpuSeconds+=v.seconds;
@@ -864,19 +933,8 @@ $(function () {
             " · Most frequent "+leaders.join(" / ")+" ("+fmt(busiest/commandSeconds)+"/s)":"");
         summarize("cost-cpu",cpuBuckets,cpuSeconds,"%",cpuSeconds>0?
             " · Above 5% for "+fmt(100*aboveBudget/cpuSeconds)+"% of measured time":"");
-        var comparison=[];
-        releases.forEach(function(g,version){
-            if(g.seconds>=60 && Number.isSafeInteger(g.bytes) && numeric(g.cpu)){
-                var p95=weightedP95(g.buckets,g.seconds);
-                comparison.push(version+" · "+fmt(g.seconds/60)+" min · CPU "+fmt(g.cpu/g.seconds)+
-                    "% · "+fmt(g.bytes*3600/1048576/g.seconds)+" MiB/h"+
-                    " · Above 5% CPU for "+fmt(100*g.above/g.seconds)+"% of measured time"+
-                    (p95===null?"":" · Time-weighted CPU P95 of averages "+fmt(p95)+"%"));
-            }
-        });
-        var compare=comparison.length>=2 && comparison.length<=4;
-        $("#asqm-release-costs").prop("hidden",!compare).text(compare?
-            "Recent measured windows by version (broker payload, workloads may differ) — "+comparison.join(" | "):"");
+        releases.forEach(function(g){g.p95=weightedP95(g.buckets,g.seconds);});
+        releaseCosts(releases);
         var showDay=measuredSeconds>0 && Number.isSafeInteger(totalBytes);
         $("#asqm-day-bytes").prop("hidden",!showDay).text(showDay?
             "Broker JSON + history in selected buckets: "+fmt(totalBytes/1048576)+" MiB over "+

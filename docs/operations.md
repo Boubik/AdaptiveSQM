@@ -656,6 +656,48 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc13 WAN verification and recent performance
+
+Run the offline checks below on the candidate checkout. Leave an ongoing
+firewall trial on its installed release and use the matching trial reporter.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+python3 -B scripts/virtual_flow_cost.py --load-matrix
+python3 -B scripts/virtual_flow_cost.py --pressure
+python3 -B scripts/virtual_flow_cost.py
+python3 -B scripts/virtual_inventory_cost.py
+python3 -B scripts/virtual_publication_soak.py --hours 72 --backoff --advice
+node tests/test_dashboard.js
+```
+
+The sparse adapter may use the last independently verified WAN spelling
+during the fourth route comparison if the reference is younger than 20
+seconds and fewer than 29 address reads have used it. The third comparison
+still uses the 13-second and 12-read limits. Both now require a CLI route
+reference at or after the address reference. Each observation checks fresh
+native address data and the interface index. Sharing gives no time credit.
+Forced parity, pending recovery and changed addresses cannot use this path.
+
+Compared with RC12, the 15 sustained profiles use 689 modeled ifconfig
+calls instead of 697. The 29 edge profiles use 1,202 instead of 1,203.
+Both matrices preserve all controller frame counts and the route, netstat
+and shaper command counts. The pressure replay exercises 15 pairs of
+scheduler occupancies, with a malformed flow before the second scheduler
+and a malformed final queue flow in each case. The XML duplicate fixture
+measures rejection after the document has been parsed. These simulations
+cannot establish native FreeBSD speed or compatibility.
+
+The trial report adds `fallback_history.latest_segment`. Its boundary
+is the last visible rate-bounds, fault or supervisor-finished event, or
+null for the start of the bounded tail. Overlapping matched intervals
+count once in `union_seconds`. Missing pairs, ambiguous starts, invalid
+times and reversed clocks leave the duration unknown. This segment can
+start partway through a session. It gives no WAN downtime estimate.
+
+For the availability checkpoint tradeoff and the new version comparison,
+see [monitoring](monitoring.md). Recovery and rate writes remain separate.
+
 ### 1.22.0-rc12 transition parity and long backoff
 
 Use the RC11 offline checks below. In the 450-cycle, one-second replay with

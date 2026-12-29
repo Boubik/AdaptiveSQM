@@ -36,6 +36,24 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sqm.persistent_shaper(config(extra=f'<plugin>{text}</plugin><OPNsense><TrafficShaper/></OPNsense>'))
 
+    def test_creation_requires_one_unambiguous_enabled_assignment(self):
+        def create(fields,other=''):
+            xml=f'<opnsense><interfaces><wan>{fields}</wan>{other}</interfaces></opnsense>'
+            return sqm.creation_context(xml.encode(),'wan','em0')
+        wan='<enable>1</enable><if>em0</if>'
+        self.assertTrue(create(wan,'<lan><if>em1</if></lan>'))
+        for fields,other in ((wan+'<if>em1</if>',''),(wan+'<enable>1</enable>',''),
+                (wan.replace('1','1<other/>'),''),(wan.replace('em0','em0<other/>'),''),
+                (wan,'<lan><if>em1</if><if> em0 </if></lan>'),(wan,'<wan/>'),
+                (wan,'<lan><if>em0</if></lan>')):
+            with self.subTest(fields=fields,other=other),self.assertRaises(ValueError):
+                create(fields,other)
+
+    def test_duplicate_models_and_empty_collections_are_ambiguous(self):
+        for body in ('<TrafficShaper/>'*10000,'<TrafficShaper><pipes/><pipes/></TrafficShaper>'):
+            with self.assertRaises(ValueError):
+                sqm.persistent_shaper(f'<opnsense><OPNsense>{body}</OPNsense></opnsense>'.encode())
+
     def test_creation_and_stage_parse_once(self):
         blank=(b'<opnsense><interfaces><wan><enable>1</enable><if>em0</if></wan></interfaces>'
                b'<OPNsense><TrafficShaper version="1.0.3"/></OPNsense></opnsense>')

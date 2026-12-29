@@ -11,6 +11,11 @@ import service_identity as i
 
 
 class SystemIdentityTests(unittest.TestCase):
+    def test_unique_empty_system_and_duplicate_containers(self):
+        self.assertEqual(s.configured_ids(b'<opnsense><system/></opnsense>'),set())
+        with self.assertRaises(s.IdentitySourceError):
+            s.configured_ids(b'<opnsense>'+b'<system/>'*10000+b'</opnsense>')
+
     def test_locked_content_reuse_requires_every_byte_and_valid_owner_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'cfg'

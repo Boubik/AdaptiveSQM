@@ -455,10 +455,9 @@ class Light:
               self.window is not None and self.window.primed is True and
               self.window.reference is not None and self.window.shaper is not None and
               (self.recovery is None or self.recovery.stage is None) and
-              0<=now-self.address_at<15 and self.address_count<29 and
-              (self.route_matches==3 or (self.address_count<12 and
-               0<=now-self.address_at<13 and self.route_reference is not None and
-               self.address_at<=self.route_reference<=now))):
+              self.route_reference is not None and self.address_at<=self.route_reference<=now and
+              0<=now-self.address_at<(20 if self.route_matches==3 else 13) and
+              self.address_count<(29 if self.route_matches==3 else 12)):
             # An early third or fourth comparison may use the pinned spelling after
             # fresh binary equality. Do not refresh address age or count.
             reference=False

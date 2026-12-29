@@ -40,7 +40,7 @@ function harness(initial={},script=source,Clock=Date) {
     const document={hidden:false};
     vm.runInNewContext(script,{$,window,Date:Clock,Number,JSON,Math,
         ajaxCall:(url,payload,callback)=>posts.push({url,payload,callback}),
-        document:Object.assign(document,{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node}),
+        document:Object.assign(document,{getElementById:id=>{if(!nodes.has(id)){nodes.set(id,node());}return nodes.get(id);},createElementNS:node,createElement:node}),
         localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
         setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},
         clearTimeout:id=>timers.delete(id)});
@@ -201,18 +201,51 @@ versions.requests[0].success({status:"ok",overview:{available:false,history_avai
     measured(240,"1.21.0-rc25",120,1,1048576),measured(120,"1.21.0-rc25",60,4,0),
     measured(60,"<script>",60,3,1024),measured(0,"1.21.0-rc35",60,0,0)]}});
 versions.requests[0].complete();
-assert.match(versions.control("release-costs").label,/rc25 · 3.00 min · CPU 2.00% · 20.00 MiB.h.*rc35 · 1.00 min · CPU 0.00% · 0.00 MiB.h/);
-assert.ok(!versions.control("release-costs").label.includes("script>"));
+const releaseRows=ui=>ui.nodes.get("asqm-release-rows").children;
+const labelTree=node=>[node.textContent,...node.children.map(labelTree)].join("").trim();
+const releaseWidths=row=>row.children.slice(1).map(cell=>cell.children[1]?.children[0]?.attrs.width);
+assert.equal(versions.control("release-costs").props.hidden,false);
+assert.equal(releaseRows(versions).length,2);
+assert.match(labelTree(releaseRows(versions)[0]),/rc25.*3.00 measured min.*CPU 2.00%.*Payload 20.00 MiB.h.*CLI —/);
+assert.match(labelTree(releaseRows(versions)[1]),/rc35.*1.00 measured min.*CPU 0.00%.*Payload 0.00 MiB.h/);
+assert.deepEqual(releaseWidths(releaseRows(versions)[0]),["100%","100%",undefined]);
+assert.deepEqual(releaseWidths(releaseRows(versions)[1]),["0%","0%",undefined]);
 assert.equal(dayCosts.control("release-costs").props.hidden,true);
-assert.doesNotMatch(versions.control("release-costs").label,/P95/);
+assert.doesNotMatch(labelTree(versions.nodes.get("asqm-release-rows")),/P95|script>/);
+versions.event("refresh","click");
+versions.finish(1);
+assert.equal(releaseRows(versions).length,0);
+assert.equal(versions.control("release-costs").props.hidden,true);
 const percentiles=harness();
 percentiles.nodes.set("asqm-advanced",{open:true});
 const seriesByRelease=Array.from({length:20},(_,i)=>measured((21-i)*60,"1.22.0-rc11",60,i===0?9:5,0));
 seriesByRelease.push(measured(60,"1.22.0-rc12",60,0,0));
 percentiles.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:seriesByRelease}});
 percentiles.requests[0].complete();
-assert.match(percentiles.control("release-costs").label,/rc11 .*Above 5% CPU for 5.00%.*P95 of averages 5.00%.*rc12 .*Above 5% CPU for 0.00%/);
-assert.equal(percentiles.control("release-costs").label.match(/P95/g).length,1);
+assert.match(labelTree(releaseRows(percentiles)[0]),/rc11.*5.00% of time above 5%.*P95 of averages 5.00%/);
+assert.match(labelTree(releaseRows(percentiles)[1]),/rc12.*0.00% of time above 5%/);
+assert.doesNotMatch(labelTree(releaseRows(percentiles)[1]),/P95/);
+const compareCalls=harness();
+compareCalls.nodes.set("asqm-advanced",{open:true});
+const withCalls=(age,release,cpu,seconds,rate,total=rate)=>{
+    const row=measured(age,release,60,cpu,0);
+    row.diagnostics.activity={seconds,total_calls:total,route_calls:rate,ipfw_calls:0,netstat_calls:0,ifconfig_calls:0,ping_calls:0};
+    return row;
+};
+compareCalls.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:[
+    withCalls(240,"1.22.0-rc11",2,30,4),withCalls(180,"1.22.0-rc11",2,90,0),
+    withCalls(120,"1.22.0-rc12",4,60,2),withCalls(60,"1.22.0-rc13",0,59,3),
+    withCalls(0,"1.22.0-rc13",0,60,3,7)]}});
+compareCalls.requests[0].complete();
+assert.deepEqual(releaseWidths(releaseRows(compareCalls)[0]),["50%","0%","50%"]);
+assert.match(labelTree(releaseRows(compareCalls)[0]),/CLI 1.00 calls.s2.00 measured min/);
+assert.match(labelTree(releaseRows(compareCalls)[2]),/CLI —/);
+const crowded=harness();
+crowded.nodes.set("asqm-advanced",{open:true});
+crowded.requests[0].success({status:"ok",overview:{available:false,history_available:true,
+    history:Array.from({length:5},(_,i)=>measured(i*60,"1.22.0-rc"+i,60,0,0))}});
+assert.equal(crowded.control("release-costs").props.hidden,true);
+assert.equal(releaseRows(crowded).length,0);
 for(const [activity,hidden] of [
     [{rules:0,fast:0,ipfw_calls:0,netstat_calls:0,total_calls:0},true],
     [{rules:1,fast:2,ipfw_calls:2,netstat_calls:1,total_calls:1},true],

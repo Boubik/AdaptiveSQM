@@ -281,6 +281,14 @@ int main(void)
             memcpy(pos,order?&next:&short_flow,sizeof(h));
             memcpy(pos+stride,order?&short_flow:&next,sizeof(h));
             compare(large,1+256*stride,1);
+            /* Force the 32-record tail both directly and after
+             * complete 64-record chunks, including a split pair. */
+            if (j<32)
+                compare(large,1+32*stride,1);
+            if (j<63)
+                compare(large,1+63*stride,1);
+            if (j<224)
+                compare(large,1+224*stride,1);
         }
         memcpy(pos,&h,sizeof(h));
         memcpy(pos+stride,&h,sizeof(h));

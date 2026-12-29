@@ -339,16 +339,20 @@ class CombinedTests(unittest.TestCase):
                 self.assertEqual(result,'new' if expected else 'old')
                 if not expected:
                     self.assertEqual((a.address_at,a.address_count),(30.,12))
+                    with self.assertRaises(ValueError):
+                        light.Light.address_observation(a,True,(7,(bytes(17),)))
                     a.address_count=0
                     with self.assertRaises(ValueError):
                         light.Light.address_observation(a,True,(8,ADDRESSES))
 
     def test_fourth_address_comparison_has_no_sliding_credit(self):
         import native_light as light
-        for age,used,force,expected in ((14.99,28,False,0),(15,0,False,1),
-                (1,29,False,1),(1,0,True,1),(-1,0,False,1)):
+        for age,used,force,route,expected in (
+                (19.99,28,False,30.,0),(20,0,False,30.,1),
+                (1,29,False,30.,1),(1,0,True,30.,1),(-1,0,False,30.,1),
+                (1,0,False,None,1),(1,0,False,29.,1),(1,0,False,32.,1)):
             a=Mock(native_address=True,route_index=7,address_anchor=(7,ADDRESSES,'old'),
-                   sparse=True,route_matches=3,address_at=30.,address_count=used,
+                   sparse=True,route_matches=3,address_at=30.,address_count=used,route_reference=route,
                    force_parity=force,window=Mock(primed=True),recovery=None,stats=None)
             a.counter.clock.return_value=30+age
             with patch.object(light.sqm,'wan_interface_observation',return_value='new') as cli, \

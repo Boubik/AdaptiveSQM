@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc12: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc13: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc12"
+VERSION = "1.22.0-rc13"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -756,21 +756,27 @@ _SHAPER_FIELDS=tuple((name,keys,frozenset(keys)) for name,keys in {
 }.items())
 
 
+def _one_config_node(parent,path,error,*,optional=False):
+    # The tree has already been parsed to EOF. Two matches suffice to
+    # refuse ambiguity without materialising a list of every match.
+    nodes=parent.iterfind(path)
+    node=next(nodes,None)
+    if (node is None and not optional) or next(nodes,None) is not None:
+        raise ValueError(error)
+    return node
+
+
 def _persistent_shaper_tree(root):
-    models=root.findall('./OPNsense/TrafficShaper')
-    if len(models)!=1:
-        raise ValueError('Cannot verify a unique persistent TrafficShaper model')
-    model=models[0]
+    model=_one_config_node(root,'./OPNsense/TrafficShaper',
+                           'Cannot verify a unique persistent TrafficShaper model')
     result={'model_version':model.get('version'),'pipes':[],'queues':[],'rules':[]}
     seen=set()
     for plural,keys,known in _SHAPER_FIELDS:
-        nodes=model.findall(plural)
-        if len(nodes)>1:
-            raise ValueError('Duplicate TrafficShaper collection')
-        if not nodes:
+        collection=_one_config_node(model,plural,'Duplicate TrafficShaper collection',optional=True)
+        if collection is None:
             continue
         numbers=set()
-        for node in nodes[0]:
+        for node in collection:
             uid=node.get('uuid','').lower()
             if node.tag!=plural[:-1] or not UUID_RE.fullmatch(uid) or uid in seen:
                 raise ValueError('Unexpected or duplicate shaper object identity')
@@ -893,10 +899,8 @@ def runtime_shaper_scope_tree(root,binding):
     if root.tag!='opnsense':
         raise ValueError('Not an OPNsense configuration')
     persistent=_persistent_shaper_tree(root)
-    wrappers=root.findall('OPNsense')
-    if len(wrappers)!=1:
-        raise ValueError('Ambiguous persistent shaper scope')
-    model=wrappers[0].find('TrafficShaper')
+    wrapper=_one_config_node(root,'OPNsense','Ambiguous persistent shaper scope')
+    model=wrapper.find('TrafficShaper')
     if model is None:
         raise ValueError('Missing persistent shaper scope')
     binding=validate_binding(binding)
@@ -1029,30 +1033,33 @@ def creation_context(data, logical, physical):
 def _check_creation_tree(root,logical,physical):
     if not re.fullmatch(r'[A-Za-z0-9_]{1,32}',logical) or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',physical):
         raise ValueError('Invalid interface identity')
-    models=root.findall('./OPNsense/TrafficShaper')
-    if len(models)>1:
-        raise ValueError('Ambiguous persistent shaper model')
-    if models:
-        if models[0].get('version')!='1.0.3':
+    model=_one_config_node(root,'./OPNsense/TrafficShaper','Ambiguous persistent shaper model',optional=True)
+    if model is not None:
+        if model.get('version')!='1.0.3':
             raise ValueError('Unverified TrafficShaper model version')
         persistent=_persistent_shaper_tree(root)
         if any(persistent[k] for k in ('pipes','queues','rules')) or persistent['external_target_references']:
             raise ValueError('Persistent shaper is not empty; refusing creation')
-        if any(child.tag not in ('pipes','queues','rules') for child in models[0]):
+        if any(child.tag not in ('pipes','queues','rules') for child in model):
             raise ValueError('Unrecognized shaper model fields')
     # Legacy shaper objects or PF shaping references are never silently adopted.
     for node in root.iter():
         if node.tag in ('shaper','shaper1','shaper2','dnpipe','dnqueue','dummynet','trafficshaper'):
             if len(node) or (node.text or '').strip().lower() not in ('','0','none'):
                 raise ValueError('Existing legacy or firewall shaping configuration')
-    interfaces=root.findall('./interfaces')
-    if len(interfaces)!=1:
-        raise ValueError('Cannot verify configured interfaces')
-    matches=[n for n in interfaces[0] if n.tag==logical]
-    if len(matches)!=1 or matches[0].findtext('enable')!='1' or matches[0].findtext('if')!=physical:
-        raise ValueError('Logical interface does not directly match enabled runtime WAN')
-    if sum(n.findtext('if')==physical for n in interfaces[0])!=1:
-        raise ValueError('Runtime WAN has ambiguous logical interface mapping')
+    interfaces=_one_config_node(root,'interfaces','Cannot verify configured interfaces')
+    error='Logical interface does not directly match enabled runtime WAN'
+    # logical is restricted to ASCII letters, digits and underscore above.
+    wan=_one_config_node(interfaces,logical,error)
+    for field,expected in (('enable','1'),('if',physical)):
+        value=_one_config_node(wan,field,error)
+        if len(value) or value.text!=expected:
+            raise ValueError(error)
+    # A second interface may contain more than one assignment. Checking
+    # only its first field could hide a second claim on the selected WAN.
+    for other in interfaces:
+        if other is not wan and any((v.text or '').strip()==physical for v in other.iterfind('if')):
+            raise ValueError('Runtime WAN has ambiguous logical interface mapping')
 
 
 def creation_rate(value):
@@ -3022,9 +3029,10 @@ class MetricsPublisher:
                 self.aggregate=HistoryAggregate()
 
 
-AVAILABILITY_BATCH=15
+AVAILABILITY_BATCH=20
 AVAILABILITY_SLOTS=7*24*60
 AVAILABILITY_CODES=frozenset('QMW?')
+_AVAILABILITY_TEXT=re.compile(r'[QMW?]+')
 
 
 def bounded_private_json(path,limit):
@@ -3074,7 +3082,7 @@ def availability_document(state):
             not isinstance(row['scope'],str) or not re.fullmatch(r'[a-f0-9]{64}',row['scope']) or
             type(row['first_minute']) is not int or not 0<=row['first_minute']<=10**10 or
             not isinstance(row['slots'],str) or not 1<=len(row['slots'])<=AVAILABILITY_SLOTS or
-            set(row['slots'])-AVAILABILITY_CODES):
+            _AVAILABILITY_TEXT.fullmatch(row['slots']) is None):
         raise ValueError('Invalid availability history')
     return row
 
@@ -3102,7 +3110,10 @@ def availability_record(state,scope,now,code,*,prior=()):
         gap=first-last-1
         observed=minute-first+1
         missing=min(gap,AVAILABILITY_SLOTS-observed)
-        slots=(row['slots']+'?'*missing+code*observed)[-AVAILABILITY_SLOTS:]
+        # Bound the old prefix before appending, even after a long gap.
+        old=row['slots']
+        offset=max(0,len(old)+missing+observed-AVAILABILITY_SLOTS)
+        slots=old[offset:]+('?'*missing+code*observed)
     atomic_json(Path(state)/'availability.json',
                 dict(schema=1,scope=scope,first_minute=minute-len(slots)+1,slots=slots))
     return True
@@ -3121,9 +3132,12 @@ def availability_summary(state,now=None):
     for name,n in (('day',1440),('week',AVAILABILITY_SLOTS)):
         start=minute-n+1
         offset=max(0,start-first)
-        values=row['slots'][offset:]
-        result[name]=dict(quorum=values.count('Q'),missing=values.count('M'),
-                          waiting=values.count('W'),unknown=n-sum(values.count(v) for v in 'QMW'))
+        slots=row['slots']
+        quorum=slots.count('Q',offset)
+        missing=slots.count('M',offset)
+        waiting=slots.count('W',offset)
+        result[name]=dict(quorum=quorum,missing=missing,waiting=waiting,
+                          unknown=n-quorum-missing-waiting)
     return result
 
 

@@ -894,6 +894,26 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0],('/usr/bin/procstat','-f','10'))
             self.assertTrue(all(call.kwargs['check'] and call.kwargs['close_fds'] for call in run.call_args_list))
 
+    def test_latest_visible_fallback_segment_excludes_older_events_and_overlap(self):
+        def sample(second,reason='transport',outcome='fallback'):
+            return dict(ts=f'2026-12-27T18:00:{second:02d}Z',event='isolated_native_light',
+                        outcome=outcome,reason=reason,rounds=10,detail='private')
+        def close(second,reason='transport'):
+            return sample(second,reason,'recovered')
+        def latest(events):
+            return trial.fallback_summary(events)['latest_segment']
+        pairs=[sample(10),sample(12,'quorum'),close(20),close(25,'quorum'),sample(30),close(35)]
+        for label in ('isolated_rate_bounds','supervisor_finished','isolated_runtime_fault'):
+            segment=latest([sample(0),close(9),sample(9,'wan'),dict(event=label)]+pairs)
+            self.assertEqual(segment,dict(after=label,counts=dict(transport=2,quorum=1),
+                paired=3,unmatched_recoveries=0,union_seconds=20))
+        self.assertIsNone(latest(pairs)['after'])
+        self.assertEqual(latest([sample(5),close(5)])['union_seconds'],0)
+        for events in ([],pairs+[sample(40)],pairs+[close(38)],pairs+[sample(36),sample(37),close(38)],
+                       pairs+[sample(1),close(2)],pairs+[sample(42),close(40)],pairs+[sample(99),close(45)]):
+            self.assertIsNone(latest(events)['union_seconds'])
+        self.assertEqual(latest([sample(5),dict(event='supervisor_finished'),close(8)])['unmatched_recoveries'],1)
+
     def test_bounded_transport_summary(self):
         row=dict(ts='2026-12-27T18:00:00+00:00',event='isolated_native_light',
                  outcome='fallback',reason='transport',rounds=10)

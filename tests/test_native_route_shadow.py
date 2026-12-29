@@ -89,6 +89,26 @@ class RouteShadowTests(unittest.TestCase):
             self.assertEqual(pool.submit(reader.collect_set,targets).result()[0][0],'pppoe1')
         self.assertNotEqual(pointers[-1],pointers[0])
 
+    def test_batch_cache_checks_last_gateway_and_fresh_interface_index(self):
+        targets=('1.1.1.1','8.8.8.8','9.9.9.9')
+        lib=Mock()
+        lib.asqm_route_abi.return_value=1
+        def batch(buf,index,flags,gateways):
+            ctypes.cast(index,ctypes.POINTER(ctypes.c_uint32))[0]=ifindex
+            flags[:]=[1,1,1]
+            gateways[:]=bytes([192,0,2,1])*2+bytes([192,0,2,last])
+            return 0
+        lib.asqm_route_batch.side_effect=batch
+        reader=shadow.RouteReader(lib,lambda n:'pppoe0')
+        ifindex,last=7,1
+        original=reader.collect_set(targets)
+        self.assertIs(reader.collect_set(targets),original)
+        last=2
+        self.assertEqual(reader.collect_set(targets)[2],('pppoe0','192.0.2.2',7))
+        ifindex=8
+        self.assertEqual(reader.collect_set(targets)[2],('pppoe0','192.0.2.2',8))
+        self.assertEqual(lib.asqm_route_batch.call_count,4)
+
     def test_cli_fields_are_unique(self):
         with patch.object(shadow.sqm,'run',return_value='interface: pppoe0\ngateway: 192.0.2.1\n'):
             self.assertEqual(shadow.cli_route('1.1.1.1'),('pppoe0','192.0.2.1'))

@@ -18,6 +18,29 @@ import native_counter_source as native
 import adaptive_sqm as sqm
 
 
+def duplicate_models():
+    """Measure projection only, after parsing the complete XML document."""
+    raw=b'<opnsense><OPNsense>'+b'<TrafficShaper/>'*30000+b'</OPNsense></opnsense>'
+    root=sqm._parse_shaper_config(raw)
+    def reject():
+        try:
+            sqm._persistent_shaper_tree(root)
+        except ValueError as exc:
+            if str(exc)=='Cannot verify a unique persistent TrafficShaper model':
+                return
+            raise
+        raise ValueError('Ambiguous model was accepted')
+    reject()
+    tracemalloc.start()
+    try:
+        reject()
+        peak=tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    cost=statistics.median(timeit.repeat(reject,number=30,repeat=5,timer=time.process_time))
+    return dict(models=30000,projection_peak_bytes=peak,cpu_us=round(cost*1e6/30,3))
+
+
 def measure():
     lib=Mock()
     lib.asqm_batch_abi.return_value=2
@@ -36,7 +59,7 @@ def measure():
     tracemalloc.stop()
     if first!=reader.collect((10,20),(100,200)):
         raise ValueError('Unstable batch')
-    result=dict(mode='offline',batch_python_peak_bytes=peak,
+    result=dict(mode='offline',batch_python_peak_bytes=peak,duplicate_models=duplicate_models(),
                 note='Python allocation peaks exclude mapped pages and kernel memory. Synthetic inputs only.')
     # Time both the static selection and independent CLI grammar check.
     # This fixture has many unrelated rules and only two shaping actions.

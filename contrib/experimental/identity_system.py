@@ -257,10 +257,10 @@ def _configured_number(value,error):
 
 
 def configured_ids_tree(root):
-    systems=root.findall('system')
-    if root.tag!='opnsense' or len(systems)!=1:
+    systems=root.iterfind('system')
+    system=next(systems,None)
+    if root.tag!='opnsense' or system is None or next(systems,None) is not None:
         raise IdentitySourceError('xml_system_missing')
-    system=systems[0]
     used=set()
     for tag,key in (('user','uid'),('group','gid')):
         for item in system.iterfind(tag):

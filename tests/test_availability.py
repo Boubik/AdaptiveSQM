@@ -65,7 +65,7 @@ class AvailabilityTests(unittest.TestCase):
                 self.assertEqual(sqm.availability_document(root)['slots'],
                                  'Q'*40+('?' if failure else 'Q')*10+'W')
                 with self.assertRaises(ValueError):
-                    sqm.availability_record(root,SCOPE,66*60,'Q',prior=tuple(range(51,66)))
+                    sqm.availability_record(root,SCOPE,71*60,'Q',prior=tuple(range(51,71)))
 
     def test_hour_of_clean_batches_then_loss_or_failed_checkpoint(self):
         for failure in (False,True):
@@ -112,6 +112,50 @@ class AvailabilityTests(unittest.TestCase):
         writer.record(16*60,'Q')
         self.assertEqual(writer.clean_batches,0)
         self.assertEqual(sqm.availability_document(self.state)['slots'],'Q'*17)
+
+    def test_long_steady_checkpoint_is_bounded_and_loses_no_gap(self):
+        for end in ('success','error','gap','waiting','loss','unknown','phase'):
+            with self.subTest(end=end),tempfile.TemporaryDirectory() as root:
+                writer=supervise.AvailabilityWriter(root,SCOPE)
+                for n in range(149):
+                    writer.record(n*60,'Q')
+                self.assertEqual(writer.clean_batches,13)
+                self.assertEqual(writer.pending,list(range(130,149)))
+                self.assertEqual(sqm.availability_document(root)['slots'],'Q'*130)
+                expected='Q'*149
+                if end=='error':
+                    with patch.object(sqm,'atomic_json',side_effect=OSError),self.assertRaises(OSError):
+                        writer.record(149*60,'Q')
+                    writer.record(150*60,'Q')
+                    expected='Q'*130+'?'*20+'Q'
+                elif end=='phase':
+                    writer.boundary()
+                elif end=='gap':
+                    writer.record(151*60,'Q')
+                    expected+='??Q'
+                else:
+                    code={'success':'Q','waiting':'W','loss':'M','unknown':'?'}[end]
+                    writer.record(149*60,code)
+                    expected+=code
+                self.assertEqual(writer.pending,[])
+                self.assertEqual(writer.clean_batches,13 if end=='success' else 0)
+                self.assertEqual(sqm.availability_document(root)['slots'],expected)
+
+    def test_week_summary_matches_scalar_counts_across_cutoffs(self):
+        slots='QW?M'*2520
+        row=dict(schema=1,scope=SCOPE,first_minute=1,slots=slots)
+        path=self.state/'availability.json'
+        sqm.atomic_json(path,row)
+        for gap in (0,1,1439,1440,10079,10080,20000):
+            got=sqm.availability_summary(self.state,(len(slots)+gap)*60)
+            for name,size in [('day',1440),('week',10080)]:
+                window=(slots+'?'*gap)[-size:]
+                self.assertEqual(got[name],dict(quorum=window.count('Q'),missing=window.count('M'),
+                    waiting=window.count('W'),unknown=window.count('?')))
+        for suffix in ('\n','q','\0','é'):
+            sqm.atomic_json(path,dict(row,slots=slots[:-1]+suffix))
+            with self.assertRaises(ValueError):
+                sqm.availability_document(self.state)
 
     def test_empty_unknown(self):
         self.assertIsNone(sqm.availability_summary(self.state,600))

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.22.0-rc13 — development candidate
+
+- Reuse the verified WAN spelling at a fourth route comparison for up to 20 seconds. Require a recent independent route reference and freshly matching native addresses. Keep all route probes and shaper write guards.
+- Narrow the search for mixed Dummynet records in the final 32-flow block. Check corruption before either scheduler can publish its results.
+- Reject ambiguous WAN assignments during shaper creation. Stop at the second match when checking unique XML containers.
+- Batch up to 20 consecutive healthy availability observations after 13 complete batches. A crash can leave up to 19 such minutes unknown. Count week and day slots without intermediate strings.
+- Separate overlapping fallback intervals in the last visible log segment. Compare average CPU, broker payload and command rates by release in advanced history.
+
 ## 1.22.0-rc12 — development candidate
 
 - Re-establish shaper parity on the immediate successor of a discarded mixed transition with a verified WAN. Exercise topology drift at both edges. Bracket the compulsory counter earlier on fresh follow-ups.

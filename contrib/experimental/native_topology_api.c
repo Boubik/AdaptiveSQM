@@ -157,10 +157,10 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             }
             off+=64*stride;
         }
-        /* High occupancy. Four independent reductions allow overlapping
-         * header reads. Consume only whole validated groups. The smaller
-         * decoder below still locates the first non-flow or bad header. */
-        while (len-off>=32*stride) {
+        /* Fewer than 64 records remain. Keep the four-flow prefixes
+         * so a mixed half-block can go straight to the pair decoder.
+         * The second scheduler may begin at any of the 32 offsets. */
+        if (len-off>=32*stride) {
             const unsigned char *p=buf+off;
             /* A second busy scheduler may follow an exact group.
              * Leave its header and validation to the outer decoder. */
@@ -168,18 +168,28 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 *offset=off;
                 return 0;
             }
-            uint32_t a=flow_diff8(p,expected);
-            uint32_t b=flow_diff8(p+8*stride,expected);
-            uint32_t c=flow_diff8(p+16*stride,expected);
-            uint32_t d=flow_diff8(p+24*stride,expected);
+            uint32_t first=flow_diff4(p,expected);
+            uint32_t third=flow_diff4(p+8*stride,expected);
+            uint32_t fifth=flow_diff4(p+16*stride,expected);
+            uint32_t seventh=flow_diff4(p+24*stride,expected);
+            uint32_t a=first|flow_diff4(p+4*stride,expected);
+            uint32_t b=third|flow_diff4(p+12*stride,expected);
+            uint32_t c=fifth|flow_diff4(p+20*stride,expected);
+            uint32_t d=seventh|flow_diff4(p+28*stride,expected);
             if ((a|b|c|d)&mask) {
                 if (!((a|b)&mask)) {
                     off+=16*stride;
                     a=c;
+                    first=fifth;
+                    third=seventh;
                 }
-                if (!(a&mask))
+                if (!(a&mask)) {
                     off+=8*stride;
-                goto tail4;
+                    first=third;
+                }
+                if (!(first&mask))
+                    off+=4*stride;
+                goto tail2;
             }
             off+=32*stride;
         }
