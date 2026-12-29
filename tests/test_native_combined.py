@@ -850,6 +850,22 @@ class CombinedTests(unittest.TestCase):
 
 
 class WarmLoadTests(unittest.TestCase):
+    def test_slower_first_expiry_pairs_real_checks_on_both_edges(self):
+        from virtual_flow_cost import periodic
+        for step,triplets,netstat in ((1250,37,61),(1300,37,63),(1350,38,65)):
+            with self.subTest(step=step):
+                row=periodic(330,step_ms=step)
+                self.assertEqual((row['frames'],row['observations'],row['route_observations'],
+                                  row['fallbacks']),(329,346,634,0))
+                self.assertLessEqual(row['cli_triplets'],triplets)
+                self.assertLessEqual(row['route_commands'],117)
+                self.assertLessEqual(row['modeled_netstat'],netstat)
+                self.assertLessEqual(row['max_cli_gap'],30+step/1000)
+                self.assertLessEqual(row['max_counter_gap'],9*step/1000+.001)
+        for cause in ('early_entry','early_exit'):
+            row=periodic(150,step_ms=1250,fault=cause)
+            self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(148,2,1))
+
     def test_first_expiry_keeps_both_checks(self):
         from virtual_flow_cost import periodic
         row=periodic(260,step_ms=1100)

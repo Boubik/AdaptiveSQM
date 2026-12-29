@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc28: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc29: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc28"
+VERSION = "1.21.0-rc29"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2623,10 +2623,6 @@ class HistoryAggregate:
         self.raw_peak=None
         self.delay_count=0
 
-    @staticmethod
-    def maximum(previous,value):
-        return value if previous is None else max(previous,value)
-
     def limits(self,rates):
         for i,v in enumerate(rates):
             if self.low[i] is None or v<self.low[i]:
@@ -2643,9 +2639,10 @@ class HistoryAggregate:
                 self.peaks[i]=v
         if delay is not None:
             self.delay_count+=1
-            self.delay_peak=self.maximum(self.delay_peak,delay)
-        if raw is not None:
-            self.raw_peak=self.maximum(self.raw_peak,raw)
+            if self.delay_peak is None or delay>self.delay_peak:
+                self.delay_peak=delay
+        if raw is not None and (self.raw_peak is None or raw>self.raw_peak):
+            self.raw_peak=raw
 
     def summary(self):
         return dict(samples=self.count,traffic_mean_mbps=[round(v/self.count,3) for v in self.sums] if self.count else [None,None],

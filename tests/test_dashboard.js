@@ -179,22 +179,23 @@ graphs.nodes.set("asqm-advanced",{open:true});
 const now=Date.now()/1000-1;
 const reply=graphs.requests[0];
 reply.success({status:"ok",overview:{available:false,history_available:true,history:[
-    {updated_at:now,diagnostics:{cpu_core_fraction:0.12,activity:{route_calls:0,ipfw_calls:1.2,ifconfig_calls:0,netstat_calls:0.25,native_pct:100,cli_pct:0,rounds:52,load:10,rules:14,fast:12,inputs:0,outputs:2,fallbacks:0,recoveries:0},resources:{cpu:2.1,payload:0,peak:56,route:0.1,shaper:0.3,echo:0}},probe_no_reply_pct:0,rtt_variation_ms:null}
+    {updated_at:now,diagnostics:{cpu_core_fraction:0.12,activity:{route_calls:0,ipfw_calls:1.2,ifconfig_calls:0,netstat_calls:0.25,total_calls:1.45,ping_calls:0,native_pct:100,cli_pct:0,rounds:52,load:10,rules:14,fast:12,inputs:0,outputs:2,fallbacks:0,recoveries:0},resources:{cpu:2.1,payload:0,peak:56,route:0.1,shaper:0.3,echo:0}},probe_no_reply_pct:0,rtt_variation_ms:null}
 ]}});
 reply.complete();
 assert.equal(graphs.control("adapter-panel").props.hidden,false);
-for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
+for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,false);
 assert.equal(graphs.control("cpu-panel").props.hidden,false);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,false);
 assert.equal(graphs.control("loss-panel").props.hidden,false,"zero non-response is measured data");
 assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,true);
 graphs.control("commands-chart").events.keydown({key:"End",preventDefault(){}});
+assert.match(graphs.control("cli-total-chart-inspect").label,/All CLI: 1.45.*ping: 0/);
 assert.match(graphs.control("wan-cli-chart-inspect").label,/ifconfig: 0.*netstat: 0.25/);
 graphs.event("refresh","click");
 graphs.finish(1);
 assert.equal(graphs.control("adapter-panel").props.hidden,true);
-for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
+for(const key of ["block","returns","rules","rounds","probe-share","commands","wan-cli","cli-total"]) assert.equal(graphs.control(key+"-panel").props.hidden,true);
 assert.equal(graphs.control("cpu-panel").props.hidden,true);
 for(const key of ["cpu","payload","peak"]) assert.equal(graphs.control("cost-"+key+"-panel").props.hidden,true);
 assert.equal(graphs.control("loss-panel").props.hidden,true);

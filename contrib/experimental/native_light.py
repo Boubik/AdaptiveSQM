@@ -499,7 +499,7 @@ class Light:
             verify=True
         # Move the fourth CLI comparison forward to the mandatory full
         # entry. Only actual successful parity can qualify the new epoch.
-        if (entry and not verify and prior>=24 and self.route_matches==3
+        if (entry and not verify and prior>=22 and self.route_matches==3
                 and self.native_address and self.sparse and not self.force_parity
                 and self.window is not None and self.window.primed is True
                 and self.window.reference is not None and self.window.shaper is not None

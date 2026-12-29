@@ -656,6 +656,26 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc29 Sustained load and WAN reads
+
+Keep the RC25 watcher on its matching source. Run the existing offline
+checks below and `python3 -B scripts/virtual_probe_cost.py` on a development
+checkout. The WAN fixture measures warm Python overhead with synthetic input.
+Each call still invokes the address reader and checks its fresh interface index
+and bytes. Each thread retains a single workspace and at most one validated row.
+
+A full poll can move forward at first expiry after 22 load rounds. The
+fourth route comparison also moves forward. Neither change qualifies a long
+window by itself. Compare 330-cycle replays at 1250, 1300 and 1350 ms in
+WarmLoadTests. At 1250 ms RC28 used 38 CLI triplets and RC29 uses 37.
+Both observe 346 shaper and 634 route snapshots. No new Dummynet write path.
+
+The advanced CLI chart sums five command deltas over a common interval.
+Earlier records can supply ping alone. No extra history fields or polling.
+Healthy unbounded sessions now space ordinary status writes at 22, 24 and
+25 seconds after 2, 5 and 15 minutes respectively. Stalled progress resets
+the ramp. Heartbeat and watchdog deadlines are unchanged.
+
 ### 1.21.0-rc28 Selected FQ-CoDel pair and history
 
 Keep the RC25 watcher on its matching source. No changes to the appliance

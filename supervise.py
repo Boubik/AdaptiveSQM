@@ -242,8 +242,8 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
                 last_progress=now
             # Keep healthy status well inside the 30s freshness window.
             # Continue publishing every 10s when broker progress stalls.
-            # After fifteen healthy minutes allow 24s between ordinary
-            # status writes. After one healthy hour leave 5s before
+            # After five healthy minutes allow 24s between ordinary
+            # status writes. After fifteen healthy minutes leave 5s before
             # expiry instead of 6s. No change to the
             # independent progress check, watchdog or terminal status.
             healthy=seen is not None and 0<=now-last_progress<16
@@ -253,7 +253,7 @@ def run_isolated_child(args,binding,count,lock,status,stopping,*,clock=time.mono
             interval=20 if healthy else 10
             if mature:
                 age=now-stable_since
-                interval=25 if age>=3600 else 24 if age>=900 else 22
+                interval=25 if age>=900 else 24 if age>=300 else 22
             if now-last_status>=interval:
                 selected()
                 last_status=now

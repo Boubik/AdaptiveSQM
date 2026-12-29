@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc29 — development candidate
+
+- Align expiring shaper and fourth route comparisons after 22 verified load rounds. Preserve independent checks and the long-window threshold.
+- Reuse per-thread address buffers on WAN reads. Reject malformed native echo accounting and timings at the deadline.
+- Show CLI commands per second alongside ping from existing history. Reduce RTT aggregation work and space healthy supervisor status replacements earlier.
+
 ## 1.21.0-rc28 — development candidate
 
 - Decode selected Dummynet scheduler tails directly, including optional internal flowsets. Check every truncated prefix under sanitizers.

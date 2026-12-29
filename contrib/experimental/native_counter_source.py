@@ -460,6 +460,10 @@ def checked_rows(rows):
     return tuple(rows) if len(rows)==1 else tuple(sorted(rows))
 
 
+# Invalid discriminator in every unused row, even after a short native fill.
+_ADDRESS_POISON=b'\xff'*(CAPACITY*WIDTH)
+
+
 class AddressReader:
     def __init__(self,library):
         self.library=library
@@ -473,19 +477,38 @@ class AddressReader:
             ctypes.POINTER(ctypes.c_uint32),ctypes.POINTER(ctypes.c_uint8),ctypes.c_uint32]
         self.read.restype=ctypes.c_int
 
+        self._scratch=threading.local()
+
     def collect(self,interface):
-        if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+        # ctypes releases the GIL. Each thread owns one bounded workspace.
+        local=self._scratch
+        if type(interface) is not str:
             raise ValueError('Invalid native interface')
-        index=ctypes.c_uint32()
-        count=ctypes.c_uint32()
-        buf=(ctypes.c_uint8*(CAPACITY*WIDTH))()
-        if (self.read(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(count),
-                      buf,CAPACITY)!=0 or not index.value or not 1<=count.value<=CAPACITY):
+        if interface!=getattr(local,'interface',None):
+            if not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+                raise ValueError('Invalid native interface')
+            buf=(ctypes.c_uint8*(CAPACITY*WIDTH))()
+            index,count=ctypes.c_uint32(),ctypes.c_uint32()
+            local.args=(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(count),buf,CAPACITY)
+            view=memoryview(buf).cast('B')
+            local.work=index,count,view,view[:WIDTH]
+            local.last=None
+            local.interface=interface
+        index,count,view,first=local.work
+        index.value=count.value=0
+        view[:]=_ADDRESS_POISON
+        if (self.read(*local.args)!=0 or not index.value or not 1<=count.value<=CAPACITY):
             raise ValueError('Native IPv4 observation failed')
-        # Copy only populated records, even on a single-address WAN.
         if count.value==1:
-            return index.value,checked_rows((bytes(buf[:WIDTH]),))
-        data=bytes(memoryview(buf).cast('B')[:count.value*WIDTH])
+            # Always query the kernel. Reuse only the immutable representation
+            # of identical, previously validated bytes and interface index.
+            last=local.last
+            if last is not None and index.value==last[0] and first==last[1][0]:
+                return last
+            local.last=index.value,checked_rows((bytes(first),))
+            return local.last
+        local.last=None
+        data=bytes(view[:count.value*WIDTH])
         return index.value,checked_rows([data[i*WIDTH:(i+1)*WIDTH] for i in range(count.value)])
 
 

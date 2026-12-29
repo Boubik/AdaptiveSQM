@@ -212,8 +212,8 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     adapter.window.mixed_matches==3 and not kw.get('paired_exit')):
                 drift=ValueError('renewal drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='dip_pair_exit' else drift)
-            if (fault in ('early_entry','early_exit') and link.now<65 and
-                    24<=(kw.get('renew_streak') or 0)<30 and not kw.get('paired_exit')):
+            if (fault in ('early_entry','early_exit') and link.now<75 and
+                    22<=(kw.get('renew_streak') or 0)<30 and not kw.get('paired_exit')):
                 drift=ValueError('first paired boundary drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='early_exit' else drift)
             if (fault in ('slow_entry','slow_exit') and

@@ -30,6 +30,32 @@ class AddressTests(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 address.cli_addresses(bad)
 
+    def test_warm_address_rechecks_kernel_and_never_resurrects_short_rows(self):
+        library=Mock()
+        library.asqm_address_abi.return_value=1
+        row=address.cli_addresses(PPP)[0]
+        changed=row[:15]+b'\x08'+row[16:]
+        observations=iter([(7,row),(7,row),(8,row),(8,changed),(8,changed[:-1]),(0,row)])
+        def read(name,index,count,buf,capacity):
+            self.assertEqual(name,b'pppoe0')
+            number,data=next(observations)
+            if number:
+                index._obj.value=number
+            count._obj.value=1
+            buf[:len(data)]=data
+            return 0
+        library.asqm_read_addresses.side_effect=read
+        reader=address.AddressReader(library)
+        first=reader.collect('pppoe0')
+        self.assertIs(first,reader.collect('pppoe0'))
+        self.assertEqual(reader.collect('pppoe0'),(8,(row,)))
+        self.assertEqual(reader.collect('pppoe0'),(8,(changed,)))
+        for name in ('pppoe0','pppoe0','pppoe0\x00',True):
+            with self.assertRaises(ValueError):
+                reader.collect(name)
+        self.assertEqual(library.asqm_read_addresses.call_count,6)
+        self.assertEqual(first,(7,(row,)))
+
     def test_compiled_c_address_fixture_no_partial_results(self):
         cc=shutil.which('cc')
         if not cc:

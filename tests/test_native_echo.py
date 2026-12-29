@@ -109,6 +109,20 @@ class EchoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rounds._exchange(transport,bytes(170),0)
 
+    def test_native_io_refuses_coercible_fields_before_accounting(self):
+        transport=echo.ConnectedEchoTransport(tuple(MagicMock() for _ in TARGETS))
+        rounds=echo.EchoRounds(LOCAL,TARGETS)
+        rounds.codec=MagicMock()
+        rounds.last_start=0
+        rounds.accounting=dict(echo_sent=0,echo_matched=0)
+        for index in range(7):
+            fields=[0,3,2,1,1,-1,2]
+            fields[index]=float(fields[index])
+            rounds.codec.exchange.return_value=(fields[0],fields[1:])
+            with self.assertRaises(ValueError):
+                rounds._exchange(transport,bytes(170),0)
+        self.assertEqual(rounds.accounting,dict(echo_sent=0,echo_matched=0))
+
     def test_compiled_triplet_wire_and_replay(self):
         import ctypes
         import shutil
@@ -383,6 +397,14 @@ class EchoTests(unittest.TestCase):
             self.assertIsNone(transport.receive(.1))
             wait.assert_called_once()
 
+
+    def test_source_retires_at_exact_round_deadline(self):
+        from unittest.mock import Mock
+        source=echo.EchoSource(Mock(collect=Mock(return_value=(1.,2.,850.))),Mock())
+        with self.assertRaises(ValueError):
+            source()
+        self.assertTrue(source.closed)
+        self.assertEqual(source.completed,0)
 
     def test_owned_echo_source_retires_on_bad_result_not_missing_replies(self):
         from unittest.mock import Mock

@@ -126,7 +126,9 @@ class EchoRounds:
         code,out=self.codec.exchange((x.fileno(),y.fileno(),z.fileno()),
                                      self.wire_scope,entropy,self.sequence,start,transport.next_read)
         sent,matched,cursor,a,b,c=out
-        if not (0<=matched<=sent<=3 and 0<=cursor<3):
+        if (type(code) is not int or type(sent) is not int or type(matched) is not int or
+                type(cursor) is not int or type(a) is not int or type(b) is not int or
+                type(c) is not int or not (0<=matched<=sent<=3 and 0<=cursor<3)):
             raise ValueError('Invalid echo accounting')
         stats=self.accounting
         if stats is not None:
@@ -289,7 +291,7 @@ class EchoSource:
             stage='echo_result'
             if (type(result) is not tuple or len(result)!=3 or
                     any(v is not None and (type(v) not in (int,float) or
-                        not 0<=v<=DEADLINE*1000) for v in result)):
+                        not 0<=v<DEADLINE*1000) for v in result)):
                 raise ValueError('Invalid native echo result')
             self.completed+=1
             return result

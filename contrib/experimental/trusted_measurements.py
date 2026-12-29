@@ -575,7 +575,7 @@ class Collector:
         if (load and not align and self.periodic_cli is True and self.compact_poll and
                 self.verified_counters is None and previous_bracketed and
                 start-self.last_full>=IDLE_RECHECK_SECONDS-3 and
-                self.native_light.load_streak>=24 and self.native_light.sparse is True and
+                self.native_light.load_streak>=22 and self.native_light.sparse is True and
                 self.native_light.native_address and not self.native_light.force_parity and
                 self.native_light.window is not None and not self.native_light.window.long_window and
                 self.native_light.window.checked_at is not None and
