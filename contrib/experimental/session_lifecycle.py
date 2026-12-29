@@ -252,6 +252,7 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
     controller_healthy_since=None
     probe_recovered=False
     reload_times=[]
+    deferred_generation=None
 
     def open_measurements(stack):
         fresh=stack.enter_context(measurement_epochs(policy.rates))
@@ -588,13 +589,61 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                 progress()
         raise ValueError('WAN pause deadline exceeded')
 
+    def settle_generation(stack,receipt,counters,holds,started):
+        # The old worker is already reaped. Hold no vendor lease during
+        # backoff. Preserve the rolling cap, including pause generations.
+        prior=None
+        for _ in range(66):
+            if stopping():
+                return False
+            config_wait(5.)
+            if stopping():
+                return False
+            now=policy.clock()
+            if not 0<=now-started<330.:
+                break
+            progress()
+            if now-reload_times[0]<300.:
+                continue
+            with pause_guard() as stamp:
+                if stamp is None or cycle.pause_receipt(initial)!=receipt:
+                    raise ValueError('Vendor pause evidence changed')
+                available,counters=collector.quorum_check(policy.rates,counters)
+                if not available or cycle.pause_receipt(initial)!=receipt:
+                    raise ValueError('Vendor pause quorum or receipt changed')
+                if stopping():
+                    return False
+                if stamp!=prior:
+                    prior=stamp
+                    continue
+                if policy.clock()-started>=330.:
+                    break
+                record_generation()
+                client,alive=enter(stack,holds)
+                cycle.replace_worker(client,alive,receipt,holds,
+                    reset_measurements=True,minimum_counters=counters)
+                finish_pause_generation(stamp)
+                resync_notice('completed','firewall_reload_pending')
+                notice('isolated_worker_rotation',outcome='completed',
+                       reason='vendor_generation_unchanged',
+                       limit_mbps=[v/1000 for v in policy.rates])
+                progress()
+                return True
+        raise ValueError('Excessive unchanged vendor generations')
+
     def reconcile_generation(stack):
-        nonlocal rotations
+        nonlocal rotations,deferred_generation
         # The trusted boundary classified a new vendor generation
         # with unchanged native identity/route/rates. Independently
         # prove the exact settled receipt before retaining the
         # epoch. No old measurement or worker state is reused.
-        record_generation()
+        now=policy.clock()
+        defer=(len(reload_times)>=6 and 0<=now-reload_times[0]<300. and
+               count is None and local_shutdown and continuous_wan_wait and
+               config_wait is not None and pause_boundary is not None and
+               accept_pause_generation is not None and stop_boundary is not None)
+        if not defer:
+            record_generation()
         receipt=cycle.fresh_rotation_receipt()
         if receipt is None or cycle.pause_receipt(initial)!=receipt:
             raise ValueError('Vendor reconciliation requires settled state')
@@ -611,6 +660,11 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
         stack.close()
         if stopping():
             return False
+        if defer:
+            deferred_generation=(receipt,counters,holds,now)
+            resync_notice('started','firewall_reload_pending')
+            progress()
+            return True
         client,alive=enter(stack,holds)
         # Fresh worker and transient measurement state, but a verified
         # unchanged route/source/counters allows the old idle RTT reference.
@@ -650,6 +704,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
             while count is None or steps<count:
                 if stopping():
                     break
+                if deferred_generation is not None:
+                    # Both sample and planned rotation contexts have exited.
+                    if not settle_generation(stack,*deferred_generation):
+                        break
+                    deferred_generation=None
+                    rotations+=1
+                    awaiting_sample=True
+                    continue
                 if cycle.client.sequence>=rotate_at:
                     with (rotation_boundary() if rotation_boundary is not None else boundary()) as changed:
                         if rotation_boundary is not None and changed is True:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.21.0-rc25 — development candidate
+
+- Pause continuous isolated regulation on excess pre-dispatch vendor changes after independent settled verification. Reap the worker and keep the original journal. The six-per-five-minute limit still applies.
+- Require fresh matching observations under separate locks before resuming with new calibration. Test clean stop, loss of quorum, live drift and non-settling generations.
+
 ## 1.21.0-rc24 — development candidate
 
 - Allow the long watch to wait through a 20-second publication cycle without accepting stale data.

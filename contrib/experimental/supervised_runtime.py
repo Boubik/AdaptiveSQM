@@ -1802,7 +1802,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 rebase()
                             if reason=='probe_quorum_lost':
                                 pause_notice(outcome)
-                            elif reason in ('config_lock_busy','wan_route_unavailable'):
+                            elif reason in ('config_lock_busy','wan_route_unavailable','firewall_reload_pending'):
                                 pause_notice(outcome,reason)
                             elif reason in sqm.CONTROLLER_RECOVERY_REASONS:
                                 pause_notice(outcome,'controller_recovery')

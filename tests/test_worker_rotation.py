@@ -723,6 +723,91 @@ class RotationTests(unittest.TestCase):
                 self.assertEqual(self.v.writes,[])
                 self.assertFalse(self.v.path.exists())
 
+    def generation_storm(self,mode):
+        self.enable_local_shutdown_fixture()
+        held=[False]
+        polls=[]
+        accepted=[]
+        notices=[]
+        def wait():
+            self.v.advance((.1,.1))
+            self.stop=(len(self.clients)>7 and len(self.rows)>=3) or self.v.now>400
+        @contextmanager
+        def boundary():
+            self.assertFalse(held[0])
+            held[0]=True
+            try:
+                yield len(self.clients)<=7
+            finally:
+                held[0]=False
+        @contextmanager
+        def guard():
+            with boundary():
+                yield len(polls) if mode=='churn' else 'settled'
+        def paused(seconds):
+            self.assertFalse(held[0])
+            self.assertEqual(len(self.clients),7)
+            self.assertTrue(self.clients[-1].closed)
+            self.assertEqual(self.v.writes,[])
+            polls.append(seconds)
+            for _ in range(int(seconds)):
+                self.v.advance((.1,.1))
+            if mode=='stop':
+                self.stop=True
+            if mode=='loss':
+                self.v.rtts=(None,None,11.)
+            if mode=='drift':
+                self.v.live=(self.v.live[0],(190.,40.),self.v.live[2])
+        def accept(stamp):
+            self.assertTrue(held[0])
+            self.assertGreaterEqual(sum(polls),295)
+            self.assertEqual(mode,'stable')
+            accepted.append(stamp)
+        self.wait=wait
+        result=self.run_cycle(count=None,local_shutdown=True,continuous_wan_wait=True,
+            wan_wait=paused,config_wait=paused,sample_boundary=boundary,stop_boundary=guard,
+            pause_boundary=guard,accept_pause_generation=accept,
+            resync_notice=lambda *a:notices.append(a))
+        self.assertEqual(self.v.writes,[])
+        self.assertFalse(self.v.path.exists())
+        self.assertEqual(notices[0],('started','firewall_reload_pending'))
+        if mode=='stable':
+            self.assertEqual(accepted,['settled'])
+            self.assertEqual(notices[-1],('completed','firewall_reload_pending'))
+            self.assertEqual(result['rotations'],7)
+            self.assertEqual(len(self.rows),3)
+            self.assertFalse(self.rows[0]['baseline_ready'])
+        else:
+            self.assertEqual(len(self.clients),7)
+            self.assertFalse(accepted)
+
+    def test_storm_settles_without_reusing_worker(self):
+        self.generation_storm('stable')
+
+    def test_storm_local_stop_during_backoff(self):
+        self.generation_storm('stop')
+
+    def test_storm_refuses_unavailable_quorum(self):
+        with self.assertRaisesRegex(ValueError,'Vendor pause quorum'):
+            self.generation_storm('loss')
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.clients),7)
+
+    def test_storm_refuses_drift(self):
+        with self.assertRaises(ValueError):
+            self.generation_storm('drift')
+        self.assertEqual(len(self.clients),7)
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+
+    def test_storm_refuses_unsettled_generation(self):
+        with self.assertRaisesRegex(ValueError,'Excessive unchanged'):
+            self.generation_storm('churn')
+        self.assertTrue(self.v.path.exists())
+        self.assertEqual(self.v.writes,[])
+        self.assertEqual(len(self.clients),7)
+
     def test_pause_generation_churn_never_accepts_or_starts_new_worker(self):
         self.enable_local_shutdown_fixture()
         self.wait=lambda:self.v.advance((.1,.1),(None,None,14.))

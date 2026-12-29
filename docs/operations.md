@@ -656,6 +656,27 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc25 Repeated vendor changes
+
+Continuous isolated mode can defer the seventh verified generation change
+within five minutes. This applies at sample and rotation entry only.
+The old worker exits after verification of the settled pair, receipt and
+quorum. The existing firewall_reload_pending pause indicator covers this
+wait as well as native reset recovery. It does not imply a WAN outage.
+While waiting, the broker reports progress every five seconds and holds no
+vendor lock between checks. There are no controller samples or rate writes
+during the pause. A requested local stop still requires verified restoration.
+
+Once a slot expires, two fresh observations at least five seconds apart
+must agree on the vendor generation. The original receipt, counters and
+quorum are checked again. A new worker must verify ownership and prime
+before regulation resumes with fresh calibration. The retry window is
+bounded to 330 seconds. Missing evidence, changed limits or a failure to
+settle can still terminate the session with recovery pending. No new
+permission to archive an old journal or replay a gain is granted.
+Exercise the appliance's scheduled reload under independent console
+supervision before inferring that the midnight incident is resolved.
+
 ### 1.21.0-rc24 Reboot and mixed load
 
 Use an independent console. Save a final report with the current matching

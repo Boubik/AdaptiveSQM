@@ -897,7 +897,7 @@ class TrialReportTests(unittest.TestCase):
                 cpu_percent_one_core=3.,samples_per_minute=56.,
                 watch_costs=dict(mean_mbps=[traffic,2],command_calls_per_1000_samples=counts))
         old=report('1.20.0-rc26',600,300,100)
-        new=report('1.21.0-rc24',300,350,50)
+        new=report('1.21.0-rc25',300,350,50)
         def impact(a,b):
             return trial.compare_watches(a,b)['command_impact']
         result=impact(old,new)
@@ -1004,7 +1004,7 @@ class TrialReportTests(unittest.TestCase):
         from unittest.mock import Mock
         import io,json
         def point(i,session='private'):
-            key=(session,10,11,'c'*40,'1.21.0-rc24')
+            key=(session,10,11,'c'*40,'1.21.0-rc25')
             row=dict(worker_elapsed_seconds=i*900,worker_cpu_seconds=i*18,samples_total=i*900,
                      subprocess_calls_total=dict(ipfw=i*45+100),native_light=dict(state='active',fallbacks=1))
             resources=dict(rss_kib=10000,vsz_kib=50000,open_descriptors=5)

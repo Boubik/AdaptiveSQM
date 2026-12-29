@@ -291,6 +291,8 @@ FAULT_CODES={
     'Excessive unchanged vendor generations':'vendor_generation_budget',
     'Excessive firewall generations during WAN recovery':'wan_generation_budget',
     'Excessive firewall reload epochs':'reload_epoch_budget',
+    'Vendor pause evidence changed':'vendor_pause_evidence',
+    'Vendor pause quorum or receipt changed':'vendor_pause_quorum_or_receipt',
     'Vendor reconciliation requires settled state':'vendor_reconciliation_unsettled',
     'Vendor reconciliation counter epoch unavailable':'vendor_reconciliation_counters',
     'Vendor reconciliation evidence unavailable':'vendor_reconciliation_evidence',
