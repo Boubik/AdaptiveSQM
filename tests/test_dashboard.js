@@ -709,3 +709,12 @@ readinessUI.requests[0].success({...validSettingsReply,running:true,
     stop_progress:{initial_mbps:[204.1,32.3],target_mbps:[206.6,33.8],
         windows:16,span_seconds:905,cooldown_seconds:61,reason:"cooldown"}});
 assert.match(readinessUI.control("stop-progress").label,/206.6 \/ 33.8.*16\/16.*Cooldown 2 min.*Automatic Apply on/);
+
+const gapUI=harness();
+const now31=Date.now()/1000-1;
+gapUI.requests[0].success({status:"ok",overview:{available:true,
+    sample:{limit_mbps:[185.9,38.1],native_issue:"native_shared_routes",probe_quorum:true},
+    history_available:true,history:[0,121,241,241].map(t=>({updated_at:now31-t,limit_mbps:[185.9,38.1]}))}});
+gapUI.requests[0].complete();
+assert.match(gapUI.control("health").label,/Native diagnostics rejected .native_shared_routes/);
+assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1.*121 s/);

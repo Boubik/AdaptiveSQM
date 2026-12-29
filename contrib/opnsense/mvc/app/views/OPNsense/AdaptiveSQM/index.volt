@@ -436,8 +436,7 @@ $(function () {
             points.forEach(function (r) {
                 var v=line.get(r);
                 if (!numeric(v) || v<0 || r.updated_at<start || r.updated_at>end) { prev=null; return; }
-                var connected=prev && r.updated_at>prev.t &&
-                    (range>120 ? numeric(r.bucket_start) && r.bucket_start-prev.bucket===rangeStep() : r.updated_at-prev.t<=120);
+                var connected=prev && adjacentWindow(prev,r);
                 // One path per series rather than hundreds of SVG line nodes.
                 // Start a new subpath across missing/unknown intervals.
                 var xy=x(r.updated_at).toFixed(2)+" "+y(v).toFixed(2);
@@ -447,7 +446,7 @@ $(function () {
                 }else{
                     dots.push(svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color}));
                 }
-                prev={t:r.updated_at,v:v,bucket:r.bucket_start};
+                prev=r;
             });
             if(segments.length){svg.appendChild(svgElement("path",{d:segments.join(" "),fill:"none",stroke:line.color,"stroke-width":2}));}
             if(dense && dots.length){
@@ -702,6 +701,9 @@ $(function () {
         optional("reg-outcomes",reg && (hasNestedNumbers(reg.probes)||hasNestedNumbers(reg.feedback)));
         optional("p90",sample && hasNumbers(sample.latency_p90_ms));
         $("#asqm-health").text(sample ? (sample.probe_quorum ? "At last update: worker fresh — probe quorum available" : "At last update: worker fresh — probe quorum missing") : "Live measurements unavailable");
+        if(sample && sample.native_issue){
+            $("#asqm-health").text("Live measurements available · Native diagnostics rejected ("+sample.native_issue+")");
+        }
     }
     function optionalChart(panel,id,rows,get,label,unit) {
         var present=rows.some(function(r){var v=get(r);return numeric(v) && v>=0;});
@@ -709,6 +711,24 @@ $(function () {
         if(present){draw(id,rows,[{color:"#428bca",get:get,label:label,unit:unit}]);}
         else{delete inspections[id];clearInspection(id,false);}
         return present;
+    }
+    function adjacentWindow(previous, current) {
+        return current.updated_at>previous.updated_at && (range>120 ?
+            numeric(previous.bucket_start) && numeric(current.bucket_start) &&
+            current.bucket_start-previous.bucket_start===rangeStep() :
+            current.updated_at-previous.updated_at<=120);
+    }
+    function historyLabel(rows) {
+        var gaps=0, longest=0;
+        for(var i=1;i<rows.length;i++){
+            if(!adjacentWindow(rows[i-1],rows[i])){
+                gaps++;
+                longest=Math.max(longest,rows[i].updated_at-rows[i-1].updated_at);
+            }
+        }
+        var label=rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution";
+        if(gaps){label+=" · Recording gaps: "+gaps+" · Longest interval between records: "+Math.round(longest)+" s";}
+        return label;
     }
     var chartEnd;
     function history(rows, available, advancedOnly) {
@@ -722,7 +742,7 @@ $(function () {
         });
         rows=Array.from(unique.values()).sort(function(a,b){return a.updated_at-b.updated_at;});
         if(!advancedOnly){
-            $("#asqm-history-status").text(available ? rows.length+" windows · "+(rangeStep()/60)+" min nominal resolution" : "History unavailable");
+            $("#asqm-history-status").text(available ? historyLabel(rows) : "History unavailable");
             rateChart("asqm-down-chart",rows,0);
             rateChart("asqm-up-chart",rows,1);
             var latency=[{color:"#428bca",label:"Filtered",unit:"ms",get:function(r){return r.probe_quorum ? r.excess_rtt_ms : null;}},

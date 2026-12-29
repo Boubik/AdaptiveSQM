@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc31 — development candidate
+
+- Validate shared route checks against route evidence independently of WAN address refreshes. Cover the RC25 snapshot with 118 shared sets.
+- Report fixed native rejection categories. Keep fresh live values on the read-only overview when only native counters fail validation. Health remains strict.
+- Mark recording gaps with the same adjacency rule as the chart. Avoid redundant GUI snapshots during short steady load bursts.
+
 ## 1.21.0-rc30 — development candidate
 
 - Reject incomplete native Dummynet batches even when the adapter reports success. Compare all 224 output bytes before reusing a checked projection.

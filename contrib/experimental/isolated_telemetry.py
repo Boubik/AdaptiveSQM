@@ -388,7 +388,9 @@ class Publisher:
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:
-            interval=12 if self.steady_samples>=6 else 6
+            # Four consecutive healthy full readings allow the same
+            # 12 s view as quiet traffic. Any exit still wakes above.
+            interval=12 if self.steady_samples>=4 else 6
         # Only the replaceable GUI snapshot may wait longer. A changed
         # class starts over, even if both classes qualify for coalescing.
         stable=(interval==12 and not wake and same_view

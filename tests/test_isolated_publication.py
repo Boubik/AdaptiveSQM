@@ -540,6 +540,19 @@ class PublicationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.publisher.selected(1 if field=='updated_at' else self.now)
 
+    def test_slow_full_samples_skip_redundant_snapshot_and_wake_on_loss(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats['state']='active'
+        for i in range(5):
+            self.clock=1.5*i
+            self.publish(sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.]))
+        self.assertEqual(p.metrics_replacements,1)
+        self.clock=6.1
+        self.publish(sample(sequence=6,full_observation=True,probe_replies_ms=[10.,None,12.],
+                            probe_quality=False))
+        self.assertEqual(p.last_metrics,6.1)
+
     def test_short_steady_burst_wakes_on_third_interval(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -800,6 +813,44 @@ class PublicationTests(unittest.TestCase):
                 direction='down',limit_mbps=[205.,40.],before_mbps=200.,after_mbps=205.,
                 samples_total=1,traffic_mbps=[195.,1.],excess_rtt_ms=4.,probe_replies=2)])
 
+
+    def test_shared_routes_with_independent_wan_address_cadence(self):
+        self.publish()
+        path=self.state/'isolated-metrics.json'
+        data=sqm.bounded_private_json(path,65536)
+        # RC25 after 34,101 native rounds with two recovered transports.
+        light=dict(state='active',rounds=34101,reads=41794,checks=5038,fallbacks=2,
+                   echo_sent=107561,echo_matched=107555,retry_cause=14,cli_echo_rounds=58,
+                   retry_attempts=2,recoveries=2,retry_seconds=0,shaper_cli=0,echo_cli=0,
+                   shaper_fast_reads=6809,long_rule_checks=1,transition_exits=1810,
+                   route_entries=3645,route_entry_checks=106,route_exits=3645,
+                   route_cpu_us=12925200,shaper_cpu_us=20372986,echo_cpu_us=7303206,
+                   rule_reads=8103,rule_checks=1294,load_references=106,rule_wall_us=31078172,
+                   counter_wall_us=1622700,fused_reads=818,address_reads=12107,
+                   address_references=1227,load_rounds=818,route_sets=8926,
+                   light_route_sets=3181,light_cli_sets=1139,transition_rounds=1810,
+                   echo_c_rounds=35853,echo_io_rounds=35853,light_shared_sets=118)
+        data['metrics']['native_light']=light
+        sqm.atomic_json(path,data)
+        self.assertEqual(sqm.project_native_light(data['metrics']),light)
+        self.assertEqual(sqm.isolated_metrics(self.state,self.status,self.now+1)['native_light'],light)
+        for changes,reason in ((dict(light_shared_sets=2043),'shared_routes'),
+                               (dict(light_cli_sets=0),'shared_routes'),
+                               (dict(echo_matched=107562),'echo'),
+                               (dict(reads=True),'schema'),(dict(extra='secret'),'schema'),
+                               (dict(recoveries=3),'recovery'),(dict(rule_checks=9000),'shaper')):
+            data['metrics']['native_light']=dict(light,**changes)
+            sqm.atomic_json(path,data)
+            stages=[]
+            self.assertIsNone(sqm.isolated_metrics(self.state,self.status,self.now+1,trace=stages))
+            self.assertEqual(stages[-1],'native_'+reason)
+            view=sqm.isolated_metrics(self.state,self.status,self.now+1,display_only=True)
+            self.assertNotIn('native_light',view)
+            self.assertEqual(view['native_issue'],stages[-1])
+            self.assertEqual(view['limit_mbps'],data['metrics']['limit_mbps'])
+        data['observed_rates_kbit']=[False,1]
+        sqm.atomic_json(path,data)
+        self.assertIsNone(sqm.isolated_metrics(self.state,self.status,self.now+1,display_only=True))
 
     def test_metrics_trace_is_bounded_and_preserves_refusal(self):
         self.publish()

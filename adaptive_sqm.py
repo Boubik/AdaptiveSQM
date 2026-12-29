@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc30: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc31: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc30"
+VERSION = "1.21.0-rc31"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3048,7 +3048,16 @@ def project_rate_writes(row):
     return dict(value)
 
 
-def project_native_light(row):
+NATIVE_ISSUES=('native_schema','native_echo','native_recovery','native_routes',
+               'native_shaper','native_counters','native_shared_routes','native_coverage')
+
+
+def project_native_light(row,*,trace=None):
+    def reject(code='native_schema'):
+        if trace is not None:
+            trace.append(code)
+        return None
+
     value=row.get('native_light')
     counters=('rounds','reads','checks','fallbacks')
     if type(value) is dict and 'retry_attempts' in value:
@@ -3057,7 +3066,7 @@ def project_native_light(row):
         counters+=('load_rounds','route_sets')
     if type(value) is dict and 'address_reads' in value:
         if 'light_route_sets' not in value:
-            return None
+            return reject()
         counters+=('address_reads','address_references')
         if 'fused_reads' in value:
             counters+=('fused_reads',)
@@ -3065,25 +3074,25 @@ def project_native_light(row):
                 counters+=('rule_reads','rule_checks','load_references','rule_wall_us','counter_wall_us')
     if type(value) is dict and 'light_route_sets' in value:
         if 'load_rounds' not in value:
-            return None
+            return reject()
         counters+=('light_route_sets','light_cli_sets')
         if 'light_shared_sets' in value:
             if 'address_reads' not in value:
-                return None
+                return reject()
             counters+=('light_shared_sets',)
     if type(value) is dict and 'route_entries' in value:
         if 'shaper_fast_reads' not in value:
-            return None
+            return reject()
         counters+=('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us')
     if type(value) is dict and 'shaper_fast_reads' in value:
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
-            return None
+            return reject()
         counters+=('shaper_fast_reads','transition_exits')
         if 'long_rule_checks' in value:
             counters+=('long_rule_checks',)
     if type(value) is dict and 'transition_rounds' in value:
         if 'echo_sent' not in value or 'load_rounds' not in value:
-            return None
+            return reject()
         counters+=('transition_rounds',)
     if type(value) is dict and 'echo_sent' in value:
         counters+=('echo_sent','echo_matched')
@@ -3093,41 +3102,52 @@ def project_native_light(row):
                 counters+=('echo_io_rounds',)
     if (type(value) is not dict or set(value)!={'state',*counters} or
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
-            any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters) or
-            ('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
+            any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters)):
+        return reject('native_schema')
+    if (('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value.get('cli_echo_rounds',0)>value['rounds'] or
                 value['echo_sent']<3*(value['rounds']-value.get('cli_echo_rounds',0)+value.get('transition_rounds',0)))) or
             value.get('echo_io_rounds',0)>value.get('echo_c_rounds',0) or
-            3*value.get('echo_c_rounds',0)>value.get('echo_sent',0) or
-            value.get('retry_cause',0)>18 or
+            3*value.get('echo_c_rounds',0)>value.get('echo_sent',0)):
+        return reject('native_echo')
+    if (value.get('retry_cause',0)>18 or
             value.get('retry_seconds',0)>900 or value.get('shaper_cli',0)+value.get('echo_cli',0)>1 or
-            value.get('recoveries',0)>value.get('retry_attempts',0) or
-            value.get('route_entry_checks',0)>value.get('route_entries',0) or
-            value.get('route_entries',0)+value.get('route_exits',0)+2*value.get('load_rounds',0)>value.get('route_sets',0) or
-            value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
+            value.get('recoveries',0)>value.get('retry_attempts',0)):
+        return reject('native_recovery')
+    if (value.get('route_entry_checks',0)>value.get('route_entries',0) or
+            value.get('route_entries',0)+value.get('route_exits',0)+2*value.get('load_rounds',0)>value.get('route_sets',0)):
+        return reject('native_routes')
+    if (value.get('shaper_fast_reads',0)>value.get('rule_reads',0)-value.get('rule_checks',0) or
             value.get('transition_exits',0)>value.get('transition_rounds',0) or
             value.get('rule_checks',0)>value.get('rule_reads',0) or
             value.get('long_rule_checks',0)>max(0,value.get('rule_checks',0)-1) or
             value.get('rule_reads',0)>10*value.get('rule_checks',0)+min(
-                value.get('shaper_fast_reads',0),10*(max(0,value.get('rule_checks',0)-1)+value.get('long_rule_checks',0))) or
-            value.get('load_references',0)>value['checks'] or
+                value.get('shaper_fast_reads',0),10*(max(0,value.get('rule_checks',0)-1)+value.get('long_rule_checks',0)))):
+        return reject('native_shaper')
+    if (value.get('load_references',0)>value['checks'] or
             value.get('fused_reads',0)>min(value.get('address_reads',0),value['reads']) or
             value.get('address_references',0)>value.get('address_reads',0) or
             ('address_reads' in value and value['address_reads']<value['light_route_sets']+value['route_sets']) or
             value.get('light_route_sets',0)>value['checks'] or
-            value.get('light_cli_sets',0)>value.get('light_route_sets',0) or
-            'light_shared_sets' in value and value['light_shared_sets']>min(
-                value.get('light_route_sets',0)-value.get('light_cli_sets',0),
-                value.get('address_references',0)-value.get('light_cli_sets',0)) or
+            value.get('light_cli_sets',0)>value.get('light_route_sets',0)):
+        return reject('native_counters')
+    # A CLI route check can reuse a validated WAN address. Count route
+    # evidence, not ifconfig calls. The first light reference must be CLI.
+    # Each newer reference can cover at most one non-CLI light set.
+    shared=value.get('light_shared_sets',0)
+    cli=value.get('light_cli_sets',0)
+    if ((shared and (not cli or shared>min(value['light_route_sets']-cli,
+                                          value['route_sets']+cli))) or
             value.get('light_route_sets',0)>3*(value.get('light_cli_sets',0)+value.get('light_shared_sets',0))+
                 (2*max(0,value.get('light_cli_sets',0)+value.get('light_shared_sets',0)-1)
-                 if 'address_reads' in value else 0) or
-            value.get('load_rounds',0)>value['rounds'] or
+                 if 'address_reads' in value else 0)):
+        return reject('native_shared_routes')
+    if (value.get('load_rounds',0)>value['rounds'] or
             value.get('load_rounds',0)*2>value.get('route_sets',0) or
             value['checks']*2>value['reads'] or value['rounds']>value['reads'] or
             (value['state']=='active' and not value['rounds']) or
             (value['state']=='cli' and any(value[k] for k in counters))):
-        return None
+        return reject('native_coverage')
     return value.copy()
 
 
@@ -3230,8 +3250,17 @@ def isolated_metrics(state,status,now,*,trace=None,display_only=False):
         if sample_writes>row['samples_total']:
             return None
     if trace is not None: trace.append('native')
-    if 'native_light' in row and project_native_light(row) is None:
-        return None
+    if 'native_light' in row:
+        issues=[]
+        if project_native_light(row,trace=issues) is None:
+            if trace is not None:
+                trace.extend(issues)
+            if not display_only:
+                return None
+            # Only the read-only overview can omit this optional group.
+            # Continue validating all other fields and the observed rates.
+            row=dict(row,native_issue=issues[-1])
+            del row['native_light']
     if trace is not None: trace.append('publication')
     if 'publication' in row and project_publication(row) is None:
         return None

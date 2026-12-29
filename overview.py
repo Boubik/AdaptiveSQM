@@ -220,6 +220,8 @@ def overview(state=STATE,range_name='recent'):
                 history_available=True,history=[],history_range=range_name,
                 history_step_seconds=60 if range_name in ('recent','live') else sqm.ARCHIVE_RANGES[range_name][1])
     if sample is not None:
+        if sample.get('native_issue') in sqm.NATIVE_ISSUES:
+            result['sample']['native_issue']=sample['native_issue']
         calls=sample.get('subprocess_calls_total')
         elapsed=sample.get('worker_elapsed_seconds')
         if result['sample']['diagnostics']['native_calls_per_second'] is not None:

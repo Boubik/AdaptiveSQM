@@ -114,7 +114,13 @@ def sample_projection(row,now):
     result['excess_rtt_ms']=v if type(v) in (int,float) and 0<=v<=60000 and math.isfinite(v) else None
     result['performance']=performance_projection(row)
     for key,projector in (('rate_writes',sqm.project_rate_writes),('native_light',sqm.project_native_light),('publication',sqm.project_publication)):
-        value=projector(row)
+        if key=='native_light' and key in row:
+            issues=[]
+            value=projector(row,trace=issues)
+            if issues:
+                result['native_issue']=issues[-1]
+        else:
+            value=projector(row)
         if value is not None:
             result[key]=value
     fast=result.get('native_light',{})
@@ -583,6 +589,8 @@ def soak_summary(row):
         alerts.append('not_ready')
     if not valid(sample.get('age_seconds')) or sample['age_seconds']>15:
         alerts.append('stale_sample')
+    if sample.get('native_issue') in sqm.NATIVE_ISSUES:
+        alerts.append(sample['native_issue'])
     failures=native.get('fallbacks',0)
     active=(native.get('state')=='active' and all(
         type(native.get(k)) is int and native[k]==0 for k in ('retry_seconds','shaper_cli','echo_cli')))
@@ -628,7 +636,7 @@ def brief_report(row):
     if type(sample) is dict:
         fields=('age_seconds','limit_mbps','traffic_mbps','samples_total','writes_total',
                 'independently_confirmed_gains','baseline_ready','probe_quorum','probe_replies',
-                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light','native_recovery','load_costs')
+                'excess_rtt_ms','active_learned_advice','observation','rate_writes','publication','native_light','native_issue','native_recovery','load_costs')
         out['last_sample']={k:sample[k] for k in fields if k in sample}
         p=sample.get('performance',{})
         out['last_sample']['performance']={k:p[k] for k in (

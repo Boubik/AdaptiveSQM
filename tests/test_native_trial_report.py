@@ -71,7 +71,12 @@ class TrialReportTests(unittest.TestCase):
         sample=trial.sample_projection(dict(native_light=fast),0)
         self.assertEqual(sample['native_recovery']['last_cause'],'shaper')
         for change in (dict(retry_cause=19),dict(recoveries=2),dict(shaper_cli=1,echo_cli=1)):
-            self.assertNotIn('native_recovery',trial.sample_projection(dict(native_light=dict(fast,**change)),0))
+            rejected=trial.sample_projection(dict(native_light=dict(fast,**change)),0)
+            self.assertNotIn('native_recovery',rejected)
+            self.assertEqual(rejected['native_issue'],'native_recovery')
+            row=dict(last_sample=rejected)
+            self.assertEqual(trial.brief_report(row)['last_sample']['native_issue'],'native_recovery')
+            self.assertIn('native_recovery',trial.soak_summary(row)['alerts'])
 
     def test_soak_session_budget(self):
         perf=dict(elapsed_seconds=86400,average_samples_per_minute=56,average_cpu_percent_of_one_core=3)

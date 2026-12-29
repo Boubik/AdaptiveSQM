@@ -12,7 +12,9 @@ import adaptive_sqm as sqm
 import isolated_telemetry as telemetry
 
 
-def replay(hours,stress=False,compound=False,recoveries=False):
+def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False):
+    if bursts and (stress or compound or recoveries):
+        raise ValueError('Burst cadence requires the ordinary pause schedule')
     now=sequence=minutes=archived=interruptions=0
     batches=largest=0
     peak_table=peak_expanded=0
@@ -43,7 +45,9 @@ def replay(hours,stress=False,compound=False,recoveries=False):
         pub.selected=lambda *args:True
         pub.write_history=history
         pub.light_stats['state']='active'
-        for now in range(hours*3600):
+        # Slower sampling under load, with repeated full / light edges.
+        for tick in range(hours*(2400 if bursts else 3600)):
+            now=tick*1.5 if bursts else tick
             t=now%3600
             if not t:
                 import resource
@@ -67,12 +71,12 @@ def replay(hours,stress=False,compound=False,recoveries=False):
                 pub.light_stats['state']='wan' if failed else 'active'
                 key='fallbacks' if failed else 'recoveries'
                 pub.light_stats[key]=pub.light_stats.get(key,0)+1
-            full=600<=t<2400
+            full=t%30<12 if bursts else 600<=t<2400
             sequence+=1
             row=dict(sequence=sequence,observed_rates_kbit=[206600,35300],
                      verified_rates_kbit=[206600,35300],traffic_mbps=[190.,5.] if full else [.1,.1],
                      raw_excess_ms=4.,excess_ms=2.,baseline_ready=True,probe_quality=not (compound and wan+30<=phase<wan+34),
-                     full_observation=full,low_demand_observation=t>=3100,
+                     full_observation=full,low_demand_observation=not full and t>=3100,
                      probe_replies_ms=[10.,11.,12.],committed=False,gain_confirmed=False)
             pub.publish(row,now=1700000000+now)
             pub.progress()
@@ -91,7 +95,7 @@ def replay(hours,stress=False,compound=False,recoveries=False):
                     now-pub.last_heartbeat>(15 if pub.stable_view>=5 else 12)):
                 raise ValueError('Publication deadline missed')
         pub.finish()
-        if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 3510):
+        if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 2340 if bursts else 3510):
             raise ValueError('Incomplete publication replay')
         return dict(mode='offline_publisher',hours=hours,samples=sequence,simulated_pauses=interruptions,
                     simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=batches,
@@ -109,6 +113,9 @@ if __name__=='__main__':
     parser.add_argument('--stress',action='store_true')
     parser.add_argument('--compound',action='store_true')
     parser.add_argument('--recoveries',action='store_true',help='Include compound pauses and simulated native adapter recovery')
+    parser.add_argument('--bursts',action='store_true',help='12 s full / 18 s light at 1.5 s sample spacing')
     args=parser.parse_args()
+    if args.bursts and (args.stress or args.compound or args.recoveries):
+        parser.error('--bursts uses its own schedule')
     args.compound=args.compound or args.recoveries
-    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound,args.recoveries),sort_keys=True))
+    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound,args.recoveries,bursts=args.bursts),sort_keys=True))

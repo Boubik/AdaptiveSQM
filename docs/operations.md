@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc31 Live metrics and history
+
+A route CLI check can reuse an independently verified WAN address. Subtracting light CLI checks from address references therefore rejected some valid long sessions. Shared checks still require an initial CLI reference and cannot exceed either non-CLI light sets or the available route observations. Lookup frequency, route verification and write authority are unchanged.
+
+Run `/usr/local/bin/python3 -B scripts/native_trial_report.py --brief` from the checkout matching the installation. Inspect `last_sample.native_issue` for the failed counter group. The optional second observation in `metrics_recheck` can see a different sample. Strict health continues to reject inconsistent counters. Only the read-only overview may discard the entire native group, retain independently validated limits and traffic and show a warning. A mismatched session, stale heartbeat or invalid rate still blocks display.
+
+Recording gaps count adjacent records separated by more than 120 seconds in recent history, or nonconsecutive archive buckets for longer ranges. The interval is between recorded timestamps. It does not measure WAN downtime. No endpoints are extrapolated and no missing values are filled.
+
+Run `python3 -B scripts/virtual_publication_soak.py --bursts` offline to exercise 12 seconds of full load followed by 18 seconds of light traffic at 1.5-second spacing. Four consecutive healthy steady full observations can share a 12-second view. Transitions and loss still wake publication. Compare with `python3 -B scripts/virtual_publication_soak.py --hours 72 --recoveries`. Counts and serialized payload sizes describe simulated publication, excluding filesystem overhead.
+
 ### 1.21.0-rc30 Native batch validation and history
 
 Keep an ongoing appliance test on its matching source. No installation or

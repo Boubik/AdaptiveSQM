@@ -7,6 +7,16 @@ import overview
 import adaptive_sqm as sqm
 
 class OverviewTests(unittest.TestCase):
+    def test_optional_native_issue_is_live_only_and_allowlisted(self):
+        for issue in ('native_shared_routes','secret'):
+            row=dict(limit_mbps=[185.9,38.1],native_issue=issue)
+            with patch.object(sqm,'load_metrics',return_value=row), patch.object(overview,'supervisor_status',return_value={}):
+                result=overview.overview(range_name='live')
+            self.assertTrue(result['available'])
+            self.assertEqual(result['sample']['limit_mbps'],row['limit_mbps'])
+            self.assertEqual(result['sample'].get('native_issue'),issue if issue!='secret' else None)
+            self.assertNotIn('native_issue',overview.project(row))
+
     def test_projection_only_public_fields(self):
         row=dict(updated_at=42,limit_mbps=[200,41],traffic_mbps=[1,2],
             excess_rtt_ms=None,baseline_ready=True,probe_quorum=True,probe_replies=3,
