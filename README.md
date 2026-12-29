@@ -13,10 +13,14 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## Development candidate
 
-The 1.17 development branch is preparing an unpublished test candidate.
-Use the exact reviewed Git commit and [candidate checklist](docs/1.17-candidate-checklist.md), not the latest-release download, for controlled native testing.
-Experimental capture/native echo modules are not installed. Candidate acceptance
-does not certify production safety.
+See [RELEASE_VERSION](RELEASE_VERSION) and the [changelog](CHANGELOG.md) for
+this checkout. The 1.22 series is undergoing stabilization. Pin the exact
+reviewed commit for any controlled appliance test. The isolated bundle includes
+native echo sources. Their presence alone does not establish which backend ran.
+
+The [2.0 Rust controller project](docs/rust-alpha.md) starts with offline replay.
+The 1.x service needs no Rust toolchain. See the [roadmap](ROADMAP.md) and
+[current tasks](docs/TODO.md#current-work) for the separate acceptance criteria.
 
 ## Requirements
 

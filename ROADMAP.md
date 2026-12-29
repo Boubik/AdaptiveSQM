@@ -2,6 +2,35 @@
 
 Goal: a safe, portable, high-throughput adaptive SQM service for OPNsense. The default profile remains Performance (+30 ms excess RTT); user choice ranges from +5 to +60 ms. Dates and version assignments are indicative, not commitments. Checkboxes describe implementation or verification explicitly.
 
+## Current direction
+
+The [current work list](docs/TODO.md#current-work) tracks outstanding evidence and
+deliverables. Earlier candidate notes below record progress at the time. For a
+specific build, check [RELEASE_VERSION](RELEASE_VERSION) and [CHANGELOG.md](CHANGELOG.md).
+
+### 1.22 stabilization
+
+Keep the Python controller and native C adapters as the reference. Prioritize
+recovery, independent security validation and a controlled comparison with static
+FQ-CoDel. Pursue further CPU, memory, process and disk optimizations where a
+profile or a reproducible regression justifies the change. Preserve sampling
+cadence, ownership checks and the durability of recovery data.
+
+### 2.0 migration to Rust
+
+| Stage | Deliverable | Evidence required to advance |
+| --- | --- | --- |
+| [Alpha](docs/rust-alpha.md) | Offline controller and differential replay on a separate development branch | Equivalent decisions and rejection behavior, measured resource costs and a reviewed discrepancy report |
+| Beta | FreeBSD adapters, isolated controller, broker and supervisor in independently reviewable steps | Read-only comparisons first, then separately approved disposable-VM tests of Capsicum, IPC, journal recovery, interrupted writes and rollback |
+| Stable | Signed package, GUI compatibility, configuration migration and downgrade path | Verified upgrade, backup restore, rollback and sustained target testing with no unresolved safety failures |
+
+Alpha may run alongside 1.22 validation. Review the evidence before starting
+each later stage. Keep the existing implementation available for comparison
+and rollback. Retire a Python or C component only after its replacement passes
+the corresponding functional, resource and security checks. Packaging, native
+settings and GUI improvements can proceed independently on 1.x. IPv6 and
+multi-WAN remain separate work with their own route and ownership tests.
+
 ## Implemented in the release candidates
 
 - [x] Asymmetric rate control, corroborated RTT, spike filtering, independent direction backoff and probe rollback.

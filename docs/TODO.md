@@ -5,6 +5,77 @@ Protect AdaptiveSQM's process, configuration and write authority, not the entire
 firewall against its administrator. Do not add monitoring without a demonstrated
 regulation or safety benefit.
 
+## Current work
+
+The [roadmap](../ROADMAP.md#current-direction) separates 1.22 stabilization
+from the offline 2.0 Alpha. Use the lists here to choose work. The older
+candidate sections below retain their original scope and evidence. An old open
+box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
+current code before reimplementing anything.
+
+### 1.22 stabilization and release evidence
+
+Keep the running appliance trial separate. Record the exact commit, platform,
+scenario, duration, observed outcome and limitations for each result. A test
+that needs an appliance stays open until it has matching target evidence.
+Use a disposable lab with independent console access for disruptive tests.
+
+- [ ] **S1 Recovery.** Reproduce [issue #6](https://github.com/Boubik/AdaptiveSQM/issues/6)
+  during an unconfirmed increase in each direction. The recovery path has
+  offline tests. Show that missing quorum blocks writes, fresh evidence permits
+  one verified rollback, and changed identity or rates block rollback. A
+  successful reconnect at a settled rate does not cover this case.
+- [ ] **S2 Lifecycle.** Verify PPPoE reconnect with a changed IP, midnight
+  shaper reload, repeated unchanged vendor generations, unexpected edits,
+  interrupted upgrade, reboot, clean stop and restart. Check watchdog behavior,
+  journal ownership, restoration and retention of unrelated settings.
+- [ ] **S3 Security.** Run the [native acceptance matrix](security.md) with
+  separate read-only and management roles. Verify ACLs, CSRF, configd access,
+  worker UID/GID, Capsicum and descriptor isolation. Record denials as well as
+  successes. Add reproducible FreeBSD checks to CI where practical.
+- [ ] **S4 Link quality.** Follow the [paired test design](validation.md).
+  Compare static FQ-CoDel with the same setup plus AdaptiveSQM under upload,
+  download and simultaneous traffic at stable and changing capacity. Report
+  goodput, excess RTT P95/P99, loss, convergence and any queue resets.
+- [ ] **S5 Performance and soak.** Review a pinned 72-hour candidate run.
+  Include missing intervals, fallback and recovery pairs, readiness, worker
+  rotations, CPU, peak RSS, command rates and writes by sink. Keep payload
+  bytes, block operations and physical disk traffic distinct. Compare like
+  workloads using the [interval comparison](development.md#offline-paired-interval-comparison).
+  Record unresolved risks before deciding whether to release.
+
+### 2.0 Alpha development
+
+The [offline Rust controller plan](rust-alpha.md) defines A1–A5. Update these
+boxes with links to reproducible evidence on the Alpha branch. Native S1–S5
+checks can remain pending while offline Alpha development proceeds.
+
+- [ ] **A1** Pin the Python reference and build deterministic input and result fixtures.
+- [ ] **A2** Port the pure controller in safe Rust with bounded state.
+- [ ] **A3** Compare virtual proposals, acknowledgements and recovery decisions.
+- [ ] **A4** Exercise boundary cases, invalid input and long seeded traces.
+- [ ] **A5** Measure resource costs, run regression tests and document the Alpha verdict.
+
+### Product backlog
+
+- [ ] Complete the native MVC settings migration, including backup restore,
+  transactional cutover, rollback and a single authoritative configuration.
+- [ ] Extend the existing setup preview into a first-run wizard with persistent
+  UUID selection, conflict handling, explicit confirmation and verification.
+- [ ] Verify native service registration and add a dashboard widget with
+  read-only access. Reuse the current management and diagnostics boundaries.
+- [ ] Build and sign an installable `os-adaptive-sqm` package. Verify provenance,
+  fresh install, upgrade, removal and downgrade on supported OPNsense versions.
+- [ ] Investigate mixed-direction congestion attribution and distinguish probe
+  unreachability from WAN loss using replay and controlled measurements.
+- [ ] Evaluate IPv6 and dual-stack probes, then independent multi-WAN sessions.
+  Keep routes, evidence, queues and recovery state bound to the correct link.
+
+## Earlier candidate records
+
+Preserve the observations and build identifiers below when updating current
+priorities. Their release numbers and references to a running trial are historical.
+
 ## 1.16 release gate (independent of 1.17)
 
 - [x] Frozen acceptance candidate b5a775af4883088ad1d1630a96b39490b272e53b;
@@ -1133,8 +1204,9 @@ No history rewrite. Offline CI 49459328050 and subsequent jobs passed.
   settled quorum recovery completed in six seconds; see RC5 follow-up.
 - [ ] RC4/RC5 pending-gain recovery on target and 24–48 h soak; settled
   recovery alone does not demonstrate interrupted-probe rollback.
-- [ ] Dedicated cumulative accounting for out-of-band recovery transactions
-  without confusing sample-based interval counters or fabrication of RTT data.
+- [x] Separate cumulative recovery rollback accounting via
+  `rate_writes.recovery_rollback` (see 1.18 development below). Native fault
+  injection remains part of S1.
 - [ ] Further bounded warm-start evaluation on real load. Manual recovery must
   still return to configured anchor; only fresh evidence may authorize rate
   retracing. No forced jump to the advisory learned pair.

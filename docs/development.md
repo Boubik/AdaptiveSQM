@@ -2,6 +2,14 @@
 
 [Back to README](../README.md)
 
+## Where to start
+
+Read the [roadmap](../ROADMAP.md#current-direction) and
+[current work list](TODO.md#current-work). For the offline Rust project use
+[the Alpha work plan](rust-alpha.md) and [repository instructions](../AGENTS.md).
+The 1.x release process below is independent of Alpha. Run development work in
+a development checkout, away from a running appliance and its trial reporter.
+
 ## Release process
 
 Maintainers update the controller version, matching changelog section and `RELEASE_VERSION` in the same release change. A push to main changing the marker triggers the [Publish release workflow](../.github/workflows/release.yml). It requires all three Python test jobs to pass, builds AdaptiveSQM.zip and AdaptiveSQM.tar.gz from the committed tree, checks both archives, runs tests on extracted sources, calculates SHA-256 digests and creates a versioned GitHub Release. Release candidates are published as prereleases. Existing releases and tags are never overwritten by the workflow. A failed publish can be retried from Actions using the same commit/version. Ordinary development commits do not publish releases.
