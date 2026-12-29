@@ -273,6 +273,19 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.project_event(row),dict(ts=STAMP,
                          event='isolated_wan_rebind',outcome='completed'))
 
+    def test_reload_across_midnight_uses_only_paired_utc_evidence(self):
+        start=dict(event='isolated_measurement_resync',reason='firewall_reload_pending',
+                   outcome='started',ts='2026-12-28T23:59:58+01:00')
+        end=dict(start,outcome='completed',ts='2026-12-28T23:02:21Z')
+        def latest(*rows):
+            return d.pause_history(rows)['last_completed_firewall_reload']
+        self.assertEqual(latest(start,end),dict(started_at='2026-12-28T22:59:58+00:00',
+                         completed_at='2026-12-28T23:02:21+00:00',seconds=143.))
+        for middle in (dict(start,event='isolated_runtime_fault'),dict(start,ts='broken')):
+            self.assertIsNone(latest(start,middle,end))
+        self.assertIsNone(latest(end,start))
+        self.assertIsNone(latest(start,dict(end,ts='2026-12-28T22:59:57Z')))
+
     def test_pause_history_pairs_only_same_reason_and_session(self):
         def e(second,event='isolated_measurement_resync',**fields):
             return dict(ts=f'2026-12-13T10:00:{second:02d}+00:00',event=event,**fields)

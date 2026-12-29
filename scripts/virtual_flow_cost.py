@@ -151,12 +151,13 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     return True
                 return ok
             adapter.fresh_transition_reference=inject
-        if fault in ('mixed_entry','mixed_exit','burst_entry','burst_exit','late_entry','late_exit'):
+        if fault in ('mixed_entry','mixed_exit','burst_entry','burst_exit','late_entry','late_exit','extended_entry','extended_exit'):
             eligible=adapter.mixed_transition_reference
             def inject_mixed(end):
                 ok=eligible(end)
                 age=link.now-adapter.window.checked_at if ok else 0
-                if ok and (age>=15 if fault.startswith('late_') else
+                if ok and (age>=20 if fault.startswith('extended_') else
+                           age>=15 if fault.startswith('late_') else
                            age>=10 if fault.startswith('burst_') else True):
                     drift=ValueError('mixed topology drift')
                     adapter.window.shaper.check.side_effect=([None,drift] if fault.endswith('_exit') else drift)
@@ -300,7 +301,7 @@ if __name__=='__main__':
         activation_preview_us=median_us(lambda:light.sqm.activation_preview(staged,xml,EMPTY),3),
         simulated_route_commands=route['simulated_cli_route_calls'],ipfw=references(),
         mixed_ipfw=references(mixed=True),sparse_ipfw=references(True,3),periodic_ipfw=boundary,
-        seven_step_cost=periodic(650,pulse=7),
+        seven_step_cost=periodic(650,pulse=7),twenty_step_cost=periodic(650,pulse=20),
         first_pair=periodic(260,step_ms=1100),
         warm_seven=warm_cost(1000,7),warm_load=warm_cost(),slow_load=periodic(450,step_ms=2000),warm_bursts=warm_cost(1000,6),
         warm_delayed=warm_cost(1200),warm_address=warm_cost(1050),

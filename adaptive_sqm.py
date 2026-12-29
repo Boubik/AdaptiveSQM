@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc32: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc33: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc32"
+VERSION = "1.21.0-rc33"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2505,6 +2505,10 @@ def history_record(sample):
     return row
 
 
+# Disk-only order. Never derive from dict iteration or change in place.
+_HISTORY_CALLS_V1=('route','ifconfig','netstat','ping','ipfw')
+
+
 def append_history(state, sample):
     """Best effort, single supervised writer, at most two 512 KiB segments."""
     state=Path(state)
@@ -2515,6 +2519,12 @@ def append_history(state, sample):
     # used by stop eligibility. Restore the nullable key when reading.
     if projected['excess_rtt_ms'] is None:
         del projected['excess_rtt_ms']
+    calls=projected['subprocess_calls_total']
+    if (type(calls) is dict and len(calls)==5 and
+            all(k in calls and type(calls[k]) is int and
+                0<=calls[k]<=ISOLATED_COUNTER_MAX for k in _HISTORY_CALLS_V1)):
+        projected['calls_v1']=[calls[k] for k in _HISTORY_CALLS_V1]
+        del projected['subprocess_calls_total']
     data=(_history_encode(projected)+'\n').encode()
     if len(data)>4096:
         raise ValueError('History record too large')
@@ -2608,6 +2618,13 @@ def read_history(state, limit):
                     row=decode(line.decode(json.detect_encoding(line),'surrogatepass'))
                     ts=row.get('updated_at') if type(row) is dict else None
                     if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
+                        if 'calls_v1' in row:
+                            packed=row.pop('calls_v1')
+                            if ('subprocess_calls_total' in row or type(packed) is not list or
+                                    len(packed)!=5 or any(type(n) is not int or
+                                    not 0<=n<=ISOLATED_COUNTER_MAX for n in packed)):
+                                continue
+                            row['subprocess_calls_total']=dict(zip(_HISTORY_CALLS_V1,packed))
                         for field in ('version','mode','profile'):
                             tag=row.get(field)
                             if type(tag) is str and len(tag)<=48 and len(tags)<32:

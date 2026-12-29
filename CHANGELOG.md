@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.0-rc33 — development candidate
+
+- Permit a second burst to use a verified mixed Dummynet reference for up to two extra seconds with fresh route evidence and spare reads. Keep both live checks and the original hard expiry.
+- Align sustained load counter comparisons with the existing ten-second endpoint cap only on paired, warm windows. Expand malformed binary topology coverage to long runs.
+- Pack complete recent-history command counters in a fixed order, preserve the normal reader output and avoid a second full XML read for more late changes in large documents.
+- Show the last fully paired firewall reload pause in UTC. Compare watched command counts individually and flag cost trade-offs and missing evidence.
+
 ## 1.21.0-rc32 — development candidate
 
 - Bound interrupted native ICMP sends, polls and receives to three retries combined per round within the original deadline. Preserve completed sends and reject descriptor errors before consuming ready replies.

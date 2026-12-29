@@ -925,8 +925,18 @@ class TrialReportTests(unittest.TestCase):
         def impact(a,b):
             return trial.compare_watches(a,b)['command_impact']
         result=impact(old,new)
+        self.assertEqual(result['avoided_by_command_per_1000'],dict(ipfw=300,route=-50,netstat=50))
+        self.assertEqual(trial.compare_watches(old,new)['cost_outcome'],'insufficient_data')
+        self.assertEqual(trial.compare_watches(old,dict(new,alerts=['not_ready']))['cost_outcome'],'review')
         self.assertEqual((result['avoided_per_1000'],result['savings_percent'],result['increased']),
                          (300,30,['route']))
+        for item in (old,new):
+            item['watch_costs'].update(cpu_ms_per_sample=10,broker_bytes_per_sample=512,
+                                       output_blocks_per_1000_samples=100)
+        self.assertEqual(trial.compare_watches(old,new)['cost_outcome'],'lower_cost')
+        self.assertEqual(trial.compare_watches(old,old)['cost_outcome'],'unchanged')
+        new['watch_costs']['broker_bytes_per_sample']=513
+        self.assertEqual(trial.compare_watches(old,new)['cost_outcome'],'tradeoff')
         self.assertIsNone(impact(report('1.20.0-rc26',0,0,0),new)['savings_percent'])
         for a in (dict(old,watch_costs={}),report('1.20.0-rc26',600,300,100,35),
                   dict(old,watch_costs=dict(old['watch_costs'],mean_mbps=None))):

@@ -459,7 +459,7 @@ class CombinedTests(unittest.TestCase):
         a=Mock(transition_reference=None,transition_epoch=10.,window=w,
                sparse=True,force_parity=False,recovery=None,route_matches=4,
                route_reference=11.,entry_count=19,native_address=True)
-        for key in ('bounded_routes','burst_window','late_burst'):
+        for key in ('bounded_routes','burst_window','late_burst','fresh_burst_route'):
             getattr(a,key).side_effect=getattr(light.Light,key).__get__(a)
         w.clock.return_value=29.5
         check=lambda:light.Light.mixed_transition_reference(a,29.)
@@ -475,6 +475,31 @@ class CombinedTests(unittest.TestCase):
         self.assertFalse(check())
         w.clock.return_value=30.
         self.assertFalse(light.Light.anchored_shaper(a))
+
+        a.entry_count=17
+        a.route_reference=22.
+        w.left=6
+        w.clock.return_value=31.5
+        self.assertTrue(check())
+        for obj,key,bad in ((a,'entry_count',18),(a,'route_reference',21.5),(w,'left',5)):
+            with patch.object(obj,key,bad):
+                self.assertFalse(check())
+                self.assertFalse(light.Light.anchored_shaper(a))
+        w.clock.return_value=31.501
+        self.assertFalse(check())
+        w.clock.return_value=32.
+        self.assertFalse(light.Light.anchored_shaper(a))
+
+    def test_second_burst_preserves_native_coverage(self):
+        from virtual_flow_cost import periodic
+        row=periodic(650,pulse=20)
+        self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(619,249,0))
+        self.assertLessEqual(row['cli_triplets'],44)
+        self.assertLessEqual(row['max_cli_gap'],30)
+        for cause in ('extended_entry','extended_exit'):
+            failed=periodic(650,pulse=20,fault=cause)
+            self.assertEqual(failed['fallbacks'],1)
+            self.assertEqual(failed['frames']+failed['discarded'],650)
 
     def test_mixed_edges_keep_both_kernel_reads_and_refuse_drift(self):
         from virtual_flow_cost import periodic
@@ -870,7 +895,7 @@ class WarmLoadTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         row=periodic(260,step_ms=1100)
         self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(259,272,0))
-        self.assertEqual((row['cli_triplets'],row['modeled_netstat']),(32,49))
+        self.assertEqual((row['cli_triplets'],row['modeled_netstat']),(32,48))
         self.assertLessEqual(row['max_cli_gap'],31)
         self.assertLessEqual(row['max_counter_gap'],11.01)
         for fault in ('early_entry','early_exit'):
@@ -894,7 +919,7 @@ class WarmLoadTests(unittest.TestCase):
     def test_sustained_and_burst_costs(self):
         from virtual_flow_cost import warm_cost
         for row,frames,observations,triplets,counters,routes in (
-                (warm_cost(),480,497,17,53,51),(warm_cost(1000,6),400,560,32,176,48)):
+                (warm_cost(),480,497,17,51,51),(warm_cost(1000,6),400,560,32,176,48)):
             self.assertEqual(row['fallbacks'],0)
             self.assertEqual(row['frames'],frames)
             self.assertEqual(row['discarded'],480-frames)

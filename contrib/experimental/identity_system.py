@@ -128,7 +128,11 @@ def read_fixed(path,limit=LIMIT,private=False,*,owner_check=None,shared_lock=Fal
                     tail=remaining-len(block)
                     # Beyond the original single chunk, allow a suffix
                     # of at most 25% of the file, capped at 192 KiB.
-                    if offset and tail<=max(chunk,min(4*chunk,st.st_size//4)):
+                    # Larger configurations can reuse a verified prefix
+                    # with up to 1/8 of the document left (384 KiB cap).
+                    suffix_limit=max(chunk,min(4*chunk,st.st_size//4),
+                                     min(8*chunk,st.st_size//8))
+                    if offset and tail<=suffix_limit:
                         suffix=stream.read(tail+1)
                         if len(suffix)!=tail:
                             raise IdentitySourceError('source_changed')

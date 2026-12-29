@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc33 measurement and history costs
+
+A third matched mixed reference can cover a second burst through age 21.5 s, with exit strictly before 22 s for reuse beyond the previous limits. Each extended check requires six remaining reads, fewer than 18 route entries and a CLI route comparison at least as recent as the topology and less than ten seconds old. No reuse resets either budget. A full reference is still compulsory at the underlying 25 s mixed expiry. Both native topology observations, interface identity and the independent write checks remain mandatory. Only warm continuous paired windows with at least eight intervening reads may use the full ten-second counter budget. The endpoint still enforces the ten-read and elapsed limits.
+
+Run `python3 -B scripts/virtual_flow_cost.py` for the offline `twenty_step_cost` and `warm_load` scenarios. Compare CLI triplets, frames, discards and fallback counts together. The mocks do not measure FreeBSD CPU or prove live compatibility. Use `python3 -B scripts/virtual_history_cost.py` to measure logical history sizes.
+
+Recent JSONL rows with a complete command set store `calls_v1` in route, ifconfig, netstat, ping, ipfw order. The reader accepts legacy rows and restores the named counters. It drops malformed or ambiguous vectors. Older readers cannot display these command totals for compact rows after rollback. Live metrics, rate records, recovery files and daily archives retain their formats. Large, equal-length configuration changes can reuse a byte-verified prefix when the unread suffix fits the increased 384 KiB cap and one eighth of the file. The lock and file identity checks still apply.
+
+`pause_history.last_completed_firewall_reload` covers the last matched regulation pause in the bounded log, potentially from an earlier session. Its UTC endpoints do not establish downtime. Watch comparison reports signed `avoided_by_command_per_1000` values. Positive values indicate fewer calls. The `cost_outcome` compares CPU seconds, broker payload, block outputs and the sum of ipfw, route and netstat calls per 1000 samples. A lower total can hide a higher individual count, so inspect `increased` too. Review flags and unknown or dissimilar workloads take priority. Missing paired cost data yields `insufficient_data` on otherwise comparable runs. These are descriptive differences without a statistical significance test or production approval.
+
 ### 1.21.0-rc32 ICMP interruption and recovery
 
 The native exchange borrows three connected nonblocking sockets from the broker. Its 850 ms deadline includes all three sends. Only EINTR can repeat an interrupted send, poll or receive. All phases share three retries. Interrupted receives repoll and poll timeouts are recomputed from the original start. A short send, invalid descriptor or exhausted interruption budget fails the exchange. ENOBUFS retains its existing handling. No completed send is repeated, and no failed exchange contributes RTTs.

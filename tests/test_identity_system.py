@@ -23,6 +23,10 @@ class SystemIdentityTests(unittest.TestCase):
                 changed=old[:i]+b'b'+old[i+1:]
                 path.write_bytes(changed)
                 self.assertEqual(read(),changed)
+            for resized in (old+b'new',old[:-8192]+b'changed',old[:49152*20],
+                            old[:49152]+b'x'+old[49152:],old[:-49152],old+b'x'*49153):
+                path.write_bytes(resized)
+                self.assertEqual(read(),resized)
             path.write_bytes(old[:-1])
             self.assertEqual(read(),old[:-1])
             path.write_bytes(old)
@@ -35,11 +39,12 @@ class SystemIdentityTests(unittest.TestCase):
     def test_late_revision_no_rewind_and_short_suffix_rejected(self):
         from unittest.mock import MagicMock
         chunk=48*1024
-        old=b'x'*(20*chunk+123)
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'cfg'
             opened=s.os.fdopen
-            for index,trim in ((19,0),(19,2),(16,0),(16,2)):
+            for chunks,index,trim in ((20,19,0),(20,19,2),(20,16,0),(20,16,2),
+                                      (64,56,0),(64,56,2)):
+                old=b'x'*(chunks*chunk+123)
                 offset=index*chunk
                 changed=old[:offset]+b'y'+old[offset+1:-1]+b'z'
                 path.write_bytes(changed)

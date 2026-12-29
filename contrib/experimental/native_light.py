@@ -730,7 +730,9 @@ class Light:
                 if warm and 0<=age<(30 if aligned else 27):
                     budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
                     if aligned and self.window.left>0 and self.window.paired_credit==1:
-                        budget=9.5
+                        # Only use the final half-second at near-1 Hz.
+                        # Slower polls renew early to keep route parity aligned.
+                        budget=10 if self.since_reference>=8 else 9.5
                 elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:
@@ -793,13 +795,21 @@ class Light:
                 and self.bounded_routes() is True and not w.long_window
                 and self.route_reference is not None and 0<=now-self.route_reference<30)
 
+    def fresh_burst_route(self,now):
+        return (self.window.left>=6 and self.entry_count<18 and
+                self.route_reference is not None and
+                self.window.checked_at<=self.route_reference<=now and
+                now-self.route_reference<10)
+
     def late_burst(self,now):
         # Caller already checked burst_window. Past 15 seconds require
         # actual CLI route evidence no older than the topology and leave
-        # five seconds to the hard 25s deadline. No credit on reuse.
+        # five seconds to the hard 25s deadline by default. Allow
+        # two extra seconds only with spare reads and a newer route.
         w=self.window
         return (w.left>=4 and w.checked_at<=self.route_reference<=now and
-                0<=now-w.checked_at<20 and self.entry_count<20)
+                self.entry_count<20 and 0<=now-w.checked_at<22 and
+                (now-w.checked_at<20 or self.fresh_burst_route(now) is True))
 
     def mixed_transition_reference(self,end):
         # A second burst can occur inside a verified mixed window.
@@ -816,14 +826,15 @@ class Light:
                 (now-w.checked_at<=9.5 or
                  (self.burst_window(now) is True and
                   (now-w.checked_at<=14.5 or
-                   (now-w.checked_at<=19.5 and self.late_burst(now) is True)))))
+                   (now-w.checked_at<=21.5 and self.late_burst(now) is True and
+                    (now-w.checked_at<=19.5 or self.fresh_burst_route(now) is True))))))
 
     def anchored_shaper(self):
         # Only a complete, still current topology reference is eligible.
         w=self.window
         return (w is not None and w.shaper is not None and w.anchor is not None
                 and w.left>0 and w.checked_at is not None and
-                0<=(now:=w.clock())-w.checked_at<20 and
+                0<=(now:=w.clock())-w.checked_at<22 and
                 (now-w.checked_at<10 or (self.burst_window(now) is True and
                  (now-w.checked_at<15 or self.late_burst(now) is True))))
 

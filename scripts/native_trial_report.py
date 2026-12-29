@@ -1690,6 +1690,8 @@ def compare_watches(first,second):
         new=sum(b[k] for k in keys)
         impact.update(before_per_1000=round(old,3),after_per_1000=round(new,3),
                       avoided_per_1000=round(old-new,3),
+                      avoided_by_command_per_1000={name:round(a[k]-b[k],3)
+                                                   for name,k in zip(focus,keys)},
                       savings_percent=round(100*(old-new)/old,3) if old else None,
                       increased=[name for name,k in zip(focus,keys) if b[k]>a[k]])
     resources=dict(scope='Per 1000 samples, before minus after. Payload and OS block counts are not physical disk bytes.')
@@ -1699,12 +1701,24 @@ def compare_watches(first,second):
             ('output_blocks_per_1000_samples','output_blocks',1)):
         resources[label]=(round((a[source]-b[source])*factor,4)
                           if workload=='similar' and source in a and source in b else None)
+    review=(workload!='similar' or bool(regressions) or
+            any(r['state']=='review' or bool(r['alerts']) for r in (first,second)))
+    # Do not award a win for fewer polls, unknown payload or a partial
+    # command breakdown. Report trade-offs even below alert thresholds.
+    outcome='review' if review else 'insufficient_data'
+    if not review and comparable and all(resources[k] is not None for k in
+                                         ('cpu_seconds','broker_payload_kib','output_blocks')):
+        gains=(resources['cpu_seconds'],resources['broker_payload_kib'],
+               resources['output_blocks'],impact['avoided_per_1000'])
+        outcome=('unchanged' if not any(gains) else 'lower_cost' if min(gains)>=0
+                 else 'higher_cost' if max(gains)<=0 else 'tradeoff')
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
+        cost_outcome=outcome,
         command_impact=impact,resource_impact=resources,
         savings_percent=savings,
         workload=workload,mean_mbps=workloads,full_sample_delta_points=mix_delta,
         versions=[r['installed_version'] for r in (first,second)],
-        review_required=workload=='different' or bool(regressions) or any(r['state']=='review' or bool(r['alerts']) for r in (first,second)),
+        review_required=review,
         commits=[r['installed_commit'] for r in (first,second)],
         relative_percent={k:round((b[k]-a[k])*100/a[k],3) for k in a if k in b and a[k]>0},
         before=a,after=b,delta={k:round(b[k]-a[k],4) for k in a if k in b},

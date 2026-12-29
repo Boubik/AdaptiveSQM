@@ -14,6 +14,27 @@ def sample(ts=1):
         subprocess_calls_total={'ipfw':12},secret='not stored')
 
 class HistoryTests(unittest.TestCase):
+    def test_compact_calls_mixed_segments_and_bad_vectors(self):
+        calls=dict(ipfw=5,route=1,netstat=3,ping=4,ifconfig=2)
+        with tempfile.TemporaryDirectory() as state:
+            path=Path(state)/'history.jsonl'
+            old=dict(sample(1),subprocess_calls_total=calls)
+            (Path(state)/'history.previous.jsonl').write_text(json.dumps(old)+'\n')
+            (Path(state)/'history.previous.jsonl').chmod(0o600)
+            sqm.append_history(state,dict(old,updated_at=2))
+            raw=json.loads(path.read_text())
+            self.assertEqual(raw['calls_v1'],[1,2,3,4,5])
+            self.assertNotIn('subprocess_calls_total',raw)
+            with path.open('a') as f:
+                for bad in ([1]*4,[1]*6,[True]*5,[-1]*5,[2**53]*5,[1.0]*5,{},None):
+                    f.write(json.dumps(dict(raw,calls_v1=bad))+'\n')
+                f.write(json.dumps(dict(raw,subprocess_calls_total=calls))+'\n')
+            rows=sqm.read_history(state,20)
+            self.assertEqual([r['updated_at'] for r in rows],[1,2])
+            for row in rows:
+                self.assertEqual(row['subprocess_calls_total'],calls)
+                self.assertNotIn('calls_v1',row)
+
     def test_read_history_shares_only_immutable_tags_within_read(self):
         with tempfile.TemporaryDirectory() as state:
             for n in range(3):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only, bounded diagnostics. Do not expose raw logs or configuration."""
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -239,6 +239,7 @@ def pause_history(events):
     pending=None
     previous=None
     unmatched=0
+    last_reload=None
     def abandon():
         nonlocal pending
         if pending is not None:
@@ -281,6 +282,14 @@ def pause_history(events):
                 unmatched+=1
                 continue
             item=result['controller_recovery' if reason in sqm.CONTROLLER_RECOVERY_REASONS else reason]
+            if reason=='firewall_reload_pending':
+                # Use normalized UTC only, even when crossing local midnight.
+                try:
+                    last_reload=dict(started_at=datetime.fromtimestamp(pending[1],timezone.utc).isoformat(),
+                                     completed_at=datetime.fromtimestamp(stamp,timezone.utc).isoformat(),
+                                     seconds=round(seconds,1))
+                except (ValueError,OverflowError,OSError):
+                    last_reload=None
             item['completed']+=1
             item['total_seconds']+=seconds
             item['last_seconds']=seconds
@@ -291,7 +300,7 @@ def pause_history(events):
         for key in ('total_seconds','last_seconds','longest_seconds'):
             if item[key] is not None:
                 item[key]=round(item[key],1)
-    return dict(reasons=result,unmatched_completions=unmatched,
+    return dict(reasons=result,unmatched_completions=unmatched,last_completed_firewall_reload=last_reload,
                 note='Observed regulation pauses in bounded log tail, not WAN uptime. Unpaired events have no duration.')
 
 
