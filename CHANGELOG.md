@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0-rc34 — development candidate
+
+- Align quiet route comparisons within the original 30-second ceiling and reuse the indexed counter comparison schedule on a verified follow-up. Keep fresh native observations and discard failed boundaries.
+- Stop polling for more replies on matched ICMP descriptors while still checking socket errors. Distinguish message size, resource and endpoint faults without exposing exception text.
+- Pack validated recent probe statistics, publish cumulative command wall times at microsecond precision and simplify long constant chart runs without dropping interactive samples.
+
 ## 1.21.0-rc33 — development candidate
 
 - Permit a second burst to use a verified mixed Dummynet reference for up to two extra seconds with fresh route evidence and spare reads. Keep both live checks and the original hard expiry.

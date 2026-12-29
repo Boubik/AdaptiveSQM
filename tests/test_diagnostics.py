@@ -25,7 +25,7 @@ class DiagnosticsTests(unittest.TestCase):
     def test_bounded_transport_projection(self):
         row=dict(ts=STAMP,event='isolated_native_light',outcome='fallback',reason='transport',
                  rounds=77,transport_kind='network',transport_phase='probe',error='private')
-        for kind in ('network','interrupted','descriptor','io','peer','permission'):
+        for kind in ('network','size','resources','endpoint','interrupted','descriptor','io','peer','permission'):
             self.assertEqual(d.project_event(dict(row,transport_kind=kind))['transport_kind'],kind)
         self.assertNotIn('transport_kind',d.project_event(dict(row,transport_kind='private')))
         self.assertNotIn('private',str(d.project_event(row)))

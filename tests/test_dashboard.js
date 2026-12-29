@@ -388,6 +388,19 @@ assert.equal((densePaths[0].attrs.d.match(/M/g)||[]).length,2);
 assert.equal(densePaths[1].attrs["stroke-linecap"],"round");
 assert.equal((densePaths[1].attrs.d.match(/h0/g)||[]).length,99);
 assert.equal(denseUI.control("wan-cli-panel").props.hidden,true);
+const flatUI=harness();
+const flatRows=denseRows.map((r,i)=>Object.assign({},r,{traffic_mbps:[i===45?null:i===80?100:2,1]}));
+flatUI.requests[0].success({status:"ok",overview:{available:false,history_available:true,history:flatRows}});
+flatUI.requests[0].complete();
+const flatPaths=flatUI.nodes.get("asqm-down-chart").children.filter(c=>c.attrs.stroke==="#428bca");
+assert.equal((flatPaths[0].attrs.d.match(/M/g)||[]).length,2);
+assert.equal((flatPaths[1].attrs.d.match(/h0/g)||[]).length,7);
+assert.match(flatPaths[0].attrs.d,/ 78[.]23/);
+const flatKey=key=>flatUI.control("down-chart").events.keydown({key,preventDefault(){}});
+flatKey("Home");
+const flatFirst=flatUI.control("down-chart-inspect").label;
+flatKey("ArrowRight");
+assert.ok(flatFirst && flatUI.control("down-chart-inspect").label!==flatFirst);
 const learnedUI=harness();
 learnedUI.requests[0].success({status:"ok",overview:{available:true,sample:{
     limit_mbps:[155,30],learned_advice:{target_mbps:[189.3,31],reason:"source_matched_advice",writable:true}},

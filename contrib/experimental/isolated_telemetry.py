@@ -448,7 +448,9 @@ class Publisher:
                            snapshot_interval_seconds=1)
             if due and all(number(v,10**10) and (commands[k]>self.command_start[k] or v==0)
                    for k,v in durations.items()):
-                metrics['subprocess_wall_seconds_total']=durations
+                # Quantize only the detached diagnostic totals after validating
+                # each unrounded delta. Never round the running accumulators.
+                metrics['subprocess_wall_seconds_total']={k:round(v,6) for k,v in durations.items()}
         # Continue processing every measurement, gain, probe and history
         # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
         if due:

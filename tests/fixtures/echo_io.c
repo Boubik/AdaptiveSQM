@@ -45,6 +45,13 @@ static int fake_poll(struct pollfd *p,nfds_t n,int ms)
     if (scenario==8 && ms>750) { errno=EINVAL; return -1; }
     for (unsigned i=0;i<3;i++)
         p[i].revents=scenario==4 && polls>1 && i!=2 ? 0:POLLIN;
+    if ((scenario==18 || scenario==19) && polls==2) {
+        if (p[0].events || p[1].events || p[2].events!=POLLIN) {
+            errno=EINVAL; return -1;
+        }
+        /* Include stale readiness for matched slots. Errors still win. */
+        if (scenario==19) p[0].revents=POLLERR;
+    }
     if (scenario==15) p[2].revents=POLLNVAL;
     if (scenario==16) p[2].revents=POLLHUP;
     if (scenario==17) p[2].revents=POLLERR;
@@ -67,7 +74,7 @@ static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
     for (int j=64;j<124;j+=2) sum+=256*p[j]+p[j+1];
     while (sum>>16) sum=(sum&65535)+(sum>>16);
     p[62]=(~sum)>>8; p[63]=~sum;
-    if (scenario==4 && i==2) p[123]^=1;
+    if ((scenario==4 || ((scenario==18 || scenario==19) && polls==1)) && i==2) p[123]^=1;
     if (scenario==6 && polls==1) p[(int[]){6,15,67}[i]]^=1;
     return 124;
 }

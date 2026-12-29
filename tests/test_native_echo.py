@@ -111,7 +111,12 @@ class EchoTests(unittest.TestCase):
                 code,out=run(mode)
                 self.assertEqual((code,out[:2],api.fixture_sends()),(0,[3,3],3))
                 self.assertTrue(all(0<x<850000000 for x in out[3:]))
+            code,out=run(18)
+            self.assertEqual((code,out[:2],api.fixture_reads(),api.fixture_polls()),(0,[3,3],4,2))
             first=out[:]
+            code,partial=run(19)
+            self.assertEqual((code,partial[:2],partial[3:],api.fixture_reads()),
+                             (echo.errno.EIO,[3,2],[-1]*3,3))
             for mode,error,sends in ((10,echo.errno.EINTR,3),(11,echo.errno.EINTR,0),
                                      (12,0,3),(13,echo.errno.EINTR,3),(14,echo.errno.EIO,0),
                                      (15,echo.errno.EBADF,3),(16,echo.errno.ECONNRESET,3),

@@ -629,6 +629,43 @@ class CombinedTests(unittest.TestCase):
         self.assertIsNone(project(light_route_sets=9))
         self.assertIsNone(project(light_cli_sets=1,light_route_sets=4))
 
+    def test_quiet_route_alignment_keeps_real_deadline_and_failure_path(self):
+        import native_light as light
+        def check(at,*,entries=5,remaining=8,matched=3,reject=False):
+            a=Mock(sparse=True,native_address=True,light_verified=2,route_matches=4,
+                   light_reference_at=1.,route_reference=1.,entry_count=entries,
+                   light_since_reference=1,force_parity=False,recovery=None,stats=None)
+            a.window=Mock(mixed_matches=matched,left=remaining,primed=True)
+            a.bounded_routes.side_effect=lambda:light.Light.bounded_routes(a)
+            a.counter.last_bracketed=True
+            a.counter.last_read_at=at
+            a.load_route.return_value=not reject
+            self.assertEqual(light.Light.verify_light_path(a),not reject)
+            self.assertTrue(a.load_route.call_args.kwargs['telemetry'])
+            if reject or not a.load_route.call_args.args[0]:
+                self.assertEqual(a.light_reference_at,1.)
+            return a.load_route.call_args.args[0]
+        self.assertFalse(check(30.999))
+        self.assertTrue(check(31.))
+        self.assertTrue(check(.5))
+        self.assertTrue(check(30.,remaining=1))
+        self.assertTrue(check(30.,matched=2))
+        self.assertTrue(check(30.,entries=8))
+        self.assertFalse(check(30.,reject=True))
+
+    def test_quiet_burst_cost_and_index_fault(self):
+        from virtual_flow_cost import periodic
+        for pulse,routes,counters,frames in ((20,129,113,524),(40,141,105,525)):
+            r=periodic(550,pulse=pulse)
+            self.assertEqual((r['frames'],r['fallbacks']),(frames,0))
+            self.assertLessEqual(r['route_commands'],routes)
+            self.assertLessEqual(r['modeled_netstat'],counters)
+            self.assertLessEqual(r['max_cli_gap'],30.)
+        for fault in ('second_index','second_exit'):
+            r=periodic(160,pulse=20,fault=fault)
+            self.assertEqual(r['fallbacks'],1)
+            self.assertEqual(r['frames']+r['discarded'],160)
+
     def test_light_reference_limits_and_clock_reset(self):
         import native_light as light
         adapter=Mock(sparse=True,native_address=True,light_verified=0,light_reference_at=None,

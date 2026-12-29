@@ -530,6 +530,8 @@ class LightIntegrationTests(unittest.TestCase):
     def test_wrapped_transport_error_labels(self):
         import errno,native_light
         for error,kind in ((OSError(errno.ENOBUFS,'private'),'buffer'),
+                (OSError(errno.EMSGSIZE,'private'),'size'),(OSError(errno.ENOTCONN,'private'),'endpoint'),
+                (OSError(errno.EMFILE,'private'),'resources'),(OSError(errno.ENOMEM,'private'),'resources'),
                 (OSError(errno.EINTR,'private'),'interrupted'),(OSError(errno.EBADF,'private'),'descriptor'),
                 (OSError(errno.EIO,'private'),'io'),(OSError(errno.ECONNRESET,'private'),'peer'),
                 (OSError(errno.EPERM,'private'),'permission'),(OSError(errno.ENETDOWN,'private'),'network'),(BlockingIOError(errno.EAGAIN,'private'),'busy'),

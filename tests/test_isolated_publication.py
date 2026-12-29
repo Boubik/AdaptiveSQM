@@ -1038,7 +1038,7 @@ class PublicationTests(unittest.TestCase):
             self.publisher.command_start=self.publisher.command_counts()
             self.publisher.command_wall_start=self.publisher.command_wall_seconds()
             sqm.COMMAND_COUNTS.update(route=44,ping=3)
-            sqm.COMMAND_WALL_SECONDS.update(route=2.5,ping=.75)
+            sqm.COMMAND_WALL_SECONDS.update(route=2.500000123,ping=.75)
             self.clock=1.
             self.publish(sample(probe_replies_ms=[10.,12.,14.],probe_quality=False))
             row=sqm.load_metrics(self.state,self.now+1)

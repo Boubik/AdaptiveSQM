@@ -58,7 +58,7 @@ def project_event(row):
         if outcome in ('fallback','scheduled') and reason=='transport' and (
                 row.get('transport_phase') in ('open','probe','transition') and
                 row.get('transport_kind') in ('buffer','network','timeout','busy','socket','timing','validation',
-                                               'interrupted','descriptor','peer','permission','io')):
+                                               'size','resources','endpoint','interrupted','descriptor','peer','permission','io')):
             out.update(transport_phase=row['transport_phase'],transport_kind=row['transport_kind'])
         return dict(out,outcome=outcome,reason=reason,**{k:row[k] for k in fields})
     if row['event']=='supervisor_stop_requested':

@@ -69,6 +69,12 @@ def transport_kind(exc):
                 return 'peer'
             if exc.errno in (errno.EACCES,errno.EPERM):
                 return 'permission'
+            if exc.errno==errno.EMSGSIZE:
+                return 'size'
+            if exc.errno in (errno.EMFILE,errno.ENFILE,errno.ENOMEM):
+                return 'resources'
+            if exc.errno in (errno.ENOTSOCK,errno.ENOTCONN):
+                return 'endpoint'
             if exc.errno==errno.EIO:
                 return 'io'
             return 'socket'
@@ -629,6 +635,15 @@ class Light:
         bounded=warm and self.bounded_routes() is True
         if bounded:
             horizon=27
+            # Align a quiet, half-consumed mixed window with its next
+            # hard deadline. The next read already forces
+            # route parity at 30 s. Avoid an early CLI set only on a
+            # mature, lightly used path. Never slide the evidence time.
+            if (self.light_verified>=2 and self.light_since_reference<4 and
+                    self.window.mixed_matches==3 and self.entry_count<8 and 2<=self.window.left<=10 and
+                    self.route_reference is not None and self.route_reference==self.light_reference_at and
+                    0<=now-self.route_reference<30):
+                horizon=30
         reference=(self.light_reference_at is None or self.light_since_reference>=limit or
                    not 0<=now-self.light_reference_at<horizon)
         # A newer independent load/transition CLI comparison can cover

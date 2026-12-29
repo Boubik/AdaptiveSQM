@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.21.0-rc33: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.21.0-rc34: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -36,7 +36,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.21.0-rc33"
+VERSION = "1.21.0-rc34"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -2509,6 +2509,19 @@ def history_record(sample):
 _HISTORY_CALLS_V1=('route','ifconfig','netstat','ping','ipfw')
 
 
+_HISTORY_PROBES_V1=('probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed')
+
+
+def _valid_probe_vector(v):
+    if type(v) is not list or len(v)!=4:
+        return False
+    attempts,missing,variation,allowed=v
+    return (type(attempts) is int and 3<=attempts<=360 and attempts%3==0 and
+            type(missing) in (float,int) and 0<=missing<=100 and
+            (variation is None or (type(variation) in (float,int) and 0<=variation<=60000)) and
+            type(allowed) is bool)
+
+
 def append_history(state, sample):
     """Best effort, single supervised writer, at most two 512 KiB segments."""
     state=Path(state)
@@ -2525,6 +2538,12 @@ def append_history(state, sample):
                 0<=calls[k]<=ISOLATED_COUNTER_MAX for k in _HISTORY_CALLS_V1)):
         projected['calls_v1']=[calls[k] for k in _HISTORY_CALLS_V1]
         del projected['subprocess_calls_total']
+    probes=projected.get('probe_stats')
+    if type(probes) is dict and probes.keys()==set(_HISTORY_PROBES_V1):
+        packed=[probes[k] for k in _HISTORY_PROBES_V1]
+        if _valid_probe_vector(packed):
+            projected['probes_v1']=packed
+            del projected['probe_stats']
     data=(_history_encode(projected)+'\n').encode()
     if len(data)>4096:
         raise ValueError('History record too large')
@@ -2618,6 +2637,11 @@ def read_history(state, limit):
                     row=decode(line.decode(json.detect_encoding(line),'surrogatepass'))
                     ts=row.get('updated_at') if type(row) is dict else None
                     if type(ts) in (int,float) and 0<=ts<=2**53 and math.isfinite(ts):
+                        if 'probes_v1' in row:
+                            packed=row.pop('probes_v1')
+                            if 'probe_stats' in row or not _valid_probe_vector(packed):
+                                continue
+                            row['probe_stats']=dict(zip(_HISTORY_PROBES_V1,packed))
                         if 'calls_v1' in row:
                             packed=row.pop('calls_v1')
                             if ('subprocess_calls_total' in row or type(packed) is not list or

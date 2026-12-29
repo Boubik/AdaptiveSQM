@@ -648,7 +648,7 @@ class Collector:
                     carry=adapter.load_streak
             adapter.load_streak=0
         renew=0
-        mixed_follow=False
+        fresh=mixed_follow=False
         # A tentative quiet counter may have completed an indexed CLI
         # sandwich just as traffic rose. Consume its pending WAN check
         # here, before BOTH fresh transition boundaries. Never promote
@@ -773,7 +773,10 @@ class Collector:
             elif (self.periodic_cli is True and self.verified_counters is None and
                     ((renew>=24 and adapter.window.long_window) or
                      (follow and native_boundary and fast_entry and previous_bracketed and
-                      adapter.window is not None and adapter.window.mixed_matches==3 and
+                      adapter.window is not None and (adapter.window.mixed_matches==3 or
+                      (adapter.window.mixed_matches==2 and fresh and
+                       adapter.counter.last_parity_at is not None and
+                       8<=start-adapter.counter.last_parity_at<=12)) and
                       adapter.anchored_shaper() and adapter.echo is not None and
                       adapter.local==adapter.ip)) and
                     adapter.bounded_routes() is True and adapter.native_address and

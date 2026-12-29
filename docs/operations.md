@@ -656,6 +656,16 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc34 quiet checks and probe history
+
+The quiet route path may defer the 27-second reference to 30 seconds only on a warmed, lightly used mixed window with aligned comparison timestamps. Native lookups continue. A second mixed epoch can schedule an indexed counter reference between direct reads. Index changes and exit faults still invalidate evidence. No new write authority or changes to recovery policy.
+
+Run `python3 -B scripts/virtual_flow_cost.py --edge-matrix` on RC33 and RC34. Across 29 simulated patterns of 450 cycles, route commands went from 3702 to 3687, modeled netstat calls from 3030 to 3027 and ipfw triplets from 1253 to 1249. Two patterns each needed one more netstat call. Both runs emitted 12436 frames without fallback. These counts do not estimate appliance CPU or disk I/O.
+
+Recent JSONL records can carry `probes_v1` in attempts, no-reply percent, RTT variation and increase-allowed order. RC34 also reads named records. Older readers may omit probe statistics for packed records after downgrade. Live probe stats and archive formats stay unchanged. A synthetic 720-row sample with all four fields saved 56160 bytes. Actual savings depend on field availability. Cumulative command durations are rounded only for publication.
+
+Long chart lines omit redundant interior vertices at equal values. Gaps remain separate and selection uses the original samples. Check live behavior, graph navigation, fallback recovery and command rates on FreeBSD before promotion.
+
 ### 1.21.0-rc33 measurement and history costs
 
 A third matched mixed reference can cover a second burst through age 21.5 s, with exit strictly before 22 s for reuse beyond the previous limits. Each extended check requires six remaining reads, fewer than 18 route entries and a CLI route comparison at least as recent as the topology and less than ten seconds old. No reuse resets either budget. A full reference is still compulsory at the underlying 25 s mixed expiry. Both native topology observations, interface identity and the independent write checks remain mandatory. Only warm continuous paired windows with at least eight intervening reads may use the full ten-second counter budget. The endpoint still enforces the ten-read and elapsed limits.

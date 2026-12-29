@@ -415,10 +415,13 @@ $(function () {
         if(points.length){start=Math.max(start,Math.min(points[0].updated_at,end-60));}
         function x(t) { return 58+(t-start)/(end-start)*640; }
         var ymax = 1, seen = false;
-        series.forEach(function (line) {
-            points.forEach(function (r) {
+        // Evaluate each series once. Discard these arrays after rendering,
+        // keeping original rows for exact keyboard and pointer inspection.
+        var values=series.map(function (line) {
+            return points.map(function (r) {
                 var v=line.get(r);
                 if (numeric(v) && v>=0) { ymax=Math.max(ymax,v); seen=true; }
+                return v;
             });
         });
         if (!seen) {
@@ -438,23 +441,31 @@ $(function () {
             svg.appendChild(svgElement("line",{x1:58,x2:698,y1:h,y2:h,stroke:"currentColor","stroke-opacity":"0.18"}));
             svg.appendChild(svgElement("text",{x:50,y:h+4,"text-anchor":"end",fill:"currentColor","font-size":11},fmt(ymax*fraction)));
         });
-        series.forEach(function (line) {
-            // A single SVG path can draw all dense markers. Preserve
-            // isolated points and breaks without a DOM node per sample.
+        var coords=points.map(function(r){return x(r.updated_at).toFixed(2);});
+        series.forEach(function (line,index) {
             var prev=null, segments=[], dots=[], dense=points.length>64;
-            points.forEach(function (r) {
-                var v=line.get(r);
+            // Collapse only horizontal runs with exactly equal values.
+            // Keep each endpoint, both sides of every gap and every spike.
+            var lastValue=null,flat=false;
+            points.forEach(function (r,i) {
+                var v=values[index][i];
                 if (!numeric(v) || v<0 || r.updated_at<start || r.updated_at>end) { prev=null; return; }
                 var connected=prev && adjacentWindow(prev,r);
-                // One path per series rather than hundreds of SVG line nodes.
-                // Start a new subpath across missing/unknown intervals.
-                var xy=x(r.updated_at).toFixed(2)+" "+y(v).toFixed(2);
-                segments.push((connected?"L":"M")+xy);
-                if(dense){
-                    dots.push("M"+xy+"h0");
+                var xy=coords[i]+" "+y(v).toFixed(2);
+                var repeat=dense && connected && v===lastValue;
+                if(repeat && flat){
+                    segments[segments.length-1]="L"+xy;
+                    dots[dots.length-1]="M"+xy+"h0";
                 }else{
-                    dots.push(svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color}));
+                    segments.push((connected?"L":"M")+xy);
+                    if(dense){
+                        dots.push("M"+xy+"h0");
+                    }else{
+                        dots.push(svgElement("circle",{cx:x(r.updated_at),cy:y(v),r:2.4,fill:line.color}));
+                    }
                 }
+                flat=repeat;
+                lastValue=v;
                 prev=r;
             });
             if(segments.length){svg.appendChild(svgElement("path",{d:segments.join(" "),fill:"none",stroke:line.color,"stroke-width":2}));}

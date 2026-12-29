@@ -154,7 +154,7 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
         ++empty;
         for (unsigned k = 0; k < 3 && reads < 96 && out[1] < 3; ++k) {
             unsigned i = (base+k)%3;
-            if (!(slots[i].revents & POLLIN))
+            if (rtt[i] >= 0 || !(slots[i].revents & POLLIN))
                 continue;
             cursor = (i+1)%3;
             ssize_t n = recv(fds[i],packet,sizeof(packet),MSG_DONTWAIT);
@@ -173,7 +173,11 @@ asqm_echo_run_v1(const int fds[3], const unsigned char scope[16],
             last = now;
             ++reads;
             empty = 0;
-            if (rtt[i] < 0 && echo_matches(packet,(size_t)n,scope,scope+4+4*i,wire+192+64*i)) {
+            if (echo_matches(packet,(size_t)n,scope,scope+4+4*i,wire+192+64*i)) {
+                /* A completed target cannot add quorum twice. Stop
+                 * requesting data for it, but retain the fd for error
+                 * reporting. The next round starts with a fresh challenge. */
+                slots[i].events = 0;
                 rtt[i] = now-sent[i];
                 ++out[1];
             }

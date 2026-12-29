@@ -14,6 +14,25 @@ def sample(ts=1):
         subprocess_calls_total={'ipfw':12},secret='not stored')
 
 class HistoryTests(unittest.TestCase):
+    def test_packed_probe_history_round_trip_and_aliases(self):
+        with tempfile.TemporaryDirectory() as state:
+            path=Path(state)/'history.jsonl'
+            probe=dict(probe_attempts=360,probe_no_reply_pct=0.,rtt_variation_ms=None,increase_allowed=False)
+            sqm.append_history(state,dict(sample(1),probe_stats=probe))
+            raw=json.loads(path.read_text())
+            self.assertEqual(raw['probes_v1'],[360,0.,None,False])
+            self.assertNotIn('probe_stats',raw)
+            with path.open('a') as f:
+                for bad in ([2,0,None,True],[363,0,2,True],[3,101,0,False],[3,False,1,False],
+                            [6,0,-1,True],[3,0,None,1],None,{},[3,0,0,False,0]):
+                    f.write(json.dumps(dict(raw,probes_v1=bad))+'\n')
+                f.write(json.dumps(dict(raw,probe_stats=probe))+'\n')
+                f.write(json.dumps(dict(sample(2),probe_stats=probe))+'\n')
+            rows=sqm.read_history(state,20)
+            self.assertEqual([r['updated_at'] for r in rows],[1,2])
+            self.assertEqual([r['probe_stats'] for r in rows],[probe,probe])
+
+
     def test_compact_calls_mixed_segments_and_bad_vectors(self):
         calls=dict(ipfw=5,route=1,netstat=3,ping=4,ifconfig=2)
         with tempfile.TemporaryDirectory() as state:
