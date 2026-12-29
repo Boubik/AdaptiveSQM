@@ -137,6 +137,18 @@ def sample_projection(row,now):
             rule_snapshot_wall_ms=round(fast['rule_wall_us']/1000,3),
             counter_and_route_wall_ms=round(fast['counter_wall_us']/1000,3),
             note='Cumulative load-path wall time, including failed attempts and command waits.')
+        reads=fast['rule_reads']
+        costs=result['load_costs']
+        costs['reference_share_percent']=round(100*fast['rule_checks']/reads,3) if reads else None
+        # Both cost counters include failed attempts. Normalize by all
+        # controller samples, never label the result as successful-call time.
+        samples=result.get('samples_total')
+        if samples:
+            costs['rule_wall_us_per_sample']=round(fast['rule_wall_us']/samples,3)
+            costs['counter_route_wall_us_per_sample']=round(fast['counter_wall_us']/samples,3)
+            if 'route_entries' in fast:
+                costs['adapter_cpu_us_per_sample']={
+                    k:round(fast[k+'_cpu_us']/samples,3) for k in ('route','shaper','echo')}
         if 'long_rule_checks' in fast:
             result['load_costs']['long_rule_checks']=fast['long_rule_checks']
         if 'shaper_fast_reads' in fast:

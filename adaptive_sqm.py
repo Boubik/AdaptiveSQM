@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc9: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc10: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc9"
+VERSION = "1.22.0-rc10"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3366,6 +3366,8 @@ _COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
 _COMMAND_VALUES=itemgetter(*_COMMAND_V1)
 _WRITES_V1=('sample','operating_resume','recovery_rollback')
 _WRITE_VALUES=itemgetter(*_WRITES_V1)
+_PROGRESS_V1=('samples_total','writes_total','independently_confirmed_gains')
+_PROGRESS_VALUES=itemgetter(*_PROGRESS_V1)
 _USAGE_V1=('worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds')
 _USAGE_VALUES=itemgetter(*_USAGE_V1)
 _LATENCY_V1=('excess_rtt_ms','raw_excess_rtt_ms','baseline_ready','probe_quorum','probe_replies')
@@ -3400,6 +3402,14 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        if 'progress_v1' not in row:
+            try:
+                packed['progress_v1']=list(_PROGRESS_VALUES(row))
+            except KeyError:
+                pass
+            else:
+                for key in _PROGRESS_V1:
+                    del packed[key]
         if 'latency_v1' not in row:
             try:
                 packed['latency_v1']=list(_LATENCY_VALUES(row))
@@ -3436,7 +3446,7 @@ def pack_command_costs(row):
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or
+        if type(row) is dict and ('signals_v1' in row or 'progress_v1' in row or 'totals_v1' in row or
                 'usage_v1' in row or 'advice_v1' in row or 'latency_v1' in row):
             return None
         return row
@@ -3452,6 +3462,12 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'progress_v1' in row:
+        progress=result.pop('progress_v1')
+        if ('signals_v1' not in row or type(progress) is not list or len(progress)!=3
+                or any(k in row for k in _PROGRESS_V1)):
+            return None
+        result.update(zip(_PROGRESS_V1,progress))
     if 'latency_v1' in row:
         latency=result.pop('latency_v1')
         if ('signals_v1' not in row or type(latency) is not list or len(latency)!=5

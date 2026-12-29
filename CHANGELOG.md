@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc10 — development candidate
+
+- Reduce 64 Dummynet flow headers in four ordered quarters. Exercise uneven flow distributions and refuse corrupt final lengths without publishing either rate.
+- Bound duplicate XML identity field handling, bypass regex work for a single membership and keep the same membership checks for lists.
+- Store probe loss counts in a bounded byte array and group three cumulative counters in private snapshots. Reject colliding representations and preserve legacy reads.
+- Report CLI reference share and adapter CPU and elapsed costs per controller sample. Include a separate private counter byte delta in publication replay.
+
 ## 1.22.0-rc9 — development candidate
 
 - Permit a scheduled slow-load renewal after twelve uninterrupted exits with four route matches and an independently renewed shaper pair. Test interface drift as well as both shaper edges.

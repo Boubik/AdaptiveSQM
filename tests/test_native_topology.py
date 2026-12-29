@@ -248,7 +248,7 @@ class TopologyTests(unittest.TestCase):
                 combined(dump(3,a+tail+b),dump(2,[fs(100,10)]+tail+[fs(200,20)]),0)
                 combined(dump(3,a+tail+[link(20),sch(20,name=b'X'*16),children(200)]),loaded,-1)
                 combined(busy,dump(2,[fs(100,10)]+tail+[fs(200,30)]),-1)
-            for pos in (*range(98),255,1023,2047,8191,8192,8193,29999):
+            for pos in (*range(130),255,1023,2047,*range(8192,8256),29999):
                 prefix=[flow]*pos
                 combined(dump(3,a+prefix+b),loaded,0)
                 for bad in (record(8,bytes(7)),record(8,bytes(9)),record(129,bytes(8))):

@@ -238,8 +238,11 @@ def configured_ids(data):
 
 
 def _identity_text(item,key,error):
-    node=item.find(key)
-    if node is None or len(node) or len(item.findall(key))!=1 or not node.text:
+    # One direct-child scan. Do not materialise a list of duplicate
+    # identity fields from a malformed configuration.
+    nodes=item.iterfind(key)
+    node=next(nodes,None)
+    if node is None or len(node) or not node.text or next(nodes,None) is not None:
         raise IdentitySourceError(error)
     return node.text.strip()
 
@@ -272,8 +275,18 @@ def configured_ids_tree(root):
                 for member in item.iterfind('member'):
                     if len(member):
                         raise IdentitySourceError('configured_membership_invalid')
+                    # OPNsense also emits one member per element. Do not
+                    # allocate a regex iterator for a plain decimal ID.
+                    text=member.text
+                    if not text:
+                        continue
+                    if ',' not in text:
+                        value=text.strip()
+                        if value:
+                            used.add(_configured_number(value,'configured_membership_invalid'))
+                        continue
                     # Preserve empty fields without materialising a token list.
-                    for token in re.finditer('[^,]+',member.text or ''):
+                    for token in re.finditer('[^,]+',text):
                         value=token.group().strip()
                         if value:
                             used.add(_configured_number(value,'configured_membership_invalid'))

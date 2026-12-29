@@ -122,46 +122,29 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             *offset=len;
             return 0;
         }
-        /* Long runs: compare two cache-friendly groups per iteration.
-         * All 64 strides fit. Preserve the first mismatching half for
-         * exact boundary decoding, even if a later stride looks valid. */
+        /* Dense accounting runs. Test all 64 strides before advancing.
+         * Retain only the four quarter masks. A mixed block resumes
+         * at the first uncertain quarter with at most 15 good flows. */
         while (len-off>=64*stride) {
             const unsigned char *p=buf+off;
             if (p[offsetof(struct dn_id,type)]!=DN_FLOW) {
                 *offset=off;
                 return 0;
             }
-            /* Keep the left eighth of each quarter. At a scheduler
-             * boundary locate the first bad eighth without rereading
-             * any eight-header group. Ignore subtype/id as before. */
-            uint32_t a0=flow_diff8(p,expected);
-            uint32_t b0=flow_diff8(p+16*stride,expected);
-            uint32_t c0=flow_diff8(p+32*stride,expected);
-            uint32_t d0=flow_diff8(p+48*stride,expected);
-            uint32_t a=a0|flow_diff8(p+8*stride,expected);
-            uint32_t b=b0|flow_diff8(p+24*stride,expected);
-            uint32_t c=c0|flow_diff8(p+40*stride,expected);
-            uint32_t d=d0|flow_diff8(p+56*stride,expected);
+            uint32_t a=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected);
+            uint32_t b=flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
+            uint32_t c=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected);
+            uint32_t d=flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
             if ((a|b|c|d)&mask) {
                 if (!((a|b)&mask)) {
                     off+=32*stride;
                     a=c;
-                    a0=c0;
-                    b0=d0;
                 }
-                if (!(a&mask)) {
+                if (!(a&mask))
                     off+=16*stride;
-                    a0=b0;
-                }
-                if (!(a0&mask))
-                    off+=8*stride;
-                goto tail4;
+                goto tail8;
             }
             off+=64*stride;
-            if (off==len) {
-                *offset=off;
-                return 0;
-            }
         }
         /* High occupancy. Four independent reductions allow overlapping
          * header reads. Consume only whole validated groups. The smaller
@@ -227,6 +210,7 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 return 0;
             }
         }
+tail8:
         /* At a group boundary, only consume a complete matching prefix.
          * Leave the first different type to the enclosing parser. */
         if (len-off>=8*stride) {

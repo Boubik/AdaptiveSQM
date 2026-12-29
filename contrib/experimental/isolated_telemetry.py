@@ -41,7 +41,8 @@ class PublicationProbeWindow:
     def __init__(self):
         # Store only a missing count per observation and the most recent
         # triplet. Edges share immutable numbers with the sorted multiset.
-        self._rows=deque()
+        # One byte per loss count. Cap length at 120 before append.
+        self._rows=bytearray()
         self._edges=deque()
         self._last=None
         self._ordered=[]
@@ -74,7 +75,7 @@ class PublicationProbeWindow:
         edge=self.differences(self._last,row) if self._last is not None else None
         expired=None
         if len(self._rows)==120:
-            self._missing-=self._rows.popleft()
+            self._missing-=self._rows.pop(0)
             expired=self._edges.popleft()
         if edge is not None:
             self._edges.append(edge)

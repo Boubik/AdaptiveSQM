@@ -35,7 +35,7 @@ def selection_cost():
         return median_us(read,3000)
 
 
-def decode_cost():
+def decode_cost(*,pressure=False):
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'fixture.so'
         subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
@@ -46,6 +46,29 @@ def decode_cost():
         fn.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,
                      c.POINTER(c.c_uint32),c.POINTER(c.c_uint32),c.POINTER(c.c_uint64)]
         result={}
+        if pressure:
+            # Mirror the two selected queues in each inventory. Keep
+            # counts uneven to put the second header off the batch edge.
+            flow=record(8,bytes(8))
+            rates=(c.c_uint64*2)()
+            ids=(c.c_uint32*2)(10,20)
+            children_ids=(c.c_uint32*2)(100,200)
+            for down,up in ((32,32),(128,128),(2048,2048),(8192,8192),(30000,30000),
+                            (32767,1),(1,32767),(29999,30001)):
+                left,right=[flow]*down,[flow]*up
+                sch=dump(3,group(10,100)+left+group(20,200,30000000)+right)
+                queues=dump(2,[fs(100,10)]+left+[fs(200,20)]+right)
+                args=(sch,len(sch),queues,len(queues),ids,children_ids,rates)
+                if fn(*args)!=0 or list(rates)!=[155000000,30000000]:
+                    raise ValueError('Dense topology decoded incorrectly')
+                result[f'{down}/{up}']=dict(records=2*(down+up),
+                    cpu_us=median_us(lambda:fn(*args),1200))
+                # Wrong last length must leave both output words intact.
+                rates[:]=[101,202]
+                bad=queues[:-len(flow)]+record(8,bytes(7))+bytes(1)
+                if fn(sch,len(sch),bad,len(bad),ids,children_ids,rates)==0 or list(rates)!=[101,202]:
+                    raise ValueError('Partial topology publication')
+            return result
         for size in (0,1,2,3,4,7,12,31,32,33,2048,8192,30000):
             run=[record(8,bytes(8))]*size
             sch=dump(3,group(10,100)+run+group(20,200,30000000)+run)
@@ -321,6 +344,10 @@ def edge_matrix():
 
 
 if __name__=='__main__':
+    if sys.argv[1:]==['--pressure']:
+        print(json.dumps(dict(mode='offline',flows_per_inventory=decode_cost(pressure=True),
+            note='Synthetic C layout, median process CPU including ctypes. No kernel or socket I/O.')))
+        sys.exit(0)
     if sys.argv[1:]==['--load-matrix']:
         print(json.dumps(load_matrix()))
         sys.exit(0)

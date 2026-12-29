@@ -1017,6 +1017,25 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_private_progress_compact_legacy_and_conflict(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        self.assertEqual(row['progress_v1'],[1,0,0])
+        named=sqm.expand_command_costs(row)
+        self.assertEqual(sqm.pack_command_costs(named),row)
+        self.assertEqual(sqm.expand_command_costs(named),named)
+        for key in sqm._PROGRESS_V1:
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:named[key]})))
+        for key in ('commands_v1','signals_v1'):
+            self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
+        for invalid in (None,[],[1,0],[1,0,0,0],[True,0,0],[0,0,0],[1,0,1],[1,-1,0]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,progress_v1=invalid)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+1))
+
     def test_private_latency_group_keeps_nullable_rtt_and_checks_quorum(self):
         self.publisher.metrics_interval=2
         self.clock=2.

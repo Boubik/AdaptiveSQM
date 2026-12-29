@@ -525,6 +525,16 @@ class TrialReportTests(unittest.TestCase):
         for bad in (dict(burst,rule_reads=31),dict(burst,rule_checks=1),dict(burst,shaper_fast_reads=0)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         costs=trial.sample_projection(dict(native_light=new),0)['load_costs']
+        self.assertEqual(costs['reference_share_percent'],50)
+        self.assertNotIn('adapter_cpu_us_per_sample',costs)
+        for missing in (0,True,None,-1):
+            empty=trial.sample_projection(dict(native_light=old,samples_total=missing),0)['load_costs']
+            self.assertIsNone(empty['reference_share_percent'])
+            self.assertNotIn('rule_wall_us_per_sample',empty)
+        measured=trial.sample_projection(dict(native_light=new,samples_total=10),0)['load_costs']
+        self.assertEqual(measured['adapter_cpu_us_per_sample'],dict(route=120.,shaper=80.,echo=30.))
+        self.assertEqual(measured['rule_wall_us_per_sample'],3.)
+        self.assertEqual(measured['counter_route_wall_us_per_sample'],4.5)
         self.assertEqual(costs['broker_thread_cpu_ms'],dict(route=1.2,shaper=.8,echo=.3))
         for bad in (dict(new,route_entries=3),dict(new,route_cpu_us=True),dict(new,route_entry_checks=2)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))

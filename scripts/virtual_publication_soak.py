@@ -22,10 +22,10 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
     peak_table=peak_expanded=0
     hourly=[]
     peak_pending=0
-    saved=command_saved=signal_saved=total_saved=usage_saved=advice_saved=latency_saved=0
+    progress_saved=saved=command_saved=signal_saved=total_saved=usage_saved=advice_saved=latency_saved=0
     payload={'heartbeat':0,'isolated-metrics.json':0}
     def sink(state,name,value,*,refresh=False):
-        nonlocal saved,command_saved,signal_saved,total_saved,usage_saved,advice_saved,latency_saved
+        nonlocal progress_saved,saved,command_saved,signal_saved,total_saved,usage_saved,advice_saved,latency_saved
         # Model the supported private-fd path with unchanged session bytes.
         if refresh and name=='heartbeat' and payload[name]:
             return True
@@ -34,6 +34,11 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
             named=sqm.expand_command_costs(metrics)
             if named is None or sqm.pack_command_costs(named)!=metrics:
                 raise ValueError('Command costs round trip failed')
+            if 'progress_v1' in metrics:
+                packed_size=len(json.dumps(metrics,separators=(',',':')))
+                metrics=dict(metrics,**{k:named[k] for k in sqm._PROGRESS_V1})
+                del metrics['progress_v1']
+                progress_saved+=len(json.dumps(metrics,separators=(',',':')))-packed_size
             if 'latency_v1' in metrics:
                 packed_size=len(json.dumps(metrics,separators=(',',':')))
                 metrics=dict(metrics,**{k:named[k] for k in sqm._LATENCY_V1})
@@ -148,7 +153,7 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
         pub.finish()
         if pub.projector.sequence!=sequence or minutes!=archived or pub.paused or sequence!=hours*(3060 if stress else 2340 if bursts else 3510):
             raise ValueError('Incomplete publication replay')
-        return dict(mode='offline_publisher',latency_key_bytes_saved=latency_saved,advice_key_bytes_saved=advice_saved,usage_key_bytes_saved=usage_saved,total_key_bytes_saved=total_saved,signal_key_bytes_saved=signal_saved,command_key_bytes_saved=command_saved,publication_key_bytes_saved=saved,hours=hours,samples=sequence,simulated_pauses=interruptions,
+        return dict(mode='offline_publisher',progress_key_bytes_saved=progress_saved,latency_key_bytes_saved=latency_saved,advice_key_bytes_saved=advice_saved,usage_key_bytes_saved=usage_saved,total_key_bytes_saved=total_saved,signal_key_bytes_saved=signal_saved,command_key_bytes_saved=command_saved,publication_key_bytes_saved=saved,hours=hours,samples=sequence,simulated_pauses=interruptions,
                     simulated_recoveries=pub.light_stats.get('recoveries',0),simulated_json_bytes=payload,archive_batches=batches,
                     pending_container_bytes=peak_table,equivalent_dict_bytes=peak_expanded,
                     process_maxrss_hourly=hourly,

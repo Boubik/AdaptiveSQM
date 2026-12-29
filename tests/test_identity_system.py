@@ -90,6 +90,16 @@ class SystemIdentityTests(unittest.TestCase):
         doc=b'<opnsense><system><group><name>g</name><gid>4</gid><member>'+b' 5,,'*10000+b'00006</member></group></system></opnsense>'
         self.assertEqual(s.configured_ids(doc),{4,5,6})
 
+    def test_single_member_and_dense_duplicate_fields(self):
+        def read(fields):
+            return s.configured_ids(('<opnsense><system><group><name>staff</name><gid>42</gid>'+
+                                     fields+'</group></system></opnsense>').encode())
+        self.assertEqual(read('<member> 07 </member><member/><member> </member><member>1,3</member>'),{1,3,7,42})
+        for fields in ('<name>staff</name>'*10000,'<gid>42</gid>'*10000,
+                       '<member>4294967295</member>','<member>+7</member>','<member>٧</member>'):
+            with self.assertRaises(s.IdentitySourceError):
+                read(fields)
+
     def test_large_reconciliation_keeps_aliases_and_membership_order(self):
         users=[('u'+str(i),i) for i in range(70)]
         groups=[('staff',1,['a','b'])]

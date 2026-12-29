@@ -656,6 +656,34 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc10 high occupancy and publication
+
+Run these simulations on a development checkout. Neither requires live firewall access.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --pressure
+python3 -B scripts/virtual_probe_publication.py
+python3 -B scripts/virtual_publication_soak.py --backoff --advice --hours 72
+```
+
+Pressure cases list download/upload counts for each of the two synthetic
+inventories. CPU includes the Python call and excludes kernel I/O. Compare
+like compilers and layouts. Each case also corrupts the final queue flow
+and checks both output sentinels. Failed or ambiguous reads cannot replace
+a validated snapshot. CLI checks and writer authorization are unchanged.
+
+Use a matching reporter with the installed version. Private progress_v1
+stores sample count, write count and independent gains in that order.
+Named snapshots remain readable. Serialized byte savings exclude logs,
+filesystem overhead and device amplification. History and public keys are
+unchanged. The reference share in load_costs is rule_checks / rule_reads
+as a percentage and is null without reads. Adapter CPU and wall times per
+sample include failed attempts and use all session samples as denominator.
+They are omitted without a usable denominator. Wait times can overlap.
+
+Keep RC40 running separately. Before switching versions, validate native
+parity and stopped-service acceptance on the target FreeBSD build.
+
 ### 1.22.0-rc9 sustained load and supervisor status
 
 The scheduled long-window threshold is now 12 successful exits with four
