@@ -1097,6 +1097,13 @@ class WarmLoadTests(unittest.TestCase):
                 self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(128,2,1))
                 self.assertEqual(row['paired'],1)
 
+    def test_slow_paired_renewal_discards_mismatches(self):
+        from virtual_flow_cost import periodic
+        for fault in ('warm_entry','warm_exit','warm_index'):
+            row=periodic(130,step_ms=1900,fault=fault)
+            self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(128,2,1))
+            self.assertEqual(row['paired'],1)
+
     def test_first_expiry_keeps_both_checks(self):
         from virtual_flow_cost import periodic
         row=periodic(260,step_ms=1100)

@@ -290,6 +290,10 @@ def fallback_summary(events):
                 transport_phases=phases,timing=timing,unmatched_recoveries=unmatched,
                 transport_phase_timing={k:intervals(phase_durations.get(k,[]),n)
                                         for k,n in phases.items()},
+                # Only unmatched starts since the last visible boundary.
+                # This log tail cannot establish the current adapter state.
+                pending_in_tail={k:v.isoformat() if v is not None else None
+                                 for k,v in pending.items()},
                 repeated=sorted(k for k,n in reasons.items() if n>=2),
                 scope='Bounded log tail. Same-reason event pairs between observed session boundaries. Intervals may overlap. No CPU attribution.')
 

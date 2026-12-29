@@ -231,6 +231,16 @@ class EchoTests(unittest.TestCase):
             for bad in (None,bytes(169),bytearray(170)):
                 with self.assertRaises(ValueError):
                     codec.triplet(bad,0)
+            # Every payload lane, both byte orders and maximum carries.
+            for k in range(56):
+                seed=bytearray([255]*170)
+                for i in range(3):
+                    seed[2+i*56+k]=i
+                wire=codec.triplet(bytes(seed),65535).raw
+                for i in range(3):
+                    request=echo.echo_request(65535,65535,bytes(seed[2+i*56:58+i*56]))
+                    self.assertEqual(wire[i*64:i*64+64],request)
+                    self.assertEqual(echo.checksum(wire[192+i*64:256+i*64]),0)
             for seq in (0,1,255,256,65535):
                 for seed in (bytes(range(170)),bytes(170),bytes([255])*170):
                     items=echo._TRIPLET.unpack(codec.triplet(seed,seq))

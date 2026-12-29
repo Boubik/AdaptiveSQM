@@ -890,6 +890,10 @@ class TrialReportTests(unittest.TestCase):
         out=trial.fallback_summary([row,dict(row,transport_kind='network',transport_phase='probe'),
             dict(row,outcome='recovered'),dict(row,reason='private')])
         self.assertEqual(out['repeated'],['transport'])
+        self.assertEqual(out['pending_in_tail'],{})
+        self.assertEqual(trial.fallback_summary([row])['pending_in_tail'],{'transport':row['ts']})
+        self.assertEqual(trial.fallback_summary([row,row])['pending_in_tail'],{'transport':None})
+        self.assertEqual(trial.fallback_summary([row,dict(event='supervisor_finished')])['pending_in_tail'],{})
         self.assertIsNone(out['timing']['transport']['total_seconds'])
         end=dict(row,outcome='recovered',ts='2026-12-27T18:00:49+00:00')
         stats=trial.fallback_summary([row,end,row,dict(event='isolated_rate_bounds'),end,row])

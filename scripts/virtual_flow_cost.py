@@ -216,7 +216,7 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                 drift=ValueError('renewal drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='dip_pair_exit' else drift)
             if (fault in ('warm_entry','warm_exit','warm_index') and
-                    16<=(kw.get('renew_streak') or 0)<22 and not kw.get('paired_exit')):
+                    15<=(kw.get('renew_streak') or 0)<22 and not kw.get('paired_exit')):
                 if fault=='warm_index':
                     link.index=8
                 else:
@@ -275,7 +275,7 @@ def load_matrix():
         rows.append(dict(step_ms=step,**r))
     totals={k:sum(r[k] for r in rows) for k in
             ('frames','cli_triplets','modeled_netstat','modeled_ifconfig','route_commands')}
-    if (totals['cli_triplets']>669 or totals['modeled_netstat']>1293 or
+    if (totals['cli_triplets']>668 or totals['modeled_netstat']>1267 or
             totals['route_commands']>2106 or rows[0]['modeled_netstat']>66):
         raise ValueError('Load command budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,totals=totals)
@@ -301,7 +301,7 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2961 or totals['cli_triplets']>1245 or
+            totals['route_commands']>3672 or totals['modeled_netstat']>2960 or totals['cli_triplets']>1245 or
             by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,

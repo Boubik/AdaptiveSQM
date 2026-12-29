@@ -1005,6 +1005,25 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_usage_snapshot_preserves_null_and_rejects_conflicts(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        self.assertEqual(row['usage_v1'][2],1)
+        for key in sqm._USAGE_V1:
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:None})))
+        for key in ('commands_v1','signals_v1'):
+            self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
+        for invalid in (None,[],[1,2],[1,2,1,4],[1,2,True],[1,2,2],[1,-1,1],[False,0,1]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,usage_v1=invalid)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+        legacy=sqm.expand_command_costs(dict(row,usage_v1=[None,None,1]))
+        self.assertIsNone(legacy['worker_cpu_seconds'])
+        self.assertEqual(sqm.pack_command_costs(legacy),dict(row,usage_v1=[None,None,1]))
+
     def test_compact_totals_never_override_named_evidence(self):
         self.publisher.metrics_interval=2
         self.clock=2.

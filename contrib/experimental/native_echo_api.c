@@ -35,9 +35,23 @@ echo_encode(const unsigned char *seed, uint16_t seq, unsigned char *out,
         req[6] = (unsigned char)(seq >> 8);
         req[7] = (unsigned char)seq;
         memcpy(req + 8, seed + 2 + i * 56, 56);
-        uint32_t sum = base;
-        for (unsigned k = 8; k < 64; k += 2)
-            sum += ((uint32_t)req[k] << 8) + req[k + 1];
+        /* Seven unaligned loads. Sum alternating bytes in four lanes,
+         * each bounded by 7*255. Reducing the lanes cannot exceed 7140.
+         * Use the host order of the first byte to place the high sum. */
+        const uint64_t mask = UINT64_C(0x00ff00ff00ff00ff);
+        uint64_t even = 0, odd = 0;
+        for (unsigned k = 8; k < 64; k += 8) {
+            uint64_t word;
+            memcpy(&word, req+k, sizeof(word));
+            even += word & mask;
+            odd += (word >> 8) & mask;
+        }
+        const uint64_t lanes = UINT64_C(0x0001000100010001);
+        uint32_t a = (uint32_t)((even * lanes) >> 48);
+        uint32_t b = (uint32_t)((odd * lanes) >> 48);
+        const uint16_t one = 1;
+        uint32_t sum = base + (*(const unsigned char *)&one ?
+            (a << 8) + b : (b << 8) + a);
         echo_sum(req + 2, sum + 0x0800u);
         echo_sum(checks + 2*i, sum);
     }

@@ -773,9 +773,10 @@ class Light:
                 if warm and 0<=age<(30 if aligned else 27):
                     budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
                     if aligned and self.window.left>0 and self.window.paired_credit==1:
-                        # Only use the final half-second at near-1 Hz.
-                        # Slower polls renew early to keep route parity aligned.
-                        budget=10 if self.since_reference>=8 else 9.5
+                        # Keep the last half-second only near 1 Hz or in
+                        # the final two seconds before route renewal.
+                        # Never skip a due route or indexed comparison.
+                        budget=10 if self.since_reference>=8 or age>=28 else 9.5
                 elif continuous and 0<=age<15:
                     budget=9  # leave headroom before the endpoint deadline
                 elif continuous and 0<=age<25:
@@ -903,11 +904,13 @@ class Light:
             streak=renew_streak or self.load_streak
             # A scheduled CLI renewal can start the long tier earlier
             # after uninterrupted load. Never grant reads to an old epoch.
-            # Align with the fourth WAN comparison at 16 completed exits.
-            continuous=streak>=60 or (streak>=16 and self.native_address and
+            # At 15 exits the fourth comparison must already have
+            # succeeded. Only the scheduled pair may start this tier.
+            continuous=streak>=60 or (streak>=15 and self.native_address and
                     (renew_streak or self.window.long_window) and self.bounded_routes() is True)
+            extended=self.sparse and self.native_address and (streak>=16 or continuous)
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
-                                     extended=streak>=16 and self.sparse and self.native_address,
+                                     extended=extended,
                                      continuous=continuous,force_reference=bool(renew_streak) and not paired_exit)
             if self.recovery is not None and self.recovery.stage=='shaper':
                 self.sparse=True

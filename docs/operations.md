@@ -663,7 +663,8 @@ reporter for private snapshots. Before deployment repeat stopped acceptance,
 native parity and installation checks on FreeBSD.
 
 A scheduled renewal after 16 uninterrupted exits can bring the fourth
-independent WAN comparison forward. Only a matching CLI and native pair
+independent WAN comparison forward. With all four already verified,
+the scheduled pair is eligible at 15 exits. Only a matching CLI and native pair
 opens the extended shaper window. Both edges still read the live shaper.
 After 26 exits the warm fused path can align the indexed counter check
 with that window. The independent ten-second endpoint guard, forced checks,
@@ -673,22 +674,29 @@ Offline comparisons against rc4, with no appliance access:
 
 - Run python3 -B scripts/virtual_flow_cost.py --load-matrix for 15 sustained
   cases of 450 polls each, spaced 1000 to 2000 ms. Both supplied 6735 frames.
-  Modeled netstat fell from 1358 to 1293 and CLI shaper triplets from 674
-  to 669. Earlier WAN checks raised route commands from 2097 to 2106.
+  Modeled netstat fell from 1358 to 1267 and CLI shaper triplets from 674
+  to 668. Earlier WAN checks raised route commands from 2097 to 2106.
   At exactly 1000 ms, netstat fell from 67 to 66 and triplets stayed at 38.
-- The separate --edge-matrix gave 2961 versus 2967 counter calls, 1245
+- The separate --edge-matrix gave 2960 versus 2967 counter calls, 1245
   versus 1247 triplets and unchanged 3672 route commands. The matrices
   overlap and must be reported separately.
 - Run python3 -B scripts/virtual_publication_soak.py --hours 72 --compound.
   totals_v1 saves 1016064 JSON bytes across 12096 publications compared
-  with the same rows using named totals. Physical writes, log overhead,
+  with the same rows using named totals. usage_v1 saves another 737856
+  bytes for elapsed time, CPU time and sample interval, in that order.
+  Both require commands_v1 and signals_v1. Physical writes, log overhead,
   live CPU and storage endurance require appliance measurements.
 
 The private totals_v1 list contains sample, operating resume and recovery
 rollback write counts followed by cumulative down and up milli-Mbit/s sums.
-It requires commands_v1 and signals_v1. Readers reject duplicate named
+Readers reject duplicate named
 fields or malformed layouts before normal type and consistency checks.
 No publication interval, recovery record or durable archive format changes.
+
+Use the reporter from the exact installed commit. In fallback_history,
+pending_in_tail shows unmatched starts after the last visible session
+boundary. A null value means an ambiguous timestamp or repeated start.
+Consult current metrics for adapter state, since the log tail is bounded.
 
 ### 1.22.0-rc4 verified transitions
 

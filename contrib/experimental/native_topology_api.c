@@ -233,6 +233,12 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
             }
         }
 tail4:
+        /* A verified eight-flow prefix may stop exactly at the next
+         * scheduler. Do not fetch three more strides from its body. */
+        if (len-off>=sizeof(struct dn_id) && buf[off+offsetof(struct dn_id,type)]!=DN_FLOW) {
+            *offset=off;
+            return 0;
+        }
         if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
             off+=4*stride;
 tail2:

@@ -3286,6 +3286,8 @@ _PUB_SUP=('supervisor_atomic_bytes','supervisor_emit_bytes',
           'supervisor_inblock','supervisor_oublock')
 _PUB_SINKS=('metrics','heartbeat','recent','archive','other_atomic')
 _PUB_LAYOUTS={len(_PUB_BASE)+len(_PUB_SINKS)+n:_PUB_BASE+_PUB_SUP[:n] for n in (0,2,4)}
+_PUB_VALUES={keys:itemgetter(*keys) for keys in _PUB_LAYOUTS.values()}
+_SINK_VALUES=itemgetter(*_PUB_SINKS)
 
 
 def pack_publication(value):
@@ -3294,8 +3296,7 @@ def pack_publication(value):
     if keys is None or type(counts) is not dict or counts.keys()!=WRITE_BYTES.keys() or len(counts)!=len(_PUB_SINKS):
         return value
     try:
-        fields=[len(keys),*(value[k] for k in keys)]
-        fields.extend(counts[k] for k in _PUB_SINKS)
+        fields=[len(keys),*_PUB_VALUES[keys](value),*_SINK_VALUES(counts)]
     except KeyError:
         return value
     return {'io_v1':fields}
@@ -3341,6 +3342,8 @@ _COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
 _COMMAND_VALUES=itemgetter(*_COMMAND_V1)
 _WRITES_V1=('sample','operating_resume','recovery_rollback')
 _WRITE_VALUES=itemgetter(*_WRITES_V1)
+_USAGE_V1=('worker_elapsed_seconds','worker_cpu_seconds','snapshot_interval_seconds')
+_USAGE_VALUES=itemgetter(*_USAGE_V1)
 _PROBES_V1=('probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed')
 _PROBE_VALUES=itemgetter(*_PROBES_V1)
 _OBS_V1=('full_samples','idle_samples','last_full','low_demand_samples','last_low_demand')
@@ -3371,6 +3374,13 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        if 'usage_v1' not in row:
+            try:
+                packed['usage_v1']=list(_USAGE_VALUES(row))
+            except KeyError:
+                pass  # incomplete groups stay named
+            else:
+                del packed['worker_elapsed_seconds'],packed['worker_cpu_seconds'],packed['snapshot_interval_seconds']
         writes=row.get('rate_writes')
         totals=row.get('traffic_sample_sum_milli_mbps')
         if (type(writes) is dict and len(writes)==3 and type(totals) is list
@@ -3386,7 +3396,7 @@ def pack_command_costs(row):
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row) else row
+        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or 'usage_v1' in row) else row
     values=row['commands_v1']
     if (type(values) is not list or len(values)!=10 or
             'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
@@ -3399,6 +3409,12 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'usage_v1' in row:
+        usage=result.pop('usage_v1')
+        if ('signals_v1' not in row or type(usage) is not list or len(usage)!=3 or
+                any(k in row for k in _USAGE_V1)):
+            return None
+        result.update(zip(_USAGE_V1,usage,strict=True))
     if 'totals_v1' in row:
         totals=result.pop('totals_v1')
         if ('signals_v1' not in row or type(totals) is not list or len(totals)!=5 or

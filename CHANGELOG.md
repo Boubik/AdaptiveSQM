@@ -4,7 +4,9 @@
 
 - Pair the fourth WAN comparison with a scheduled shaper renewal from 16 sustained exits. Align indexed counter checks on confirmed long windows from 26 exits.
 - Check every ICMP reply byte with alignment-safe word loads. Exercise all 64 single-byte mutations before valid retries.
-- Compact rate attribution and traffic totals in disposable snapshots. Keep the existing named report and history formats.
+- Sum ICMP payload bytes in parallel with unaligned-safe loads. Stop at exact Dummynet scheduler boundaries before reading more flow headers.
+- Identify unmatched fallback starts in the visible session log tail.
+- Compact worker usage, rate attribution and traffic totals in disposable snapshots. Keep the existing named report and history formats.
 - Add a sustained-load replay across 15 fixed sampling intervals, including both shaper boundaries and interface drift tests.
 
 ## 1.22.0-rc4 — development candidate

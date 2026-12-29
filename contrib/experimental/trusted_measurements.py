@@ -591,7 +591,10 @@ class Collector:
         # counter check one tick before the full pair. Bring the entire
         # pair forward instead. Never extend the ten-second endpoint.
         if (load and not align and self.periodic_cli is True and self.compact_poll and
-                self.verified_counters is None and start-self.last_full>=IDLE_RECHECK_SECONDS-1.25 and
+                self.verified_counters is None and (start-self.last_full>=IDLE_RECHECK_SECONDS-1.25 or
+                 (start-self.last_full>=IDLE_RECHECK_SECONDS-2 and
+                  self.native_light.route_reference is not None and
+                  start-self.native_light.route_reference>=30)) and
                 self.native_light.load_streak>=60 and self.native_light.native_address and
                 self.native_light.bounded_routes() is True and self.native_light.window.long_window and
                 self.native_light.reference_at is not None and
@@ -785,7 +788,7 @@ class Collector:
                 if counters is None:
                     return self.reject_load(rates,old)
             elif (self.periodic_cli is True and self.verified_counters is None and
-                    ((renew>=16 and adapter.window.long_window) or
+                    ((renew>=15 and adapter.window.long_window) or
                      (follow and native_boundary and fast_entry and previous_bracketed and
                       adapter.window is not None and (adapter.window.mixed_matches==3 or
                       (adapter.window.mixed_matches in (1,2) and fresh and
