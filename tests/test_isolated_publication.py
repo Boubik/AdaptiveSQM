@@ -556,13 +556,26 @@ class PublicationTests(unittest.TestCase):
             row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.],
                        raw_excess_ms=4.,excess_ms=2.)
             self.publish(row)
-            self.assertLess(self.clock-p.last_metrics,15 if i>=60 else 12 if i>=30 else 8)
+            self.assertLess(self.clock-p.last_metrics,15 if i>=60 else 12 if i>=30 else 10 if i>=15 else 5)
             self.assertLess(self.clock-p.last_heartbeat,5)
         self.assertEqual(p.metrics_replacements,11)
         p.light_stats.update(state='active',recoveries=1)
         self.clock=119.1
         self.publish(dict(row,sequence=121))
         self.assertEqual((p.last_metrics,p.fallback_samples),(119.1,0))
+
+    def test_mid_backoff_loss_preempts_ten_second_view(self):
+        p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
+            clock=lambda:self.clock,metrics_interval=2)
+        p.light_stats.update(state='wan',fallbacks=1)
+        for i in range(20):
+            self.clock=float(i)
+            row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.])
+            self.publish(row)
+        self.assertEqual((p.last_metrics,p.metrics_replacements),(10.,3))
+        self.clock=19.1
+        self.publish(dict(row,sequence=21,probe_replies_ms=[10.,None,12.],probe_quality=False))
+        self.assertEqual((p.last_metrics,p.fallback_samples),(19.1,0))
 
     def test_retry_while_still_in_wan_wakes_immediately(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',

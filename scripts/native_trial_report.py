@@ -1521,6 +1521,51 @@ def compare_intervals(first,second):
         note='After minus before. Logical broker bytes only. Short windows may miss archive batches. Session reports cannot prove identical workloads.')
 
 
+def _observation_comparison(first,second):
+    """Match complete quarter-hour groups. Never mix degraded and clean windows."""
+    labels=('mostly_telemetry','mixed','mostly_full','affected')
+    def checked(report):
+        rows=report.get('watch_costs',{}).get('observation_windows')
+        if rows is None:
+            return {}
+        if type(rows) is not dict or not rows or not set(rows)<=set(labels):
+            raise ValueError('Invalid observation groups')
+        result={}
+        for label,row in rows.items():
+            if type(row) is not dict:
+                raise ValueError('Invalid observation group')
+            n=row['intervals']
+            if type(n) is not int or not 1<=n<=4*report['hours']:
+                raise ValueError('Invalid observation count')
+            metrics={key:row[key] for key in ('full_sample_percent','cpu_ms_per_sample',
+                'metrics_per_hour','tracked_bytes_per_sample','output_blocks_per_1000_samples') if key in row}
+            calls=row.get('calls_per_second',{})
+            if type(calls) is not dict or not set(calls)<=set(COMMANDS):
+                raise ValueError('Invalid observation commands')
+            metrics.update({k+'_per_second':v for k,v in calls.items()})
+            if (any(type(v) not in (int,float) or not 0<=v<2**53 for v in metrics.values())
+                    or metrics.get('full_sample_percent',101)>100):
+                raise ValueError('Invalid observation cost')
+            result[label]=(n,metrics)
+        if sum(n for n,_ in result.values())!=4*report['hours']:
+            raise ValueError('Partial observation groups')
+        return result
+    old,new=checked(first),checked(second)
+    out={}
+    for label in labels:
+        if label not in old and label not in new:
+            continue
+        a,x=old.get(label,(None,{}))
+        b,y=new.get(label,(None,{}))
+        reason=('missing_group' if a is None or b is None else
+                'affected' if label=='affected' else
+                'short_group' if min(a,b)<4 else
+                'different_mix' if abs(x['full_sample_percent']-y['full_sample_percent'])>10 else 'matched')
+        out[label]=dict(intervals=[a,b],reason=reason,
+            delta={k:round(y[k]-v,5) for k,v in x.items() if k in y} if reason=='matched' else None)
+    return out
+
+
 def compare_watches(first,second):
     # Allow RC12 reports without payload counters. Never impute zero.
     def summary(row):
@@ -1731,6 +1776,7 @@ def compare_watches(first,second):
         outcome=('unchanged' if not any(gains) else 'lower_cost' if min(gains)>=0
                  else 'higher_cost' if max(gains)<=0 else 'tradeoff')
     return dict(schema=1,ok=True,hours=first['hours'],regressions=regressions,
+        observation_comparison=_observation_comparison(first,second),
         cost_outcome=outcome,
         command_impact=impact,all_command_impact=overall,resource_impact=resources,
         savings_percent=savings,

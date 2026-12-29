@@ -17,7 +17,7 @@ def number(value):
 def pair(value):
     if not isinstance(value,(list,tuple)) or len(value)!=2:
         return [None,None]
-    return [number(x) for x in value]
+    return [number(value[0]),number(value[1])]
 
 def nonnegative(value):
     value=number(value)
@@ -211,8 +211,9 @@ def project(row):
                 profile=row.get('profile') if isinstance(row.get('profile'),str) and row['profile'] in sqm.PROFILES else None,
                 mode=row.get('mode') if row.get('mode') in ('apply_service','observe') else None)
 
-def _encode(data):
-    return json.dumps(data,allow_nan=False,separators=(',',':'))
+# Only locally projected JSON scalars, lists and dictionaries are encoded.
+# Reuse encoder settings across batches, never cache a response or input.
+_encode=json.JSONEncoder(allow_nan=False,separators=(',',':')).encode
 
 
 def overview(state=STATE,range_name='recent',*,_chunks=None):
@@ -249,11 +250,12 @@ def overview(state=STATE,range_name='recent',*,_chunks=None):
         def consume(rows):
             # Preserve raw records in storage/diagnostics; only chart projection
             # selects the latest physical row for each exact timestamp.
-            latest={row['updated_at']:row for row in rows}
-            del rows
-            # Release each raw window while building its compact chart point.
-            for stamp in sorted(latest):
-                raw=latest.pop(stamp)
+            if range_name=='recent':
+                latest={row['updated_at']:row for row in rows}
+                rows=(latest.pop(stamp) for stamp in sorted(latest))
+            # archive_document already proves strictly increasing, distinct
+            # timestamps across all selected days. Skip a second sort.
+            for raw in rows:
                 point=project(raw)
                 # Archive buckets may mix versions. Never label them with
                 # the last writer or infer a missing historical version.

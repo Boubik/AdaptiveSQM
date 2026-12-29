@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.21.0-rc40 — development candidate
+
+- Scan complete groups of 64 Dummynet flow headers and locate the first mismatch with the bounded decoder. Extend unaligned sanitizer coverage around group boundaries.
+- Align a verified mixed WAN load entry with route parity while keeping the count limit and strict checks.
+- Reuse the dashboard encoder, project validated archive days in order and preserve duplicate handling for recent history.
+- Coalesce repeat fallback views after 15 healthy samples. Keep loss and recovery visible and preserve heartbeat and archive cadence.
+- Compare complete quarter-hour groups in long watches and document the single-checkout transition from rc25.
+
 ## 1.21.0-rc39 — development candidate
 
 - Reject undersized Dummynet pairs and skip flow scanning at the exact minimum pair width. Keep both identity checks, independent FQ parameters and staged output.

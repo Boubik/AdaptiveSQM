@@ -358,6 +358,23 @@ class CombinedTests(unittest.TestCase):
         adapter.sparse=False
         self.assertTrue(light.Light.route_due(adapter))
 
+    def test_third_epoch_alignment_requires_verified_load_and_spare_capacity(self):
+        import native_light as light
+        w=Mock(primed=True,mixed_matches=2,left=14)
+        a=Mock(route_reference=1.,entry_count=9,load_streak=2,sparse=True,window=w,
+               native_address=True,force_parity=False,recovery=None,route_matches=3)
+        a.counter.clock.return_value=21.999
+        self.assertFalse(light.Light.route_due(a,loading=True))
+        self.assertTrue(light.Light.route_due(a))
+        for obj,key,value in ((a,'entry_count',10),(w,'left',13),(w,'primed',False),
+                              (w,'mixed_matches',1),(w,'reference',None),(w,'shaper',None),
+                              (a,'force_parity',True),(a,'recovery',Mock(stage='wan'))):
+            with patch.object(obj,key,value):
+                self.assertTrue(light.Light.route_due(a,loading=True),key)
+        a.counter.clock.return_value=22.
+        self.assertTrue(light.Light.route_due(a,loading=True))
+        self.assertEqual(a.route_reference,1.)
+
     def test_fourth_route_comparison_must_succeed_before_renewal(self):
         import native_light as light
         w=Mock(primed=True)

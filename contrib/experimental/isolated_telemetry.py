@@ -398,8 +398,10 @@ class Publisher:
             # published and the exit guard above activates on the same tick.
             # Backoff may last minutes. Retain the independent heartbeat
             # and wake immediately on loss, retry, recovery or a new limit.
+            # A settled backoff can share a ten-second view after
+            # 15 healthy repeats. Keep the independent 5 s heartbeat.
             interval=(15 if self.fallback_samples==60 else 12 if self.fallback_samples>=30
-                      else 8 if self.fallback_samples>=15 else 5)
+                      else 10 if self.fallback_samples>=15 else 5)
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:

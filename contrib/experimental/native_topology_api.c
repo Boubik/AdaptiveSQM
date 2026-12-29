@@ -112,6 +112,26 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     memcpy(&expected,&pattern,sizeof(expected));
     memcpy(&mask,&fields,sizeof(mask));
     if (packed) {
+        /* Long runs: compare two cache-friendly groups per iteration.
+         * All 64 strides fit. Preserve the first mismatching half for
+         * exact boundary decoding, even if a later stride looks valid. */
+        while (len-off>=64*stride) {
+            const unsigned char *p=buf+off;
+            if (p[offsetof(struct dn_id,type)]!=DN_FLOW) {
+                *offset=off;
+                return 0;
+            }
+            uint32_t first=flow_diff8(p,expected)|flow_diff8(p+8*stride,expected)|
+                flow_diff8(p+16*stride,expected)|flow_diff8(p+24*stride,expected);
+            uint32_t second=flow_diff8(p+32*stride,expected)|flow_diff8(p+40*stride,expected)|
+                flow_diff8(p+48*stride,expected)|flow_diff8(p+56*stride,expected);
+            if ((first|second)&mask) {
+                if (!(first&mask))
+                    off+=32*stride;
+                break;
+            }
+            off+=64*stride;
+        }
         /* High occupancy. Four independent reductions allow overlapping
          * header reads. Consume only whole validated groups. The smaller
          * decoder below still locates the first non-flow or bad header. */

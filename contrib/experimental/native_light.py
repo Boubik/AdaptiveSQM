@@ -489,7 +489,7 @@ class Light:
         finally:
             self.account_cpu('echo_cpu_us',start)
 
-    def route_due(self,*,sustained=False,prior=0):
+    def route_due(self,*,sustained=False,prior=0,loading=False):
         now=self.counter.clock()
         streak=prior or self.load_streak
         limit=(20 if streak>=16 else 15) if sustained else 10
@@ -506,8 +506,20 @@ class Light:
                 limit=15
         if sustained and streak>=60:
             limit=30
-        return (self.route_reference is None or self.entry_count>=limit-1 or
-                not 0<=now-self.route_reference<limit)
+        if self.route_reference is None or self.entry_count>=limit-1:
+            return True
+        age=now-self.route_reference
+        # At a lightly used load entry align the third verified route
+        # epoch with the warm telemetry horizon. Keep the count cap,
+        # full boundary checks and all three native lookups unchanged.
+        if (loading and not sustained and limit==20 and 20<=age<21 and
+                self.entry_count<10 and self.window is not None and
+                self.window.primed is True and self.window.mixed_matches>=2 and
+                self.window.left>=14 and self.window.shaper is not None and
+                self.window.reference is not None and
+                (self.recovery is None or self.recovery.stage is None)):
+            return False
+        return not 0<=age<limit
 
     def boundary_route(self,entry,*,prior=0):
         # Only non-forced, compact, read-only polls. Bound both elapsed
@@ -714,7 +726,7 @@ class Light:
         if (not shared or self.force_parity or self.last_load_end is None or
                 not 0<=now-self.last_load_end<=2.5):
             self.load_streak=0
-        route_check=self.force_parity or (self.route_due(sustained=self.load_streak>=10) if shared else verify)
+        route_check=self.force_parity or (self.route_due(sustained=self.load_streak>=10,loading=True) if shared else verify)
         # On reference rounds CLI follows route verification and the
         # upper guard is a new read. Fast intermediate rounds use the
         # fused counter directly, with both route boundaries still required.

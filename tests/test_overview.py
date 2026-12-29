@@ -10,8 +10,7 @@ class OverviewTests(unittest.TestCase):
     def test_encoded_batches_are_complete_or_discarded(self):
         import contextlib
         import io
-        rows=[dict(updated_at=i,traffic_mbps=[i,0]) for i in reversed(range(65))]
-        rows.append(dict(updated_at=32,traffic_mbps=[0.25,1]))
+        rows=[dict(updated_at=i,traffic_mbps=[i,0]) for i in range(65)]
         original=overview.project
         def fail(row):
             if row['updated_at']==63:
@@ -25,7 +24,7 @@ class OverviewTests(unittest.TestCase):
               patch.object(overview,'supervisor_status',return_value=None),
               patch.object(sqm,'availability_summary',return_value=None),
               patch.object(sqm,'read_archive',return_value=rows),
-              patch.object(sqm,'archive_days',return_value=[rows]),
+              patch.object(sqm,'archive_days',return_value=[rows[:24],rows[24:48],rows[48:]]),
               patch.object(overview.sys,'argv',['overview.py','month'])):
             expected=overview.overview(range_name='month')
             self.assertEqual(len(expected['history']),65)
@@ -114,6 +113,15 @@ class OverviewTests(unittest.TestCase):
             self.assertEqual([r.get('release') for r in overview.overview()['history']],
                              ['1.21.0-rc25','1.21.0',None,None,None,None,None])
             self.assertFalse(any('release' in r for r in overview.overview(range_name='day')['history']))
+
+    def test_recent_preserves_latest_duplicate_and_sorts(self):
+        rows=[dict(updated_at=i,traffic_mbps=[i,0]) for i in reversed(range(65))]
+        rows.append(dict(updated_at=32,traffic_mbps=[0.25,1]))
+        with (patch.object(sqm,'load_metrics',return_value=None),
+              patch.object(sqm,'read_history',return_value=rows)):
+            data=overview.overview()['history']
+            self.assertEqual([r['updated_at'] for r in data],list(range(65)))
+            self.assertEqual(data[32]['traffic_mbps'],[0.25,1])
 
     def test_history_failure_is_explicit(self):
         with patch.object(sqm,'load_metrics',return_value=dict(updated_at=1)),patch.object(sqm,'read_history',side_effect=OSError('bad')):

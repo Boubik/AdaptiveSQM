@@ -956,6 +956,29 @@ class TrialReportTests(unittest.TestCase):
             self.assertFalse(impact(a,new)['comparable'])
             self.assertNotIn('avoided_per_1000',impact(a,new))
 
+    def test_watch_observation_groups_compare_only_complete_matching_windows(self):
+        def report(groups):
+            return dict(schema=1,ok=True,hours=24,observations=97,missed=0,state='within_budget',
+                installed_version='1.21.0-rc40',installed_commit='a'*40,alerts=[],
+                cpu_percent_one_core=2.,samples_per_minute=56.,watch_costs=groups)
+        def compare(a,b):
+            return trial.compare_watches(report(a),report(b))['observation_comparison']
+        row=dict(intervals=92,full_sample_percent=40,cpu_ms_per_sample=18,
+                 calls_per_second=dict(route=2,ipfw=3))
+        def group(**changes):
+            return dict(observation_windows=dict(mixed=dict(row,**changes),affected=dict(row,intervals=4)))
+        old=group()
+        pair=compare(old,group(cpu_ms_per_sample=12,calls_per_second=dict(route=1)))
+        self.assertEqual(pair['mixed']['delta'],dict(cpu_ms_per_sample=-6,route_per_second=-1,
+                                                    full_sample_percent=0))
+        self.assertIsNone(pair['affected']['delta'])
+        self.assertEqual(compare(old,{})['mixed']['reason'],'missing_group')
+        self.assertIsNone(compare(old,group(full_sample_percent=51))['mixed']['delta'])
+        for bad in (dict(intervals=91),dict(intervals=True),dict(cpu_ms_per_sample=float('nan')),
+                    dict(calls_per_second={'unknown':1}),dict(calls_per_second={'route':False})):
+            with self.assertRaises(ValueError):
+                compare(old,group(**bad))
+
     def test_watch_comparison_refuses_gaps_and_keeps_missing_bytes_unknown(self):
         import io,json
         a=dict(schema=1,ok=True,hours=72,observations=289,missed=0,state='within_budget',

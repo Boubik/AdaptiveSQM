@@ -656,6 +656,34 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.21.0-rc40 controlled comparison with rc25
+
+Keep the existing installation and checkout unchanged until the old watch has finished or its last usable report has been saved. A brief report cannot substitute for a complete watch. Check the installed version and commit in the report. Retain the old commit for rollback. Use independent console access because an explicit stop may save the learned rates and reload IPFW when automatic Apply is enabled.
+
+1. With the old checkout, capture a brief report and check the stop policy. During the maintenance window run `service adaptive_sqm onestop`, `service adaptive_sqm onestatus`, `service adaptive_sqm onedoctor`, `ipfw pipe show` and `ipfw sched show`. Resolve any pending handoff using the matching version before proceeding. Never remove state or force the lease.
+2. In the clean single checkout, switch to the exact reviewed candidate commit. Run the stopped candidate suite and require no failed checks, unchanged integrity and matching limits before and after. Run both shadow readers on the stopped firewall. These are compatibility checks only.
+
+        python3 -B scripts/native_rc5_acceptance.py --fixture-user nobody --stopped-service --candidate-suite --expect-source-commit `git rev-parse HEAD` --compact
+        python3 -B scripts/native_combined_shadow.py --samples 5 --burst 5
+        python3 -B scripts/native_counter_shadow.py --wan-load --samples 20
+
+3. Only on success, install with `sh install.sh --install-only`. Verify doctor again. To continue the isolated fast trial run `python3 -B scripts/native_light_policy.py --enable-fast` while stopped. The previous native approval is bound to the old version and sources. Require successful parity before `service adaptive_sqm onestart`. Confirm readiness, the expected commit, fresh probe quorum and active native measurements before starting the watch.
+4. From the matching checkout in a POSIX shell, with a private results directory and unused filenames, keep progress separate from the final report.
+
+        umask 077
+        mkdir -p ~/adaptivesqm-results
+        set -C
+        nohup /usr/local/bin/python3 -B scripts/native_trial_report.py --watch-hours 72 --watch-progress --expect-commit "$(git rev-parse HEAD)" > ~/adaptivesqm-results/rc40-72h.json 2> ~/adaptivesqm-results/rc40-progress.jsonl </dev/null &
+
+5. Compare complete equal-duration watches in chronological order. Keep partial files for diagnosis only.
+
+        cat ~/adaptivesqm-results/rc25-72h.json ~/adaptivesqm-results/rc40-72h.json | python3 -B scripts/native_trial_report.py --compare-watches
+
+The optional observation_comparison groups measured quarter-hours by full sample share. Deltas are candidate minus baseline. Each side needs at least four windows and the shares must be within ten percentage points. Affected intervals, absent groups and unmatched fields receive no estimated savings. Group deltas are diagnostic only. Check workload, review_required, regressions and cost_outcome separately. Logical payload and OS block counts do not measure physical disk wear.
+
+Offline checks against rc39 covered 29 patterns of 450 cycles each. CLI route calls fell from 3,687 to 3,684 and shaper CLI triplets from 1,249 to 1,248. The third confirmed route epoch may defer a load-entry comparison from 20 to 21 seconds with a primed mixed window, at least 14 remaining reads and fewer than ten entries. Count ceilings and strict boundary checks are unchanged. During WAN fallback, 15 consecutive healthy repeats allow a ten-second GUI view until repeat 30. A loss, retry or recovery still wakes immediately. The 72-hour recovery replay saved 216 metrics replacements while retaining 3,888 archive minutes and 16,920 heartbeats. The burst-only replay showed no reduction in replacements.
+
+
 ### 1.21.0-rc39 native checks and archive memory
 
 Run `python3 -B scripts/virtual_flow_cost.py --edge-matrix` offline. Across 29 synthetic cases of 450 cycles, modeled netstat calls fall from 3,025 to 3,013. The five-cycle burst accounts for all 12 saved calls. The 3,687 route commands, 13,326 route observations, 12,436 controller frames and zero fallbacks match rc38. The ten-second counter deadline, forced CLI checks and route verification remain in effect. These counts do not measure appliance CPU.
