@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc4: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc4"
+VERSION = "1.22.0-rc5"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3339,6 +3339,8 @@ def project_publication(row):
 # public command inventory grows. No default zeros or partial projections.
 _COMMAND_V1=('route','ifconfig','netstat','ping','ipfw')
 _COMMAND_VALUES=itemgetter(*_COMMAND_V1)
+_WRITES_V1=('sample','operating_resume','recovery_rollback')
+_WRITE_VALUES=itemgetter(*_WRITES_V1)
 _PROBES_V1=('probe_attempts','probe_no_reply_pct','rtt_variation_ms','increase_allowed')
 _PROBE_VALUES=itemgetter(*_PROBES_V1)
 _OBS_V1=('full_samples','idle_samples','last_full','low_demand_samples','last_low_demand')
@@ -3369,13 +3371,22 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        writes=row.get('rate_writes')
+        totals=row.get('traffic_sample_sum_milli_mbps')
+        if (type(writes) is dict and len(writes)==3 and type(totals) is list
+                and len(totals)==2 and 'totals_v1' not in row):
+            try:
+                packed['totals_v1']=[*_WRITE_VALUES(writes),*totals]
+            except KeyError:
+                return packed
+            del packed['rate_writes'],packed['traffic_sample_sum_milli_mbps']
     return packed
 
 
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        return None if type(row) is dict and 'signals_v1' in row else row
+        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row) else row
     values=row['commands_v1']
     if (type(values) is not list or len(values)!=10 or
             'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
@@ -3388,6 +3399,13 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'totals_v1' in row:
+        totals=result.pop('totals_v1')
+        if ('signals_v1' not in row or type(totals) is not list or len(totals)!=5 or
+                'rate_writes' in row or 'traffic_sample_sum_milli_mbps' in row):
+            return None
+        result['rate_writes']=dict(zip(_WRITES_V1,totals[:3],strict=True))
+        result['traffic_sample_sum_milli_mbps']=totals[3:]
     del result['commands_v1']
     result['subprocess_calls_total']=dict(zip(_COMMAND_V1,values[:5],strict=True))
     result['subprocess_wall_seconds_total']=dict(zip(_COMMAND_V1,values[5:],strict=True))

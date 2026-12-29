@@ -534,7 +534,7 @@ class Light:
             verify=True
         # Move the fourth CLI comparison forward to the mandatory full
         # entry. Only actual successful parity can qualify the new epoch.
-        if (entry and not verify and prior>=22 and self.route_matches==3
+        if (entry and not verify and prior>=16 and self.route_matches==3
                 and self.native_address and self.sparse and not self.force_parity
                 and self.window is not None and self.window.primed is True
                 and self.window.reference is not None and self.window.shaper is not None
@@ -768,7 +768,7 @@ class Light:
                 # Only a still-primed long rule window can align reference
                 # spacing with the new paired cadence. Route renewal always
                 # wins, and the counter endpoint enforces its own deadline.
-                aligned=(warm and continuous and self.window.long_window is True
+                aligned=(warm and self.load_streak>=26 and self.window.long_window is True
                          and bounded)
                 if warm and 0<=age<(30 if aligned else 27):
                     budget=9.5 if continuous and age<(27 if aligned else 14) and self.window.left>3 else 9
@@ -903,8 +903,8 @@ class Light:
             streak=renew_streak or self.load_streak
             # A scheduled CLI renewal can start the long tier earlier
             # after uninterrupted load. Never grant reads to an old epoch.
-            # Align with the fourth WAN comparison at 22 completed exits.
-            continuous=streak>=60 or (streak>=22 and self.native_address and
+            # Align with the fourth WAN comparison at 16 completed exits.
+            continuous=streak>=60 or (streak>=16 and self.native_address and
                     (renew_streak or self.window.long_window) and self.bounded_routes() is True)
             live=self.window.observe(reader.measurement_persistent,sustained=streak>=10,
                                      extended=streak>=16 and self.sparse and self.native_address,

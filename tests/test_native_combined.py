@@ -1089,11 +1089,19 @@ class WarmLoadTests(unittest.TestCase):
             row=periodic(150,step_ms=1250,fault=cause)
             self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(148,2,1))
 
+    def test_warm_load_pair_verifies_both_edges_and_counter(self):
+        from virtual_flow_cost import periodic
+        for cause in ('warm_entry','warm_exit','warm_index'):
+            with self.subTest(fault=cause):
+                row=periodic(130,step_ms=1800,fault=cause)
+                self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(128,2,1))
+                self.assertEqual(row['paired'],1)
+
     def test_first_expiry_keeps_both_checks(self):
         from virtual_flow_cost import periodic
         row=periodic(260,step_ms=1100)
         self.assertEqual((row['frames'],row['observations'],row['fallbacks']),(259,272,0))
-        self.assertEqual((row['cli_triplets'],row['modeled_netstat']),(32,48))
+        self.assertEqual((row['cli_triplets'],row['modeled_netstat']),(32,47))
         self.assertLessEqual(row['max_cli_gap'],31)
         self.assertLessEqual(row['max_counter_gap'],11.01)
         for fault in ('early_entry','early_exit'):

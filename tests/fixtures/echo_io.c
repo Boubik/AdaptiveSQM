@@ -79,6 +79,8 @@ static ssize_t fake_recv(int fd,void *buf,size_t len,int flags)
     p[62]=(~sum)>>8; p[63]=~sum;
     if ((scenario==4 || scenario==27 || ((scenario==18 || scenario==19) && polls==1)) && i==2) p[123]^=1;
     if (scenario==6 && polls==1) p[(int[]){6,15,67}[i]]^=1;
+    /* Corrupt one ICMP byte before a valid retry, including checksum. */
+    if (scenario>=100 && scenario<164 && polls==1) p[60+scenario-100]^=1;
     /* Valid prefix with an extra byte on the first receive pass. */
     if (scenario==28 && polls==1 && len>124) {
         p[124]=0;

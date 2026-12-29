@@ -1005,6 +1005,25 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_compact_totals_never_override_named_evidence(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True,traffic_mbps=[2.,3.]))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        values=row['totals_v1']
+        self.assertEqual(values,[0,0,0,2000,3000])
+        self.assertEqual(sqm.load_metrics(self.state,self.now+2)['traffic_sample_sum_milli_mbps'],values[3:])
+        for key in ('commands_v1','signals_v1'):
+            self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
+        for key in ('rate_writes','traffic_sample_sum_milli_mbps'):
+            self.assertIsNone(sqm.expand_command_costs(dict(row,**{key:None})))
+        for bad in (None,values[:-1],values+[0],[True]+values[1:],[1]+values[1:],
+                    values[:3]+[False,0],values[:-1]+[-1]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,totals_v1=bad)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+
     def test_signal_snapshot_round_trip_and_rejection(self):
         self.publisher.metrics_interval=2
         path=self.state/'isolated-metrics.json'

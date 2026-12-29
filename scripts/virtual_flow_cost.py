@@ -215,6 +215,13 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
                     adapter.window.mixed_matches==3 and not kw.get('paired_exit')):
                 drift=ValueError('renewal drift')
                 adapter.window.shaper.check.side_effect=([None,drift] if fault=='dip_pair_exit' else drift)
+            if (fault in ('warm_entry','warm_exit','warm_index') and
+                    16<=(kw.get('renew_streak') or 0)<22 and not kw.get('paired_exit')):
+                if fault=='warm_index':
+                    link.index=8
+                else:
+                    drift=ValueError('warm reference mismatch')
+                    adapter.window.shaper.check.side_effect=([None,drift] if fault=='warm_exit' else drift)
             if (fault in ('early_entry','early_exit') and link.now<75 and
                     22<=(kw.get('renew_streak') or 0)<30 and not kw.get('paired_exit')):
                 drift=ValueError('first paired boundary drift')
@@ -257,6 +264,23 @@ def warm_cost(step_ms=1100,pulse=0):
             'cli_triplets','modeled_netstat','modeled_ifconfig','route_commands','fallbacks')}
 
 
+def load_matrix():
+    """Cold start plus sustained demand at fixed, independently replayed cadences."""
+    rows=[]
+    for step in (1000,1050,1100,1200,1250,1300,1350,1400,1500,1600,1700,1750,1800,1900,2000):
+        r=periodic(450,step_ms=step)
+        if (r['frames']!=449 or r['discarded']!=1 or r['fallbacks'] or
+                r['max_cli_gap']>30+step/1000+.001 or r['max_counter_gap']>13):
+            raise ValueError(f'Load coverage changed at {step} ms')
+        rows.append(dict(step_ms=step,**r))
+    totals={k:sum(r[k] for r in rows) for k in
+            ('frames','cli_triplets','modeled_netstat','modeled_ifconfig','route_commands')}
+    if (totals['cli_triplets']>669 or totals['modeled_netstat']>1293 or
+            totals['route_commands']>2106 or rows[0]['modeled_netstat']>66):
+        raise ValueError('Load command budget changed')
+    return dict(mode='offline',cycles_per_case=450,cases=rows,totals=totals)
+
+
 def edge_matrix():
     """Deterministic counts only, one fresh adapter per traffic pattern."""
     patterns=[(1000,p) for p in (0,5,6,7,9,10,11,12,13,14,15,16,19,23,29,30,31,34,40,52,60,90,100)]
@@ -277,7 +301,7 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2967 or
+            totals['route_commands']>3672 or totals['modeled_netstat']>2961 or totals['cli_triplets']>1245 or
             by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,
@@ -285,6 +309,9 @@ def edge_matrix():
 
 
 if __name__=='__main__':
+    if sys.argv[1:]==['--load-matrix']:
+        print(json.dumps(load_matrix()))
+        sys.exit(0)
     if sys.argv[1:]==['--edge-matrix']:
         print(json.dumps(edge_matrix()))
         sys.exit(0)

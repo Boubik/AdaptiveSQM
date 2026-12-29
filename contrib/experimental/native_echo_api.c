@@ -86,9 +86,19 @@ echo_matches(const unsigned char *p, size_t n, const unsigned char *local,
     /* Include every identity and payload byte. Allow the equivalent
      * negative zero checksum only when the expected checksum is zero. */
     unsigned diff = (p[0] ^ expected[0]) | (p[1] ^ expected[1]);
-    for (unsigned j = 4; j < 64; ++j)
-        diff |= p[j] ^ expected[j];
-    return diff == 0 && ((p[2] == expected[2] && p[3] == expected[3]) ||
+    /* Fixed work even on stale replies. IP options and the receive
+     * buffer need not give the payload natural alignment. */
+    uint32_t id, want;
+    memcpy(&id, p+4, sizeof(id));
+    memcpy(&want, expected+4, sizeof(want));
+    uint64_t diff64 = (id ^ want) | diff;
+    for (unsigned j = 8; j < 64; j += 8) {
+        uint64_t got, ref;
+        memcpy(&got, p+j, sizeof(got));
+        memcpy(&ref, expected+j, sizeof(ref));
+        diff64 |= got ^ ref;
+    }
+    return diff64 == 0 && ((p[2] == expected[2] && p[3] == expected[3]) ||
         (!expected[2] && !expected[3] && p[2] == 255 && p[3] == 255));
 }
 
