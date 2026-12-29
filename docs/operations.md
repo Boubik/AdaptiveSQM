@@ -656,6 +656,35 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc1 acceptance and watch identity
+
+Keep the active RC40 checkout unchanged while its watch runs. An earlier watch
+cannot provide a complete baseline if its session ended early. With this reporter,
+a confirmed change in the selected commit or process identity stops collection
+at detection. With `--watch-progress`, stderr receives a partial `watch_stopped`
+record. The command exits 2 and its stdout error is not a completed watch.
+An ordinary missed measurement can still be recorded as a gap.
+
+For a new trial follow the stopped procedure below. In /bin/sh set REVIEWED to
+the full reviewed source commit and run this chain from the clean checkout after
+resolving any pending handoff. Do not pipe the tests to tee. The final message
+requires successful exit status from every check. Installation is a separate step.
+
+    test -n "$REVIEWED" && test "$(git rev-parse HEAD)" = "$REVIEWED" &&
+    python3 -B scripts/native_rc5_acceptance.py --fixture-user nobody --stopped-service --candidate-suite --expect-source-commit "$REVIEWED" --compact &&
+    python3 -B scripts/native_combined_shadow.py --samples 5 --burst 5 &&
+    python3 -B scripts/native_counter_shadow.py --wan-load --samples 20 &&
+    echo 'Stopped checks passed. Review results before installation.'
+
+On failure, retain private logs and inspect the failing module. For the offline
+publication tests, the following regression check does not require the service
+to stop or read its live state. Run in a POSIX shell.
+
+    (umask 077 && python3 -B -m unittest discover -s tests -p test_isolated_publication.py -v)
+
+A passing module alone never substitutes for the stopped suite. Use fresh private
+output paths for each watch and keep the original reports for comparison.
+
 ### 1.21.0-rc40 controlled comparison with rc25
 
 Keep the existing installation and checkout unchanged until the old watch has finished or its last usable report has been saved. A brief report cannot substitute for a complete watch. Check the installed version and commit in the report. Retain the old commit for rollback. Use independent console access because an explicit stop may save the learned rates and reload IPFW when automatic Apply is enabled.

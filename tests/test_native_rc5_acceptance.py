@@ -10,6 +10,16 @@ import native_rc5_acceptance as gate
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_failed_module_exports_only_numeric_footer(self):
+        argv=('python','-B','-m','unittest','discover')
+        for footer,want in [(b'failures=1, errors=2, skipped=1',dict(failures=1,errors=2)),
+                            (b'errors=9999999',{}),(b'unexpected successes=1',dict(unexpected_successes=1))]:
+            raw=b'FAIL: sensitive/path\nRan 4 tests in 0.1s\nFAILED ('+footer+b')\n'
+            with patch.object(gate.subprocess,'run',return_value=gate.subprocess.CompletedProcess(argv,1,b'',raw)):
+                row=gate.run_one(argv,False,1)
+            row.pop('elapsed_seconds')
+            self.assertEqual(row,dict(ok=False,exit_code=1,tests_run=4,**want))
+
     def test_busy_lease_explains_stopped_refusal_without_private_paths(self):
         with patch.object(gate,'stopped_lease',side_effect=BlockingIOError('/secret')):
             row=gate.stopped_state()

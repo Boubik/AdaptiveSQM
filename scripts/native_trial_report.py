@@ -681,6 +681,10 @@ def brief_report(row):
     return out
 
 
+class WatchIdentityChanged(ValueError):
+    """Confirmed identity drift must never be treated as a missing observation."""
+
+
 def interval_snapshot(state=STATE,metadata=METADATA,now=None,*,watch=False):
     """Private in-memory identity plus a fresh, validated metrics snapshot."""
     live_clock=now is None
@@ -720,10 +724,12 @@ def interval_snapshot(state=STATE,metadata=METADATA,now=None,*,watch=False):
                 break
             time.sleep(1. if watch else .5)
             if identity()!=key:
-                raise ValueError('Session changed during publication wait')
+                raise WatchIdentityChanged('Session changed during publication wait')
             now=time.time()
             metrics=sqm.load_metrics(state,now)
-    if (type(metrics) is not dict or identity()!=key or
+    if identity()!=key:
+        raise WatchIdentityChanged('Installed session changed')
+    if (type(metrics) is not dict or
             type(metrics.get('worker_pid')) is not int or metrics['worker_pid']!=key[1] or
             type(metrics.get('supervisor_pid')) is not int or metrics['supervisor_pid']!=key[2] or
             metrics.get('version')!=key[4] or metrics.get('probe_quorum') is not True or
@@ -1052,11 +1058,13 @@ def process_resources(key,*,run=subprocess.run,worker_receipt=None):
 def resource_snapshot(*,capture=interval_snapshot,observe=process_resources,expected=None):
     first=capture()
     if expected is not None and first[0][3]!=expected:
-        raise ValueError('Installed commit mismatch')
+        raise WatchIdentityChanged('Installed commit mismatch')
     identity,resources=observe(first[0])
     last=capture()
-    if last[0]!=first[0] or last[1]['updated_at']<first[1]['updated_at']:
-        raise ValueError('Installed session changed during resource observation')
+    if last[0]!=first[0]:
+        raise WatchIdentityChanged('Installed session changed during resource observation')
+    if last[1]['updated_at']<first[1]['updated_at']:
+        raise ValueError('Measurement timestamp regressed')
     return last,identity,resources
 
 
@@ -1191,14 +1199,19 @@ def resource_watch(hours,expected,*,capture=None,clock=time.monotonic,sleep=time
             continue
         try:
             (key,m),identity,resources=capture()
+            if key[3]!=expected or (first is not None and first!=(key,identity)):
+                raise WatchIdentityChanged('Watch session changed')
+        except WatchIdentityChanged:
+            if progress is not None:
+                progress(dict(schema=1,kind='watch_stopped',partial=True,installed_commit=expected,
+                    scheduled_minutes=i*15,observations=len(points),missed=missed,reason='identity_changed'))
+            raise
         except (OSError,ValueError,subprocess.SubprocessError):
             if not i:
                 raise
             missed+=1
             gap('capture')
             continue
-        if key[3]!=expected or (first is not None and first!=(key,identity)):
-            raise ValueError('Watch session changed')
         first=(key,identity)
         if type(m['samples_total']) is not int:
             raise ValueError('Invalid watch sample count')

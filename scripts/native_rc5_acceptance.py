@@ -86,6 +86,15 @@ def run_one(argv,report_json,timeout):
             summaries=re.findall(rb'(?m)^Ran ([0-9]{1,6}) tests? in [0-9]+(?:\.[0-9]+)?s\r?$',p.stderr)
             count=int(summaries[0]) if len(summaries)==1 else 0
             result['tests_run']=count
+            if p.returncode:
+                # Export only bounded counts from a standard unittest footer.
+                # Never echo test identifiers, paths, subtest arguments or tracebacks.
+                footers=re.findall(rb'(?m)^FAILED [(]([^\r\n]{1,256})[)]\r?$',p.stderr)
+                if len(footers)==1:
+                    for label in ('failures','errors','unexpected successes'):
+                        match=re.search(rb'(?:^|, )'+label.encode()+rb'=([0-9]{1,6})(?:,|$)',footers[0])
+                        if match:
+                            result[label.replace(' ','_')]=int(match[1])
             if count==0:
                 result.update(ok=False,error='unittest_empty_or_unverified')
             elif p.returncode==0:

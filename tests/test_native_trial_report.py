@@ -1111,7 +1111,14 @@ class TrialReportTests(unittest.TestCase):
         partial=[]
         with self.assertRaisesRegex(ValueError,'session changed'):
             run([*rows[:4],point(4,'other')],partial.append)
-        self.assertEqual(partial,lines[:2])
+        self.assertEqual(partial[:-1],lines[:2])
+        self.assertEqual(partial[-1],dict(schema=1,kind='watch_stopped',partial=True,
+            installed_commit='c'*40,scheduled_minutes=60,observations=4,missed=0,reason='identity_changed'))
+        partial=[]
+        with self.assertRaises(trial.WatchIdentityChanged):
+            run([*rows[:2],trial.WatchIdentityChanged('secret')],partial.append)
+        self.assertEqual(partial[-1]['scheduled_minutes'],30)
+        self.assertNotIn('secret',json.dumps(partial))
 
         for i,entry in enumerate(rows):
             m=entry[0][1]
@@ -1321,7 +1328,7 @@ class TrialReportTests(unittest.TestCase):
         second=dict(first,broker=dict(rss_kib=19000,vsz_kib=51000,open_descriptors=12))
         observe=Mock(return_value=(identity,first))
         capture=Mock(side_effect=[(key,a),(('b'*64,*key[1:]),b)])
-        with self.assertRaises(ValueError):
+        with self.assertRaises(trial.WatchIdentityChanged):
             trial.resource_snapshot(capture=capture,observe=observe)
         rows=[((key,a),identity,first),((key,b),identity,second)]
         out=trial.resource_report(60,key[3],capture=Mock(side_effect=rows),sleep=Mock())
@@ -1373,7 +1380,7 @@ class TrialReportTests(unittest.TestCase):
         from unittest.mock import Mock
         key=('a'*64,10,11,'c'*40,'1.17.0-rc3')
         observe=Mock()
-        with self.assertRaises(ValueError):
+        with self.assertRaises(trial.WatchIdentityChanged):
             trial.resource_snapshot(capture=Mock(return_value=(key,{})),observe=observe,expected='d'*40)
         observe.assert_not_called()
 

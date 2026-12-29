@@ -1096,6 +1096,9 @@ class PublicationTests(unittest.TestCase):
     def test_ephemeral_publication_rejects_untrusted_directory(self):
         other=self.state/'public'
         other.mkdir(mode=0o755)
+        # A private caller umask must not turn this negative fixture into a trusted directory.
+        other.chmod(0o755)
+        self.assertEqual(other.stat().st_mode & 0o777,0o755)
         with self.assertRaises(ValueError):
             sqm.publish_ephemeral_json(other,'heartbeat',{})
         self.assertFalse((other/'heartbeat').exists())

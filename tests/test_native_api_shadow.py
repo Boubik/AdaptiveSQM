@@ -97,11 +97,19 @@ class NativeShadowTests(unittest.TestCase):
 
     def test_source_under_untrusted_parent_is_not_compiled(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'probe.c'
+            # Keep the outer temporary directory private. TMPDIR may be trusted.
+            parent=Path(tmp)/'untrusted'
+            parent.mkdir()
+            path=parent/'probe.c'
             path.write_text('fixture')
-            # System temp directory is writable by other users.
-            with self.assertRaises(ValueError):
-                shadow.read_source(path)
+            path.chmod(0o600)
+            for mode in (0o720,0o702):
+                parent.chmod(mode)
+                self.assertEqual(parent.stat().st_mode & 0o777,mode)
+                with patch.object(shadow.os,'open') as opened:
+                    with self.assertRaisesRegex(ValueError,'Unsafe native shadow source directory'):
+                        shadow.read_source(path)
+                    opened.assert_not_called()
 
 
 class NativeTextValidationTests(unittest.TestCase):

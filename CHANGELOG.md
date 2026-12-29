@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.0-rc1 — development candidate
+
+- Make negative publication and native source tests independent of caller umask and temporary directory layout. Preserve runtime permission checks.
+- Report bounded unittest failure counts without test identifiers or raw output. Document chained stopped checks.
+- End a watch on confirmed identity drift during capture and emit a sanitized terminal progress record. Keep missing observations separate.
+
 ## 1.21.0-rc40 — development candidate
 
 - Scan complete groups of 64 Dummynet flow headers and locate the first mismatch with the bounded decoder. Extend unaligned sanitizer coverage around group boundaries.
