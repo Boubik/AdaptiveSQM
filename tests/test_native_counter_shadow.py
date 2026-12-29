@@ -11,6 +11,37 @@ import native_counter_shadow as shadow
 
 
 class CounterShadowTests(unittest.TestCase):
+    def test_fused_link_reuse_requires_fresh_complete_observation(self):
+        from native_counter_source import WanReader
+        library=Mock()
+        library.asqm_counter_abi.return_value=1
+        raw=bytes.fromhex('c0000201 ffffffff 00000000 c0000202 02')
+        index=7
+        def read(name,idx,rx,tx,buf):
+            idx._obj.value=index
+            rx._obj.value=library.asqm_read_link.call_count
+            buf[:len(raw)]=raw
+            return 0
+        library.asqm_read_link.side_effect=read
+        reader=WanReader(library)
+        first,link=reader.collect_link('pppoe0')
+        second,same=reader.collect_link('pppoe0')
+        self.assertIs(same,link)
+        self.assertEqual((first['counters'][0],second['counters'][0]),(1,2))
+        index=8
+        self.assertEqual(reader.collect_link('pppoe0')[1][0],8)
+        raw=raw[:15]+b'\x03\x02'
+        self.assertEqual(reader.collect_link('pppoe0')[1],(8,(raw,)))
+        raw=raw[:-1]
+        with self.assertRaises(ValueError):
+            reader.collect_link('pppoe0')
+        self.assertIsNone(reader.local)
+        library.asqm_read_link.side_effect=None
+        library.asqm_read_link.return_value=-1
+        with self.assertRaises(ValueError):
+            reader.collect_link('pppoe0')
+        self.assertIsNone(reader.local)
+
     def test_warm_sparse_address_deadlines_and_drift(self):
         import native_light as light
         initial='inet 192.0.2.1 --> 192.0.2.2 netmask 0xffffffff'

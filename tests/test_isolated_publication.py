@@ -1005,6 +1005,28 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(sqm.runtime_health(self.state,time.time())['state'],'reported_fault')
 
 
+    def test_advice_snapshot_roundtrip_and_refusal(self):
+        self.publisher.metrics_interval=2
+        self.clock=2.
+        advice=dict(target_kbit=[None,35300],reason='exact_epoch_advice',writable=True)
+        self.publish(sample(probe_replies_ms=[10.,12.,14.],full_observation=True,learned_advice=advice))
+        path=self.state/'isolated-metrics.json'
+        env=sqm.bounded_private_json(path,65536)
+        row=env['metrics']
+        self.assertEqual(row['advice_v1'],[None,35300,'exact_epoch_advice',True])
+        self.assertEqual(sqm.load_metrics(self.state,self.now+2)['learned_advice'],advice)
+        named=sqm.expand_command_costs(row)
+        self.assertEqual(sqm.pack_command_costs(named),row)
+        self.assertIsNone(sqm.expand_command_costs(dict(row,learned_advice=advice)))
+        for key in ('commands_v1','signals_v1'):
+            self.assertIsNone(sqm.expand_command_costs({k:v for k,v in row.items() if k!=key}))
+        named['learned_advice']['extra']=1
+        self.assertNotIn('advice_v1',sqm.pack_command_costs(named))
+        for bad in (None,[],[1,2,3],[None,True,'exact_epoch_advice',True],
+                    [None,None,'exact_epoch_advice',True],[1,2,'other',False],[1,2,'exact_epoch_advice',1]):
+            sqm.atomic_json(path,dict(env,metrics=dict(row,advice_v1=bad)))
+            self.assertIsNone(sqm.load_metrics(self.state,self.now+2))
+
     def test_usage_snapshot_preserves_null_and_rejects_conflicts(self):
         self.publisher.metrics_interval=2
         self.clock=2.

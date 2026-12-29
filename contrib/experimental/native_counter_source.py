@@ -77,11 +77,25 @@ class WanReader(CounterReader):
 
     def collect_link(self,interface):
         self.local=None
-        buf=(ctypes.c_uint8*WIDTH)()
+        scratch=self._scratch
+        buf=getattr(scratch,'link_buf',None)
+        if buf is None:
+            scratch.link_buf=buf=(ctypes.c_uint8*WIDTH)()
+            scratch.last_link=None
+        # A partial prefix must never inherit a valid discriminator.
+        buf[16]=255
         row=self._collect(interface,self.link,buf)
-        rows=checked_rows([bytes(buf)])
-        self.local=rows[0][:4]
-        return row,(row['ifindex'],rows)
+        raw=bytes(buf)
+        last=scratch.last_link
+        if (last is not None and last[0] is interface and
+                last[1][0]==row['ifindex'] and last[1][1][0]==raw):
+            self.local=last[2]
+            return row,last[1]
+        rows=checked_rows((raw,))
+        link=(row['ifindex'],rows)
+        self.local=raw[:4]
+        scratch.last_link=(interface,link,self.local)
+        return row,link
 
     def collect(self,interface):
         self.local=None

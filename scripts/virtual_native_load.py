@@ -144,6 +144,9 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 # A/B run with the same traffic and strict calibration.
                 if strict_calibration:
                     c.periodic_cli=c.calibrated_reference()
+                if (fault=='slow_gateway' and adapter.load_streak>=60 and
+                        adapter.route_reference is not None and 28<=link.now-adapter.route_reference<30):
+                    link.routes.collect_set.side_effect=lambda hosts:((cfg.interface,'192.0.2.3',7),)*3
                 if (fault in ('route_only_entry','route_only_exit') and
                         c.route_transition is not None and
                         (c.transition_end is None or not adapter.anchored_shaper())):

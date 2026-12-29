@@ -591,16 +591,24 @@ class Collector:
         # counter check one tick before the full pair. Bring the entire
         # pair forward instead. Never extend the ten-second endpoint.
         if (load and not align and self.periodic_cli is True and self.compact_poll and
-                self.verified_counters is None and (start-self.last_full>=IDLE_RECHECK_SECONDS-1.25 or
-                 (start-self.last_full>=IDLE_RECHECK_SECONDS-2 and
-                  self.native_light.route_reference is not None and
-                  start-self.native_light.route_reference>=30)) and
+                self.verified_counters is None and start-self.last_full>=IDLE_RECHECK_SECONDS-2 and
                 self.native_light.load_streak>=60 and self.native_light.native_address and
                 self.native_light.bounded_routes() is True and self.native_light.window.long_window and
                 self.native_light.reference_at is not None and
                 9.5<=start-self.native_light.reference_at<10 and
                 self.native_light.renewable_shaper() and previous_bracketed):
-            align=True
+            # A slow fused poll with enough spare reads is already covered
+            # by the final half-second of the paired counter budget. Let
+            # begin_load enforce its own deadlines and read fresh evidence.
+            a=self.native_light
+            route_age=None if a.route_reference is None else start-a.route_reference
+            covered=(route_age is not None and 28<=route_age<30 and
+                     a.window.paired_credit==1 and a.window.left>=2 and
+                     a.since_reference<=6 and a.entry_count<29 and
+                     rates==rates_before and a.last_load_end is not None and
+                     0<=start-a.last_load_end<=2.5)
+            align=((route_age is not None and route_age>=30) or
+                   (start-self.last_full>=IDLE_RECHECK_SECONDS-1.25 and not covered))
         if align:
             single=load=False
         # Keep both snapshots. An already anchored fast reader can bracket

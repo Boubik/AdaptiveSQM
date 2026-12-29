@@ -1097,6 +1097,11 @@ class WarmLoadTests(unittest.TestCase):
                 self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(128,2,1))
                 self.assertEqual(row['paired'],1)
 
+    def test_slow_gateway_change_rejects_poll_before_dispatch(self):
+        from virtual_flow_cost import periodic
+        row=periodic(230,step_ms=1600,fault='slow_gateway')
+        self.assertEqual((row['frames'],row['discarded'],row['fallbacks']),(228,2,1))
+
     def test_slow_paired_renewal_discards_mismatches(self):
         from virtual_flow_cost import periodic
         for fault in ('warm_entry','warm_exit','warm_index'):

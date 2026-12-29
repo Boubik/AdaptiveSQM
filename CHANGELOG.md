@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.0-rc6 — development candidate
+
+- Avoid early paired CLI renewal on verified slow WAN polls with spare shaper reads. Add a gateway drift replay and tighten sustained command budgets.
+- Reuse the immutable WAN link representation only after a fresh successful read matches the interface, index and complete address record. Reject truncated prefixes.
+- Compact advisory fields in private metrics and reject ambiguous encodings. Preserve named inputs and public output.
+
 ## 1.22.0-rc5 — development candidate
 
 - Pair the fourth WAN comparison with a scheduled shaper renewal from 16 sustained exits. Align indexed counter checks on confirmed long windows from 26 exits.

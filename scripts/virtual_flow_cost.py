@@ -275,8 +275,9 @@ def load_matrix():
         rows.append(dict(step_ms=step,**r))
     totals={k:sum(r[k] for r in rows) for k in
             ('frames','cli_triplets','modeled_netstat','modeled_ifconfig','route_commands')}
-    if (totals['cli_triplets']>668 or totals['modeled_netstat']>1267 or
-            totals['route_commands']>2106 or rows[0]['modeled_netstat']>66):
+    if (totals['cli_triplets']>667 or totals['modeled_netstat']>1262 or
+            totals['route_commands']>2103 or totals['modeled_ifconfig']>697 or
+            next(r for r in rows if r['step_ms']==1200)['max_cli_gap']>30.001 or rows[0]['modeled_netstat']>66):
         raise ValueError('Load command budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,totals=totals)
 

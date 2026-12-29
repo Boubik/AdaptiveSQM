@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AdaptiveSQM 1.22.0-rc5: multi-window adaptive SQM for OPNsense/FreeBSD."""
+"""AdaptiveSQM 1.22.0-rc6: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
 import io
 from itertools import chain
@@ -37,7 +37,7 @@ BINDING = None
 BINDING_PATH = None
 BINDING_TOKEN = 'legacy'
 WRITER_LOCK = '/var/run/adaptive_sqm_trial.lock'
-VERSION = "1.22.0-rc5"
+VERSION = "1.22.0-rc6"
 CONTROLLER_RECOVERY_REASONS=('controller_sample_gap','controller_sample_timeout',
     'controller_sample_eof','controller_sample_io','controller_worker_sigkill','controller_transaction_expired',
     'controller_ack_timeout','controller_ack_eof','controller_ack_io')
@@ -3374,6 +3374,12 @@ def pack_command_costs(row):
             return packed
         del packed['probe_stats'],packed['observation']
         packed['signals_v1']=signals
+        advice=row.get('learned_advice')
+        if (type(advice) is dict and len(advice)==3 and 'advice_v1' not in row
+                and type(advice.get('target_kbit')) is list and len(advice['target_kbit'])==2
+                and 'reason' in advice and 'writable' in advice):
+            packed['advice_v1']=[*advice['target_kbit'],advice['reason'],advice['writable']]
+            del packed['learned_advice']
         if 'usage_v1' not in row:
             try:
                 packed['usage_v1']=list(_USAGE_VALUES(row))
@@ -3396,7 +3402,7 @@ def pack_command_costs(row):
 def expand_command_costs(row):
     """Expand structure only. Consumers still validate types, bounds and pairs."""
     if type(row) is not dict or 'commands_v1' not in row:
-        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or 'usage_v1' in row) else row
+        return None if type(row) is dict and ('signals_v1' in row or 'totals_v1' in row or 'usage_v1' in row or 'advice_v1' in row) else row
     values=row['commands_v1']
     if (type(values) is not list or len(values)!=10 or
             'subprocess_calls_total' in row or 'subprocess_wall_seconds_total' in row):
@@ -3409,6 +3415,12 @@ def expand_command_costs(row):
             return None
         result['probe_stats']=dict(zip(_PROBES_V1,signals[:4],strict=True))
         result['observation']=dict(zip(_OBS_V1[:len(signals)-4],signals[4:],strict=True))
+    if 'advice_v1' in row:
+        advice=result.pop('advice_v1')
+        if ('signals_v1' not in row or type(advice) is not list or len(advice)!=4
+                or 'learned_advice' in row):
+            return None
+        result['learned_advice']=dict(target_kbit=advice[:2],reason=advice[2],writable=advice[3])
     if 'usage_v1' in row:
         usage=result.pop('usage_v1')
         if ('signals_v1' not in row or type(usage) is not list or len(usage)!=3 or

@@ -656,6 +656,33 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc6 WAN renewal
+
+Keep the running RC40 service and reporter together. Use the matching RC6
+reporter for RC6 private snapshots. No policy change or migration is needed.
+The optional advice_v1 group is limited to disposable metrics. Older readers
+may reject it. Neither historical records nor the stored rate files change.
+
+Run these in an offline candidate checkout.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --load-matrix
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+python3 -B scripts/virtual_publication_soak.py --hours 72 --compound --advice
+```
+
+The 15 fixed cadences retain 6,735 dispatched observations from 6,750 polls.
+Only the 1.4 and 1.6 second cases reduce modeled command counts versus RC5.
+One-second traffic is unchanged. The collector skips an optional early
+renewal only within the existing paired budget. Native counter, gateway
+and shaper checks remain mandatory. A changed gateway must discard the
+observation before controller dispatch.
+
+The upload-only advisory fixture saves 41 JSON bytes per publication across
+12,096 publications. This is serialized size only. Publication timing,
+durability, heartbeat and recovery writes are unchanged. Repeat stopped
+acceptance and native parity checks on FreeBSD before starting a new trial.
+
 ### 1.22.0-rc5 sustained load
 
 Keep the RC40 checkout and watch unchanged during the trial. Use a matching
