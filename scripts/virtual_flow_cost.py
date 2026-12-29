@@ -196,6 +196,14 @@ def periodic(count=650,pulse=0,*,mixed=False,fault=None,strict_calibration=False
         original=adapter.measurement_snapshot
         def snapshot(reader,rates,**kw):
             nonlocal renewals
+            if (fault in ('last_entry','last_exit','last_index') and link.now%5==0
+                    and adapter.window.left==2 and adapter.window.mixed_matches==3
+                    and 15<=link.now-adapter.window.checked_at<17 and not kw.get('paired_exit')):
+                if fault=='last_index':
+                    link.index=8
+                else:
+                    drift=ValueError('last pair drift')
+                    adapter.window.shaper.check.side_effect=([None,drift] if fault=='last_exit' else drift)
             if (fault in ('mature_entry','mature_exit') and adapter.window.left==0 and
                     adapter.window.mixed_matches==3 and adapter.window.checked_at is not None and
                     18.5<=link.now-adapter.window.checked_at<19.5 and not kw.get('paired_exit')):
@@ -302,7 +310,7 @@ def edge_matrix():
     # Keep one-second traffic visible independently of slow-load gains.
     # A lower call count cannot compensate for lost controller frames.
     if (totals['frames']!=12436 or totals['route_observations']!=13326 or
-            totals['route_commands']>3672 or totals['modeled_netstat']>2958 or totals['cli_triplets']>1245 or
+            totals['route_commands']>3672 or totals['modeled_netstat']>2894 or totals['cli_triplets']>1243 or
             by_step[1000]['route_commands']>2838 or by_step[1000]['modeled_netstat']>2460):
         raise ValueError('Route or counter replay budget changed')
     return dict(mode='offline',cycles_per_case=450,cases=rows,

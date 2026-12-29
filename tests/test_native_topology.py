@@ -212,6 +212,15 @@ class TopologyTests(unittest.TestCase):
             busy=dump(3,a+run+b+run)
             loaded=dump(2,[fs(100,10)]+run+[fs(200,20)]+run)
             combined(busy,loaded,0)
+            # Exact final runs must still reject a damaged last header
+            # even if the buffer length is a multiple of the flow ABI.
+            for n in (1,4,64,128,1024):
+                tail=[flow]*n
+                combined(dump(3,a+b+tail),dump(2,[fs(100,10),fs(200,20)]+tail),0)
+                for size in (0,len(flow)-1,len(flow)+1,65535):
+                    tail[-1]=size.to_bytes(2,sys.byteorder)+flow[2:]
+                    combined(dump(3,a+b+tail),good_q,-1)
+                    combined(good_s,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
             # A matching last lane cannot authorize a damaged earlier lane.
             # Exit via either lane of the final pair, including a real
             # second object and a truncated or wrong-length flow.
@@ -234,7 +243,7 @@ class TopologyTests(unittest.TestCase):
                     combined(dump(3,a+b+tail),loaded,-1)
                     combined(busy,dump(2,[fs(100,10),fs(200,20)]+tail),-1)
             # Force an exact tail before a second inventory object.
-            for n in (8,16,24,40,48,56):
+            for n in (4,8,16,24,40,48,56,64,68):
                 tail=[flow]*n
                 combined(dump(3,a+tail+b),dump(2,[fs(100,10)]+tail+[fs(200,20)]),0)
                 combined(dump(3,a+tail+[link(20),sch(20,name=b'X'*16),children(200)]),loaded,-1)

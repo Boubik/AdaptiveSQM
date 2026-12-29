@@ -12,7 +12,9 @@ import adaptive_sqm as sqm
 import isolated_telemetry as telemetry
 
 
-def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,advice=False):
+def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,advice=False,backoff=False):
+    if backoff and (bursts or stress or compound or recoveries):
+        raise ValueError("Backoff uses its own schedule")
     if bursts and (stress or compound or recoveries):
         raise ValueError('Burst cadence requires the ordinary pause schedule')
     now=sequence=minutes=archived=interruptions=0
@@ -110,6 +112,14 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
                 pub.light_stats['state']='wan' if failed else 'active'
                 key='fallbacks' if failed else 'recoveries'
                 pub.light_stats[key]=pub.light_stats.get(key,0)+1
+            # Two minutes of otherwise healthy CLI fallback per hour.
+            # No change to sampling, loss detection or recovery timing.
+            transition=backoff and t in (900,1020)
+            if transition:
+                failed=t==900
+                pub.light_stats['state']='wan' if failed else 'active'
+                key='fallbacks' if failed else 'recoveries'
+                pub.light_stats[key]=pub.light_stats.get(key,0)+1
             full=t%30<12 if bursts else 600<=t<2400
             sequence+=1
             row=dict(sequence=sequence,observed_rates_kbit=[206600,35300],
@@ -121,7 +131,7 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
                 row['learned_advice']=dict(target_kbit=[None,35300],reason='exact_epoch_advice',writable=True)
             pub.publish(row,now=1700000000+now)
             pub.progress()
-            if pub.last_metrics!=now and ((compound and phase in (wan+30,wan+34,reload_at+60)) or
+            if pub.last_metrics!=now and (transition or (compound and phase in (wan+30,wan+34,reload_at+60)) or
                                           (recoveries and phase in (wan+35,wan+65))):
                 raise ValueError('Stale publication after recovery')
             if len(pub.archive_pending)>peak_pending:
@@ -132,7 +142,7 @@ def replay(hours,stress=False,compound=False,recoveries=False,*,bursts=False,adv
                 peak_expanded=sum(sys.getsizeof(dict(zip(p[0],p[1:],strict=True))) for p in pub.archive_pending)
             if peak_pending>=sqm.ARCHIVE_BATCH:
                 raise ValueError('Archive backlog exceeded')
-            if (now-pub.last_metrics>(20 if pub.stable_view>=10 else 15 if pub.stable_view>=5 else 12) or
+            if (now-pub.last_metrics>(20 if pub.stable_view>=10 else 15 if pub.stable_view>=5 or pub.fallback_samples>=30 else 12) or
                     now-pub.last_heartbeat>(15 if pub.stable_view>=5 else 12)):
                 raise ValueError('Publication deadline missed')
         pub.finish()
@@ -155,9 +165,12 @@ if __name__=='__main__':
     parser.add_argument('--advice',action='store_true',help='Include a settled upload advisory')
     parser.add_argument('--compound',action='store_true')
     parser.add_argument('--recoveries',action='store_true',help='Include compound pauses and simulated native adapter recovery')
+    parser.add_argument('--backoff',action='store_true',help='Include a 120-second full-load fallback each hour')
     parser.add_argument('--bursts',action='store_true',help='12 s full / 18 s light at 1.5 s sample spacing')
     args=parser.parse_args()
+    if args.backoff and (args.bursts or args.stress or args.compound or args.recoveries):
+        parser.error('--backoff uses its own schedule')
     if args.bursts and (args.stress or args.compound or args.recoveries):
         parser.error('--bursts uses its own schedule')
     args.compound=args.compound or args.recoveries
-    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound,args.recoveries,bursts=args.bursts,advice=args.advice),sort_keys=True))
+    print(json.dumps(replay(args.hours,args.stress or args.compound,args.compound,args.recoveries,bursts=args.bursts,advice=args.advice,backoff=args.backoff),sort_keys=True))

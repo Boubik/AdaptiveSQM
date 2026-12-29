@@ -112,6 +112,16 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
     memcpy(&expected,&pattern,sizeof(expected));
     memcpy(&mask,&fields,sizeof(mask));
     if (packed) {
+        /* Common final single flow. The type was checked above, so
+         * a malformed length here cannot belong to another object. */
+        if (len-off==stride) {
+            uint32_t word;
+            memcpy(&word,buf+off,sizeof(word));
+            if ((word^expected)&mask)
+                return -1;
+            *offset=len;
+            return 0;
+        }
         /* Long runs: compare two cache-friendly groups per iteration.
          * All 64 strides fit. Preserve the first mismatching half for
          * exact boundary decoding, even if a later stride looks valid. */
@@ -148,6 +158,10 @@ flow_run(const unsigned char *buf,size_t len,size_t *offset)
                 goto tail4;
             }
             off+=64*stride;
+            if (off==len) {
+                *offset=off;
+                return 0;
+            }
         }
         /* High occupancy. Four independent reductions allow overlapping
          * header reads. Consume only whole validated groups. The smaller
@@ -239,8 +253,15 @@ tail4:
             *offset=off;
             return 0;
         }
-        if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask))
+        if (len-off>=4*stride && !(flow_diff4(buf+off,expected)&mask)) {
             off+=4*stride;
+            /* No lookahead into a following scheduler or queue. */
+            if (off==len || (len-off>=sizeof(struct dn_id) &&
+                buf[off+offsetof(struct dn_id,type)]!=DN_FLOW)) {
+                *offset=off;
+                return 0;
+            }
+        }
 tail2:
         if (len-off>=2*stride) {
             uint32_t a,b;

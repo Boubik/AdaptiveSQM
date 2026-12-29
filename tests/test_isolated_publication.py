@@ -547,6 +547,18 @@ class PublicationTests(unittest.TestCase):
             self.publish(dict(row,sequence=4))
             self.assertEqual((p.last_metrics,p.fallback_samples),(2.1,0))
 
+    def test_equal_triplets_keep_multiplicity_and_loss_boundaries(self):
+        window=telemetry.PublicationProbeWindow()
+        for i in range(250):
+            window.add([1.,2.,3.])
+        self.assertEqual(len(window._ordered),357)
+        self.assertEqual(len({id(t) for t in window._edges}),1)
+        window.add([1.,None,3.])
+        window.add([1.,2.,3.])
+        self.assertEqual(len(window._ordered),355)
+        self.assertEqual(window.summary()['rtt_variation_ms'],0.)
+        self.assertEqual(window.summary()['probe_no_reply_pct'],100/360)
+
     def test_extended_fallback_only_coalesces_replaceable_metrics(self):
         p=self.publisher=telemetry.Publisher(self.state,SESSION,101,100,'performance',
             clock=lambda:self.clock,metrics_interval=2)
@@ -556,9 +568,9 @@ class PublicationTests(unittest.TestCase):
             row=sample(sequence=i+1,full_observation=True,probe_replies_ms=[10.,11.,12.],
                        raw_excess_ms=4.,excess_ms=2.)
             self.publish(row)
-            self.assertLess(self.clock-p.last_metrics,15 if i>=60 else 12 if i>=30 else 10 if i>=15 else 5)
+            self.assertLess(self.clock-p.last_metrics,15 if i>=30 else 12 if i>=20 else 10 if i>=12 else 5)
             self.assertLess(self.clock-p.last_heartbeat,5)
-        self.assertEqual(p.metrics_replacements,11)
+        self.assertEqual(p.metrics_replacements,10)
         p.light_stats.update(state='active',recoveries=1)
         self.clock=119.1
         self.publish(dict(row,sequence=121))

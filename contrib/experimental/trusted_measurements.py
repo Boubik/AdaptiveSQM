@@ -673,7 +673,7 @@ class Collector:
                     carry=adapter.load_streak
             adapter.load_streak=0
         renew=0
-        fresh=mixed_follow=False
+        fresh=mixed_follow=final_pair=False
         # A tentative quiet counter may have completed an indexed CLI
         # sandwich just as traffic rose. Consume its pending WAN check
         # here, before BOTH fresh transition boundaries. Never promote
@@ -768,6 +768,16 @@ class Collector:
                         fast_entry=True
                     elif w.mixed_matches==3 and w.left>=2 and adapter.anchored_shaper():
                         fast_entry=True
+                    # A one-poll dip can spend the final two existing
+                    # reads. Keep the 25s mixed deadline, and require a
+                    # strict exit if either clock runs past this short tier.
+                    elif (w.left==2 and w.anchor is not None and adapter.ip is not None and
+                          adapter.burst_window(start) is True and
+                          w.checked_at is not None and 15<=start-w.checked_at<17
+                          and adapter.entry_count<18 and adapter.route_reference is not None
+                          and 0<=start-adapter.route_reference<18
+                          and adapter.echo is not None and adapter.local==adapter.ip):
+                        final_pair=fast_entry=True
                     # Short budget or stale anchor after a one-poll dip.
                     # Pair an independent CLI triplet with the new entry.
                     elif (adapter.renewable_shaper() and
@@ -795,8 +805,19 @@ class Collector:
                 counters=self.native_light.begin_load(old,start)
                 if counters is None:
                     return self.reject_load(rates,old)
+            # A one-poll dip still needs an independent CLI counter.
+            # Bracket that new endpoint with native reads to avoid a
+            # second comparison at the next load entry. Never use the
+            # tentative light counter as the busy endpoint.
             elif (self.periodic_cli is True and self.verified_counters is None and
                     ((renew>=15 and adapter.window.long_window) or
+                     (native_boundary and native is adapter and fast_entry and not self.native_tail
+                      and previous_bracketed and not refresh and counters is not None
+                      and .5<=gap<=2.5 and adapter.window.mixed_matches==3
+                      and (adapter.anchored_shaper() or (final_pair and adapter.window.left==1))
+                      and adapter.echo is not None and adapter.ip is not None
+                      and adapter.local==adapter.ip and adapter.counter.last_parity_at is not None
+                      and 3<=start-adapter.counter.last_parity_at<10) or
                      (follow and native_boundary and fast_entry and previous_bracketed and
                       adapter.window is not None and (adapter.window.mixed_matches==3 or
                       (adapter.window.mixed_matches in (1,2) and fresh and
@@ -897,6 +918,11 @@ class Collector:
             # insist on a strict exit for the reused mixed reference.
             fast_exit=native_boundary and not route_only and quorum and (adapter.anchored_shaper() or
                 (not mixed_follow and adapter.renewable_shaper()))
+            if final_pair:
+                w=adapter.window
+                fast_exit=(fast_exit and w.left==1 and adapter.burst_window(end_at:=w.clock()) is True
+                           and start<=end_at and end_at-w.checked_at<18 and
+                           0<=end_at-adapter.route_reference<19)
             if calibrating:
                 fast_exit=missing==0 and adapter.anchored_shaper()
             if self._state(rates,route_before=False,route_after=not (native_boundary or (calibrating and fast_exit)),

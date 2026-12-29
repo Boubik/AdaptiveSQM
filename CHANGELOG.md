@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.22.0-rc8 — development candidate
+
+- Pair a required netstat observation with new indexed native reads after a short dip. Consume the last two mixed shaper reads only with recent route and topology evidence. Keep independent entry and exit checks.
+- Shorten the C Dummynet flow decoder at exact run boundaries. Exercise malformed lengths and changes at both shaper boundaries.
+- Reuse identical complete RTT differences and age loss masks directly on fully successful adjacent rounds. Preserve the 120-sample distribution and five-round increase guard.
+- Space replaceable snapshots sooner during stable CLI backoff. Add a 72-hour fallback and recovery replay with heartbeat and payload counters.
+
 ## 1.22.0-rc7 — development candidate
 
 - Keep six-second counter spacing across a warm load reset only with a primed shaper, three route matches, and a fresh fused WAN read. Exercise index loss during that window.

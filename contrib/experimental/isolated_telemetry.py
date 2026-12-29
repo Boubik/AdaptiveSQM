@@ -53,6 +53,11 @@ class PublicationProbeWindow:
         # Most probe rounds have three successful replies. Avoid building
         # a zip iterator, generator frame and pairs twice per sample.
         if None not in a and None not in b:
+            # Consecutive identical successful triplets have exactly
+            # three zero differences. Keep their multiplicity without
+            # retaining a new tuple and three floats for each sample.
+            if a==b:
+                return (0.,0.,0.)
             return (abs(b[0]-a[0]),abs(b[1]-a[1]),abs(b[2]-a[2]))
         return tuple(abs(y-x) for x,y in zip(a,b) if x is not None and y is not None)
 
@@ -85,6 +90,13 @@ class PublicationProbeWindow:
             for delta in edge:
                 insort(self._ordered,delta)
         self._last=row
+        # Three adjacent successful pairs imply a complete new row.
+        # Expired losses were already removed. Age out any previous masks.
+        if edge is not None and len(edge)==3:
+            if self._recent_masks:
+                self._recent_masks=(self._recent_masks<<3)&0x7fff
+            self._rows.append(0)
+            return
         # A bit per missing target. The five-cycle guard permits misses
         # only for a single target, even across different observations.
         mask=(row[0] is None) | ((row[1] is None)<<1) | ((row[2] is None)<<2)
@@ -399,9 +411,9 @@ class Publisher:
             # Backoff may last minutes. Retain the independent heartbeat
             # and wake immediately on loss, retry, recovery or a new limit.
             # A settled backoff can share a ten-second view after
-            # 15 healthy repeats. Keep the independent 5 s heartbeat.
-            interval=(15 if self.fallback_samples==60 else 12 if self.fallback_samples>=30
-                      else 10 if self.fallback_samples>=15 else 5)
+            # 12 healthy repeats. Keep the independent 5 s heartbeat.
+            interval=(15 if self.fallback_samples>=30 else 12 if self.fallback_samples>=20
+                      else 10 if self.fallback_samples>=12 else 5)
         wake=wake or (self.steady_samples>=2 and not steady)
         self.steady_samples=min(30,self.steady_samples+1) if steady else 0
         if self.steady_samples>=2:

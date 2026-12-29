@@ -656,6 +656,22 @@ round has yet to complete. CLI includes absent or nonmatching policy.
 No additional per-sample file or log is created. The older ping command
 count estimates CLI traffic only when native echo is selected.
 
+### 1.22.0-rc8 load transitions and publication
+
+Run these offline comparisons from the source directory without touching a running service.
+
+```sh
+python3 -B scripts/virtual_flow_cost.py --edge-matrix
+python3 -B scripts/virtual_flow_cost.py --load-matrix
+python3 -B scripts/virtual_publication_soak.py --backoff --advice --hours 72
+```
+
+A short return to load may reuse the remaining pair of native shaper reads at reference age 15 to under 17 seconds. A late exit requires a strict observation. The mandatory CLI counter is bracketed with new native reads when recent parity is 3 to under 10 seconds old and the mixed path qualifies. The tentative quiet observation cannot establish load. Changes to the interface index or selected shaper invalidate the sample. Dummynet decoding remains read-only. Write checks and independent FQ-CoDel verification remain in force.
+
+Against rc7, the 29 synthetic transition profiles retained 12,436 frames. Modeled netstat calls fell from 2,958 to 2,894 and CLI shaper triplets from 1,245 to 1,243. The savings were confined to one pulse pattern. Sustained profiles had unchanged command counts.
+
+The backoff replay injects two minutes of healthy fallback per hour. On settled fallback the snapshot intervals reach 10, 12 and 15 seconds after 12, 20 and 30 healthy repeats respectively. Heartbeats remain independent. Compare the same replay driver across versions. Snapshot counts and serialized bytes exclude filesystem amplification and do not measure physical device writes.
+
 ### 1.22.0-rc7 counter cadence
 
 Leave RC40 and its matching reporter running during the existing trial.

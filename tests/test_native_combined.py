@@ -438,7 +438,7 @@ class CombinedTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         dip=periodic(450,pulse=5)
         self.assertEqual((dip['frames'],dip['observations'],dip['fallbacks']),(449,538,0))
-        self.assertLessEqual(dip['cli_triplets'],57)
+        self.assertLessEqual(dip['cli_triplets'],55)
         self.assertLessEqual(dip['max_cli_gap'],30)
         for cause,pulse in (('periodic_index',0),('dip_shaper',5)):
             row=periodic(450,pulse=pulse,fault=cause)
@@ -1168,8 +1168,15 @@ class WarmLoadTests(unittest.TestCase):
         from virtual_flow_cost import periodic
         row=periodic(450,pulse=5)
         self.assertEqual(row['fallbacks'],0)
-        self.assertLessEqual(row['modeled_netstat'],175)
+        self.assertLessEqual(row['modeled_netstat'],111)
         self.assertLessEqual(row['max_cli_gap'],30)
+
+    def test_final_pair_checks_counter_and_both_topology_edges(self):
+        from virtual_flow_cost import periodic
+        for reason in ('last_index','last_entry','last_exit'):
+            with self.subTest(reason=reason):
+                row=periodic(450,pulse=5,fault=reason)
+                self.assertEqual((row['fallbacks'],row['discarded'],row['frames']),(1,2,448))
 
     def test_seven_cycle_bursts_and_counter_handoff(self):
         from virtual_flow_cost import periodic,warm_cost
