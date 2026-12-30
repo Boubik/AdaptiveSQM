@@ -410,8 +410,11 @@ class Cycle:
                     raise ValueError('Write counter epoch unavailable')
                 self.backend.dispatch_check=still_fresh
                 try:
-                    controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh,
-                        **({'allow_ack_recovery':True} if allow_controller_recovery else {}))
+                    # Only normal regulation. Startup, WAN recovery and stop
+                    # never enter the optional native inner proof scope.
+                    with getattr(self.collector,'commit_checks',nullcontext)():
+                        controller_bridge.commit_pending(self.client,p,self.backend,live_check=still_fresh,
+                            **({'allow_ack_recovery':True} if allow_controller_recovery else {}))
                 except broker_ipc.TransactionDeferred as exc:
                     if (not allow_controller_recovery or not self.client.closed or
                             p.closed or p.pending is not None or self.backend.prepared is not None or

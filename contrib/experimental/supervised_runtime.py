@@ -102,7 +102,14 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     """Schedule from the last counter acquisition, including after reprime."""
     if collector.previous is None:
         raise ValueError('Counter interval unavailable')
-    deadline=collector.previous[0]+1.
+    # Compensate only for measured pre-counter work. Never chase missed
+    # deadlines or transfer an estimate to a different counter epoch.
+    lead=getattr(collector,'acquisition_lead',None)
+    credit=0.
+    if (type(lead) is tuple and len(lead)==2 and lead[0] is collector.previous
+            and type(lead[1]) in (int,float) and 0<=lead[1]<=.15):
+        credit=lead[1]
+    deadline=collector.previous[0]+1.-credit
     while not stopping():
         remaining=deadline-clock()
         if remaining<=0:
@@ -1764,6 +1771,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if config.count is None and light_stats is not None:
                                 recovery=native_light.Recovery(collector,fresh_light,light_stats)
                                 source_stack.callback(recovery.close)
+                                collector.commit_checks=lambda: native_light.commit_checks(reader,collector)
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

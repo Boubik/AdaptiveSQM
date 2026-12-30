@@ -990,6 +990,8 @@ class Collector:
             self.previous=(at,counters,rates)
             return None
         self.previous=(at,counters,rates)
+        if self.compact_poll and not force_full and quorum and 0<=at-start<=.4:
+            self.acquisition_lead=(self.previous,min(.15,at-start))
         self.quality.append(missing)
         missed_targets=0
         for mask in self.quality:

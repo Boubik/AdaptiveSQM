@@ -353,6 +353,77 @@ class Recovery:
         return True
 
 
+@contextmanager
+def commit_checks(reader,collector):
+    strict=reader.verify_online
+    if strict is not sqm.verify_online:
+        raise ValueError('Unexpected broker verifier')
+    try:
+        reader.verify_online=lambda expected:verify_inner_quorum(collector,expected)
+        yield
+    finally:
+        reader.verify_online=strict
+
+
+def verify_inner_quorum(collector,expected):
+    """Only between Reader.collect's independent full CLI route/snapshot edges.
+
+    Never use a previous observation as evidence. Require a fresh CLI IPv4
+    listing and two complete native path sets. A failed inner check cannot
+    retry the same authorization on another source.
+    """
+    adapter=collector.native_light
+    if (type(adapter) is not Light or adapter.closed or not adapter.sparse or
+            not adapter.native_address or not adapter.load_enabled or
+            adapter.force_parity or adapter.window is None or
+            adapter.window.shaper is None or adapter.path_key is None or
+            adapter.address_anchor is None or adapter.route_index is None or
+            adapter.route_matches<3 or adapter.route_reference is None or
+            not 0<=adapter.counter.clock()-adapter.route_reference<20 or
+            (adapter.recovery is not None and adapter.recovery.stage is not None) or
+            type(adapter.address_reader) is not AddressReader or type(adapter.routes) is not RouteReader):
+        return sqm.verify_online(expected)
+
+    interface,hosts,index=adapter.interface,adapter.hosts,adapter.route_index
+    if (interface!=sqm.IFACE or hosts!=tuple(sqm.TARGETS) or expected!=adapter.route or
+            len(hosts)!=3 or len(set(hosts))!=3):
+        raise sqm.WANInterrupted('WAN scope changed','route_changed')
+    try:
+        observation=sqm.wan_interface_observation()
+        rows=cli_addresses(observation)
+        if len(rows)!=1 or (index,rows)!=adapter.address_anchor[:2]:
+            raise sqm.WANInterrupted('WAN address changed','route_changed')
+        addresses=re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation)
+        def boundary():
+            start=adapter.cpu_start()
+            try:
+                if (adapter.closed or collector.native_light is not adapter or
+                        interface!=sqm.IFACE or hosts!=tuple(sqm.TARGETS) or
+                        adapter.address_reader.collect(interface)!=(index,rows)):
+                    raise sqm.WANInterrupted('WAN address or interface changed','route_changed')
+                paths=adapter.routes.collect_set(hosts)
+                if (type(paths) is not tuple or len(paths)!=3 or any(name!=interface or idx!=index for name,_,idx in paths)):
+                    raise ValueError('Probe route changed')
+                routes=[(h,gateway) for h,(_,gateway,_) in zip(hosts,paths)]
+                digest=hashlib.sha256(json.dumps([interface,addresses,routes]).encode()).hexdigest()
+                if digest!=expected:
+                    raise sqm.WANInterrupted('Probe route fingerprint changed','route_changed')
+            finally:
+                adapter.account_cpu('route_cpu_us',start)
+        boundary()
+        with sqm.ThreadPoolExecutor(max_workers=3) as pool:
+            replies=list(pool.map(sqm.ping,hosts))
+        boundary()
+    except ERRORS as exc:
+        # The next independent observation must first rebuild parity.
+        adapter.disable('wan','route_lookup')
+        if isinstance(exc,sqm.WANInterrupted):
+            raise
+        raise sqm.WANInterrupted('Inner WAN verification failed',getattr(exc,'reason','route_check_failed')) from exc
+    if sum(v is not None for v in replies)<2:
+        raise sqm.WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
+
+
 class Light:
     """One route epoch. A replacement always starts with fresh anchors."""
     def __init__(self,reader,config,route,stats=None,*,log=None):
