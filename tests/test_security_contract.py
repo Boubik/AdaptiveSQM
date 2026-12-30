@@ -148,7 +148,8 @@ class SecurityContractTests(unittest.TestCase):
         import upgrade
         installed={Path(v).name for v in upgrade.target_modes()}
         self.assertTrue({'native_library.py','native_counter_api.c','native_route_api.c','native_counter_source.py','native_light.py','native_echo.py'}<=installed)
-        self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c','native_route_api.c','native_address_api.c','native_rule_api.c','native_topology_api.c','native_fq_api.c','native_echo_api.c'))
+        beta = ('asqm-worker',) if guard.BETA_SHA256 is not None else ()
+        self.assertEqual(guard.BUNDLE_ASSETS,('native_counter_api.c','native_route_api.c','native_address_api.c','native_rule_api.c','native_topology_api.c','native_fq_api.c','native_echo_api.c') + beta)
         for relative in ('contrib/experimental/supervised_entry.py',
                          'contrib/experimental/supervised_runtime.py','upgrade.py',
                          'supervise.py'):
@@ -212,7 +213,20 @@ class SecurityContractTests(unittest.TestCase):
         packaged_compile = set(compile_line.group(1).split())
         packaged_required = set(required_line.group(1).split())
         self.assertEqual(packaged_compile, compile_sets[0])
-        self.assertFalse(required - packaged_required, required - packaged_required)
+        # Only the separate lab archive can add this one digest-pinned ELF.
+        worker = 'contrib/experimental/asqm-worker'
+        self.assertNotIn(worker, packaged_required)
+        if guard.BETA_SHA256 is not None:
+            import hashlib
+            import json
+            self.assertEqual(required - packaged_required, {worker})
+            self.assertEqual(upgrade.CORE_FILES[f'{upgrade.BASE}/{worker}'], (worker, 0o755))
+            digest = hashlib.sha256((ROOT/worker).read_bytes()).hexdigest()
+            self.assertEqual(guard.BETA_SHA256, digest)
+            self.assertEqual(json.loads((ROOT/'BETA.json').read_text())['worker_sha256'], digest)
+            self.assertIn(f'{digest}  {worker}', (ROOT/'BETA.SHA256').read_text().splitlines())
+        else:
+            self.assertFalse(required - packaged_required, required - packaged_required)
         self.assertFalse(packaged_compile - packaged_required)
         for path in packaged_required:
             self.assertTrue((ROOT / path).is_file(), path)
