@@ -59,6 +59,12 @@ checks can remain pending while offline Alpha development proceeds.
 
 - [x] [Offline observation before Beta](rust-alpha.md#read-only-comparison-before-beta) matched 664 samples with zero ACKs.
 
+### 2.0 Beta preparation
+
+- [x] [Offline counter observer and IPC review](rust-beta.md) with synthetic FreeBSD counter records, bounded process tests and a FreeBSD target check.
+- [ ] Independently review launcher provenance, Capsicum rights and trusted measurement epochs before any native trial.
+- [ ] Verify runtime isolation in a separately approved disposable FreeBSD VM.
+
 ### Product backlog
 
 - [ ] Complete the native MVC settings migration, including backup restore,

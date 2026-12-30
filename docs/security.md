@@ -12,6 +12,9 @@ AdaptiveSQM is privileged firewall software. The current 1.x series is experimen
 - Metrics and event APIs expose selected fields, not raw errors, credentials, logs, journals or unrelated configuration. The local exporter can expose configured probe addresses and is intended only for authorized collectors.
 - Checksums detect corruption, not publisher authenticity if the checksum and archive are both replaced. Signed releases and provenance verification are open work.
 
+The [offline Rust Beta IPC review](rust-beta.md#ipc-review) covers the separate
+counter observer, its synthetic input contract and remaining native checks.
+
 ## Automated regression checks (implemented)
 
 - Method guards and fixed command dispatch tested against actual PHP management controller with a simulated framework/backend; global read-only denial, oversized and malformed request rejection.
