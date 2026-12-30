@@ -154,3 +154,8 @@ objects. Both raw and pending decisions use integer kbit/s.
   `python3 -B rust/check.py`. Zero differences across the initial 946 events
   including 36 proposals. The last snapshot field counts diagnostic rows.
   Clippy passed. Next extend rejection and sustained coverage.
+- A4 on aa28375 with stress driver. `python3 -B rust/check.py --long`
+  passed seed 13 (7000 samples) and seed 40 (259200 samples, 75 sessions,
+  2966 ACKs, peak control history 120). No differences. Four Rust unit
+  tests passed including 3600-sample budget and 1800-row diagnostics limit.
+  Next run the complete verification and report timings.

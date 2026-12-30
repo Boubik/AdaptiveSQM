@@ -10,8 +10,11 @@ fn main() -> io::Result<()> {
         if input.by_ref().take(515).read_until(b'\n', &mut buf)? == 0 {
             break;
         }
-        if buf.pop() != Some(b'\n') {
+        if buf.last() != Some(&b'\n') {
             input.skip_until(b'\n')?;
+            buf.clear();
+        } else {
+            buf.pop();
         }
         if let Some(config) = buf.strip_prefix(b"!") {
             engine = Engine::new(config)

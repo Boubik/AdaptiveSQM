@@ -239,3 +239,63 @@ impl Engine {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RESET:&[u8]=br#"{"schema":1,"kind":"reset","floors":[1,1],"caps":[200000,40000],"rates":[155000,20000],"hints":[null,null],"thresholds":[20,30,50],"holds":[0,0],"diagnostics":true}"#;
+    fn row(seq: u32, load: f64) -> Vec<u8> {
+        serde_json::to_vec(&json!({"schema":1,"kind":"sample","sequence":seq,"at":seq as f64/100.,"rates":[155000,20000],"traffic":[load,0],"delay":1,"raw":1,"ready":true,"quorum":true,"quality":true})).unwrap()
+    }
+    #[test]
+    fn budget_and_history() {
+        let mut e = Engine::new(RESET).unwrap();
+        for i in 1..=3600 {
+            assert!(e.frame(&row(i, 0.)))
+        }
+        assert_eq!(e.policy.hist.len(), 120);
+        assert_eq!(e.telemetry.len(), 1800);
+        assert!(!e.frame(&row(3601, 0.)));
+    }
+    #[test]
+    fn verified_bounded_rate_only() {
+        for verified in [true, false] {
+            let mut e = Engine::new(RESET).unwrap();
+            for i in 1..=5 {
+                assert!(e.frame(&row(i, 150.)))
+            }
+            assert_eq!(e.raw.as_ref().unwrap().1, 159700);
+            assert_eq!(e.pending.as_ref().unwrap().1, 159650);
+            assert!(e.policy.probe.is_none());
+            let new = if verified { 159650 } else { 159700 };
+            let ack = serde_json::to_vec(
+                &json!({"schema":1,"kind":"applied","sequence":5,"rates":[new,20000]}),
+            )
+            .unwrap();
+            assert_eq!(e.frame(&ack), verified);
+            assert_eq!(
+                e.policy.probe.as_ref().map(|p| p.new),
+                verified.then_some(159.65)
+            );
+            assert!(!e.frame(&ack));
+            assert_eq!(e.rates[0], if verified { 159650 } else { 155000 });
+        }
+    }
+    #[test]
+    fn invalid_config_and_frames() {
+        let reset = std::str::from_utf8(RESET).unwrap();
+        for bad in [
+            reset.replace("155000", "0"),
+            reset.replace("null", "1000001"),
+            reset.replace("[0,0]", "[0,1]"),
+            reset.replace("true", "null"),
+        ] {
+            assert!(Engine::new(bad.as_bytes()).is_none());
+        }
+        for bad in [&[0xff][..], &[b' '; 513], br#"{"schema":1,"schema":1}"#] {
+            let mut e = Engine::new(RESET).unwrap();
+            assert!(!e.frame(bad));
+            assert!(!e.frame(&row(1, 0.)));
+        }
+    }
+}

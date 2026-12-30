@@ -33,3 +33,9 @@ def check(traces):
 if __name__ == '__main__':
     fixtures()
     check(cases())
+    from stress import edges, sustained
+    import sys
+    check(edges())
+    check(sustained(13, 7000))
+    if "--long" in sys.argv:
+        check(sustained(40, 72*3600))
