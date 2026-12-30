@@ -1937,6 +1937,44 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[(0,205.)])
         self.assertIn('unconfirmed_increase',self.v.journal())
 
+    def test_continuous_pending_wan_loss_backs_off_before_single_rollback(self):
+        from adaptive_sqm import RouteUnavailable
+        self.enable_local_shutdown_fixture()
+        route=self.v.reader.route
+        waits=[]
+        rollbacks=[]
+        missing=False
+        def read():
+            if missing:
+                raise RouteUnavailable('fixture WAN unavailable','wan_no_ipv4')
+            return route()
+        def wait():
+            nonlocal missing
+            if waits:
+                self.v.advance((.5,.5))
+                self.stop=self.clients[-1].sequence>=3
+            else:
+                RotationTests.wait(self)
+                missing=self.v.backend.gain.probe is not None
+        def pause(seconds):
+            nonlocal missing
+            self.assertTrue(self.clients[0].closed)
+            self.assertEqual(self.v.writes,[(0,205.)])
+            waits.append(seconds)
+            self.v.now+=seconds
+            missing=len(waits)<150
+        self.wait=wait
+        self.v.reader.route=read
+        result=self.run_cycle(count=None,wan_wait=lambda _:self.fail('unsafe rebind'),
+            resync_notice=lambda *_:None,local_shutdown=True,continuous_wan_wait=True,
+            quorum_wait=lambda:self.fail('expected backoff'),extended_quorum_wait=pause,
+            recover_pending_quorum=True,pending_rollback_notice=rollbacks.append)
+        self.assertEqual(result['reason'],'stopped')
+        self.assertEqual(waits,[2.]*30+[5.]*121)
+        self.assertEqual(len(rollbacks),1)
+        self.assertEqual(self.v.writes,[(0,205.),(0,200.)])
+        self.assertFalse(self.v.path.exists())
+
     def test_pending_wan_loss_requires_same_epoch_and_two_fresh_polls(self):
         from adaptive_sqm import RouteUnavailable,atomic_json
         for scenario in ('down','up','quorum_first','source','marker','native','route',

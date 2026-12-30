@@ -958,3 +958,26 @@ console.log("Beta dashboard, stale fields and explicit service controls passed")
     assert.equal(app.posts.length,2);
 }
 console.log("Beta settings validation, discard, confirmation and revision checks passed");
+
+// Optionally exercise the final staged Beta 3 template, including package substitutions.
+if(process.argv[2]){
+    const view=fs.readFileSync(process.argv[2],"utf8");
+    assert.match(view,/Beta 3 lab/);
+    const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
+    for(const pending of [true,false,undefined]){
+        const app=harness({},script);
+        const settings={profile:"performance",enable:"NO",active:"YES",interface:"auto",
+            probe_targets:"1.1.1.1,8.8.8.8,9.9.9.9",min_up:"auto",min_down:"auto",
+            max_up:"",max_down:"",snapshot_interval:"1"};
+        const row={status:"ok",running:false,beta_service:true,beta_editor:true,settings,
+            reload_pending:false,recovery_pending:false,setup_state:"no_pending_receipt",
+            rate_policy:{automatic_max_mbps:2000},revision:"a".repeat(64),pending_edit:pending};
+        const q=app.requests.at(-1);
+        q.success(row);q.complete();
+        assert.equal(app.control("trial-start").props.disabled,pending!==false);
+        if(pending===true){assert.equal(app.control("trial-save").props.disabled,false);}
+        app.event("trial-start","click");
+        assert.equal(app.posts.length,pending===false?1:0);
+    }
+    console.log("Packaged Beta 3 start guard passed");
+}

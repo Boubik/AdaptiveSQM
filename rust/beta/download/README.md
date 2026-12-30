@@ -19,3 +19,7 @@ Beta2-web.tar.gz (37fff80) is the earlier read-only web build.
 Beta2-editor.tar.gz (95bf6df) is the current managed candidate. Keep all
 older archives for identification and rollback. Use the manager to apply
 the update in a maintenance window. Never unpack it onto the live tree.
+
+[Beta 3 lab](../../../docs/beta3-lab-cs.md) is a separate offline test archive.
+Its disposable test signature does not establish a production release identity.
+The manager still selects Beta 2 Editor. Do not install this archive over Beta 2.
