@@ -1,8 +1,82 @@
-# Rust Beta — offline FreeBSD counter adapter
+# AdaptiveSQM 2.0 Beta for the FreeBSD 15.1 amd64 lab
 
-[Task status](TODO.md#20-beta-preparation) · [Alpha evidence](rust-alpha-results.md) · [Security model](security.md)
+[OPNsense test procedure in Czech](rust-beta-cs.md) · [Task status](TODO.md#20-beta-preparation) · [Security](security.md)
 
-**Decision: ready for further offline review. Native use remains unapproved.**
+The separate lab archive selects a Rust controller for isolated regulation.
+It retains the 1.22.0-rc13 Python supervisor, trusted broker, measurement and
+recovery code, C readers and PHP interface. The UI and release marker keep
+that version. Use BETA.json, the rc status banner and the worker digest to
+distinguish builds. A normal Git checkout leaves Rust selection disabled.
+No in-place upgrade, autostart, production release or RC40 migration.
+
+## Controller IPC
+
+The verified entry point selects the packaged binary only after checking
+the installed manifest and pinned digest. Before every launch the broker
+reopens the root-owned, single-link 0755 regular file without following
+links, checks its identity and digest, and passes that descriptor to an
+isolated Python bootstrap. After dropping UID, GID and extra groups the
+bootstrap verifies credentials, applies resource ceilings and executes
+that descriptor with an empty environment. Startup depends on the trusted
+system interpreter, loader and libraries. The binary enters Capsicum
+before parsing configuration or reporting readiness. No Python fallback.
+
+The anonymous Unix stream socket uses two-byte big-endian lengths and
+bounded JSON frames of up to 512 bytes. Numeric reset parameters are
+passed at launch. The worker receives neither a device nor a broker write
+API. One proposal at a time, contiguous sequence and a matching verified
+ACK are required. Clean EOF is accepted only between frames with no
+pending proposal. Partial frames, invalid decisions and missing ACKs fail
+closed. The diagnostic state hash grants no authority. The trusted broker
+independently checks evidence, budgets and effective rates, journals,
+writes and reads back before acknowledgement. A failed trial can leave
+an unresolved receipt for operator review. Never delete it to force startup.
+
+The shadow command compares fresh one-second observe telemetry against
+the Python reference. It checks source continuity, rejects stale samples,
+discards proposals and starts fresh sessions after proposals or epoch
+resets. No ACKs or native transactions are available to this comparison.
+The selection log identifies the requested build. Confirm a live process,
+credentials, rights and current health separately.
+
+## Native evidence and limits
+
+A networkless QEMU guest running FreeBSD 15.1-RELEASE-p8 kernel and runtime
+on amd64 with Python 3.11 passed the packaged smoke check at 86f9be8.
+The kernel reported capability mode, fixture credentials, no controlling
+terminal and just two constrained socket descriptors and stderr to /dev/null.
+All 11 synthetic scenarios passed including gain, decrease, stop, faults,
+rotation, rollback and lost quorum in both directions. The temporary root
+transaction installed 64 files, verified an empty second plan, rejected
+binary tampering and removed 63 files while retaining metadata.
+
+This exercises the actual FreeBSD worker and virtual WAN. OPNsense configd,
+GUI, account persistence, hardware timing, production measurement sources,
+IPFW writes, outage recovery, reload and elapsed-time soak require the
+[separate appliance procedure](rust-beta-cs.md). Trust the archive only
+after comparing its SHA-256 through a trusted channel. Internal hashes
+detect changes but do not authenticate the publisher.
+
+## Build the lab archive
+
+Use a clean Linux x86-64 checkout, locked dependencies and the Rust target
+listed below. Extract the official FreeBSD 15.1-RELEASE amd64 base.txz
+into an empty sysroot after verifying the distribution manifest. The test
+build used SHA-256 `3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f`
+and rustc 1.101.0. Use a fresh target directory to avoid stale sysroot
+objects. Keep output outside the checkout.
+
+```sh
+export CARGO_NET_OFFLINE=true
+rust/freebsd/verify.sh &&
+python3 -I -S -B rust/beta/accept.py &&
+python3 -B rust/beta/test_lab.py &&
+FREEBSD_SYSROOT=/path/to/sysroot rust/beta/cross.sh &&
+python3 -B rust/beta/package.py /path/to/AdaptiveSQM-Beta.tar.gz
+```
+
+## Separate offline counter observer
+
 The observer accepts synthetic copies of the schema 1 counter result from
 [CounterReader.collect](../contrib/experimental/native_counter_source.py).
 The [Rust child](../rust/freebsd/src/main.rs) measures byte deltas in a
@@ -92,7 +166,7 @@ Mbit/s steps at and above 1 Gbit/s.
 | Inherited authority | The launcher refuses root and mixed real/effective/saved IDs, closes extra descriptors, clears the child environment, redirects stderr to the null device and caps CPU at 5 s, address space at 256 MiB and descriptors at 32. Core and regular-file output limits are zero. Tests inspect Linux descriptors with an explicitly inheritable file open. |
 | Kernel isolation | On FreeBSD the child reduces stdin to read and stdout/stderr to write, enters Capsicum and checks capability mode before reading a frame. Any failure exits. The locked capsicum 0.4.5 dependency contains platform bindings. The adapter forbids unsafe Rust in its own code. |
 
-### Residual risks and next gate
+### Observer residual risks and next gate
 
 - Linux tests validate process separation and resource limits. They do
   not sandbox a hostile same-UID program. The local binary and interpreter

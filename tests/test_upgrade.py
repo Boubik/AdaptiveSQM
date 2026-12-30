@@ -21,7 +21,10 @@ class UpgradeTests(unittest.TestCase):
         for dst,(src,mode) in upgrade.CORE_FILES.items():
             path=self.source/src
             path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_bytes(('new '+src).encode())
+            if src == 'contrib/experimental/asqm-worker':
+                path.write_bytes((upgrade.SOURCE/src).read_bytes())
+            else:
+                path.write_bytes(('new '+src).encode())
         self.rc=self.root/upgrade.RC
         self.rc.write_bytes(b'# retained\nadaptive_sqm_active="YES"\nadaptive_sqm_enable="YES"\nadaptive_sqm_profile="balanced"\n')
         self.original=self.rc.read_bytes()
@@ -436,7 +439,7 @@ class UpgradeTests(unittest.TestCase):
         code='import sys,upgrade; upgrade.acquire_installer_lock(int(sys.argv[1]),sys.argv[2])'
         with upgrade.sqm.open_lock(path) as inherited:
             fd=inherited.fileno()
-            subprocess.run([sys.executable,'-c',code,str(fd),str(self.root)],
+            subprocess.run([sys.executable,'-B','-c',code,str(fd),str(self.root)],
                            cwd=Path(upgrade.__file__).parent,pass_fds=(fd,),check=True,timeout=10)
             with upgrade.sqm.open_lock(path) as other:
                 with self.assertRaises(BlockingIOError):

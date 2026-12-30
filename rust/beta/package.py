@@ -43,12 +43,13 @@ def stage(tree, revision):
     replace(tree/'install.sh', 'mode=auto', '''# Disposable test packages never perform a normal upgrade or start.
 case "${1-}" in
     --check|--install-only|--check-identity|--migration-review|--migration-commit=*|--uninstall-check|--uninstall) ;;
-    *) echo "Use the Beta lab runbook. No auto-start or in-place upgrades." >&2; exit 2 ;;
+    *) echo "Option not enabled in the Beta lab. No auto-start or in-place upgrades." >&2; exit 2 ;;
 esac
 mode=auto''')
     replace(tree/'install.sh', 'cd "$(dirname "$0")"', '''cd "$(dirname "$0")"
 case "$mode" in
-    check|install-only) gate=fresh ;;
+    install-only) gate=fresh ;;
+    check) gate=fresh; if [ -d /usr/local/opnsense/scripts/adaptive_sqm ]; then gate=installed; fi ;;
     *) gate=installed ;;
 esac
 /usr/local/bin/python3 -I -S -B rust/beta/lab.py "$gate" >&2''')

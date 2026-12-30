@@ -11,6 +11,15 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 - Background service, autostart, watchdog and WAN recovery logic
 - No external Python dependencies or periodic speedtests
 
+## 2.0 Beta lab
+
+For the isolated FreeBSD 15.1 amd64 controller trial, read the
+[Beta build and security report](docs/rust-beta.md) and
+[Czech OPNsense test procedure](docs/rust-beta-cs.md). Use only the
+separate verified Beta archive in a disposable lab. Its first check is
+`sh rust/beta/smoke.sh`. The normal 1.x install commands below do not
+select the Rust worker.
+
 ## Development candidate
 
 See [RELEASE_VERSION](RELEASE_VERSION) and the [changelog](CHANGELOG.md) for

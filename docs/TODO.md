@@ -62,8 +62,10 @@ checks can remain pending while offline Alpha development proceeds.
 ### 2.0 Beta preparation
 
 - [x] [Offline counter observer and IPC review](rust-beta.md) with synthetic FreeBSD counter records, bounded process tests and a FreeBSD target check.
-- [ ] Independently review launcher provenance, Capsicum rights and trusted measurement epochs before any native trial.
-- [ ] Verify runtime isolation in a separately approved disposable FreeBSD VM.
+- [x] Package a digest-pinned controller for the existing broker with explicit lab-only selection and no active legacy fallback.
+- [x] Run 11 virtual WAN scenarios, kernel credentials and rights checks, staged install, tamper rejection and removal on emulated FreeBSD 15.1-RELEASE-p8 amd64.
+- [ ] Independently review build provenance, dedicated service identity, trusted measurement epochs and installed permissions on OPNsense.
+- [ ] Complete the [lab procedure](rust-beta-cs.md) including live shadow comparison, controlled writes, recovery, reload and endurance before promotion.
 
 ### Product backlog
 
