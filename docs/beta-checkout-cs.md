@@ -60,6 +60,37 @@ Správce nepotřebuje staré pracovní složky. Ponech nezávislou zálohu
 /var/db/adaptive_sqm/rc40-switch.json, vazby ani účty.
 Příznak rc40_backup_verified potvrzuje záznam migrace, ne externí zálohu.
 
+## Nový přehled pro nainstalovaný Beta 2 Editor
+
+Pokud už máš jádro `95bf6df2bd5d` a web z revize `2e1976e`, můžeš
+v běžném shellu OPNsense aktualizovat pracovní kopii. Porovnej HEAD
+s důvěryhodnou revizí ještě před spuštěním nového kódu.
+
+```tcsh
+cd /root/AdaptiveSQM
+./beta.sh update && git rev-parse HEAD
+```
+
+```tcsh
+./beta.sh status && ./beta.sh test
+```
+
+Očekávej `web=OPNsense tables`, `settings_pending=false`, ověřený
+záznam RC40 a úspěšný offline test. Zachovej stávající zálohy.
+Pouze u zastavené služby po kontrole onedoctor a původních rychlostí
+proveď následující krok. Pro ukončení běžící relace viz servisní okno níže.
+
+```tcsh
+./beta.sh apply && ./beta.sh verify && service adaptive_sqm onedoctor
+```
+
+Mění se jen index.volt a jeho manifest. Ověř `web=OPNsense`,
+`overview=cards`, stejný profil a generaci nastavení. Při chybě
+nepokračuj. Po úspěchu obnov Overview bez cache. Bez čerstvého vzorku
+zůstává dostupná historie. Po ručním startu a kalibraci se objeví
+aktuální hodnoty. Proužky ukazují poměr provozu k limitu, nejvýše
+100 %. Číselný údaj zobrazuje i provoz nad limitem.
+
 ## Beta 2 Editor
 
 Dokud běží původní Beta 1, ponech službu i web beze změn. Po aktualizaci

@@ -833,11 +833,23 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     function show(){app.requests[0].success({status:"ok",overview:payload});}
     show();
     assert.equal(app.control("beta-state").label,"Collecting");
+    assert.equal(app.control("down-load").props.hidden,true);
+    payload.sample.limit_mbps=[200,40];
+    payload.sample.traffic_mbps=[60,42];
+    show();
+    assert.equal(app.control("down-load").props.value,30);
+    assert.equal(app.control("up-load").props.value,100);
+    assert.equal(app.control("up-traffic").label,"42.00");
+    assert.equal(app.control("live").props.hidden,false);
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
     d.native_light.fallbacks=1; show();
     assert.equal(app.control("beta-state").label,"Review");
     payload.available=false;show();
+    assert.equal(app.control("live").props.hidden,true);
+    assert.equal(app.control("session").props.hidden,true);
+    assert.equal(app.control("down-load").props.hidden,true);
+    assert.equal(app.control("down-load").props.value,0);
     assert.equal(app.control("beta-rate").label,"—");
     payload.beta_build="<script>";show();
     assert.equal(app.control("beta").props.hidden,true);

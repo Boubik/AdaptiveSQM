@@ -79,6 +79,52 @@ if __name__ == '__main__':
             self.assertEqual(self.context(),before)
             self.rollback()
 
+        def install_table_ui(self):
+            self.web()
+            self.apply()
+            self.assertEqual(self.edit('throughput')['status'],'ok')
+            # Exercise the actual deployed template when testing a Git checkout.
+            # Offline kits without Git use a synthetic pinned predecessor.
+            data=b'previous overview'
+            if (manage.ROOT/'.git').exists():
+                data=manage.subprocess.check_output(['git','show',
+                      '2e1976ee93da7ff015ce2bbe0d1e5c586018eb74:contrib/opnsense/'+manage.VIEWS+'index.volt'],
+                      cwd=manage.ROOT)
+                self.assertEqual(s.sha(data),manage.TABLE_INDEX)
+            pin=patch.object(manage,'TABLE_INDEX',s.sha(data))
+            pin.start()
+            self.addCleanup(pin.stop)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root)
+            index=s.u.UI_BASE+'/'+manage.VIEWS+'index.volt'
+            s.u.save(self.root/index,(data,0o644))
+            s.u.save(self.root/s.u.UI_MANIFEST,self.manager.table_manifest)
+            self.assertEqual(self.manager.status()['web'],'OPNsense tables')
+            return index
+
+        def test_table_to_cards(self):
+            index=self.install_table_ui()
+            before=self.manager.inspect()[2]
+            self.apply()
+            after=self.manager.inspect()[2]
+            self.assertEqual({k for k in before if before[k]!=after[k]},{index,s.u.UI_MANIFEST})
+            self.assertEqual(self.manager.status()['overview'],'cards')
+            self.assertEqual(self.manager.status()['profile'],'throughput')
+            s.u.save(self.root/s.u.UI_MANIFEST,self.manager.table_manifest)
+            with self.assertRaises(ValueError):
+                self.manager.status()
+
+        def test_table_cut_after_index(self):
+            index=self.install_table_ui()
+            save=s.u.save
+            def cut(path,value):
+                save(path,value)
+                if path==self.root/index:
+                    raise test_switch.PowerLoss()
+            with patch.object(s.u,'save',cut), self.assertRaises(test_switch.PowerLoss):
+                self.apply()
+            self.rollback()
+            s.match(self.root,self.manager.original_ui)
+
         def test_stopped_backup(self):
             self.web()
             (self.root/'root').mkdir(mode=0o700,exist_ok=True)
