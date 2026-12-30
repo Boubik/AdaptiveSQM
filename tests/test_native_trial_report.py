@@ -540,6 +540,15 @@ class TrialReportTests(unittest.TestCase):
         new=dict(observed,route_sets=6,address_reads=9,route_entries=1,route_exits=1,route_entry_checks=0,
                  route_cpu_us=1200,shaper_cpu_us=800,echo_cpu_us=300)
         self.assertEqual(interval(old,new)['native_light']['boundary_route_commands_avoided'],6)
+        op_start=dict(old,**dict.fromkeys(sqm.OPERATION_FIELDS,0))
+        op_start.update(proof_calls=10,poll_cpu_us=200)
+        op_end=dict(new,**dict.fromkeys(sqm.OPERATION_FIELDS,0))
+        op_end.update(proof_calls=13,proof_cli=1,proof_verified=2,paired_primes=1,poll_cpu_us=1200)
+        ops=interval(op_start,op_end)['native_light']
+        self.assertEqual((ops['proof_calls'],ops['proof_verified'],ops['poll_cpu_us']),(3,2,1000))
+        for bad in (dict(op_end,proof_cli=2),dict(op_end,paired_primes=4),dict(op_end,poll_cpu_us=199),new):
+            with self.assertRaises(ValueError):
+                interval(op_start,bad)
         burst=dict(new,rule_reads=30,rule_checks=2,shaper_fast_reads=28)
         self.assertIsNotNone(sqm.project_native_light(dict(native_light=burst)))
         self.assertEqual(interval(dict(old,echo_c_rounds=0,echo_io_rounds=0),

@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+SEVENTH = '913981590c5c2397ca5973bff25f4791800fa721f9073bad4430ff4e80e9fc32'
+SEVENTH_REV = 'f7d0b71694db928b00f77e7797105ad5351a947b'
+SEVENTH_PEM = '6aade0d42de8d0360bcf1ec5e4a79200a7fa9af21cf3127068b5de1a6117fcba'
 SIXTH = '2b087cb63f0deef375afb9f26ed094f122cb873f7204649f653f14a53ac4e31b'
 SIXTH_REV = '985e5bdce79c78669daee002021bcef6ee338352'
 SIXTH_PEM = '5b21e87d6378a2d4ba0cf70d9ff9657684b967b8589556cb869cfacb460e8129'
@@ -814,10 +817,27 @@ def load_sixth(work, verify_signature):
     return unpack(target,archive,SIXTH,'AdaptiveSQM-Beta')
 
 
+def offline_seven(work,action):
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta7-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta7-lab.sig',
+                    folder/'Beta7-lab.pem',SEVENTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    tree=unpack(work,archive,SEVENTH,'AdaptiveSQM-Beta')
+    load_sixth(work,True)
+    subprocess.run([*PYTHON,'-c',
+        'import sys,unittest; sys.path[:0]=["tests","."]; unittest.main(module=None,argv=["","test_beta7"])'],
+        cwd=tree,check=True)
+    return offline_lab(tree,SEVENTH_REV,7,action=='test7')
+
+
 def offline_six(tree,action):
+    return offline_lab(tree,SIXTH_REV,6,action=='test6')
+
+
+def offline_lab(tree,revision,number,smoke):
     folder=HERE/'download'
     info=json.loads((tree/'BETA.json').read_bytes())
-    require(info['revision']==SIXTH_REV and info['channel']=='Beta 6 lab','Wrong lab revision')
+    require(info['revision']==revision and info['channel']==f'Beta {number} lab','Wrong lab revision')
     # Run only the signed rc guard in a shell function with synthetic settings.
     # No rc.subr, machine configuration, daemon code or network access.
     rc=(tree/'contrib/freebsd/adaptive_sqm').read_text()
@@ -829,15 +849,18 @@ def offline_six(tree,action):
             env={'adaptive_sqm_configured_enable':enable,'adaptive_sqm_python':python},
             stderr=subprocess.DEVNULL)
         require(result.returncode==expected,'Unexpected manual startup gate')
-    if action=='test6':
+    if smoke:
         require(sys.platform.startswith('freebsd') and os.geteuid()==0,'FreeBSD lab only')
         subprocess.run(['/bin/sh',tree/'rust/beta/smoke.sh'],check=True)
         subprocess.run([*PYTHON,tree/'rust/beta/transaction.py','--rehearse',
-                        folder/'AdaptiveSQM-Beta5-lab.tar.gz'],check=True)
-    return dict(offline=True,revision=SIXTH_REV,manual_start_guard=True,smoke=action=='test6')
+                        folder/f'AdaptiveSQM-Beta{number-1}-lab.tar.gz'],check=True)
+    return dict(offline=True,revision=revision,manual_start_guard=True,smoke=smoke)
 
 
 def main(action):
+    if action in ('test7','selftest7'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            return offline_seven(Path(name),action)
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',

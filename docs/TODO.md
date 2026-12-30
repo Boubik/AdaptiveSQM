@@ -13,6 +13,14 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 7 offline preparation
+
+- [x] [Compare the post-commit bracket and cadence](beta7-lab-cs.md) with Beta 6.
+- [x] Expose proof attempts, verified results and broker CPU by operation in diagnostics.
+- [x] Sign the offline candidate and verify simulation and startup guard with `./beta.sh selftest7`.
+- [ ] Verify a managed 6 ↔ 7 transition with backup and interrupted recovery before live trials.
+- [ ] Measure idle and busy CPU, cadence, CLI counts and real PPPoE recovery on hardware.
+
 ### Beta 6 offline preparation
 
 - [x] [Compare fresh inner WAN proofs and counter cadence](beta6-lab-cs.md), including pre-dispatch drift.
