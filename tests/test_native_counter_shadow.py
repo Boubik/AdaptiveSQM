@@ -28,6 +28,11 @@ class CounterShadowTests(unittest.TestCase):
         second,same=reader.collect_link('pppoe0')
         self.assertIs(same,link)
         self.assertEqual((first['counters'][0],second['counters'][0]),(1,2))
+        with self.assertRaises(ValueError):
+            reader.collect_link('pppoe0;')
+        self.assertIsNone(reader.local)
+        self.assertIsNot(reader.collect_link('pppoe1')[1],link)
+        self.assertIsNot(reader.collect_link('pppoe0')[1],link)
         index=8
         self.assertEqual(reader.collect_link('pppoe0')[1][0],8)
         raw=raw[:15]+b'\x03\x02'

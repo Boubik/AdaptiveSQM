@@ -29,6 +29,14 @@ def counter_shape(row):
             'ifindex' in row and 'counters' in row)
 
 
+def _counter_cells(interface):
+    if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
+        raise ValueError('Invalid native interface')
+    index,rx,tx=ctypes.c_uint32(),ctypes.c_uint64(),ctypes.c_uint64()
+    args=(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(rx),ctypes.byref(tx))
+    return index,rx,tx,args
+
+
 class CounterReader:
     def __init__(self,library):
         self.library=library
@@ -51,10 +59,7 @@ class CounterReader:
         # A previous observation is never evidence for a new read.
         buf=getattr(self._scratch,'cells',None)
         if buf is None or buf[0] is not interface:
-            if type(interface) is not str or not re.fullmatch(r'[A-Za-z0-9_]{1,15}',interface):
-                raise ValueError('Invalid native interface')
-            index,rx,tx=ctypes.c_uint32(),ctypes.c_uint64(),ctypes.c_uint64()
-            args=(interface.encode('ascii'),ctypes.byref(index),ctypes.byref(rx),ctypes.byref(tx))
+            index,rx,tx,args=_counter_cells(interface)
             buf=self._scratch.cells=(interface,index,rx,tx,args)
         _,index,rx,tx,args=buf
         index.value=rx.value=tx.value=0
@@ -78,24 +83,28 @@ class WanReader(CounterReader):
     def collect_link(self,interface):
         self.local=None
         scratch=self._scratch
-        buf=getattr(scratch,'link_buf',None)
-        if buf is None:
-            scratch.link_buf=buf=(ctypes.c_uint8*WIDTH)()
-            scratch.link_view=memoryview(buf).cast("B")
+        # Cache only ABI arguments. Poison all outputs before every kernel call.
+        cells=getattr(scratch,'link_cells',None)
+        if cells is None or cells[0] is not interface:
+            index,rx,tx,args=_counter_cells(interface)
+            buf=(ctypes.c_uint8*WIDTH)()
+            cells=scratch.link_cells=(interface,index,rx,tx,args+(buf,),memoryview(buf).cast('B'))
             scratch.last_link=None
-        # A partial prefix must never inherit a valid discriminator.
-        scratch.link_view[:]=_LINK_POISON
-        row=self._collect(interface,self.link,buf)
+        _,index,rx,tx,args,view=cells
+        index.value=rx.value=tx.value=0
+        view[:]=_LINK_POISON
+        if self.link(*args)!=0 or not index.value:
+            raise ValueError('Native counter observation failed')
+        current=index.value
+        row={'schema':1,'ifindex':current,'counters':[rx.value,tx.value]}
         last=scratch.last_link
-        if (last is not None and last[0] is interface and
-                last[1][0]==row['ifindex'] and last[1][1][0].startswith(scratch.link_view)):
-            self.local=last[2]
-            return row,last[1]
-        raw=bytes(buf)
-        rows=checked_rows((raw,))
-        link=(row['ifindex'],rows)
+        if last is not None and last[0][0]==current and last[0][1][0].startswith(view):
+            self.local=last[1]
+            return row,last[0]
+        raw=bytes(view)
+        link=(current,checked_rows((raw,)))
         self.local=raw[:4]
-        scratch.last_link=(interface,link,self.local)
+        scratch.last_link=(link,self.local)
         return row,link
 
     def collect(self,interface):
