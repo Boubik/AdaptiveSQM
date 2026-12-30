@@ -118,3 +118,16 @@ def verify():
 
 if __name__=='__main__':
     verify()
+    import manage
+    with tempfile.TemporaryDirectory() as work:
+        manage.offline_six(Path(work),'selftest6')
+        tree=Path(work)/'AdaptiveSQM-Beta'
+        for name in ('native_light','supervised_runtime','trusted_measurements','regulation_cycle'):
+            path='contrib/experimental/'+name+'.py'
+            require((tree/path).read_bytes()==git(manage.SIXTH_REV,path),'Beta 6 core drift '+name)
+        from package import stage_six
+        index=Path(work)/'index.volt'
+        index.write_bytes(git(manage.SIXTH_REV,VIEWS+'index.volt'))
+        stage_six(index,git(manage.SIXTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==(tree/VIEWS/'index.volt').read_bytes(),'Beta 6 view drift')
+    subprocess.run([*manage.PYTHON,ROOT/'scripts/virtual_beta6_cost.py'],cwd=ROOT,check=True)

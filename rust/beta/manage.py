@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+SIXTH = '2b087cb63f0deef375afb9f26ed094f122cb873f7204649f653f14a53ac4e31b'
+SIXTH_REV = '985e5bdce79c78669daee002021bcef6ee338352'
+SIXTH_PEM = '5b21e87d6378a2d4ba0cf70d9ff9657684b967b8589556cb869cfacb460e8129'
 FIFTH_PEM = '9240e0b5bb51f65e33680cfed8f2702ca0ff05336c0ca2bdd1b705324f6339ad'
 FOURTH = '343dd6602955461f18f1d9f1a3b02fcf8ea731902dc4013ff1716123f38df170'
 FOURTH_REV = '2afa9859f589965999fef6dbdc058affde691e18'
@@ -743,7 +746,39 @@ print(json.dumps(dict(ready_ms=times,launches=len(times),max_ms=max(times))))
 '''
 
 
+def offline_six(work,action):
+    # This candidate has no live switch. Stop before loading the live manager.
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta6-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta6-lab.sig',
+                    folder/'Beta6-lab.pem',SIXTH_PEM],check=True)
+    tree=unpack(work,archive,SIXTH,'AdaptiveSQM-Beta')
+    info=json.loads((tree/'BETA.json').read_bytes())
+    require(info['revision']==SIXTH_REV and info['channel']=='Beta 6 lab','Wrong lab revision')
+    # Run only the signed rc guard in a shell function with synthetic settings.
+    # No rc.subr, machine configuration, daemon code or network access.
+    rc=(tree/'contrib/freebsd/adaptive_sqm').read_text()
+    guard=rc.index('    if [ "$adaptive_sqm_configured_enable"')
+    fragment=rc[guard:rc.index('    fi',guard)+6]
+    for enable,python,expected in [('YES','/usr/local/bin/python3',1),('NO','/other',1),
+                                    ('','/usr/local/bin/python3',1),('NO','/usr/local/bin/python3',0)]:
+        result=subprocess.run(['/bin/sh','-c','guard() {\n'+fragment+'\n}\nguard'],
+            env={'adaptive_sqm_configured_enable':enable,'adaptive_sqm_python':python},
+            stderr=subprocess.DEVNULL)
+        require(result.returncode==expected,'Unexpected manual startup gate')
+    if action=='test6':
+        require(sys.platform.startswith('freebsd') and os.geteuid()==0,'FreeBSD lab only')
+        load_fifth(work,True)
+        subprocess.run(['/bin/sh',tree/'rust/beta/smoke.sh'],check=True)
+        subprocess.run([*PYTHON,tree/'rust/beta/transaction.py','--rehearse',
+                        folder/'AdaptiveSQM-Beta5-lab.tar.gz'],check=True)
+    return dict(offline=True,revision=SIXTH_REV,manual_start_guard=True,smoke=action=='test6')
+
+
 def main(action):
+    if action in ('selftest6','test6'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            return offline_six(Path(name),action)
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',

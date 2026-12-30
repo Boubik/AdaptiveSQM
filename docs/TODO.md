@@ -13,6 +13,13 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 6 offline preparation
+
+- [x] [Compare fresh inner WAN proofs and counter cadence](beta6-lab-cs.md), including pre-dispatch drift.
+- [x] Expose recent command counts, broker process CPU and adapter thread cost.
+- [x] Verify signed offline kit, manual start guard and isolated FreeBSD worker.
+- [ ] Validate managed cutover, actual load budgets and physical PPPoE recovery separately.
+
 ### Beta 5 offline preparation
 
 - [x] [Compare IPFW and native WAN overhead](beta5-lab-cs.md) against Beta 4.

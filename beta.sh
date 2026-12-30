@@ -31,6 +31,7 @@ case "${1-help}" in
         echo 'Beta 5 lab offline: selftest5 | test5 (FreeBSD) | timing5 (FreeBSD virtual worker launches)'
         echo 'Read-only: plan5 (4/5 switch preview) | check5 (running Beta 5)'
         echo 'Stopped lab only: beta5 (4 to 5) | back4 (5 to 4 or interrupted 4/5 recovery). Both back up automatically.'
+        echo 'Beta 6 offline only: selftest6 (archive and startup guard) | test6 (FreeBSD smoke and staged 5/6 rehearsal)'
         exit 0 ;;
 esac
 umask 077
