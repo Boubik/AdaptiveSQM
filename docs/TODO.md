@@ -54,7 +54,7 @@ checks can remain pending while offline Alpha development proceeds.
 - [x] **A2** Port the pure controller in safe Rust with bounded state. [Policy](../rust/controller/src/lib.rs) matched the first 946 records.
 - [x] **A3** [Worker replay](../rust/check.py). Compare virtual proposals, acknowledgements and recovery decisions.
 - [x] **A4** [Seeded and failure cases](../rust/stress.py). Exercise boundary cases, invalid input and long seeded traces.
-- [ ] **A5** Measure resource costs, run regression tests and document the Alpha verdict.
+- [ ] **A5** [Verification script](../rust/verify.sh) running. Measure resource costs, run regression tests and document the Alpha verdict.
 
 ### Product backlog
 

@@ -159,3 +159,8 @@ objects. Both raw and pending decisions use integer kbit/s.
   2966 ACKs, peak control history 120). No differences. Four Rust unit
   tests passed including 3600-sample budget and 1800-row diagnostics limit.
   Next run the complete verification and report timings.
+- A5 after a5bd4c1. On Linux run `rust/verify.sh` from the repository root.
+  For timing alone build the release example with
+  `cargo build --manifest-path rust/controller/Cargo.toml --release --example bench --locked`
+  then run `python3 -B rust/bench.py`. The example uses cpu-time for
+  process CPU accounting only. No timing APIs enter the policy.

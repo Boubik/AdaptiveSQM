@@ -525,3 +525,51 @@ mod tests {
 }
 mod worker;
 pub use worker::Engine;
+
+/// Precomputed synthetic policy workload for offline timing. No worker
+/// authority. Every returned action is applied to this iterator only.
+pub fn workload() -> impl Iterator<Item = Option<(usize, u32, String)>> {
+    let mut p = Policy::new([20000, 4000], [200000, 40000], [20., 30., 50.], [None; 2]);
+    let mut rates = [100000, 20000];
+    let rows: Vec<_> = (1..=3500)
+        .map(|sequence| {
+            let phase = sequence % 100;
+            let traffic = match phase {
+                0..=19 => [0., 0.],
+                20..=49 => [99., 1.],
+                50..=79 => [1., 20.],
+                _ => [90., 18.],
+            };
+            let raw = Some(if matches!(phase,41..=45|70..=75|90..=95) {
+                70.
+            } else {
+                2.
+            });
+            Sample {
+                schema: 1,
+                kind: String::new(),
+                sequence,
+                at: sequence as f64,
+                rates,
+                traffic,
+                delay: raw,
+                raw,
+                ready: true,
+                quality: true,
+                quorum: true,
+                increase_allowed: None,
+                learned_ceiling: None,
+                gain_state: None,
+            }
+        })
+        .collect();
+    rows.into_iter().map(move |mut s| {
+        s.rates = rates;
+        let action = p.step(&s);
+        if let Some((i, new, _)) = &action {
+            p.applied(s.at, mb(rates), action.clone().unwrap());
+            rates[*i] = *new;
+        }
+        action
+    })
+}
