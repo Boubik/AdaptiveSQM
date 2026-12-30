@@ -88,6 +88,22 @@ class WorkerRuntimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.validate_learned(value,FLOORS,CAPS)
 
+    def test_ready_frame_budget_and_final_receive_deadline(self):
+        import socket
+        import struct
+        from unittest.mock import Mock
+        a,b = socket.socketpair()
+        with a,b:
+            a.sendall(struct.pack('!H',97))
+            with self.assertRaisesRegex(ValueError,'frame length'):
+                runtime.ready(b,True)
+        sock = Mock()
+        data = b'{"schema":1,"ready":true,"capsicum":true}'
+        sock.recv.side_effect = [struct.pack('!H',len(data)),data]
+        with patch.object(runtime.broker_ipc.time,'monotonic',side_effect=[0,.1,.2,2.1]):
+            with self.assertRaises(TimeoutError):
+                runtime.ready(sock,True)
+
     def test_ready_frame_requires_exact_types_and_fields(self):
         import json
         from unittest.mock import Mock

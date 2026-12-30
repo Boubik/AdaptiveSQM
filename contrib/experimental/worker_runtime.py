@@ -240,7 +240,8 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
 
 
 def ready(parent,capsicum):
-    row=channel.decode(broker_ipc.read_frame(parent))
+    # Only a small fixed-schema acknowledgement is valid before sampling.
+    row=channel.decode(broker_ipc.read_frame(parent,max_size=96))
     if (type(capsicum) is not bool or type(row) is not dict or
             set(row)!={'schema','ready','capsicum'} or
             type(row['schema']) is not int or row['schema']!=1 or

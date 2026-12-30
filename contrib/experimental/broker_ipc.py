@@ -44,7 +44,10 @@ def read_frame(sock, timeout=2, *, max_size=MAX_FRAME):
     size, = struct.unpack('!H', _read_exact(sock, 2, deadline))
     if not 1 <= size <= max_size:
         raise ValueError('Invalid broker frame length')
-    return _read_exact(sock, size, deadline)
+    payload = _read_exact(sock, size, deadline)
+    # A successful final recv can return after the deadline on a busy host.
+    _remaining(deadline)
+    return payload
 
 
 def send_frame(sock, frame, timeout=2):
