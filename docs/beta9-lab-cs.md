@@ -1,7 +1,7 @@
 # AdaptiveSQM Beta 9 pro FreeBSD 15.1 amd64
 
-Tato příprava je pouze pro offline test. Běžící Beta 8 a původní záloha
-RC40 zůstávají na místě. Správce neobsahuje příkaz pro živou výměnu 8 ↔ 9.
+Tento postup ověřuje balíček offline při běžící osmičce. Pro živou výměnu
+použij [samostatný postup se zálohou a návratem](beta8-to-beta9-cs.md).
 
 ## Ověření přes SSH
 

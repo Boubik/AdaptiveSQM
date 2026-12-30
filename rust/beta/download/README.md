@@ -40,5 +40,7 @@ Keep the older kits and the original RC40 backup.
 Use selftest6 for the disposable switch suite and test6 for FreeBSD acceptance.
 
 [Beta 8](../../../docs/beta7-to-beta8-cs.md) remains the managed 7 ↔ 8 pair.
-[Beta 9](../../../docs/beta9-lab-cs.md) is available for signed offline checks
-only. Use `./beta.sh selftest9` or `./beta.sh test9` on FreeBSD.
+[Beta 9](../../../docs/beta9-lab-cs.md) supports the stopped
+[8 ↔ 9 switch with verified backups](../../../docs/beta8-to-beta9-cs.md).
+Use `./beta.sh selftest9` for disposable switch tests or `./beta.sh test9`
+on FreeBSD to include the signed worker and staged round trip.
