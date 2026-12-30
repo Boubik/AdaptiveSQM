@@ -1,5 +1,7 @@
 # Správa migrované Bety v /root/AdaptiveSQM
 
+[Beta 4 ↔ Beta 5 přes SSH včetně zálohy a obnovy](beta4-to-beta5-cs.md)
+
 [Beta 3 ↔ Beta 4 přes SSH včetně zálohy a obnovy](beta3-to-beta4-cs.md)
 
 [Samostatný přechod Beta 2 Editor ↔ Beta 3 lab a obnova](beta2-to-beta3-cs.md)

@@ -1,1 +1,2 @@
 rust/beta/download export-ignore
+rust/beta/download/*.sig binary

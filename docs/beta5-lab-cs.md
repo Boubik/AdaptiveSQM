@@ -3,7 +3,7 @@
 Zdroj balíčku je commit `26971265c46955c434f400011dd894f63792c337` na
 `feature/2.0-rust-beta`. Obě sestavení pro FreeBSD 15.1 amd64 mají SHA-256
 `ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b`.
-Správce dál nabízí nejvýše Betu 4. Během měření na routeru nic neinstaluj.
+Správce podporuje [přechod 4 ↔ 5](beta4-to-beta5-cs.md). Během měření na routeru nic neinstaluj.
 Záloha RC40, ruční spouštění a původní archivy zůstávají beze změny.
 
 ## Co se změnilo
@@ -58,9 +58,9 @@ Nelze z něj odvodit pokles celkového CPU na OPNsense.
   v rozbalené Betě 5 kontroluje otisk původního archivu a výměnu souborů
   4 → 5 → 4 → 5 v dočasném kořeni. Ověřuje stejný obsah i režim souboru rc.
   Náhled zapnutí a vypnutí autostartu probíhá jen v paměti.
-- Před živou výměnou zbývá připnout podepsaný archiv, doplnit správce
-  o přechod a obnovu přerušené výměny 4 ↔ 5 včetně uložených nastavení
-  a ověřit boot v oddělené instalaci OPNsense. Pro výpadek PPPoE je potřeba
+- Podepsaný archiv je připnutý ve správci. Osm testů `./beta.sh selftest5`
+  ověřuje i výpadky během výměny, zachování nastavení a obnovu čtyřky.
+  Zbývá ověřit boot v oddělené instalaci OPNsense. Pro výpadek PPPoE je potřeba
   samostatný test s konzolí. Kontroluj obnovu po návratu stejné trasy
   a odmítnutí zápisu při změně identity linky.
 - Na stejném profilu porovnej klid, download, upload a oba směry současně.

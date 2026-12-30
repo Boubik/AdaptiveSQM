@@ -5,9 +5,9 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
-from package import stage_overview
+from package import stage_overview, stage_five
 
-from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, PLUGIN, require
+from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -26,25 +26,54 @@ def read(name, digest, prefix):
                 for item in archive if item.isfile() and item.name.startswith(prefix)}
 
 
+def verify_fifth_signature():
+    folder=HERE/'download'
+    archive=folder/'AdaptiveSQM-Beta5-lab.tar.gz'
+    sig=folder/'Beta5-lab.sig'
+    pem=folder/'Beta5-lab.pem'
+    def valid(src,signature,key):
+        return subprocess.run(['/bin/sh',HERE/'verify_lab.sh',src,signature,key,FIFTH_PEM],
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+    require(valid(archive,sig,pem),'Invalid Beta 5 lab signature')
+    with tempfile.TemporaryDirectory() as work:
+        changed=Path(work)/'changed'
+        changed.write_bytes(archive.read_bytes()+b'x')
+        require(not valid(changed,sig,pem),'Modified archive accepted')
+        require(not valid(archive,folder/'Beta4-lab.sig',pem),'Wrong signature accepted')
+        # A second valid package must still be rejected by the key pin.
+        require(not valid(folder/'AdaptiveSQM-Beta4-lab.tar.gz',folder/'Beta4-lab.sig',
+                          folder/'Beta4-lab.pem'),'Wrong signing key accepted')
+
+
 def verify():
+    verify_fifth_signature()
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
     web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     third = read('AdaptiveSQM-Beta3-lab.tar.gz',THIRD,'AdaptiveSQM-Beta/')
     fourth = read('AdaptiveSQM-Beta4-lab.tar.gz',FOURTH,'AdaptiveSQM-Beta/')
+    fifth = read('AdaptiveSQM-Beta5-lab.tar.gz',FIFTH,'AdaptiveSQM-Beta/')
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp)/'index.volt'
         index.write_bytes(git(FOURTH_REV,VIEWS+'index.volt'))
         stage_overview(index,git(FOURTH_REV,'rust/beta/session-cost.js').decode())
         require(index.read_bytes()==fourth[VIEWS+'index.volt'],'Beta 4 staged Overview mismatch')
+        index.write_bytes(git(FIFTH_REV,VIEWS+'index.volt'))
+        stage_five(index,git(FIFTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==fifth[VIEWS+'index.volt'],'Beta 5 staged Overview mismatch')
+    require(fifth['overview.py']==git(FIFTH_REV,'overview.py').replace(
+        b'BETA_BUILD = None',f'BETA_BUILD = "{FIFTH_REV[:12]}"'.encode()),'Beta 5 build marker mismatch')
+    require(fifth['management.py']==fourth['management.py'].replace(
+        FOURTH_REV.encode(),FIFTH_REV.encode()),'Beta 5 editor mismatch')
     for src in ('adaptive_sqm.py','contrib/experimental/native_counter_source.py',
                 'contrib/experimental/worker_runtime.py','contrib/experimental/session_lifecycle.py'):
+        require(fifth[src]==git(FIFTH_REV,src),'Beta 5 source mismatch '+src)
         require(fourth[src]==git(FOURTH_REV,src),'Beta 4 source mismatch '+src)
     for src,n in (('management.py',40),('overview.py',12)):
         expected = third[src].replace(THIRD_REV[:n].encode(), FOURTH_REV[:n].encode())
         require(fourth[src]==expected,'Beta 4 bridge mismatch '+src)
     paths = set(subprocess.check_output(['git','ls-tree','-r','--name-only',RC40,BASE],
                                        cwd=ROOT,text=True).splitlines())
-    for source in (first,web,third,fourth):
+    for source in (first,web,third,fourth,fifth):
         require(paths=={p for p in source if p.startswith(BASE)},'Changed web inventory')
     require({BASE+k for k in PLUGIN}=={VIEWS+'index.volt',VIEWS+'settings.volt'},
             'Unexpected plugin inventory')
@@ -64,6 +93,11 @@ def verify():
         require(third[path]==staged,'Beta 3 web build mismatch '+path)
         if path!=VIEWS+'index.volt':
             require(fourth[path]==staged.replace(b'Beta 3 lab',b'Beta 4 lab'),'Unexpected Beta 4 view '+path)
+            expected=fourth[path].replace(b'Beta 4 lab',b'Beta 5 lab')
+            if path==VIEWS+'logs.volt':
+                expected=expected.replace(b'"Last recorded broker fault ("+relation+")"',
+                    b'(last.matches_reported_session===false?"Historical broker fault":"Last recorded broker fault")+" ("+relation+")"')
+            require(fifth[path]==expected,'Unexpected Beta 5 view '+path)
         if path not in (VIEWS+'index.volt',VIEWS+'settings.volt'):
             require(original==web[path]==third[path],'Requires separate activation review '+path)
     require(web['management.py']==git(REV,'management.py').replace(
@@ -79,7 +113,7 @@ def verify():
     for name in ('regulation_cycle.py','session_lifecycle.py'):
         path = 'contrib/experimental/'+name
         require(third[path]==git(THIRD_REV,path),'Beta 3 WAN recovery mismatch '+name)
-    print(f'Verified {len(paths)} UI files across RC40 and Betas 2–4, management, build IDs and WAN recovery')
+    print(f'Verified {len(paths)} UI files across RC40 and Betas 2–5, management, build IDs and WAN recovery')
 
 
 if __name__=='__main__':

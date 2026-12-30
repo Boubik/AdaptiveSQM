@@ -29,3 +29,8 @@ Never unpack the archive over an installed service.
 [Beta 4 lab](../../../docs/beta3-to-beta4-cs.md) uses a separate disposable
 lab key. Only the explicit stopped switch from Beta 3 selects it.
 Keep both archives for verified rollback and interrupted recovery.
+
+[Beta 5 lab](../../../docs/beta4-to-beta5-cs.md) is signed with a disposable
+Ed25519 lab key. Verify the manager checkout independently. Use `./beta.sh plan5`
+to inspect the direction. Only `beta5` and `back4` switch the stopped pair.
+Keep the older kits and the original RC40 backup.

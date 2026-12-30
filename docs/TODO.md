@@ -18,8 +18,9 @@ current code before reimplementing anything.
 - [x] [Compare IPFW and native WAN overhead](beta5-lab-cs.md) against Beta 4.
   Keep CLI boundaries and verify unchanged simulated command counts.
 - [x] Separate session CPU from a recent interval and label historical faults.
-- [ ] Verify a signed 4 ↔ 5 managed switch with interrupted recovery, opt-in
-  boot, and a real PPPoE interruption before deployment.
+- [x] [Verify the signed 4 ↔ 5 managed switch](beta4-to-beta5-cs.md) with
+  stopped leases, verified backups and interrupted recovery in temporary roots.
+- [ ] Verify opt-in boot and a real PPPoE interruption on an isolated appliance.
 
 ### 1.22 stabilization and release evidence
 
