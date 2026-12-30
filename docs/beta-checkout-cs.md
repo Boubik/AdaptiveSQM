@@ -58,6 +58,40 @@ Správce nepotřebuje staré pracovní složky. Ponech nezávislou zálohu
 /var/db/adaptive_sqm/rc40-switch.json, vazby ani účty.
 Příznak rc40_backup_verified potvrzuje záznam migrace, ne externí zálohu.
 
+## Beta 2 Web
+
+Dokud běží původní Beta 1, ponech službu i web beze změn. Po aktualizaci
+pracovní kopie spustí `sh beta.sh status` také kontrolu webových souborů.
+U instalace s webem RC40 očekávej před instalací `web=RC40` a kandidáta
+`37fff80ab94ca616124908b5b12178a69a655809`. Údaj `web=absent` označuje
+instalaci bez webu. Ta zůstane bez webu. Neúplný web, změněné soubory,
+cizí manifest nebo nedokončená aktivace výměnu zablokují. Zachovej
+původní zálohu. Chybu neobcházej mazáním souborů.
+
+Při instalaci na podporovaný web se v jedné transakci s jádrem vymění
+Overview, Settings a jejich manifest. Beze změny zůstávají PHP, nabídka,
+oprávnění a příkazy configd. Není potřeba nový port ani další služba.
+Rollback obnoví obě původní šablony i původní manifest. Před výměnou zavři
+staré záložky OPNsense. Po ní znovu načti stránku. Pokud verze ve webu
+nesouhlasí s SSH, nepoužívej webové ovládání a zkontroluj kompilaci šablon.
+
+V nabídce Services → AdaptiveSQM po instalaci zkontroluj následující.
+
+- **Overview** ukazuje sestavení aplikace, délku relace, kadenci, CPU
+  brokeru včetně ukončených potomků, nativní kola, fallbacky a zápisy.
+  Hodnoty platí od začátku relace. Hranice 24 a 72 hodin připomínají
+  kontrolu reportu. Samy nepotvrzují stabilitu. Pro Capsicum a skutečné
+  prostředky workeru používej `sh beta.sh monitor`.
+- **Settings** zobrazuje konfiguraci a umožňuje ruční Start a Stop
+  přes stávající chráněné API. Start může měnit rychlosti. Stop ukončí
+  měření bez uložení rychlostí do config.xml. Při nejasném výsledku
+  nejdřív ověř stav přes SSH. Uložení nastavení a Restart jsou v této
+  sestavě zakázané i na serveru kvůli návratu na RC40.
+- **Diagnostics** a **Log File** nadále používají samostatná oprávnění.
+  Ověř v izolovaném testu účet pouze pro Overview, účet pro správu a
+  zamítnutí změn s globálním oprávněním pouze pro čtení. Přes web
+  neprováděj výměnu verze ani obnovu žurnálu.
+
 ## Později v servisním okně
 
 Měj dostupnou nezávislou konzoli a ověřenou zálohu. Nejdřív spusť
@@ -76,7 +110,7 @@ Vyber právě jednu operaci.
 
 | Příkaz | Výsledek |
 | --- | --- |
-| `sh beta.sh apply` | Beta 1 eba5b07 → Beta 2 ff89168, zachová nastavení a ověřenou rychlou politiku |
+| `sh beta.sh apply` | Beta 1 eba5b07 nebo Beta 2 ff89168 → Beta 2 Web 37fff80, zachová nastavení a ověřenou rychlou politiku |
 | `sh beta.sh rollback` | Beta 1 i 2 → RC40 c981364 včetně původního autostartu a volby měření |
 | `sh beta.sh migrate` | Znovu z odpovídající RC40 na Betu 1, vypne autostart |
 

@@ -61,6 +61,13 @@ checks can remain pending while offline Alpha development proceeds.
 
 ### 2.0 Beta preparation
 
+- [x] [Beta 2 Web](beta-checkout-cs.md) candidate 37fff80. Exercise the
+  packaged session panel, explicit service controls and stopped rollback
+  with `node tests/test_dashboard.js`, `python3 -B rust/beta/verify_web.py`
+  and `sh beta.sh selftest`. Keep settings locked for the migrated trial.
+- [ ] Verify Volt rendering, configd responses, separate roles and the
+  matching service revision in a maintenance window on OPNsense.
+
 - [x] [Offline counter observer and IPC review](rust-beta.md) with synthetic FreeBSD counter records, bounded process tests and a FreeBSD target check.
 - [x] Package a digest-pinned controller for the existing broker with explicit lab-only selection and no active legacy fallback.
 - [x] Run 11 virtual WAN scenarios, kernel credentials and rights checks, staged install, tamper rejection and removal on emulated FreeBSD 15.1-RELEASE-p8 amd64.

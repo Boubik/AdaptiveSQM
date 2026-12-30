@@ -9,6 +9,14 @@ that version. Use BETA.json, the rc status banner and the worker digest to
 distinguish builds. A normal Git checkout leaves Rust selection disabled.
 No in-place upgrade, autostart, production release or RC40 migration.
 
+## Migrated trials
+
+The [Git manager and web procedure](beta-checkout-cs.md) covers an existing
+isolated RC40 migration. Beta 2 Web updates the two Volt views when an
+exact managed RC40 UI is present. The normal installer and the original
+lab archive are separate. The existing app version remains 1.22.0-rc13.
+Use the manager to identify the installed build and the pending candidate.
+
 ## Controller IPC
 
 The verified entry point selects the packaged binary only after checking
