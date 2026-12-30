@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import unittest
 from unittest.mock import patch
 import adaptive_sqm as sqm
@@ -25,6 +26,12 @@ SCHED = ''.join(
 class InventoryTests(unittest.TestCase):
     def inspect(self, rules=RULES, queues=QUEUES, sched=SCHED, requested='auto', routes=('igc0',)*3):
         return sqm.inventory_from_text(rules,queues,sched,requested,routes)
+
+    def test_scheduler_boundaries(self):
+        for prefix in ('','\n','junk\r','junk\r\n','０:\t','0:\n','\u2028'):
+            for body in ('','1: 2:\n3:\n4: ','9:a\n0:\u2000',SCHED,' 0 ip flow\n'*4096+SCHED):
+                text=prefix+body
+                self.assertEqual(sqm._scheduler_blocks(text),re.split(r'(?m)(?=^\d+:\s)',text))
 
     def test_large_ruleset_preserves_exclusivity_and_fresh_reads(self):
         rules='100 allow ip from any to any\n'*5000+RULES

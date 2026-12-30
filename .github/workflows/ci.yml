@@ -49,6 +49,7 @@ jobs:
         if: matrix.python == '3.13'
         run: python -B scripts/native_probe_cadence_shadow.py --balanced-fault-matrix --summary
       - run: node tests/test_dashboard.js
+      - run: python3 -B rust/beta/test_overview.py
       - run: php tests/test_management_api.php
       - run: sh tests/test_php_root.sh
       - run: sh -n install.sh && sh -n contrib/freebsd/adaptive_sqm && php -l stage_shaper.php && php -l activate_shaper.php && php -l scripts/native_operating_save.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/IndexController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/OverviewController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/ManagementController.php && php -l contrib/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM/Api/DiagnosticsController.php

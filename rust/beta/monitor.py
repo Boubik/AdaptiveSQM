@@ -81,6 +81,19 @@ def endpoint(report,revision=REV):
     return point
 
 
+def interval_costs(row,native):
+    # The report already checked counter continuity across both endpoints.
+    samples=row['samples']
+    fields=('route','shaper','echo')
+    cpu=None
+    if (type(samples) is int and samples>0 and
+            all(type(native.get(k+'_cpu_us')) is int and native[k+'_cpu_us']>=0 for k in fields)):
+        cpu={k:round(native[k+'_cpu_us']/samples,3) for k in fields}
+    return dict(cli_counts=row.get('native_command_counts'),
+                cli_per_sample=row.get('native_calls_per_sample'),
+                adapter_cpu_us_per_sample=cpu,observation=row.get('observation'))
+
+
 def summary(row):
     native=row.get('native_light') or {}
     worker=row['resources']['controller']
@@ -100,6 +113,7 @@ def summary(row):
         rust_cpu_pct=row.get('rust_cpu_pct'),rust_rss_kib=worker['rss_kib'],rust_fds=worker['open_descriptors'],capsicum_at_both_ends=True,
         native_start=native.get('start_state'),native_end=native.get('end_state'),native_rounds=native.get('rounds'),
         fast_shaper_reads=native.get('shaper_fast_reads'),fallbacks=native.get('fallbacks'),
+        interval_costs=interval_costs(row,native),
         writes=row['writes'],confirmed_gains=row['confirmed_gains'],
         mean_traffic_mbps=row.get('traffic_sample_mean_mbps'),
         starting_limits_mbps=row['initial_limit_mbps'],ending_limits_mbps=row['final_limit_mbps'])

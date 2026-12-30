@@ -133,8 +133,25 @@ def parse_counters(text, iface=None):
     return parse_counter_link(text,iface)[1]
 
 
+# Match the same boundaries as (?m)(?=^\d+:\s). A literal LF lets
+# the regex engine skip long flow rows. Preserve the separator on the
+# preceding block, including the empty prefix before a leading header.
+_FIRST_SCHEDULER=re.compile(r'\d+:\s')
+_NEXT_SCHEDULER=re.compile(r'\n(?=\d+:\s)')
+
+
+def _scheduler_blocks(text):
+    blocks=[''] if _FIRST_SCHEDULER.match(text) else []
+    start=0
+    for header in _NEXT_SCHEDULER.finditer(text):
+        blocks.append(text[start:header.end()])
+        start=header.end()
+    blocks.append(text[start:])
+    return blocks
+
+
 def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
-    return _parse_shaper(rules,queues,re.split(r'(?m)(?=^\d+:\s)',schedulers),iface,selected)
+    return _parse_shaper(rules,queues,_scheduler_blocks(schedulers),iface,selected)
 
 
 def _parse_shaper(rules,queues,blocks,iface,selected):
@@ -325,7 +342,7 @@ def _revalidate_measurement(reference,persistent_reader):
 
 
 def snapshot_from_text(rules, queues, sched, iface, selected=None):
-    blocks=re.split(r'(?m)(?=^\d+:\s)',sched)
+    blocks=_scheduler_blocks(sched)
     return _snapshot_parts(rules,queues,blocks,iface,selected,_shaping_lines(rules))
 
 
@@ -373,7 +390,7 @@ def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
 
 def parse_scheduler_stats(text, ids):
     """Optional single unmasked aggregate DN_FLOW row; no raw flow data escapes."""
-    blocks=re.split(r'(?m)(?=^\d+:\s)',text)
+    blocks=_scheduler_blocks(text)
     result=[]
     for sid in ids:
         matches=[b for b in blocks if b.startswith(str(sid)+':')]
@@ -537,7 +554,7 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
     for m in re.finditer(r'(?m)^q(\d+)\s+[^\n]*\bsched\s+(\d+)\b', queues):
         queue_rows.append(dict(queue_id=int(m[1]), scheduler_id=int(m[2])))
     sched_rows = []
-    blocks=re.split(r'(?m)(?=^\d+:\s)',sched)
+    blocks=_scheduler_blocks(sched)
     for block in blocks:
         m = re.match(r'(\d+):\s+([\d.]+)\s+([KMG])bit/s', block)
         if not m:

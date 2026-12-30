@@ -47,6 +47,18 @@ class MonitorTests(unittest.TestCase):
         slow=dict(self.row,samples_per_minute=41,cpu_percent_of_one_core=7)
         self.assertEqual(mon.summary(slow)['alerts'],['low_cadence','broker_cpu_budget'])
 
+    def test_costs_use_interval_samples(self):
+        row=self.row
+        costs=lambda:mon.summary(row)['interval_costs']
+        self.assertIsNone(costs()['adapter_cpu_us_per_sample'])
+        row.update(native_command_counts={'route':80,'ipfw':40},native_calls_per_sample=2)
+        row['native_light'].update(rounds=41,route_cpu_us=12000,echo_cpu_us=0,shaper_cpu_us=45000)
+        self.assertEqual(costs()['adapter_cpu_us_per_sample'],dict(route=200,echo=0,shaper=750))
+        self.assertEqual(costs()['cli_counts'],row['native_command_counts'])
+        self.assertEqual(costs()['cli_per_sample'],2)
+        row['native_light']['echo_cpu_us']=True
+        self.assertIsNone(costs()['adapter_cpu_us_per_sample'])
+
     def test_rotation(self):
         with patch.object(mon,'load'),patch.object(mon.time,'sleep'),patch.object(
                 mon,'endpoint',side_effect=[(None,1,{}),(None,2,{})]):

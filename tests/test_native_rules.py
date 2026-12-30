@@ -150,6 +150,19 @@ class RuleTests(unittest.TestCase):
         self.assertIsNot(templates[1],templates[2])
         with self.assertRaises(ValueError):
             reader.collect(changed,'pppoe1')
+        for missing in range(11):
+            def partial(buf,capacity,count,pair,scratch,size):
+                for i,value in enumerate(sum(ROWS,())):
+                    if i!=missing:
+                        buf[i]=value
+                if missing!=10:
+                    ctypes.cast(count,ctypes.POINTER(ctypes.c_uint32))[0]=2
+                return 0
+            lib.asqm_read_selected_pair.side_effect=partial
+            with self.assertRaises(ValueError):
+                reader.collect(LIVE,'pppoe0')
+            lib.asqm_read_selected_pair.side_effect=read
+            self.assertEqual(reader.collect(LIVE,'pppoe0'),ROWS)
         def corrupt(*args):
             read(*args)
             args[0][4]=0

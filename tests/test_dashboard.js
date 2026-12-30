@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
-const view = fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/index.volt"),"utf8");
+const view = fs.readFileSync(process.argv[3] || path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/index.volt"),"utf8");
 const source = view.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function harness(initial={},script=source,Clock=Date) {
@@ -881,9 +881,23 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.equal(app.control("live").props.hidden,false);
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
+    if(process.argv[3]){
+        assert.match(view,/Beta 4 lab/);
+        const cost=app.control("session-cost");
+        assert.equal(cost.props.hidden,true);
+        Object.assign(d.native_light,{route_cpu_us:1853,shaper_cpu_us:3706,echo_cpu_us:0});
+        d.native_calls_per_second=3706/1942;
+        show();
+        assert.equal(cost.props.hidden,false);
+        assert.match(cost.label,/2.00 external commands.*route 1.00.*shaper 2.00.*echo 0.00/);
+        d.native_light.echo_cpu_us=-1;show();
+        assert.doesNotMatch(cost.label,/Adapter/);
+        d.native_light.echo_cpu_us=0;show();
+    }
     d.native_light.fallbacks=1; show();
     assert.equal(app.control("beta-state").label,"Review");
     payload.available=false;show();
+    if(process.argv[3]){assert.equal(app.control("session-cost").label,"");}
     assert.equal(app.control("regulation").label,"No fresh sample");
     assert.equal(app.control("memory").props.hidden,true);
     assert.equal(app.control("live").props.hidden,true);
@@ -962,7 +976,7 @@ console.log("Beta settings validation, discard, confirmation and revision checks
 // Optionally exercise the final staged Beta 3 template, including package substitutions.
 if(process.argv[2]){
     const view=fs.readFileSync(process.argv[2],"utf8");
-    assert.match(view,/Beta 3 lab/);
+    assert.match(view,process.argv[3]?/Beta 4 lab/:/Beta 3 lab/);
     const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
     for(const pending of [true,false,undefined]){
         const app=harness({},script);
@@ -979,5 +993,5 @@ if(process.argv[2]){
         app.event("trial-start","click");
         assert.equal(app.posts.length,pending===false?1:0);
     }
-    console.log("Packaged Beta 3 start guard passed");
+    console.log("Packaged Beta start guard passed");
 }

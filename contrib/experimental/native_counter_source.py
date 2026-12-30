@@ -620,10 +620,13 @@ class RuleReader:
         self.buffer=None
         self.decoded_pair=None
         self.pair_buffer=(ctypes.c_uint32*(2*RULE_WIDTH))()
+        self.pair_view=memoryview(self.pair_buffer).cast('B')
+        self.poison=b'\xff'*len(self.pair_view)
+        self.pair_count=ctypes.c_uint32()
 
     def collect(self,live=None,iface=None):
-        count=ctypes.c_uint32()
         if live is None:
+            count=ctypes.c_uint32()
             if self.buffer is None:
                 self.buffer=(ctypes.c_uint32*(CAPACITY_RULES*RULE_WIDTH))()
             buf=self.buffer
@@ -640,28 +643,32 @@ class RuleReader:
             cached=self.expected
             if (cached is not None and ids is cached[0] and sigs is cached[1]
                     and type(iface) is str and iface==cached[2]):
-                pair=cached[3]
+                args=cached[3]
             else:
                 pair=selected_rules(live,iface)
                 cacheable=(type(ids) is tuple and type(sigs) is tuple and
                     all(type(s) is tuple and type(s[1]) is str and type(s[2]) is str for s in sigs))
-                self.expected=(ids,sigs,iface,pair) if cacheable else None
+                args=(self.pair_buffer,2,ctypes.byref(self.pair_count),pair,self.scratch,len(self.scratch))
+                self.expected=(ids,sigs,iface,args) if cacheable else None
             buf=self.pair_buffer
-            code=self.checked(buf,2,ctypes.byref(count),pair,self.scratch,len(self.scratch))
+            # Single caller. Every field has an invalid all-ones value.
+            count=self.pair_count
+            count.value=0
+            self.pair_view[:]=self.poison
+            code=self.checked(*args)
         if code!=0 or count.value>CAPACITY_RULES or (live is not None and count.value!=2):
             raise ValueError('Native rule inventory refused')
         if live is not None:
             # Always execute the complete kernel read and selected-rule checks.
             # Only reuse immutable Python tuples for identical validated bytes.
-            packed=bytes(buf)
-            if self.decoded_pair is not None and packed==self.decoded_pair[0]:
+            if self.decoded_pair is not None and self.decoded_pair[0].startswith(self.pair_view):
                 return self.decoded_pair[1]
         rows=tuple(tuple(buf[i*RULE_WIDTH:(i+1)*RULE_WIDTH]) for i in range(count.value))
         if any(not (0<=n<=65535 and 0<=s<32 and e in (0,1) and
                     k in (1,2) and 1<=t<=65534) for n,s,e,k,t in rows):
             raise ValueError('Invalid native rule reference')
         if live is not None:
-            self.decoded_pair=(packed,rows)
+            self.decoded_pair=(bytes(buf),rows)
         return rows
 
 
