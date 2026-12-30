@@ -23,7 +23,7 @@ SECOND = '1e44b878e332ddff875c15c9498317897007bb43031bdf089589a97913528b64'
 REV = '95bf6df2bd5d2733a94ae4534889a48b333dd865'
 THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
-LAB_KEY = '2aac02c14da6e0dfa5ff9bcdfecd05a0081ee557c6e5bc5581fa8667041a5920'
+LAB_PEM_SHA256 = '2aac02c14da6e0dfa5ff9bcdfecd05a0081ee557c6e5bc5581fa8667041a5920'
 VIEWS = 'mvc/app/views/OPNsense/AdaptiveSQM/'
 TABLE_INDEX = '8d39f9e063cb2e271def9070c6aead7c3950770aa348d1e063926ed4b282ea7b'
 CARDS_INDEX = '2141bbbd558e3a4286ffb6d49d66f4e9321f3be4a0bab085777b7618db509352'
@@ -116,7 +116,7 @@ def load_third(work, verify_signature):
     if verify_signature:
         folder = HERE/'download'
         subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta3-lab.sig',
-                        folder/'Beta3-lab.pem',LAB_KEY],check=True,stdout=subprocess.DEVNULL)
+                        folder/'Beta3-lab.pem',LAB_PEM_SHA256],check=True,stdout=subprocess.DEVNULL)
     folder = work/'third'
     folder.mkdir(mode=0o700)
     return unpack(folder,archive,THIRD,'AdaptiveSQM-Beta')

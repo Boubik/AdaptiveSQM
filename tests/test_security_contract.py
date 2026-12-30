@@ -1,4 +1,5 @@
 import configparser
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -36,10 +37,17 @@ class SecurityContractTests(unittest.TestCase):
     def test_secret_scan_exception_is_exact_historical_fingerprint(self):
         entries=[line.strip() for line in (ROOT/'.gitleaksignore').read_text().splitlines()
                  if line.strip() and not line.lstrip().startswith('#')]
-        # Immutable commit-specific documentation false positive only.
+        # Only these individually reviewed historical lines may be excluded.
         self.assertEqual(entries,[
             'f35761eaf7a2c89006349fd38e2624d21cd1a5cf'
-            ':docs/TODO.md:generic-api-key:103'])
+            ':docs/TODO.md:generic-api-key:103',
+            '880f9e9b66c20ea5afe5d594d070b71d72281ac9'
+            ':rust/beta/manage.py:generic-api-key:26'])
+        public = (ROOT/'rust/beta/download/Beta3-lab.pem').read_bytes() if (ROOT/'.git').exists() else None
+        if public is not None:
+            self.assertTrue(public.startswith(b'-----BEGIN PUBLIC KEY-----'))
+            self.assertEqual(hashlib.sha256(public).hexdigest(),
+                             '2aac02c14da6e0dfa5ff9bcdfecd05a0081ee557c6e5bc5581fa8667041a5920')
         self.assertFalse((ROOT/'.gitleaks.toml').exists())
 
     def test_configd_exact_commands(self):
