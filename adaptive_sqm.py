@@ -3319,12 +3319,14 @@ PROOF_REASONS=('inactive','recovery','adapter','anchor','warming','expired','clo
 PROOF_FIELDS=tuple('cli_'+reason for reason in PROOF_REASONS)
 DETAIL_FIELDS=(*PROOF_FIELDS,'proof_renewed',*('child_'+k+'_us' for k in CHILD_KEYS))
 _NATIVE_LAYOUTS+=tuple(layout+DETAIL_FIELDS for layout in _NATIVE_LAYOUTS[4:])
+COMMIT_FIELDS=('entry_native','extra_native','poll_commands','commit_commands','prime_commands')
+_NATIVE_LAYOUTS+=tuple(layout+COMMIT_FIELDS for layout in _NATIVE_LAYOUTS[8:])
 _NATIVE_VALUES=tuple(itemgetter(*keys) for keys in _NATIVE_LAYOUTS)
 
 
 def pack_native_light(value):
     layout=int('long_rule_checks' in value)+2*int('light_shared_sets' in value)
-    layout+=4*int('proof_calls' in value)+4*int('proof_renewed' in value)
+    layout+=4*int('proof_calls' in value)+4*int('proof_renewed' in value)+4*int('entry_native' in value)
     if len(value)==len(_NATIVE_LAYOUTS[layout]):
         try:
             return {'native_v1':[layout,*_NATIVE_VALUES[layout](value)]}
@@ -3383,6 +3385,8 @@ def project_native_light(row,*,trace=None):
             counters+=OPERATION_FIELDS
             if "proof_renewed" in value:
                 counters+=DETAIL_FIELDS
+                if 'entry_native' in value:
+                    counters+=COMMIT_FIELDS
     if type(value) is dict and 'shaper_fast_reads' in value:
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
             return reject()

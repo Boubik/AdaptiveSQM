@@ -59,6 +59,24 @@ def stage_eight(path,snippet):
     replace(path,'Beta 7 lab','Beta 8 lab')
 
 
+def stage_nine(path,snippet):
+    stage_eight(path,snippet)
+    replace(path,'Beta 8 lab','Beta 9 lab')
+
+    cards=''.join(f'<div><span>{name}</span><strong id="asqm-cpu-{name}"></strong></div>'
+                  for name in ('ipfw','route','ifconfig','ping','netstat','mixed'))
+    marker='<summary>Broker costs and verification</summary>'
+    replace(path,marker,marker+'<div id="asqm-external" hidden>'
+            '<h5>External CPU · session average (% of one core)</h5>'
+            '<div class="asqm-cpu-grid">'+cards+'</div>'
+            '<small>Estimates included in broker totals. Mixed groups contain overlapping commands.</small></div>')
+    replace(path,'</style>',"""    #asqm-overview .asqm-cpu-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); gap:8px}
+    #asqm-overview .asqm-cpu-grid div {border-left:3px solid #3889c9; padding:2px 9px}
+    #asqm-overview .asqm-cpu-grid strong {display:block; font-size:1.15em; font-variant-numeric:tabular-nums}
+    #asqm-overview #asqm-session-cost {white-space:pre-line; margin-top:10px}
+</style>""")
+
+
 def stage(tree, revision):
     worker = TARGET/'asqm-worker'
     elf = worker.read_bytes()
@@ -101,25 +119,35 @@ esac
         echo 'Beta lab refuses active legacy control.' >&2; return 1
     fi''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
-            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta 8 lab '+revision[:12]+' (Rust in isolated mode)"')
+            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta 9 lab '+revision[:12]+' (Rust in isolated mode)"')
     replace(tree/'management.py', 'BETA_SERVICE = False', 'BETA_SERVICE = True')
     replace(tree/'management.py', 'BETA_REVISION = None', f'BETA_REVISION = "{revision}"')
     replace(tree/'overview.py', 'BETA_BUILD = None', f'BETA_BUILD = "{revision[:12]}"')
     views = Path('contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM')
     (tree/views/'settings.volt').write_bytes((tree/'rust/beta/settings.volt').read_bytes())
     # Keep the Beta 2 manager's pinned templates untouched.
-    replace(tree/views/'settings.volt', 'Beta 2 · Isolated', 'Beta 8 lab · Isolated')
+    replace(tree/views/'settings.volt', 'Beta 2 · Isolated', 'Beta 9 lab · Isolated')
     replace(tree/views/'settings.volt', 'clean && r.beta_editor!==false',
             'clean && r.beta_editor===true && r.pending_edit===false')
     replace(tree/views/'logs.volt','"Last recorded broker fault ("+relation+")"',
             '(last.matches_reported_session===false?"Historical broker fault":"Last recorded broker fault")+" ("+relation+")"')
-    stage_eight(tree/views/'index.volt', (tree/'rust/beta/session-cost.js').read_text())
+    replace(tree/views/'logs.volt','<p id="asqm-last-fault" class="help-block"></p>',
+            '<details id="asqm-fault-history" hidden><summary>Earlier session · archived fault</summary>'
+            '<p id="asqm-old-fault" class="help-block"></p></details>'
+            '<p id="asqm-last-fault" class="help-block"></p>')
+    replace(tree/views/'logs.volt','$("#asqm-last-fault").text("");',
+            '$("#asqm-last-fault, #asqm-old-fault").text(""); $("#asqm-fault-history").prop("hidden",true);')
+    replace(tree/views/'logs.volt','$("#asqm-last-fault").text([',
+            'var historical=last.matches_reported_session===false; '
+            '$("#asqm-fault-history").prop("hidden",!historical); '
+            '$(historical?"#asqm-old-fault":"#asqm-last-fault").text([')
+    stage_nine(tree/views/'index.volt', (tree/'rust/beta/session-cost.js').read_text())
     # The initial switch archive includes every original UI file except this view.
     original = subprocess.check_output(['git','show',
         'c98136405703e1143b73c82d2af09733ad257f20:'+str(views/'index.volt')],cwd=ROOT)
     (tree/'rust/beta/rc40-index.volt').write_bytes(original)
     (tree/'BETA.json').write_text(json.dumps(dict(schema=1, revision=revision,
-        channel='Beta 8 lab', target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
+        channel='Beta 9 lab', target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
     lines = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(tree).as_posix()
              for p in sorted(tree.rglob('*')) if p.is_file()]
     (tree/'BETA.SHA256').write_text('\n'.join(lines)+'\n')

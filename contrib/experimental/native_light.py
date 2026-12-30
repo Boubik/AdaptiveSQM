@@ -3,7 +3,7 @@ from contextlib import contextmanager, ExitStack
 from ipaddress import IPv4Address
 import re
 import errno
-from broker_policy import ProbeBufferFault
+from broker_policy import ProbeBufferFault, EvidenceFreshnessExpired
 import time
 import hashlib
 from native_counter_source import RuleReader, _cli_rule_lines, parity, BatchReader, batch_source, ShaperGuard
@@ -353,6 +353,105 @@ class Recovery:
         return True
 
 
+def _native_edge(collector,adapter,interface,hosts,index,rows,addresses,expected):
+    start=adapter.cpu_start()
+    try:
+        if (adapter.closed or collector.native_light is not adapter or
+                interface!=sqm.IFACE or hosts!=tuple(sqm.TARGETS) or
+                adapter.address_reader.collect(interface)!=(index,rows)):
+            raise sqm.WANInterrupted('WAN address or interface changed','route_changed')
+        paths=adapter.routes.collect_set(hosts)
+        if (type(paths) is not tuple or len(paths)!=3 or any(name!=interface or idx!=index for name,_,idx in paths)):
+            raise ValueError('Probe route changed')
+        routes=[(h,gateway) for h,(_,gateway,_) in zip(hosts,paths)]
+        digest=hashlib.sha256(json.dumps([interface,addresses,routes]).encode()).hexdigest()
+        if digest!=expected:
+            raise sqm.WANInterrupted('Probe route fingerprint changed','route_changed')
+    finally:
+        adapter.account_cpu('route_cpu_us',start)
+
+
+class CommitEdges:
+    """One serialized broker commit. No scope at startup, stop or WAN recovery."""
+    def __init__(self,reader,collector):
+        self.reader=reader
+        self.collector=collector
+        self.adapter=collector.native_light
+        self.stats=collector.operation_stats
+        self.live=self.observation=None
+        self.cancelled=False
+
+    def begin(self):
+        # The exit still obtains the complete independent CLI route triplet.
+        # Only the entry may use a fresh native set and one CLI address read.
+        self.live=self.observation=None
+        a=self.adapter
+        if (self.cancelled or self.collector.native_light is not a or _proof_gate(a,True) is not None
+                or self.reader.route is not sqm.route_identity):
+            return self.reader.route()
+        observation=sqm.wan_interface_observation()
+        try:
+            rows=cli_addresses(observation)
+            if len(rows)!=1 or (a.route_index,rows)!=a.address_anchor[:2]:
+                raise ValueError('Entry address changed')
+            _native_edge(self.collector,a,a.interface,a.hosts,a.route_index,rows,
+                         re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation),a.route)
+        except ERRORS as exc:
+            a.disable('wan','route_lookup')
+            raise sqm.WANInterrupted('Commit entry changed','route_changed') from exc
+        self.observation=observation
+        self.stats['entry_native']+=1
+        return a.route
+
+    def finish(self,live):
+        # Called only after both full CLI snapshots, quorum, exit routes,
+        # source checks and evidence deadline. The comparison is single use.
+        self.live=live
+        self.observation=None
+
+    def supplemental(self):
+        live,self.live=self.live,None
+        a=self.adapter
+        persistent=getattr(self.reader,'measurement_persistent',None)
+        if (live is None or self.collector.native_light is not a or
+                _proof_gate(a,True) is not None or not callable(persistent) or
+                sqm.BINDING is None or type(a.window) is not RuleWindow):
+            return None
+        w=a.window
+        if (not w.primed or w.left<=0 or w.checked_at is None or
+                not 0<=w.clock()-w.checked_at<9.5 or w.reference is None or
+                w.anchor is None or w.anchor[0]!=live or w.interface!=sqm.IFACE or
+                type(w.reader) is not RuleReader or type(w.shaper) is not ShaperGuard or
+                type(w.shaper.shaper) is not BatchReader or w.shaper.fq is not None or
+                w.shaper.anchor is None):
+            return None
+        # Spend a read, never extend the measurement epoch. Neither cached
+        # topology nor telemetry alone can pass this supplemental check.
+        w.left-=1
+        start=a.cpu_start()
+        try:
+            rows=w.reader.collect(live,w.interface)
+            if len(rows)!=2 or rows!=w.anchor[2]:
+                raise ValueError('Commit rule inventory changed')
+            parity(rows,w.anchor[1],w.anchor[1],live)
+            w.shaper.check(live,False)
+            checked=sqm._revalidate_measurement(w.reference,persistent)
+            if checked!=live or self.collector.native_light is not a or a.window is not w:
+                raise ValueError('Commit shaper or scope changed')
+            # A natural deadline crossing cancels the undispatched intent
+            # through the existing fresh receipt path. Never retry a write.
+            gate=_proof_gate(a,True)
+            age=w.clock()-w.checked_at
+            if not age>=0 or gate not in (None,'renew','expired'):
+                raise ValueError('Commit clock or adapter changed')
+            if age>=10 or gate is not None:
+                raise EvidenceFreshnessExpired('Commit comparison expired')
+            self.stats['extra_native']+=1
+            return checked
+        finally:
+            a.account_cpu('shaper_cpu_us',start)
+
+
 @contextmanager
 def commit_checks(reader,collector):
     strict=reader.verify_online
@@ -360,18 +459,26 @@ def commit_checks(reader,collector):
         raise ValueError('Unexpected broker verifier')
     if type(collector.native_light) is Light:
         collector.native_light.proof_stamp=None
+    edges=None
+    if getattr(collector,'paired_commit',False) is True:
+        if getattr(reader,'commit_edges',None) is not None:
+            raise ValueError('Nested commit')
+        edges=CommitEdges(reader,collector)
+        reader.commit_edges=edges
     try:
-        reader.verify_online=lambda expected:verify_inner_quorum(collector,expected)
+        reader.verify_online=lambda expected:verify_inner_quorum(collector,expected,edges)
         yield
     finally:
         reader.verify_online=strict
+        if edges is not None:
+            del reader.commit_edges
 
 
-def verify_inner_quorum(collector,expected):
+def verify_inner_quorum(collector,expected,edges=None):
     stats=getattr(collector,'operation_stats',None)
     if stats is not None:
         stats['proof_calls']+=1
-    return _inner_quorum(collector,expected,stats)
+    return _inner_quorum(collector,expected,stats,edges)
 
 
 def _renewed(a):
@@ -407,8 +514,8 @@ def _proof_gate(a,renewable):
     return 'warming' if a.route_matches<3 else 'expired'
 
 
-def _inner_quorum(collector,expected,stats):
-    """Only between Reader.collect's independent full CLI route/snapshot edges.
+def _inner_quorum(collector,expected,stats,edges):
+    """Inside a fresh route bracket with two independent full CLI snapshots.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
     listing and two complete native path sets. A failed inner check cannot
@@ -429,28 +536,16 @@ def _inner_quorum(collector,expected,stats):
             len(hosts)!=3 or len(set(hosts))!=3):
         raise sqm.WANInterrupted('WAN scope changed','route_changed')
     try:
-        observation=sqm.wan_interface_observation()
+        # For a paired entry both native address reads below independently
+        # recheck the exact IPv4 bytes, mask, peer and index around probes.
+        observation=(edges.observation if edges is not None and edges.adapter is adapter
+                     and edges.observation is not None and gate is None
+                     else sqm.wan_interface_observation())
         rows=cli_addresses(observation)
         if len(rows)!=1 or (index,rows)!=adapter.address_anchor[:2]:
             raise sqm.WANInterrupted('WAN address changed','route_changed')
         addresses=re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation)
-        def boundary():
-            start=adapter.cpu_start()
-            try:
-                if (adapter.closed or collector.native_light is not adapter or
-                        interface!=sqm.IFACE or hosts!=tuple(sqm.TARGETS) or
-                        adapter.address_reader.collect(interface)!=(index,rows)):
-                    raise sqm.WANInterrupted('WAN address or interface changed','route_changed')
-                paths=adapter.routes.collect_set(hosts)
-                if (type(paths) is not tuple or len(paths)!=3 or any(name!=interface or idx!=index for name,_,idx in paths)):
-                    raise ValueError('Probe route changed')
-                routes=[(h,gateway) for h,(_,gateway,_) in zip(hosts,paths)]
-                digest=hashlib.sha256(json.dumps([interface,addresses,routes]).encode()).hexdigest()
-                if digest!=expected:
-                    raise sqm.WANInterrupted('Probe route fingerprint changed','route_changed')
-            finally:
-                adapter.account_cpu('route_cpu_us',start)
-        boundary()
+        _native_edge(collector,adapter,interface,hosts,index,rows,addresses,expected)
         # One new CLI triplet plus the two independent native edges.
         # This is an extra comparison, never a longer validity window.
         if gate=='renew':
@@ -460,7 +555,7 @@ def _inner_quorum(collector,expected,stats):
         # Release probe threads before spawning further CLI checks.
         with sqm.ThreadPoolExecutor(max_workers=3) as pool:
             replies=list(pool.map(sqm.ping,hosts))
-        boundary()
+        _native_edge(collector,adapter,interface,hosts,index,rows,addresses,expected)
     except ERRORS as exc:
         # The next independent observation must first rebuild parity.
         adapter.disable('wan','route_lookup')

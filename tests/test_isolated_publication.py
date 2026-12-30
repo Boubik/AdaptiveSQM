@@ -957,7 +957,12 @@ class PublicationTests(unittest.TestCase):
         data['metrics']['native_light']=sqm.pack_native_light(detail)
         sqm.atomic_json(path,data)
         self.assertEqual(sqm.isolated_metrics(self.state,self.status,self.now+1)['native_light'],detail)
-        for bad in (dict(detail,proof_renewed=3),dict(detail,cli_clock=1),dict(detail,child_ipfw_us=-1)):
+        edges=dict(detail,**dict.fromkeys(sqm.COMMIT_FIELDS,0))
+        edges.update(entry_native=2,extra_native=1,commit_commands=57)
+        data['metrics']['native_light']=sqm.pack_native_light(edges)
+        sqm.atomic_json(path,data)
+        self.assertEqual(sqm.isolated_metrics(self.state,self.status,self.now+1)['native_light'],edges)
+        for bad in (dict(edges,prime_commands=-1),dict(edges,entry_native=True),dict(detail,proof_renewed=3),dict(detail,cli_clock=1),dict(detail,child_ipfw_us=-1)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=sqm.pack_native_light(bad))))
         for bad in (dict(extended,proof_cli=1),dict(extended,paired_primes=1),dict(light,proof_calls=1)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))

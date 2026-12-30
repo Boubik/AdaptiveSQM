@@ -28,9 +28,25 @@
                 }).join(" · "));
             }
         }
+        $("#asqm-external").prop("hidden",true);
+        if(timed && !s.native_issue && seconds>0 && n && count(n.entry_native) && count(n.extra_native)){
+            costs.push("Native entry routes "+n.entry_native+" · Supplemental shaper checks "+n.extra_native);
+            var phases=["poll","commit","prime"];
+            if(phases.every(function(k){return count(n[k+"_commands"]);})){
+                costs.push("External commands by phase · "+phases.map(function(k){
+                    return k+" "+n[k+"_commands"];}).join(" · "));
+            }
+            var children=["ipfw","route","ifconfig","ping","netstat","mixed"];
+            if(children.every(function(k){return count(n["child_"+k+"_us"]);})){
+                children.forEach(function(k){
+                    $("#asqm-cpu-"+k).text(fmt(n["child_"+k+"_us"]/(seconds*10000))+"%");
+                });
+                $("#asqm-external").prop("hidden",false);
+            }
+        }
         $("#asqm-cost-details").prop("hidden",!costs.length);
         $("#asqm-session-cost").prop("hidden",!costs.length).text(costs.length?
-            "Session · "+costs.join(" · "):"");
+            "Session · "+costs.join("\n"):"");
         // A dated history observation, never carried into the live health decision.
         if(!s || data.history_range!=="live"){
             var interval=s && data.history_available && data.interval_cpu;

@@ -106,8 +106,9 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     # deadlines or transfer an estimate to a different counter epoch.
     lead=getattr(collector,'acquisition_lead',None)
     credit=0.
+    paired=getattr(collector,'paired_commit',False) is True
     if (type(lead) is tuple and len(lead)==2 and lead[0] is collector.previous
-            and type(lead[1]) in (int,float) and 0<=lead[1]<=.15):
+            and type(lead[1]) in (int,float) and 0<=lead[1]<=(.20 if paired else .15)):
         credit=lead[1]
     deadline=collector.previous[0]+1.-credit
     while not stopping():
@@ -116,7 +117,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
             if getattr(collector,'operation_stats',None) is not None:
                 # Include bounded scheduler oversleep, never a missed cycle.
                 released=clock()
-                collector.poll_release=(collector.previous,deadline if 0<=released-deadline<=.05 else released)
+                collector.poll_release=(collector.previous,deadline if 0<=released-deadline<=(.10 if paired else .05) else released)
             return
         sleep(min(.1,remaining))
 
@@ -1779,9 +1780,10 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 collector.prime_adapter=native_light.prime_adapter
                                 collector.renew_proofs=True
                                 if 'route_cpu_us' in light_stats:
-                                    for key in (*sqm.OPERATION_FIELDS,*sqm.DETAIL_FIELDS):
+                                    for key in (*sqm.OPERATION_FIELDS,*sqm.DETAIL_FIELDS,*sqm.COMMIT_FIELDS):
                                         light_stats.setdefault(key,0)
                                     collector.operation_stats=light_stats
+                                    collector.paired_commit=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

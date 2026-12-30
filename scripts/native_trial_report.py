@@ -874,6 +874,11 @@ def interval_delta(first,second):
                     if k not in first_light or k not in last_light:
                         raise ValueError('Broker detail changed')
                     native[k]=delta(first_light[k],last_light[k])
+                if 'entry_native' in first_light or 'entry_native' in last_light:
+                    for k in sqm.COMMIT_FIELDS:
+                        if k not in first_light or k not in last_light:
+                            raise ValueError('Commit profiling changed')
+                        native[k]=delta(first_light[k],last_light[k])
                 if not sqm.valid_proof_detail(native):
                     raise ValueError('Inconsistent proof breakdown')
         if 'light_route_sets' in first_light or 'light_route_sets' in last_light:

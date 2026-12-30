@@ -65,14 +65,16 @@ class Reader:
         started = self.clock()
         if not math.isfinite(started) or self.sources() != self.source:
             raise ValueError('Trusted configuration changed')
-        route = self.route()
+        edges=getattr(self,'commit_edges',None)
+        route = self.route() if edges is None else edges.begin()
         if not token(route):
             raise ValueError('Invalid route evidence')
         before = snapshot_fields(self.snapshot())
         # The trusted verifier raises on missing quorum/changed route.
         # No client-supplied readiness flags are consulted.
         self.verify_online(route)
-        after = snapshot_fields(self.snapshot())
+        live = self.snapshot()
+        after = snapshot_fields(live)
         if before != after:
             raise ValueError('Shaper changed during evidence collection')
         observed_route=self.route()
@@ -87,4 +89,6 @@ class Reader:
             raise ValueError('Evidence collection exceeded freshness window')
         if elapsed>2:
             raise EvidenceFreshnessExpired('Evidence collection exceeded freshness window')
+        if edges is not None:
+            edges.finish(live)
         return Evidence(fingerprint([self.source, before[0]]), route, before[1], started, True)

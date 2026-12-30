@@ -548,6 +548,12 @@ class TrialReportTests(unittest.TestCase):
         final_ops=dict(op_end,**dict.fromkeys(sqm.DETAIL_FIELDS,0))
         final_ops.update(cli_expired=1,proof_renewed=1,child_ping_us=450)
         self.assertEqual(interval(detailed,final_ops)['native_light']['child_ping_us'],450)
+        first9=dict(detailed,**dict.fromkeys(sqm.COMMIT_FIELDS,0))
+        last9=dict(final_ops,**dict.fromkeys(sqm.COMMIT_FIELDS,0))
+        last9.update(entry_native=2,extra_native=1,commit_commands=57)
+        self.assertEqual(interval(first9,last9)['native_light']['commit_commands'],57)
+        with self.assertRaises(ValueError):
+            interval(first9,final_ops)
         with self.assertRaises(ValueError):
             interval(op_start,final_ops)
         ops=interval(op_start,op_end)['native_light']

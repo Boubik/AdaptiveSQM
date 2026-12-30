@@ -163,9 +163,12 @@ class Backend:
         self.last=self.reader.collect()
         return self.last
 
-    def snapshot(self,rates):
+    def snapshot(self,rates,*,supplemental=False):
         self.guard()
-        live=self.ops.snapshot()
+        edges=getattr(self.reader,'commit_edges',None) if supplemental and self.ops is sqm else None
+        live=edges.supplemental() if edges is not None else None
+        if live is None:
+            live=self.ops.snapshot()
         signature,observed=snapshot_fields(live)
         if (observed!=rates or
                 fingerprint([self.reader.source,signature])!=self.policy.identity):
@@ -271,7 +274,7 @@ class Backend:
             raise ValueError('No native write authorization')
         p.verify(self.last,intent.previous,p.clock())
         self.authorized=self.last
-        live=self.snapshot(intent.previous)
+        live=self.snapshot(intent.previous,supplemental=True)
         j=self.journal(live)
         before=list(live[1])
         if j['allowed']!=[before]:
@@ -310,7 +313,7 @@ class Backend:
         # plus original authorization age. The real write_rate rechecks the
         # full native snapshot immediately before its fixed IPFW command.
         evidence=self.evidence()
-        live=self.snapshot(intent.previous)
+        live=self.snapshot(intent.previous,supplemental=True)
         self.ops.checked_route(p.route)
         self.guard()
         p.verify(self.authorized,intent.previous,p.clock())
@@ -356,6 +359,9 @@ class Backend:
                 (intent is not None and intent.previous!=p.rates) or
                 (self.prepare_attempted and self.prepared is None)):
             raise ValueError('Expired transaction dispatch unresolved')
+        edges=getattr(self.reader,'commit_edges',None)
+        if edges is not None:
+            edges.cancelled=True
         live=self.snapshot(p.rates)
         receipt=self.journal(live)
         if self.prepared is not None:

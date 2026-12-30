@@ -116,7 +116,11 @@ def interval_costs(row,native):
         if type(duration) in (float,int) and duration>0:
             children={k[6:-3]:round(v/(duration*10000),4) for k,v in native.items()
                       if k.startswith('child_') and k.endswith('_us')}
-    return dict(inner_checks=proof,broker_thread_cpu_pct=operations,
+    phases=None
+    if proof is not None and 'entry_native' in native:
+        proof.update(entry_native=native['entry_native'],extra_native=native['extra_native'])
+        phases={k:native[k+'_commands'] for k in ('poll','commit','prime')}
+    return dict(inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
                 child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),
                 adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
                 cli_per_sample=row.get('native_calls_per_sample'),

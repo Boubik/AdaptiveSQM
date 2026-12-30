@@ -8,6 +8,7 @@ import time
 import json
 from contextlib import nullcontext
 
+import adaptive_sqm as sqm
 import controller_bridge
 from controller_client import ControllerSampleInterrupted
 from worker_runtime import WorkerExited
@@ -18,6 +19,18 @@ from trusted_measurements import (LIGHT_REPRIMED,CounterTimingFault,ProbeQuorumF
                                   IdleObservation,LowDemandObservation,ProbeTransportBoundary)
 from identity_system import IdentitySourceError
 from adaptive_sqm import RouteUnavailable
+
+
+def _command_total(stats):
+    if 'entry_native' in stats:
+        with sqm.COMMAND_LOCK:
+            return sum(sqm.COMMAND_COUNTS.values())
+
+
+def _account(stats,phase,started,commands):
+    stats[phase+'_cpu_us']+=(time.thread_time_ns()-started)//1000
+    if commands is not None:
+        stats[phase+'_commands']+=_command_total(stats)-commands
 
 
 def config_lock_busy(exc):
@@ -319,6 +332,7 @@ class Cycle:
                     p=self.policy
                     stats=getattr(self.collector,'operation_stats',None)
                     if stats is not None:
+                        commands=_command_total(stats)
                         started=time.thread_time_ns()
                     try:
                         if getattr(self.collector,'lean_idle',False) is True and (
@@ -327,7 +341,7 @@ class Cycle:
                         else:
                             sample=self.collector.poll(p.rates)
                         if stats is not None:
-                            stats['poll_cpu_us']+=(time.thread_time_ns()-started)//1000
+                            _account(stats,'poll',started,commands)
                     except CounterEpochFault as exc:
                         raise CounterSourceBoundary(exc.reason) from exc
                     except ProbeTransportBoundary:
@@ -415,6 +429,7 @@ class Cycle:
                 if previous is None or previous[2]!=p.rates:
                     raise ValueError('Write counter epoch unavailable')
                 if stats is not None:
+                    commands=_command_total(stats)
                     started=time.thread_time_ns()
                 self.backend.dispatch_check=still_fresh
                 try:
@@ -449,7 +464,7 @@ class Cycle:
                 finally:
                     self.backend.dispatch_check=None
                     if stats is not None:
-                        stats['commit_cpu_us']+=(time.thread_time_ns()-started)//1000
+                        _account(stats,'commit',started,commands)
                 committed=True
                 self.confirmed_rotation_write=None
                 self.confirmed_rotation_at=None
@@ -461,9 +476,10 @@ class Cycle:
                 if stats is None:
                     self.collector.prime(p.rates,minimum_counters=previous[1])
                 else:
+                    commands=_command_total(stats)
                     started=time.thread_time_ns()
                     self.collector.prime(p.rates,minimum_counters=previous[1],after_commit=True)
-                    stats['prime_cpu_us']+=(time.thread_time_ns()-started)//1000
+                    _account(stats,'prime',started,commands)
             elif pending is not None:
                 if row['gain_state'] in ('rollback','no_gain'):
                     raise ValueError('Required gain rollback not proposed')

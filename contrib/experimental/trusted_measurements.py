@@ -1023,7 +1023,10 @@ class Collector:
         before=release[1] if released else start
         self.previous=(at,counters,rates)
         if self.compact_poll and not force_full and quorum and 0<=at-before<=.4:
-            self.acquisition_lead=(self.previous,min(.15,at-before))
+            # Never advance a counter by more than 200 ms. Actual elapsed
+            # time remains authoritative, including when demand changes.
+            cap=.20 if getattr(self,'paired_commit',False) is True else .15
+            self.acquisition_lead=(self.previous,min(cap,at-before))
         self.quality.append(missing)
         missed_targets=0
         for mask in self.quality:

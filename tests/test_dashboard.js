@@ -882,7 +882,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
     if(process.argv[3]){
-        assert.match(view,/Beta 8 lab/);
+        assert.match(view,/Beta 9 lab/);
         payload.history_available=true;
         payload.interval_cpu={percent:4.85,seconds:61,ended:1700000000};show();
         assert.match(app.control("minute").label,/61 s.*4.85%/);
@@ -899,13 +899,21 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
         d.native_calls_per_second=3706/1942;
         show();
         assert.equal(cost.props.hidden,false);
-        assert.match(cost.label,/2.00 external commands.*route 1.00.*shaper 2.00.*echo 0.00/);
+        assert.match(cost.label,/2.00 external commands.*route 1.00.*shaper 2.00.*echo 0.00/s);
         Object.assign(d.native_light,{proof_calls:8,proof_verified:5,proof_cli:2,paired_primes:2,
             poll_cpu_us:19420000,commit_cpu_us:0,prime_cpu_us:0});
         show();
-        assert.match(cost.label,/poll 1.00.*Native checks passed . attempted 5 . 6.*CLI checks 2/);
+        assert.match(cost.label,/poll 1.00.*Native checks passed . attempted 5 . 6.*CLI checks 2/s);
         Object.assign(d.native_light,{proof_renewed:1,cli_expired:2});show();
-        assert.match(cost.label,/Native share 75.00%.*Renewed 1.*CLI reasons expired 2/);
+        assert.match(cost.label,/Native share 75.00%.*Renewed 1.*CLI reasons expired 2/s);
+        Object.assign(d.native_light,{entry_native:6,extra_native:3,poll_commands:25,commit_commands:31,prime_commands:4,
+            child_route_us:19420000,child_ipfw_us:0,child_ifconfig_us:0,child_ping_us:0,child_netstat_us:0,child_mixed_us:0});
+        show();
+        assert.match(cost.label,/Native entry routes 6.*commit 31/s);
+        assert.equal(app.control("cpu-route").label,"1.00%");
+        assert.equal(app.control("external").props.hidden,false);
+        delete d.native_light.child_ping_us;show();
+        assert.equal(app.control("external").props.hidden,true);
         d.native_light.proof_verified=7;show();
         assert.doesNotMatch(cost.label,/Native checks/);
         d.native_light.echo_cpu_us=-1;show();
@@ -994,7 +1002,7 @@ console.log("Beta settings validation, discard, confirmation and revision checks
 // Optionally exercise the final staged Beta 3 template, including package substitutions.
 if(process.argv[2]){
     const view=fs.readFileSync(process.argv[2],"utf8");
-    assert.match(view,process.argv[3]?/Beta 8 lab/:/Beta 3 lab/);
+    assert.match(view,process.argv[3]?/Beta 9 lab/:/Beta 3 lab/);
     const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
     for(const pending of [true,false,undefined]){
         const app=harness({},script);
