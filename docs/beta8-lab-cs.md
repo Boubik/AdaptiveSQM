@@ -1,11 +1,11 @@
 # AdaptiveSQM Beta 8 · offline testy
 
 Podepsaný archiv pro FreeBSD 15.1 amd64 vychází z revize
-`ec5fd36dff832b02ed645e52e1677a5f65e3945f`.
+`a491f7c808f0f5519968d1de9c12c58f583ee231`.
 Dvě sestavení se shodují bajt po bajtu. SHA-256 archivu je
-`7c39c4285c2be7d3737511e738ac0ed1dfe3d37c28010b71e8cd8afbe2a4422e`.
+`408a475142bb75d34b693feadda18d3a9f86987b2948f05da29f48cd84a2cee1`.
 SHA-256 jednorázového veřejného klíče pro tento test je
-`b83da4a97684302ec43feef296efb29778f8fc8da9eba91fb6b46613de0ea657`.
+`d4b790a18244094e6edf863b3d9e2b585489b88bde400587d15a25d202686968`.
 Je nutné důvěřovat i samotnému checkoutu.
 
 ## Ověření bez výměny běžící sedmičky
@@ -73,8 +73,8 @@ závisí na hostiteli. Počty zahrnují zápis, bez následujícího cyklu měř
 | 32 s | 96 | 96 | 0 ze 3 |
 
 Při 22 s klesl počet volání route ze 42 na 27 a ifconfig ze 14 na 11.
-Ve všech scénářích zůstalo 31 příkazů ipfw a 9 pingů. Broker sdílí vlákna
-sond jen po dobu jedné transakce. Výpis IPFW se vždy čte a kontroluje znovu.
+Ve všech scénářích zůstalo 31 příkazů ipfw a 9 pingů. Broker ukončí vlákna
+sond po každé kontrole. Výpis IPFW se vždy čte a kontroluje znovu.
 
 `python3 -B scripts/virtual_beta8_cost.py` ověřuje i 120 cyklů se simulovaným
 zpožděním probuzení. V tomto scénáři se kadence změnila z 57,64 na 59,33/min.
