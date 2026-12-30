@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """AdaptiveSQM 1.22.0-rc13: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
+import resource
 from functools import lru_cache
 import io
 from itertools import chain
@@ -33,6 +34,38 @@ COMMAND_COUNTS = {}
 COMMAND_WALL_SECONDS = {}
 NATIVE_COMMANDS = ('route','ifconfig','netstat','ping','ipfw')
 COMMAND_LOCK = threading.Lock()
+# RUSAGE_CHILDREN includes reaped processes only. Group overlapping
+# pings once. Mixed batches cannot be attributed to an individual tool.
+CHILD_KEYS=(*NATIVE_COMMANDS,'mixed')
+COMMAND_CHILD_US=dict.fromkeys(CHILD_KEYS,0)
+_child_active=0
+_child_group=None
+_child_start=0
+
+
+def _children_us():
+    usage=resource.getrusage(resource.RUSAGE_CHILDREN)
+    return int(1e6*(usage.ru_utime+usage.ru_stime))
+
+
+def _command_begin(command):
+    global _child_active,_child_group,_child_start
+    name=command if command in NATIVE_COMMANDS else 'mixed'
+    if not _child_active:
+        _child_group=name
+        _child_start=_children_us()
+    elif _child_group!=name:
+        _child_group='mixed'
+    _child_active+=1
+
+
+def _command_done():
+    global _child_active
+    _child_active-=1
+    if not _child_active:
+        COMMAND_CHILD_US[_child_group]+=max(0,_children_us()-_child_start)
+
+
 IFACE = 'pppoe0'
 BINDING = None
 BINDING_PATH = None
@@ -53,6 +86,7 @@ SEVERE_RTT = 50.
 def run(*args, timeout=2):
     command=os.path.basename(args[0])
     with COMMAND_LOCK:
+        _command_begin(command)
         COMMAND_COUNTS[command]=COMMAND_COUNTS.get(command,0)+1
     started=time.monotonic()
     try:
@@ -65,9 +99,10 @@ def run(*args, timeout=2):
             stderr=subprocess.DEVNULL if quiet else subprocess.PIPE,
             env={'PATH':'/sbin:/usr/sbin:/bin:/usr/bin','LC_ALL':'C'})
     finally:
-        if command in NATIVE_COMMANDS:
-            elapsed=max(0.,time.monotonic()-started)
-            with COMMAND_LOCK:
+        elapsed=max(0.,time.monotonic()-started)
+        with COMMAND_LOCK:
+            _command_done()
+            if command in NATIVE_COMMANDS:
                 COMMAND_WALL_SECONDS[command]=COMMAND_WALL_SECONDS.get(command,0.)+elapsed
 
 
@@ -173,6 +208,25 @@ def _child_patterns(q,sid):
             re.compile(r'\bsched\s+'+str(sid)+r'\b'))
 
 
+@lru_cache(maxsize=8)
+def _queue_mapping(q):
+    return re.compile(r'^q'+q+r'\s+[^\n]*\bsched\s+(\d+)\b',re.M)
+
+
+@lru_cache(maxsize=8)
+def _scheduler_type(sid):
+    return re.compile(r'\bsched\s+'+str(sid)+r'\s+type FQ_CODEL\b')
+
+
+_RATE_HEADER=re.compile(r'\d+:\s+([\d.]+)\s+([KMG])bit/s')
+_RATE_UNITS={'K':.001,'M':1,'G':1000}
+_FQ_SETTINGS=re.compile(r'(?m)^\s*FQ_CODEL (.+)$')
+_CHILDREN=re.compile(r'(?m)^\s*Children flowsets:\s*(.+)$')
+_ONLY_DIGITS=re.compile(r'^\d+$')
+_CLEAN_PIPE=re.compile(r'^\d+:\s+[\d.]+\s+[KMG]bit/s\s+0 ms burst 0\s*$')
+_FLOWS=re.compile(r'\d+ flows')
+
+
 def _parse_shaper(rules,queues,blocks,iface,selected):
     iface = iface or IFACE
     # Literal LF lets the regex engine skip non-start bytes. Prefix once
@@ -185,7 +239,7 @@ def _parse_shaper(rules,queues,blocks,iface,selected):
         if len(matches) != 1:
             raise ValueError('Expected exactly one matching '+(selected[i] if selected else name)+' rule')
         q = matches[0]
-        m = re.search(r'^q'+q+r'\s+[^\n]*\bsched\s+(\d+)\b', queues, re.M)
+        m = _queue_mapping(q).search(queues)
         if not m:
             raise ValueError('Missing queue '+q)
         ids.append(int(m[1]))
@@ -194,10 +248,10 @@ def _parse_shaper(rules,queues,blocks,iface,selected):
     rates = []
     for sid in ids:
         block = next((b for b in blocks if b.startswith(str(sid)+':')), '')
-        m = re.match(r'\d+:\s+([\d.]+)\s+([KMG])bit/s', block)
-        if not m or not re.search(r'\bsched\s+'+str(sid)+r'\s+type FQ_CODEL\b', block):
+        m = _RATE_HEADER.match(block)
+        if not m or not _scheduler_type(sid).search(block):
             raise ValueError('Missing FQ_CODEL scheduler '+str(sid))
-        rates.append(float(m[1])*{'K':.001,'M':1,'G':1000}[m[2]])
+        rates.append(float(m[1])*_RATE_UNITS[m[2]])
     return tuple(ids), tuple(rates)
 
 
@@ -405,10 +459,10 @@ def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
     for i, sid in enumerate(ids):
         block = next(b for b in blocks
                      if b.startswith(str(sid)+':'))
-        param = re.search(r'(?m)^\s*FQ_CODEL (.+)$', block)
-        children = re.search(r'(?m)^\s*Children flowsets:\s*(.+)$', block)
+        param = _FQ_SETTINGS.search(block)
+        children = _CHILDREN.search(block)
         # The known OPNsense configuration has exactly one child per scheduler.
-        if not param or not children or not re.match(r'^\d+$', children[1].strip()):
+        if not param or not children or not _ONLY_DIGITS.match(children[1].strip()):
             raise ValueError('Cannot verify exclusive FQ-CoDel scheduler')
         q = children[1].strip()
         queue,rule,scheduler=_child_patterns(q,sid)
@@ -425,9 +479,9 @@ def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
             raise ValueError('Scheduler child has inconsistent queue mapping')
         end=_LINE_END.search(block)
         header=block[:end.start()] if end else block
-        if not re.match(r'^\d+:\s+[\d.]+\s+[KMG]bit/s\s+0 ms burst 0\s*$',header):
+        if not _CLEAN_PIPE.match(header):
             raise ValueError('Unexpected pipe delay or burst')
-        signatures.append((param[1].strip(), q, matching[0], re.sub(r'\d+ flows', '<dynamic> flows', queue_line[0].strip())))
+        signatures.append((param[1].strip(), q, matching[0], _FLOWS.sub('<dynamic> flows', queue_line[0].strip())))
     return ids, rates, tuple(signatures)
 
 
@@ -603,7 +657,7 @@ def _inventory_and_snapshot(rules, queues, sched, requested, probe_interfaces, s
         if not m:
             continue
         kind = re.search(r'\bsched\s+'+m[1]+r'\s+type\s+(\S+)', block)
-        children = re.search(r'(?m)^\s*Children flowsets:\s*(.+)$', block)
+        children = _CHILDREN.search(block)
         sched_rows.append(dict(scheduler_id=int(m[1]),
             rate_mbps=float(m[2])*{'K':.001,'M':1,'G':1000}[m[3]],
             scheduler_type=kind[1] if kind else None,
@@ -3261,18 +3315,27 @@ _NATIVE_LAYOUTS=tuple(_NATIVE_BASE+tail for tail in (
 OPERATION_FIELDS=('proof_calls','proof_cli','proof_verified','paired_primes',
                   'poll_cpu_us','commit_cpu_us','prime_cpu_us')
 _NATIVE_LAYOUTS+=tuple(layout+OPERATION_FIELDS for layout in _NATIVE_LAYOUTS)
+PROOF_REASONS=('inactive','recovery','adapter','anchor','warming','expired','clock')
+PROOF_FIELDS=tuple('cli_'+reason for reason in PROOF_REASONS)
+DETAIL_FIELDS=(*PROOF_FIELDS,'proof_renewed',*('child_'+k+'_us' for k in CHILD_KEYS))
+_NATIVE_LAYOUTS+=tuple(layout+DETAIL_FIELDS for layout in _NATIVE_LAYOUTS[4:])
 _NATIVE_VALUES=tuple(itemgetter(*keys) for keys in _NATIVE_LAYOUTS)
 
 
 def pack_native_light(value):
     layout=int('long_rule_checks' in value)+2*int('light_shared_sets' in value)
-    layout+=4*int('proof_calls' in value)
+    layout+=4*int('proof_calls' in value)+4*int('proof_renewed' in value)
     if len(value)==len(_NATIVE_LAYOUTS[layout]):
         try:
             return {'native_v1':[layout,*_NATIVE_VALUES[layout](value)]}
         except KeyError:
             pass
     return value.copy()
+
+
+def valid_proof_detail(value):
+    return (sum(value[k] for k in PROOF_FIELDS)==value['proof_cli'] and
+            value['proof_renewed']<=value['proof_verified'])
 
 
 def project_native_light(row,*,trace=None):
@@ -3318,6 +3381,8 @@ def project_native_light(row,*,trace=None):
         counters+=('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us')
         if 'proof_calls' in value:
             counters+=OPERATION_FIELDS
+            if "proof_renewed" in value:
+                counters+=DETAIL_FIELDS
     if type(value) is dict and 'shaper_fast_reads' in value:
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
             return reject()
@@ -3338,6 +3403,8 @@ def project_native_light(row,*,trace=None):
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters)):
         return reject('native_schema')
+    if 'proof_renewed' in value and not valid_proof_detail(value):
+        return reject()
     if ('proof_calls' in value and (value['proof_cli']+value['proof_verified']>value['proof_calls']
             or value['paired_primes']>value['proof_calls'])):
         return reject()

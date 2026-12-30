@@ -114,7 +114,9 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
         remaining=deadline-clock()
         if remaining<=0:
             if getattr(collector,'operation_stats',None) is not None:
-                collector.poll_release=(collector.previous,clock())
+                # Include bounded scheduler oversleep, never a missed cycle.
+                released=clock()
+                collector.poll_release=(collector.previous,deadline if 0<=released-deadline<=.05 else released)
             return
         sleep(min(.1,remaining))
 
@@ -1775,8 +1777,9 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                 source_stack.callback(recovery.close)
                                 collector.commit_checks=lambda c=collector: native_light.commit_checks(reader,c)
                                 collector.prime_adapter=native_light.prime_adapter
+                                collector.renew_proofs=True
                                 if 'route_cpu_us' in light_stats:
-                                    for key in sqm.OPERATION_FIELDS:
+                                    for key in (*sqm.OPERATION_FIELDS,*sqm.DETAIL_FIELDS):
                                         light_stats.setdefault(key,0)
                                     collector.operation_stats=light_stats
                             else:

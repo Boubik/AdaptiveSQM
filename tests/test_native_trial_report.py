@@ -544,6 +544,12 @@ class TrialReportTests(unittest.TestCase):
         op_start.update(proof_calls=10,poll_cpu_us=200)
         op_end=dict(new,**dict.fromkeys(sqm.OPERATION_FIELDS,0))
         op_end.update(proof_calls=13,proof_cli=1,proof_verified=2,paired_primes=1,poll_cpu_us=1200)
+        detailed=dict(op_start,**dict.fromkeys(sqm.DETAIL_FIELDS,0))
+        final_ops=dict(op_end,**dict.fromkeys(sqm.DETAIL_FIELDS,0))
+        final_ops.update(cli_expired=1,proof_renewed=1,child_ping_us=450)
+        self.assertEqual(interval(detailed,final_ops)['native_light']['child_ping_us'],450)
+        with self.assertRaises(ValueError):
+            interval(op_start,final_ops)
         ops=interval(op_start,op_end)['native_light']
         self.assertEqual((ops['proof_calls'],ops['proof_verified'],ops['poll_cpu_us']),(3,2,1000))
         for bad in (dict(op_end,proof_cli=2),dict(op_end,paired_primes=4),dict(op_end,poll_cpu_us=199),new):

@@ -121,6 +121,8 @@ def verify():
 if __name__=='__main__':
     verify()
     import manage
+    from test_status import check as check_status
+    check_status()
     with tempfile.TemporaryDirectory() as work:
         tree=manage.load_seventh(Path(work),True)
         manage.offline_seven(tree,'selftest7')

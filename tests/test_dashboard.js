@@ -882,7 +882,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
     if(process.argv[3]){
-        assert.match(view,/Beta 7 lab/);
+        assert.match(view,/Beta 8 lab/);
         payload.history_available=true;
         payload.interval_cpu={percent:4.85,seconds:61,ended:1700000000};show();
         assert.match(app.control("minute").label,/61 s.*4.85%/);
@@ -904,6 +904,8 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
             poll_cpu_us:19420000,commit_cpu_us:0,prime_cpu_us:0});
         show();
         assert.match(cost.label,/poll 1.00.*Native checks passed . attempted 5 . 6.*CLI checks 2/);
+        Object.assign(d.native_light,{proof_renewed:1,cli_expired:2});show();
+        assert.match(cost.label,/Native share 75.00%.*Renewed 1.*CLI reasons expired 2/);
         d.native_light.proof_verified=7;show();
         assert.doesNotMatch(cost.label,/Native checks/);
         d.native_light.echo_cpu_us=-1;show();
@@ -992,7 +994,7 @@ console.log("Beta settings validation, discard, confirmation and revision checks
 // Optionally exercise the final staged Beta 3 template, including package substitutions.
 if(process.argv[2]){
     const view=fs.readFileSync(process.argv[2],"utf8");
-    assert.match(view,process.argv[3]?/Beta 7 lab/:/Beta 3 lab/);
+    assert.match(view,process.argv[3]?/Beta 8 lab/:/Beta 3 lab/);
     const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
     for(const pending of [true,false,undefined]){
         const app=harness({},script);

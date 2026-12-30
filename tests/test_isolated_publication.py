@@ -952,6 +952,13 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(sqm.project_native_light(dict(native_light=packed)),raw)
         extended=dict(light,**dict.fromkeys(sqm.OPERATION_FIELDS,0))
         self.assertEqual(sqm.project_native_light(dict(native_light=sqm.pack_native_light(extended))),extended)
+        detail=dict(extended,**dict.fromkeys(sqm.DETAIL_FIELDS,0))
+        detail.update(proof_calls=4,proof_verified=2,proof_cli=1,cli_anchor=1,proof_renewed=1)
+        data['metrics']['native_light']=sqm.pack_native_light(detail)
+        sqm.atomic_json(path,data)
+        self.assertEqual(sqm.isolated_metrics(self.state,self.status,self.now+1)['native_light'],detail)
+        for bad in (dict(detail,proof_renewed=3),dict(detail,cli_clock=1),dict(detail,child_ipfw_us=-1)):
+            self.assertIsNone(sqm.project_native_light(dict(native_light=sqm.pack_native_light(bad))))
         for bad in (dict(extended,proof_cli=1),dict(extended,paired_primes=1),dict(light,proof_calls=1)):
             self.assertIsNone(sqm.project_native_light(dict(native_light=bad)))
         data['metrics']['native_light']=sqm.pack_native_light(light)

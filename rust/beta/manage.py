@@ -767,6 +767,16 @@ def require_native(s):
     s.native_backend.native_preflight()
 
 
+def signed_health(tree,state):
+    # The migration kit predates later compact metrics layouts. Do not
+    # mix its modules with the version that decodes the live status.
+    code="""import json,sys
+sys.path.insert(0,sys.argv[1])
+import adaptive_sqm
+print(json.dumps(adaptive_sqm.runtime_health(sys.argv[2])))"""
+    return json.loads(subprocess.check_output([*PYTHON,'-c',code,tree,state],timeout=10))
+
+
 def live(action, manager):
     s = manager.s
     require_native(s)
@@ -805,8 +815,12 @@ def live(action, manager):
     info = manager.status()
     rev = info['installed']
     if action in ('check','status','verify'):
-        health = {} if rev == s.RC40 else s.u.sqm.runtime_health(manager.root/s.STATE)
-        return dict(info, ready=health.get('ready'), phase=health.get('phase'), read_only=True)
+        if rev==SEVENTH_REV:
+            health=signed_health(manager.seventh,manager.root/s.STATE)
+        else:
+            health = {} if rev == s.RC40 else s.u.sqm.runtime_health(manager.root/s.STATE)
+        return dict(info, ready=health.get('ready'), phase=health.get('phase'),
+                    health_state=health.get('state'),wait_reason=health.get('wait_reason'),read_only=True)
     require(rev != s.RC40, 'Requires installed Beta')
     if action == 'fast':
         tree = {SEVENTH_REV:manager.seventh,SIXTH_REV:manager.sixth,FIFTH_REV:manager.fifth,FOURTH_REV:manager.fourth,THIRD_REV:manager.third,REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]

@@ -108,7 +108,16 @@ def interval_costs(row,native):
         if type(duration) in (float,int) and duration>0:
             operations={k:round(native[k+'_cpu_us']/(duration*10000),4)
                         for k in ('poll','commit','prime')}
+    children=None
+    if proof is not None and 'proof_renewed' in native:
+        proof['renewed']=native['proof_renewed']
+        proof['cli_reasons']={k[4:]:v for k,v in native.items() if k.startswith('cli_')
+                              and k!='cli_echo_rounds' and v}
+        if type(duration) in (float,int) and duration>0:
+            children={k[6:-3]:round(v/(duration*10000),4) for k,v in native.items()
+                      if k.startswith('child_') and k.endswith('_us')}
     return dict(inner_checks=proof,broker_thread_cpu_pct=operations,
+                child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),
                 adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
                 cli_per_sample=row.get('native_calls_per_sample'),
                 adapter_cpu_us_per_sample=cpu,observation=row.get('observation'))

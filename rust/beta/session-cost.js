@@ -7,6 +7,14 @@
             if(!s.native_issue && ["proof_calls","proof_verified","proof_cli","paired_primes",
                     "poll_cpu_us","commit_cpu_us","prime_cpu_us"].every(function(k){return count(n[k]);}) &&
                     n.proof_verified+n.proof_cli<=n.proof_calls && n.paired_primes<=n.proof_calls){
+                var attempts=n.proof_calls-n.proof_cli;
+                if(count(n.proof_renewed) && n.proof_renewed<=n.proof_verified && n.proof_calls){
+                    costs.push("Native share "+fmt(100*attempts/n.proof_calls)+"% · Renewed "+n.proof_renewed);
+                    var reasons=["inactive","recovery","adapter","anchor","warming","expired","clock"];
+                    var cli=reasons.filter(function(k){return count(n["cli_"+k]) && n["cli_"+k]>0;});
+                    if(cli.length){costs.push("CLI reasons "+cli.map(function(k){
+                        return k+" "+n["cli_"+k];}).join(", "));}
+                }
                 costs.push("Broker CPU (% of one core) "+["poll","commit","prime"].map(function(k){
                     return k+" "+fmt(n[k+"_cpu_us"]/(seconds*10000));
                 }).join(" · "));

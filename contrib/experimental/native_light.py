@@ -358,21 +358,65 @@ def commit_checks(reader,collector):
     strict=reader.verify_online
     if strict is not sqm.verify_online:
         raise ValueError('Unexpected broker verifier')
-    try:
-        reader.verify_online=lambda expected:verify_inner_quorum(collector,expected)
-        yield
-    finally:
-        reader.verify_online=strict
+    # Reuse only threads within one serialized commit, never probe
+    # responses, capabilities or observations across checks.
+    if type(collector.native_light) is Light:
+        collector.native_light.proof_stamp=None
+    with ExitStack() as stack:
+        pool=None
+        def probe(hosts):
+            nonlocal pool
+            if pool is None:
+                pool=stack.enter_context(sqm.ThreadPoolExecutor(max_workers=3))
+            return list(pool.map(sqm.ping,hosts))
+        try:
+            reader.verify_online=lambda expected:verify_inner_quorum(collector,expected,probe)
+            yield
+        finally:
+            reader.verify_online=strict
 
 
-def verify_inner_quorum(collector,expected):
+def verify_inner_quorum(collector,expected,probe=None):
     stats=getattr(collector,'operation_stats',None)
     if stats is not None:
         stats['proof_calls']+=1
-    return _inner_quorum(collector,expected,stats)
+    return _inner_quorum(collector,expected,stats,probe)
 
 
-def _inner_quorum(collector,expected,stats):
+def _renewed(a):
+    # A comparison inside this commit may qualify its next two checks
+    # and final counter bracket only. Keep the sampling timeline intact.
+    stamp=getattr(a,'proof_stamp',None)
+    return (stamp is not None and 0<=a.counter.clock()-stamp[0]<=2 and
+            stamp[1:]==(a.route_reference,a.route_matches,a.route_index,a.route,a.address_anchor))
+
+
+def _proof_gate(a,renewable):
+    if type(a) is not Light or a.closed:
+        return 'inactive'
+    if a.force_parity or (a.recovery is not None and a.recovery.stage is not None):
+        return 'recovery'
+    if (not a.sparse or not a.native_address or not a.load_enabled or
+            a.window is None or a.window.shaper is None or
+            type(a.address_reader) is not AddressReader or type(a.routes) is not RouteReader):
+        return 'adapter'
+    if a.path_key is None or a.address_anchor is None or a.route_index is None:
+        return 'anchor'
+    if a.route_reference is None or a.route_matches<2:
+        return 'warming'
+    age=a.counter.clock()-a.route_reference
+    if not 0<=age:
+        return 'clock'
+    if a.route_matches>=3 and age<20:
+        return None
+    if renewable and age<30 and _renewed(a):
+        return None
+    if renewable and age<30:
+        return 'renew'
+    return 'warming' if a.route_matches<3 else 'expired'
+
+
+def _inner_quorum(collector,expected,stats,probe):
     """Only between Reader.collect's independent full CLI route/snapshot edges.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
@@ -380,17 +424,13 @@ def _inner_quorum(collector,expected,stats):
     retry the same authorization on another source.
     """
     adapter=collector.native_light
-    if (type(adapter) is not Light or adapter.closed or not adapter.sparse or
-            not adapter.native_address or not adapter.load_enabled or
-            adapter.force_parity or adapter.window is None or
-            adapter.window.shaper is None or adapter.path_key is None or
-            adapter.address_anchor is None or adapter.route_index is None or
-            adapter.route_matches<3 or adapter.route_reference is None or
-            not 0<=adapter.counter.clock()-adapter.route_reference<20 or
-            (adapter.recovery is not None and adapter.recovery.stage is not None) or
-            type(adapter.address_reader) is not AddressReader or type(adapter.routes) is not RouteReader):
+    detail=stats is not None and 'proof_renewed' in stats
+    gate=_proof_gate(adapter,getattr(collector,'renew_proofs',False) is True)
+    if gate not in (None,'renew'):
         if stats is not None:
             stats['proof_cli']+=1
+            if detail:
+                stats['cli_'+gate]+=1
         return sqm.verify_online(expected)
 
     interface,hosts,index=adapter.interface,adapter.hosts,adapter.route_index
@@ -420,8 +460,17 @@ def _inner_quorum(collector,expected,stats):
             finally:
                 adapter.account_cpu('route_cpu_us',start)
         boundary()
-        with sqm.ThreadPoolExecutor(max_workers=3) as pool:
-            replies=list(pool.map(sqm.ping,hosts))
+        # One new CLI triplet plus the two independent native edges.
+        # This is an extra comparison, never a longer validity window.
+        if gate=='renew':
+            reference=adapter.counter.clock()
+            if sqm.route_from_observation(observation)!=expected:
+                raise sqm.WANInterrupted('CLI parity changed','route_changed')
+        if probe is None:
+            with sqm.ThreadPoolExecutor(max_workers=3) as pool:
+                replies=list(pool.map(sqm.ping,hosts))
+        else:
+            replies=probe(hosts)
         boundary()
     except ERRORS as exc:
         # The next independent observation must first rebuild parity.
@@ -432,6 +481,16 @@ def _inner_quorum(collector,expected,stats):
     if sum(v is not None for v in replies)<2:
         raise sqm.WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
 
+    if gate=='renew':
+        if (not 0<=adapter.counter.clock()-reference<=2 or
+                adapter.address_anchor[:2]!=(index,rows) or adapter.route_index!=index or
+                adapter.route!=expected or adapter.force_parity or
+                (adapter.recovery is not None and adapter.recovery.stage is not None)):
+            raise sqm.WANInterrupted('Parity renewal interrupted','route_changed')
+        adapter.proof_stamp=(reference,adapter.route_reference,adapter.route_matches,
+                             index,expected,adapter.address_anchor)
+        if detail:
+            stats['proof_renewed']+=1
     if stats is not None:
         stats['proof_verified']+=1
 
@@ -441,8 +500,9 @@ def prime_adapter(c):
     a=c.native_light
     if (type(a) is Light and not a.closed and a.sparse and a.load_enabled and
             a.native_address and not a.force_parity and not a.validate and
-            a.route_matches>=3 and a.route_reference is not None and
-            0<=a.counter.clock()-a.route_reference<18 and a.anchored_shaper() and
+            a.route_reference is not None and a.route_matches>=2 and
+            ((a.route_matches>=3 and 0<=a.counter.clock()-a.route_reference<18) or
+             (0<=a.counter.clock()-a.route_reference<30 and _renewed(a))) and a.anchored_shaper() and
             a.window.reference is not None and a.route==c.route and
             a.echo is not None and a.ip is not None and a.local==a.ip and
             a.recovery is not None and a.recovery.stage is None and

@@ -270,6 +270,8 @@ class Publisher:
         self.byte_start=sqm.WRITE_BYTES.copy()
         self.cpu_start=self.cpu_time()
         self.command_start,self.command_wall_start=self.command_snapshot()
+        with sqm.COMMAND_LOCK:
+            self.child_start=sqm.COMMAND_CHILD_US.copy()
         self.baseline_state=None
         self.paused=False
         self.history_faults={}
@@ -486,6 +488,10 @@ class Publisher:
         # Continue processing every measurement, gain, probe and history
         # interval. Coalesce only replaceable GUI JSON, not control or heartbeat.
         if due:
+            if 'proof_renewed' in self.light_stats:
+                with sqm.COMMAND_LOCK:
+                    for key,start in self.child_start.items():
+                        self.light_stats['child_'+key+'_us']=sqm.COMMAND_CHILD_US[key]-start
             metrics['native_light']=sqm.pack_native_light(self.light_stats)
             metrics['publication']=dict(metrics_replacements=self.metrics_replacements+1,
                                         minimum_interval_seconds=self.metrics_interval)

@@ -869,6 +869,13 @@ def interval_delta(first,second):
             if (native['proof_verified']+native['proof_cli']>native['proof_calls'] or
                     native['paired_primes']>native['proof_calls']):
                 raise ValueError('Inconsistent broker proofs')
+            if 'proof_renewed' in first_light or 'proof_renewed' in last_light:
+                for k in sqm.DETAIL_FIELDS:
+                    if k not in first_light or k not in last_light:
+                        raise ValueError('Broker detail changed')
+                    native[k]=delta(first_light[k],last_light[k])
+                if not sqm.valid_proof_detail(native):
+                    raise ValueError('Inconsistent proof breakdown')
         if 'light_route_sets' in first_light or 'light_route_sets' in last_light:
             if 'light_route_sets' not in first_light or 'light_route_sets' not in last_light:
                 raise ValueError('Light route accounting changed')
