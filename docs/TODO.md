@@ -57,6 +57,8 @@ checks can remain pending while offline Alpha development proceeds.
 - [x] **A5** Run [offline verification](../rust/verify.sh) and record
   [measurements, exclusions and the Beta recommendation](rust-alpha-results.md).
 
+- [x] [Offline observation before Beta](rust-alpha.md#read-only-comparison-before-beta) matched 664 samples with zero ACKs.
+
 ### Product backlog
 
 - [ ] Complete the native MVC settings migration, including backup restore,

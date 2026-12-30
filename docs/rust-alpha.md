@@ -158,3 +158,46 @@ stdin of `rust/controller/target/release/adaptive-sqm`.
   after building the release executable. No unexplained differences observed.
 - Stop at offline evaluation. A separate Beta decision is required before
   FreeBSD adapter or broker integration. Native recovery and soak remain open.
+
+## Read-only comparison before Beta
+
+Run the Alpha checks on a separate Linux development host with Cargo,
+rustfmt, Clippy and Python 3.12. Leave the appliance checkout at its trial
+revision. The verification script checks the OS and Cargo before building.
+The [Alpha CI run list](https://github.com/Boubik/AdaptiveSQM/actions/workflows/rust-alpha.yml)
+is available without running the script locally.
+
+For the synthetic observation test alone, run from the repository root.
+
+```sh
+cargo build --manifest-path rust/controller/Cargo.toml --release --locked
+python3 -B rust/shadow.py
+```
+
+The [observer](../rust/shadow.py) compares the raw Rust policy decision and
+reason with rc13 `advance_shadow` at each step. Seven synthetic scenarios
+run across four profiles, with and without explicit resets at samples 4 and 8.
+The initial run matched on 664 observations across 56 traces. It discarded
+109 proposals. The driver sends only resets and samples. It starts a fresh
+Rust session after discarding a proposal, checks that committed rates stay
+fixed, and fails if a probe or reduction feedback appears. Python fails
+immediately on any call to `applied`. Worker envelopes and matching ACKs
+remain covered separately by the Alpha differential test.
+
+### Proposed Beta sequence
+
+1. Review the dependency lockfile and worker input boundary independently.
+   Specify how sanitized measurements carry a monotonic timestamp, sequence,
+   quality flags and a session identifier. Exclude credentials and raw logs.
+2. In an isolated development environment, feed both observers identical
+   measurements. Discard output and reset on any rate or session change.
+   Record the first mismatch and stop the comparison on stale or malformed
+   evidence. Require zero unexplained differences before proceeding.
+3. Review FreeBSD isolation separately. A live adapter needs a distinct
+   approval and a disposable VM. Verify that observation cannot call the
+   broker, open devices for writing, or delay the reference controller.
+   Keep journal recovery, interrupted writes and rollback under separate
+   native acceptance tests.
+
+This experiment uses fixed synthetic rates and no live measurement source.
+It does not test Capsicum, production IPC, or appliance performance.
