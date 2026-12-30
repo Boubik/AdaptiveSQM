@@ -1,0 +1,97 @@
+"""Make a separate, deterministic FreeBSD lab tree from committed sources."""
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = ROOT/'rust/freebsd/target/x86_64-unknown-freebsd/release'
+EXPERIMENTAL = Path('contrib/experimental')
+PREFIX = 'AdaptiveSQM-Beta'
+
+
+def replace(path, before, after):
+    text = path.read_text()
+    if text.count(before) != 1:
+        raise ValueError(f'unexpected template: {path.name}')
+    path.write_text(text.replace(before, after))
+
+
+def stage(tree, revision):
+    worker = TARGET/'asqm-worker'
+    elf = worker.read_bytes()
+    if (elf[:8] != b'\x7fELF\x02\x01\x01\x09' or elf[16:20] != b'\x03\x00\x3e\x00'
+            or len(elf) > 2*1024*1024 or b'/libexec/ld-elf.so.1' not in elf):
+        raise ValueError('FreeBSD amd64 PIE required')
+    details = subprocess.check_output(['file', worker], text=True)
+    if 'for FreeBSD 15.1,' not in details:
+        raise ValueError('build against the 15.1 sysroot')
+    digest = hashlib.sha256(elf).hexdigest()
+    binary = tree/EXPERIMENTAL/'asqm-worker'
+    binary.write_bytes(elf)
+    binary.chmod(0o755)
+    for path in (tree/'install_guard.py', tree/EXPERIMENTAL/'supervised_entry.py'):
+        replace(path, 'BETA_SHA256 = None', f'BETA_SHA256 = "{digest}"')
+    replace(tree/'install.sh', 'commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)',
+            'commit='+revision)
+    replace(tree/'install.sh', '-E -s -B -m py_compile ', '''-I -S -B -c 'import sys; [compile(open(p,"rb").read(),p,"exec") for p in sys.argv[1:]]' ''')
+    replace(tree/'install.sh', 'mode=auto', '''# Disposable test packages never perform a normal upgrade or start.
+case "${1-}" in
+    --check|--install-only|--check-identity|--migration-review|--migration-commit=*|--uninstall-check|--uninstall) ;;
+    *) echo "Use the Beta lab runbook. No auto-start or in-place upgrades." >&2; exit 2 ;;
+esac
+mode=auto''')
+    replace(tree/'install.sh', 'cd "$(dirname "$0")"', '''cd "$(dirname "$0")"
+if [ "$mode" = install-only ]; then
+    /usr/local/bin/python3 -I -S -B rust/beta/lab.py fresh
+fi''')
+    replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_start() {', '''adaptive_sqm_start() {
+    if checkyesno adaptive_sqm_configured_enable; then
+        echo 'Beta lab requires disabled autostart.' >&2; return 1
+    fi
+    if checkyesno adaptive_sqm_active && [ "$adaptive_sqm_runtime" != isolated ]; then
+        echo 'Beta lab refuses active legacy control.' >&2; return 1
+    fi''')
+    replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
+            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta lab '+revision[:12]+' (Rust in isolated mode)"')
+    (tree/'BETA.json').write_text(json.dumps(dict(schema=1, revision=revision,
+        target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
+    lines = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(tree).as_posix()
+             for p in sorted(tree.rglob('*')) if p.is_file()]
+    (tree/'BETA.SHA256').write_text('\n'.join(lines)+'\n')
+
+
+def main():
+    out = Path(sys.argv[1]).resolve()
+    subprocess.run(['git','diff','--quiet','HEAD','--'], cwd=ROOT, check=True)
+    revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=ROOT, text=True).strip()
+    src = subprocess.check_output(['git','archive','--format=tar',revision], cwd=ROOT)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)/PREFIX
+        with tarfile.open(fileobj=io.BytesIO(src)) as archive:
+            archive.extractall(tree, filter='data')
+        stage(tree, revision)
+        with out.open('xb') as f, gzip.GzipFile(filename='',fileobj=f,mode='wb',mtime=0) as zipped:
+            with tarfile.open(fileobj=zipped, mode='w') as archive:
+                for path in [tree, *sorted(tree.rglob('*'))]:
+                    if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                        raise ValueError('unexpected archive entry')
+                    info = archive.gettarinfo(str(path), arcname=str(path.relative_to(tmp)))
+                    info.uid = info.gid = info.mtime = 0
+                    info.uname, info.gname = 'root', 'wheel'
+                    info.mode = 0o755 if path.is_dir() or info.mode & 0o111 else 0o644
+                    if path.is_file():
+                        with path.open('rb') as stream:
+                            archive.addfile(info, stream)
+                    else:
+                        archive.addfile(info)
+    print(hashlib.sha256(out.read_bytes()).hexdigest(), out.name)
+
+
+if __name__ == '__main__':
+    main()

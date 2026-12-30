@@ -42,6 +42,9 @@ CORE_FILES={
 CORE_FILES.update({f'{BASE}/{name}':('scripts/'+name,0o750) for name in
                    ('native_operating_review.py','native_operating_save.php')})
 CORE_FILES.update({f'{BASE}/{name}':(name,0o750) for name in install_guard.BUNDLE_PATHS})
+if install_guard.BETA_SHA256 is not None:
+    name='contrib/experimental/asqm-worker'
+    CORE_FILES[f'{BASE}/{name}']=(name,0o755)
 BUNDLE_MANIFEST=f'{BASE}/{install_guard.BUNDLE_MANIFEST}'
 UI_BASE='usr/local/opnsense'
 UI_MANIFEST=f'{BASE}/ui-manifest.json'
@@ -140,6 +143,9 @@ def candidate_core(source):
             raise ValueError('Invalid candidate core file: '+src)
         values[dst]=(data,mode)
     hashes={name:digest(values[f'{BASE}/{name}']) for name in install_guard.BUNDLE_PATHS}
+    if (install_guard.BETA_SHA256 is not None and
+            hashes['contrib/experimental/asqm-worker']!=install_guard.BETA_SHA256):
+        raise ValueError('Unexpected Rust worker build')
     values[BUNDLE_MANIFEST]=((json.dumps(dict(schema=1,files=hashes),
                               sort_keys=True,separators=(',',':'))+'\n').encode(),0o600)
     return values

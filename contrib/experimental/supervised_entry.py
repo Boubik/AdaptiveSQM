@@ -25,6 +25,10 @@ MODULES=('broker_evidence.py','broker_policy.py','broker_ipc.py',
          'worker_runtime.py','isolated_telemetry.py','binding_migration.py','identity_ownership_audit.py',
     'migration_coordinator.py','supervised_entry.py','native_counter_source.py','native_library.py','native_echo.py','native_light.py')
 ASSETS=('native_counter_api.c','native_route_api.c','native_address_api.c','native_rule_api.c','native_topology_api.c','native_fq_api.c','native_echo_api.c')
+# Set in the separate lab archive only. Never infer selection from file presence.
+BETA_SHA256 = None
+if BETA_SHA256 is not None:
+    ASSETS+=('asqm-worker',)
 
 
 def protected(path,directory):
@@ -73,7 +77,10 @@ def pinned_sources(base,uid=0):
     result={}
     for name in paths:
         path=base/name
-        data=read_pinned(path,uid,0o750,2*1024*1024)
+        mode=0o755 if path.name=='asqm-worker' else 0o750
+        data=read_pinned(path,uid,mode,2*1024*1024)
+        if path.name=='asqm-worker' and hashlib.sha256(data).hexdigest()!=BETA_SHA256:
+            raise ValueError('Unexpected Rust worker build')
         if hashlib.sha256(data).hexdigest()!=row['files'][name]:
             raise ValueError('Installed bundle digest mismatch')
         result[path.stem]=(path,data)
@@ -424,6 +431,10 @@ def main():
             for name in ('sqm_controller','controller_channel'))
         if platform.system()!='FreeBSD' or os.getppid()!=parent_pid:
             raise ValueError('Native supervisor required')
+        if BETA_SHA256 is not None:
+            worker_runtime.PINNED_RUST=(sources['asqm-worker'][0],BETA_SHA256)
+            print(json.dumps(dict(schema=1,event='rust_worker_selected',
+                                  sha256=BETA_SHA256)),flush=True)
         config=supervised_runtime.Config.decode(sys.argv[3])
         stopping=False
         import time

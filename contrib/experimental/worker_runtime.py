@@ -159,6 +159,59 @@ def validate_learned(learned,floors,caps):
     return list(learned)
 
 
+# Set only by the installed, manifest-verified entry point of a staged Beta.
+PINNED_RUST = None
+RUST_BOOT = r"""
+import os, resource, socket, struct, sys
+uid, gid, count, exe = map(int, sys.argv[1:5])
+if (uid <= 0 or gid <= 0 or os.getresuid() != (uid,)*3 or
+        os.getresgid() != (gid,)*3 or set(os.getgroups())-{gid} or
+        not 1 <= count <= 3600 or exe < 3):
+    raise RuntimeError("Invalid Rust worker identity or budget")
+for kind, maximum in ((resource.RLIMIT_CORE,0), (resource.RLIMIT_FSIZE,0),
+                     (resource.RLIMIT_AS,512*1024*1024), (resource.RLIMIT_NOFILE,64),
+                     (resource.RLIMIT_CPU,5+(count+59)//60)):
+    limit=min([maximum]+[n for n in resource.getrlimit(kind) if n!=resource.RLIM_INFINITY])
+    resource.setrlimit(kind,(limit,limit))
+sock = socket.socket(fileno=0)
+if sock.family != socket.AF_UNIX or sock.getsockopt(socket.SOL_SOCKET,socket.SO_TYPE)!=socket.SOCK_STREAM:
+    raise RuntimeError("Invalid worker socket")
+sock.getpeername()
+for option in (socket.SO_SNDTIMEO,socket.SO_RCVTIMEO):
+    sock.setsockopt(socket.SOL_SOCKET,option,struct.pack('@ll',5,0))
+sock.detach()
+os.set_inheritable(exe, False)
+os.execve(exe, ['asqm-worker','--capsicum',str(count),sys.argv[5]], {})
+"""
+
+
+def rust_start(child,uid,gid,count,config,holds,learned):
+    """Execute the same regular file descriptor whose bytes were verified."""
+    import hashlib
+    import stat
+    rates,floors,caps,thresholds=config
+    payload=channel.encode(dict(schema=1,kind='reset',rates=rates,floors=floors,
+        caps=caps,thresholds=thresholds,holds=validate_holds(holds),
+        hints=validate_learned(learned,floors,caps),diagnostics=False))
+    path,digest=PINNED_RUST
+    if os.execve not in os.supports_fd:
+        raise ValueError('Descriptor execution unavailable')
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,'rb') as binary:
+        info=os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_nlink!=1 or
+                stat.S_IMODE(info.st_mode)!=0o755 or not 0<info.st_size<=2*1024*1024):
+            raise ValueError('Unsafe Rust worker binary')
+        data=binary.read(info.st_size+1)
+        if (len(data)!=info.st_size or hashlib.sha256(data).hexdigest()!=digest or
+                not os.path.samestat(info,path.lstat())):
+            raise ValueError('Rust worker binary changed')
+        return subprocess.Popen([sys.executable,'-I','-S','-B','-c',RUST_BOOT,
+            str(uid),str(gid),str(count),str(fd),payload.decode('ascii')],
+            user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',env={},
+            close_fds=True,pass_fds=(fd,),stdin=child,stdout=child,stderr=subprocess.DEVNULL)
+
+
 def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None),diagnostic_history=True):
     if (type(diagnostic_history) is not bool or os.geteuid()!=0 or not channel.integer(uid,1,2**32-2) or
             not channel.integer(gid,1,2**32-2) or
@@ -170,6 +223,10 @@ def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRE
     fd=child.fileno()
     if not channel.integer(fd,3,2**31-1):
         raise ValueError('Invalid trusted worker descriptor')
+    if PINNED_RUST is not None:
+        if not capsicum or diagnostic_history:
+            raise ValueError('Isolated Rust worker mode required')
+        return rust_start(child,uid,gid,count,config,holds,learned)
     return subprocess.Popen([sys.executable,'-I','-S','-c',child_source(),
         str(uid),str(gid),str(fd),str(count),str(int(capsicum)),
         json.dumps(config,separators=(',',':'),allow_nan=False),

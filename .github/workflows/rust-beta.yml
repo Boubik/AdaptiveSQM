@@ -17,4 +17,6 @@ jobs:
           python-version: '3.12'
       - run: rustup target add x86_64-unknown-freebsd
       - run: rust/freebsd/verify.sh
+      - run: python3 -I -S -B rust/beta/accept.py
+      - run: python3 -B rust/beta/test_lab.py
       - run: python3 -B rust/check.py --long

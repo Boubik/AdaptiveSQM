@@ -9,9 +9,17 @@ fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
 
-fn receive(input: &mut impl Read, engine: &mut Engine) -> io::Result<()> {
+fn receive(input: &mut impl Read, engine: &mut Engine) -> io::Result<bool> {
     let mut size = [0; 2];
-    input.read_exact(&mut size)?;
+    // Only EOF at a frame boundary without a pending ACK is a clean stop.
+    if input.read(&mut size[..1])? == 0 {
+        return if engine.pending().is_none() {
+            Ok(false)
+        } else {
+            Err(invalid())
+        };
+    }
+    input.read_exact(&mut size[1..])?;
     let mut buf = [0; 512];
     let frame = buf
         .get_mut(..usize::from(u16::from_be_bytes(size)))
@@ -20,7 +28,7 @@ fn receive(input: &mut impl Read, engine: &mut Engine) -> io::Result<()> {
     if !engine.frame(frame) {
         return Err(invalid());
     }
-    Ok(())
+    Ok(true)
 }
 
 fn send(output: &mut impl Write, response: Value) -> io::Result<()> {
@@ -56,7 +64,9 @@ fn serve(
         json!({"schema":1,"ready":true,"capsicum":cfg!(target_os="freebsd")}),
     )?;
     for seq in 1..=count {
-        receive(&mut input, &mut engine)?;
+        if !receive(&mut input, &mut engine)? {
+            return Ok(());
+        }
         if engine.sequence() != seq {
             return Err(invalid());
         }
@@ -113,5 +123,42 @@ fn main() -> std::process::ExitCode {
         std::process::ExitCode::SUCCESS
     } else {
         std::process::ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SESSION:&[u8]=br#"{"schema":1,"kind":"reset","floors":[1,1],"caps":[200000,40000],"rates":[100000,20000],"hints":[null,null],"thresholds":[12,26,48],"holds":[0,0],"diagnostics":false}"#;
+    fn samples(count: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for n in 1..=count {
+            send(
+                &mut bytes,
+                json!({"schema":1,"kind":"sample","sequence":n,"at":n,
+                "rates":[100000,20000],"traffic":[96,1],"delay":1,"raw":1,
+                "ready":true,"quorum":true,"quality":true}),
+            )
+            .unwrap();
+        }
+        bytes
+    }
+    #[test]
+    fn orderly_close_only_between_transactions() {
+        assert!(serve(&samples(4)[..], io::sink(), SESSION, 20).is_ok());
+        let mut partial = samples(4);
+        partial.push(0);
+        assert!(serve(&partial[..], io::sink(), SESSION, 20).is_err());
+        let mut pending = samples(5);
+        assert!(serve(&pending[..], io::sink(), SESSION, 20).is_err());
+        send(
+            &mut pending,
+            json!({"schema":1,"kind":"applied","sequence":5,"rates":[103000,20000]}),
+        )
+        .unwrap();
+        assert!(serve(&pending[..], io::sink(), SESSION, 20).is_ok());
+        let duplicate = pending.clone();
+        pending.extend(duplicate);
+        assert!(serve(&pending[..], io::sink(), SESSION, 20).is_err());
     }
 }
