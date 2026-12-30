@@ -6,19 +6,6 @@ const INPUT: usize = 52;
 const OUTPUT: usize = 36;
 const LIMIT: u32 = 3600;
 
-#[cfg(target_os = "freebsd")]
-fn isolate() -> io::Result<()> {
-    use capsicum::{CapRights, FileRights, Right};
-    FileRights::new().allow(Right::Read).limit(&io::stdin())?;
-    FileRights::new().allow(Right::Write).limit(&io::stdout())?;
-    FileRights::new().allow(Right::Write).limit(&io::stderr())?;
-    capsicum::enter()?;
-    if !capsicum::get_mode()? {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
-}
-
 #[derive(Clone, Copy)]
 struct Snapshot {
     session: u64,
@@ -122,7 +109,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
 
 fn main() -> std::process::ExitCode {
     #[cfg(target_os = "freebsd")]
-    if isolate().is_err() {
+    if asqm_observer::isolate().is_err() {
         return std::process::ExitCode::FAILURE;
     }
     if std::env::args_os().skip(1).ne(["--offline-fixtures"]) {

@@ -6,3 +6,8 @@ publish = false
 
 [target.'cfg(target_os = "freebsd")'.dependencies]
 capsicum = "=0.4.5"
+
+[dependencies]
+adaptive-sqm = { path = "../controller" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"

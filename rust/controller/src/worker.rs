@@ -62,10 +62,8 @@ impl Engine {
             })
             || s.holds[0] < s.holds[1]
             || !valid_hints(s.hints, s.floors, s.caps)
-            || !matches!(
-                s.thresholds,
-                [3., 5., 20.] | [10., 15., 35.] | [20., 30., 50.] | [40., 60., 90.]
-            )
+            || !s.thresholds.iter().all(|x| (1.0..=1000.0).contains(x))
+            || !s.thresholds.windows(2).all(|pair| pair[0] < pair[1])
         {
             return None;
         }
@@ -211,6 +209,15 @@ impl Engine {
         self.pending = Some((i, new, why));
         true
     }
+    /// Host interface. A proposal remains pending until a matching ACK.
+    pub fn pending(&self) -> Option<&(usize, u32, String)> {
+        self.pending.as_ref()
+    }
+
+    pub fn sequence(&self) -> u32 {
+        self.sequence
+    }
+
     pub fn snapshot(&self) -> Value {
         let p = &self.policy;
         json!([
