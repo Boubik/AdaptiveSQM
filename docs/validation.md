@@ -138,3 +138,38 @@ Post-RC4 809887d optimization CI passed. Explicit continuous broker budget imple
 Post-RC4 f771378 final continuous-mode CI passed. Combined stopped migration coordinator eight tests passed at a73e2e5. Consolidated native non-deployment RC5 checks and release gates documented in rc5-acceptance.md. No native acceptance, activation or release yet.
 
 Post-RC4 8f7ef15 final combined migration/acceptance CI passed. Added installed pinned migration CLI, explicit experimental rc/supervisor runtime selection (default legacy), guard and dispatch tests. Consolidated source-only acceptance now runs 18 selected unit suites and native fixtures. No actual account creation, deployment, active isolated write or release; native controlled acceptance pending.
+
+## Paired application measurements
+
+Run `python3 -B scripts/compare_fq_codel.py A1.json B1.json B2.json A2.json A3.json B3.json`
+on the analysis host. Supply 3–20 pairs in actual alternating order. A means static FQ-CoDel,
+B means AdaptiveSQM with the same queues. Each regular file is at most 64 KiB.
+Use one direction (`down`, `up` or `both`) and capacity schedule (`stable` or
+`changing`) per comparison. Use this synthetic example to check the format.
+
+```python
+import hashlib, json
+from pathlib import Path
+plan = hashlib.sha256(b"synthetic fixture only").hexdigest()
+for i, arm in enumerate("ABBAAB"):
+    pair = i // 2 + 1
+    row = dict(pair=pair, arm=arm, restored=True, plan_sha256=plan,
+               direction="both", capacity="changing", seconds=120,
+               idle_ms=10, loaded_ms=[12]*119+[None], down_mbps=150,
+               up_mbps=30, cpu_pct=1.5, writes=0, queue_resets=None, settled_s=None)
+    Path(f"{arm}{pair}.json").write_text(json.dumps(row))
+```
+
+Hash a common plan with endpoints, initial limits, topology, load, probe cadence,
+capacity timeline and settling criterion fixed before measurement. Mark
+`restored` true only after checking the original limits. Use application goodput,
+median idle RTT, one loaded RTT per second (100–3600 s), CPU as a percentage of one
+core including children, verified rate writes, observed queue resets and elapsed
+seconds until the predeclared criterion holds. A null probe means a sent probe
+timed out. Reject missing collection intervals. Use null for unknown reset counts
+or unavailable settling time and document non-convergence separately.
+
+The script uses nearest-rank percentiles of nonnegative excess RTT, at least
+100 replies, and reports paired B minus A medians and ranges. Loss differences
+are percentage points. Check the contributing pair count for every field. The
+plan hash checks consistency of declarations, not the actual traffic generator.
