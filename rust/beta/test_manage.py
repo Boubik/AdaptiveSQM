@@ -193,11 +193,16 @@ if __name__ == '__main__':
             return self.manager.editor.editor_context(self.root/s.STATE,self.root/s.u.RC,
                                                       self.root/s.u.INSTALL_METADATA)
 
-        def edit(self, profile, *, active=False, revision=None, fail_start=False):
+        def edit(self, profile, *, active=False, revision=None, fail_start=False, browser=False):
             m=self.manager.editor
             data,_,token=self.context()
             values=dict(m.settings(data),profile=profile,interface='pppoe0',
                         min_up='5.125',max_down='300',probe_targets='9.9.9.9,8.8.8.8,1.1.1.1')
+            if browser:
+                # values() in settings.volt inserts the fixed fields first.
+                keys=('enable','active','snapshot_interval','profile','interface',
+                      'probe_targets','min_down','max_down','min_up','max_up')
+                values={k:values[k] for k in keys}
             payload=dict(operation='beta_apply' if active else 'beta_save',
                          settings=values,revision=revision or token)
             # Replace only native observation and service controls. Use real locks
@@ -312,6 +317,35 @@ if __name__ == '__main__':
                 self.assertEqual(invoke('save',raw)['status'],'failed')
                 self.assertEqual(invoke('get')['settings']['profile'],'throughput')
             self.rollback()
+
+        def test_browser_order_and_return_to_performance(self):
+            self.web()
+            self.apply()
+            self.edit('performance')
+            for generation,profile in enumerate(('balanced','performance'),2):
+                self.assertEqual(self.edit(profile,browser=True)['status'],'ok')
+                before=self.context()
+                status=self.manager.status()
+                self.assertEqual(status['profile'],profile)
+                self.assertEqual(status['settings_generation'],generation)
+                self.assertFalse(status['settings_pending'])
+                self.assertEqual(self.context(),before)
+            self.rollback()
+
+        def test_browser_order_does_not_authorize_other_lines(self):
+            self.apply()
+            self.edit('performance',browser=True)
+            data,meta,_=self.context()
+            # Even a matching receipt must not admit changes outside the form.
+            changed=b'# unexpected line\n'+data
+            meta['editor']['accepted']=[s.sha(changed)]
+            s.u.save(self.root/s.u.RC,(changed,0o644))
+            s.u.save(self.root/s.u.INSTALL_METADATA,(self.manager.editor.editor_bytes(meta),0o600))
+            self.context()
+            with self.assertRaisesRegex(ValueError,'Unexpected RC changes'):
+                self.manager.status()
+            with self.assertRaisesRegex(ValueError,'Unexpected RC changes'):
+                self.rollback()
 
         def test_editor_manual_drift(self):
             self.apply()

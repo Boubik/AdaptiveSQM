@@ -155,8 +155,18 @@ class Manager:
             # power loss. Only the exact original bytes and our receipt allow this.
             if pending is None or now[rc]!=old[rc]:
                 data,_,_ = self.editor.editor_context(root/s.STATE,root/rc,root/key)
-                rendered = self.editor.render(first[rc][0],self.editor.settings(data),stable=True)
-                require(data in (first[rc][0],rendered),'Unexpected RC changes')
+                if data != first[rc][0]:
+                    # The pinned editor writes in JSON request order. settings()
+                    # returns DEFAULTS order instead. Recover only the field order
+                    # from the receipt-verified file, keeping all other bytes
+                    # anchored to the migrated RC and validating the full form.
+                    values = self.editor.settings(data)
+                    names = (name.removeprefix(self.editor.PREFIX)
+                             for name in self.editor.parse_rc(data))
+                    ordered = {name:values[name] for name in names if name in values}
+                    require(ordered==values,'Unexpected RC changes')
+                    rendered = self.editor.render(first[rc][0],ordered,stable=True)
+                    require(data==rendered,'Unexpected RC changes')
                 second[rc] = (data,first[rc][1])
         second[key] = (self.editor.editor_bytes(dict(meta,editor=edit)),0o600)
         legacy = {**second, **self.editor_views} if with_web else second
