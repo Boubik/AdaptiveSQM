@@ -25,3 +25,7 @@ Its disposable test signature does not establish a production release identity.
 The default apply command still selects Beta 2 Editor. Only the explicit
 [stopped lab switch](../../../docs/beta2-to-beta3-cs.md) selects Beta 3.
 Never unpack the archive over an installed service.
+
+[Beta 4 lab](../../../docs/beta3-to-beta4-cs.md) uses a separate disposable
+lab key. Only the explicit stopped switch from Beta 3 selects it.
+Keep both archives for verified rollback and interrupted recovery.

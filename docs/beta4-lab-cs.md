@@ -1,7 +1,7 @@
 # AdaptiveSQM Beta 4 – offline příprava
 
 Správce v `/root/AdaptiveSQM` dál nabízí Betu 3. Archiv pro laboratoř vzniká
-přes `rust/beta/package.py`. Zatím není určený k přechodu na živém firewallu.
+přes `rust/beta/package.py`. Použij výhradně spravovanou výměnu při zastavené službě.
 Záloha RC40, uložené profily a spravované archivy se nemění.
 
 ## Kde se šetří CPU
@@ -39,7 +39,7 @@ v jednotlivých částech adaptéru. Nezapočítávej tento čas podruhé do
 celkového CPU. Overview v balíčku Beta 4 zobrazuje průměry za celou relaci.
 Chybějící údaje nejsou nula.
 
-Před přechodem zbývá připravit a ověřit migraci z Bety 3 a návrat.
+[Postup přechodu z Bety 3 a návratu](beta3-to-beta4-cs.md) zahrnuje zálohu i obnovu.
 Po přechodu porovnej opakovaně na stejném profilu klid, download, upload
 a obousměrnou zátěž. Zaznamenej počet vzorků, CPU, provoz, podíl lehkých
 měření, změny limitů, RTT a přechody na záložní cestu. Provozní ověření

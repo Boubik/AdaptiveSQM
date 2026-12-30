@@ -11,6 +11,7 @@ def idle():
 
 if __name__ == '__main__':
     kit, second, previous, web_tree, third = map(Path, sys.argv[1:6])
+    fourth = Path(sys.argv[7]) if len(sys.argv)>7 else None
     sys.path[:0] = [str(kit), str(Path(__file__).resolve().parent)]
     import manage
     import test_switch
@@ -48,6 +49,76 @@ if __name__ == '__main__':
         def switch(self,action,proof=idle):
             return self.manager.transition(action,idle,proof)
 
+        def prepare_fourth(self,web=True):
+            self.prepare_editors(web)
+            self.switch('beta3')
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth)
+            return self.manager.inspect()[2]
+
+        def test_fourth_roundtrip(self):
+            before=self.prepare_fourth()
+            anchor=s.u.existing(self.root/s.BACKUP)
+            preview=self.manager.preview(fourth=True)
+            self.assertEqual(preview['action'],'beta4')
+            self.assertEqual(preview['target'],manage.FOURTH_REV)
+            self.assertFalse(set(preview['changed_files']) & {s.u.RC,s.LIGHT,s.WORKER})
+            calls=[]
+            backup=self.switch('beta4',lambda:calls.append(1))
+            self.assertEqual(len(calls),2)
+            self.assertEqual(manage.backup_hash(Path(backup['backup'])),backup['sha256'])
+            self.assertEqual(Path(backup['backup']).name,'beta3.tar.gz')
+            self.assertFalse(s.u.plan(self.root,fourth,True))
+            self.assertEqual(self.manager.status()['installed'],manage.FOURTH_REV)
+            self.assertEqual(self.manager.preview(fourth=True)['action'],'back3')
+            self.assertEqual(self.switch('beta4',self.fail),{})
+            with self.assertRaises(ValueError):
+                self.switch('beta2',self.fail)
+            with self.assertRaises(ValueError):
+                self.manager.change('rollback',idle,self.fail)
+            self.assertEqual(Path(self.switch('back3')['backup']).name,'beta4.tar.gz')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.switch('beta4')
+            with patch.object(self.manager,'editor',self.manager.fourth_editor):
+                self.assertEqual(self.edit('performance',browser=True)['status'],'ok')
+            saved=s.u.existing(self.root/s.u.RC)
+            self.switch('back3')
+            status=self.manager.status()
+            self.assertEqual((status['profile'],status['settings_generation']),('performance',2))
+            self.assertEqual(saved,s.u.existing(self.root/s.u.RC))
+            self.assertEqual(anchor,s.u.existing(self.root/s.BACKUP))
+
+        def test_fourth_headless(self):
+            before=self.prepare_fourth(False)
+            self.switch('beta4')
+            self.assertEqual(self.manager.status()['web'],'absent')
+            self.switch('back3')
+            self.assertEqual(before,self.manager.inspect()[2])
+
+        def test_fourth_cuts(self):
+            before=self.prepare_fourth()
+            save=s.u.save
+            for action,key in [('beta4',s.MARKER),('beta4',s.u.BUNDLE_MANIFEST),
+                               ('beta4',s.u.UI_MANIFEST),('beta4',s.u.INSTALL_METADATA),
+                               ('back3',s.u.UI_MANIFEST),('back3',s.u.INSTALL_METADATA)]:
+                with self.subTest(action=action,key=key):
+                    if action=='back3':
+                        self.switch('beta4')
+                    def cut(path,value):
+                        save(path,value)
+                        if path==self.root/key:
+                            raise test_switch.PowerLoss()
+                    with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                        self.switch(action)
+                    self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth)
+                    with self.assertRaises(ValueError):
+                        self.switch('beta4',self.fail)
+                    with self.assertRaises(ValueError):
+                        self.switch('beta2',self.fail)
+                    self.assertEqual(self.manager.preview(fourth=True)['recovery'],'back3')
+                    self.switch('back3',self.fail)
+                    self.assertEqual(before,self.manager.inspect()[2])
+                    self.assertFalse((self.root/s.MARKER).exists())
+
         def test_third_roundtrip_and_edit(self):
             before=self.prepare_editors()
             anchor=s.u.existing(self.root/s.BACKUP)
@@ -74,6 +145,62 @@ if __name__ == '__main__':
             self.assertEqual(saved,s.u.existing(self.root/s.u.RC))
             self.assertEqual(anchor,s.u.existing(self.root/s.BACKUP))
             self.rollback()
+
+        def test_fourth_command_requires_stable_stopped_observation(self):
+            from contextlib import nullcontext
+            before=self.prepare_fourth()
+            manager=self.manager
+            stable=dict(ok=True,fingerprint='before')
+            changed=dict(ok=True,fingerprint='after')
+            with patch.object(manage,'require_native'), \
+                 patch.object(s.acceptance,'stopped_lease',side_effect=lambda:nullcontext(idle)) as lease, \
+                 patch.object(s.launch_identity,'authorized_identity',side_effect=lambda:nullcontext((1,1,idle))), \
+                 patch.object(s.u.sqm,'BINDING',object()), \
+                 patch.object(s.acceptance,'stopped_observation') as observe:
+                self.assertTrue(manage.live('plan4',manager)['read_only'])
+                lease.assert_not_called()
+                observe.side_effect=[stable,stable,changed,changed]
+                with self.assertRaisesRegex(ValueError,'Shaper changed during backup'):
+                    manage.live('beta4',manager)
+                self.assertEqual(before,manager.inspect()[2])
+                observe.side_effect=None
+                observe.return_value=stable
+                for action,revision in [('beta4',manage.FOURTH_REV),('back3',manage.THIRD_REV)]:
+                    result=manage.live(action,manager)
+                    self.assertFalse(result['service_started'])
+                    self.assertEqual(result['installed'],revision)
+                    self.assertTrue(result['verified'])
+
+        def test_fourth_guard_failures(self):
+            before=self.prepare_fourth()
+            for key in ('var/run/adaptive_sqm.pid',s.STATE+'/recovery.json'):
+                path=self.root/key
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'1')
+                with self.assertRaises(ValueError):
+                    self.switch('beta4',self.fail)
+                path.unlink()
+            def mutate():
+                if list((self.root/'root').glob('ASQM-Beta3-*/beta3.tar.gz')):
+                    (self.root/'conf/config.xml').write_bytes(b'<opnsense><changed/></opnsense>')
+            with self.assertRaisesRegex(ValueError,'Configuration changed'):
+                self.switch('beta4',mutate)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_fourth_failed_backup_and_identity(self):
+            before=self.prepare_fourth()
+            def tamper():
+                for path in (self.root/'root').glob('ASQM-Beta3-*/beta3.tar.gz'):
+                    path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Backup changed'):
+                self.switch('beta4',tamper)
+            self.assertEqual(self.manager.inspect()[2],before)
+            verify=Mock(side_effect=[None,ValueError('identity changed')])
+            with self.assertRaisesRegex(ValueError,'identity changed'):
+                self.manager.transition('beta4',idle,idle,identity=verify)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
 
         def test_third_command_requires_stable_stopped_observation(self):
             from contextlib import nullcontext
@@ -197,11 +324,18 @@ if __name__ == '__main__':
                     self.assertFalse((self.root/s.MARKER).exists())
 
         def test_third_abrupt_disconnect(self):
+            self.disconnect(False)
+
+        def test_fourth_abrupt_disconnect(self):
+            self.disconnect(True)
+
+        def disconnect(self,new):
             # Real process exit after a durable rename. No Python unwinding,
             # service calls or interaction with the caller's SSH terminal.
             import os
             import signal
-            before=self.prepare_editors()
+            before=self.prepare_fourth() if new else self.prepare_editors()
+            forward,back=('beta4','back3') if new else ('beta3','beta2')
             pid=os.fork()
             if pid==0:
                 try:
@@ -212,37 +346,47 @@ if __name__ == '__main__':
                             signal.signal(signal.SIGHUP,signal.SIG_DFL)
                             os.kill(os.getpid(),signal.SIGHUP)
                     with patch.object(s.u,'save',hangup):
-                        self.switch('beta3')
+                        self.switch(forward)
                 finally:
                     os._exit(1)
             _,status=os.waitpid(pid,0)
             self.assertTrue(os.WIFSIGNALED(status))
             self.assertEqual(os.WTERMSIG(status),signal.SIGHUP)
-            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third)
-            self.assertEqual(self.manager.preview()['recovery'],'beta2')
-            self.switch('beta2',self.fail)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth if new else None)
+            self.assertEqual(self.manager.preview(fourth=new)['recovery'],back)
+            self.switch(back,self.fail)
             self.assertEqual(before,self.manager.inspect()[2])
             self.assertFalse((self.root/s.MARKER).exists())
 
         def test_third_tamper_after_cut(self):
-            self.prepare_editors()
+            self.tamper_after_cut(False)
+
+        def test_fourth_tamper_after_cut(self):
+            self.tamper_after_cut(True)
+
+        def tamper_after_cut(self,new):
+            if new:
+                self.prepare_fourth()
+            else:
+                self.prepare_editors()
+            forward,back=('beta4','back3') if new else ('beta3','beta2')
             save=s.u.save
             def cut(path,value):
                 save(path,value)
                 if path==self.root/s.u.UI_MANIFEST:
                     raise test_switch.PowerLoss()
             with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
-                self.switch('beta3')
+                self.switch(forward)
             for name in (s.MARKER,s.u.RC,s.WORKER,s.PINS[0],s.BACKUP):
                 path=self.root/name
                 old=s.u.existing(path)
                 save(path,(b'foreign',old[1]))
                 with self.assertRaises(ValueError):
-                    self.switch('beta2',self.fail)
+                    self.switch(back,self.fail)
                 self.assertEqual(path.read_bytes(),b'foreign')
                 self.assertTrue((self.root/s.MARKER).exists())
                 save(path,old)
-            self.switch('beta2',self.fail)
+            self.switch(back,self.fail)
 
         def test_third_refusals(self):
             before=self.prepare_editors()
@@ -692,6 +836,9 @@ if __name__ == '__main__':
 
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_switch)
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Updates))
+    if sys.argv[6] in ('selftest4','test4'):
+        suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
+                                 if k.startswith('test_fourth_'))
     if sys.argv[6] in ('selftest3','test3'):
         suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
                                  if k.startswith('test_third_'))

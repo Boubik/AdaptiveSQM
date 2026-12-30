@@ -3,8 +3,11 @@ import hashlib
 import io
 import subprocess
 import tarfile
+import tempfile
+from pathlib import Path
+from package import stage_overview
 
-from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, PLUGIN, require
+from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -27,9 +30,21 @@ def verify():
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
     web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     third = read('AdaptiveSQM-Beta3-lab.tar.gz',THIRD,'AdaptiveSQM-Beta/')
+    fourth = read('AdaptiveSQM-Beta4-lab.tar.gz',FOURTH,'AdaptiveSQM-Beta/')
+    with tempfile.TemporaryDirectory() as tmp:
+        index = Path(tmp)/'index.volt'
+        index.write_bytes(git(FOURTH_REV,VIEWS+'index.volt'))
+        stage_overview(index,git(FOURTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==fourth[VIEWS+'index.volt'],'Beta 4 staged Overview mismatch')
+    for src in ('adaptive_sqm.py','contrib/experimental/native_counter_source.py',
+                'contrib/experimental/worker_runtime.py','contrib/experimental/session_lifecycle.py'):
+        require(fourth[src]==git(FOURTH_REV,src),'Beta 4 source mismatch '+src)
+    for src,n in (('management.py',40),('overview.py',12)):
+        expected = third[src].replace(THIRD_REV[:n].encode(), FOURTH_REV[:n].encode())
+        require(fourth[src]==expected,'Beta 4 bridge mismatch '+src)
     paths = set(subprocess.check_output(['git','ls-tree','-r','--name-only',RC40,BASE],
                                        cwd=ROOT,text=True).splitlines())
-    for source in (first,web,third):
+    for source in (first,web,third,fourth):
         require(paths=={p for p in source if p.startswith(BASE)},'Changed web inventory')
     require({BASE+k for k in PLUGIN}=={VIEWS+'index.volt',VIEWS+'settings.volt'},
             'Unexpected plugin inventory')
@@ -47,6 +62,8 @@ def verify():
             staged = staged.replace('Beta 2 · Isolated'.encode(),'Beta 3 lab · Isolated'.encode()).replace(
                 b'clean && r.beta_editor!==false',b'clean && r.beta_editor===true && r.pending_edit===false')
         require(third[path]==staged,'Beta 3 web build mismatch '+path)
+        if path!=VIEWS+'index.volt':
+            require(fourth[path]==staged.replace(b'Beta 3 lab',b'Beta 4 lab'),'Unexpected Beta 4 view '+path)
         if path not in (VIEWS+'index.volt',VIEWS+'settings.volt'):
             require(original==web[path]==third[path],'Requires separate activation review '+path)
     require(web['management.py']==git(REV,'management.py').replace(
@@ -62,7 +79,7 @@ def verify():
     for name in ('regulation_cycle.py','session_lifecycle.py'):
         path = 'contrib/experimental/'+name
         require(third[path]==git(THIRD_REV,path),'Beta 3 WAN recovery mismatch '+name)
-    print(f'Verified {len(paths)} UI files across RC40 and both editors, management, build IDs and WAN recovery')
+    print(f'Verified {len(paths)} UI files across RC40 and Betas 2–4, management, build IDs and WAN recovery')
 
 
 if __name__=='__main__':

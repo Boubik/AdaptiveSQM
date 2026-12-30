@@ -13,6 +13,9 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## 2.0 Beta lab
 
+[Beta 3 ↔ Beta 4 lab over SSH with backup and recovery (Czech)](docs/beta3-to-beta4-cs.md).
+Use `./beta.sh plan4` to preview. Switching requires a stopped service.
+
 [Beta 2 Editor ↔ Beta 3 lab over SSH (Czech)](docs/beta2-to-beta3-cs.md).
 Use `./beta.sh plan3` for a read-only file preview. Only switch in a separate
 maintenance window with a stopped service. The default `apply` still targets Beta 2.

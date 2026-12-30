@@ -1072,8 +1072,8 @@ class RotationTests(unittest.TestCase):
         def flaky_worker(*args):
             launches.append(self.v.now)
             if self.clients and len(failures)<2:
-                failures.append(True)
-                raise worker_runtime.WorkerLaunchUnavailable('worker_launch_resource')
+                failures.append('worker_launch_timeout' if failures else 'worker_launch_resource')
+                raise worker_runtime.WorkerLaunchUnavailable(failures[-1])
             with worker(*args) as pair:
                 yield pair
         def exchange(client,row):
@@ -1092,6 +1092,7 @@ class RotationTests(unittest.TestCase):
                 lifecycle_notice=lambda **r:events.append(r))
         self.assertTrue(result['ok'])
         self.assertEqual(len(failures),2)
+        self.assertEqual([x['reason'] for x in events if x['event']=='isolated_controller_retry'],failures)
         self.assertGreaterEqual(launches[2]-launches[1],5.)
         self.assertGreaterEqual(launches[3]-launches[2],15.)
         self.assertEqual([x['retry_seconds'] for x in events if x['event']=='isolated_controller_retry'],[5.,15.])

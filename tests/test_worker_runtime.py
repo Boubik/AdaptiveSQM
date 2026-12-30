@@ -13,6 +13,22 @@ CAPS=[180000,35000]
 
 
 class WorkerRuntimeTests(unittest.TestCase):
+    def test_silent_launch_times_out_and_is_reaped(self):
+        import subprocess
+        import signal
+        children=[]
+        def silent(sock,*args,**kwargs):
+            proc=subprocess.Popen([sys.executable,'-I','-S','-c','import time; time.sleep(20)'],
+                                  stdin=sock,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            children.append(proc)
+            return proc
+        with patch.object(runtime.platform,'system',return_value='FreeBSD'), patch.object(runtime,'start',silent):
+            with self.assertRaises(runtime.WorkerLaunchUnavailable) as failure:
+                with runtime.session(1,1,10,RATES,FLOORS,CAPS):
+                    self.fail('Silent worker admitted')
+        self.assertEqual(failure.exception.reason,'worker_launch_timeout')
+        self.assertEqual([p.returncode for p in children],[-signal.SIGKILL])
+
     def test_custom_settings_copied_and_validated(self):
         result=runtime.settings(RATES,FLOORS,CAPS,(10,15,30))
         self.assertEqual(result,[RATES,FLOORS,CAPS,[10,15,30]])
