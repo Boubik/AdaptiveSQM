@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'scripts'),str(ROOT/'rust/beta')]
+sys.path[:0]=[str(ROOT/'scripts'),str(ROOT/'tests'),str(ROOT/'rust/beta')]
 import virtual_beta9_cost as sim
 import virtual_beta7_cost as prime
 import monitor

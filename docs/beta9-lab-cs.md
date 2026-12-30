@@ -57,7 +57,7 @@ Při předchozí aktivní osmičce očekávej před i po testu
 
 ## Srovnání v laboratoři
 
-Na vývojovém stroji použij `python3 -B rust/beta/compare_commits.py`.
+Na vývojovém stroji použij `python3 -B rust/beta/compare_commits.py --candidate 9`.
 Volba `--spawn` spouští za každý příkaz /usr/bin/true. Oba stromy používají
 stejnou syntetickou konfiguraci, výstupy CLI a odpovědi jádra. Měří se
 CPU brokeru a ukončených potomků během jedné transakce. Následující

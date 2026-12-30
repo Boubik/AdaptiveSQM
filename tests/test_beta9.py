@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'scripts'),str(ROOT/'rust/beta')]
+sys.path[:0]=[str(ROOT/'scripts'),str(ROOT/'tests'),str(ROOT/'rust/beta')]
 import virtual_beta9_cost as sim
 from virtual_beta9_cost import sqm,light
 import virtual_beta7_cost as cadence

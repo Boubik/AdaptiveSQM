@@ -44,3 +44,7 @@ Use selftest6 for the disposable switch suite and test6 for FreeBSD acceptance.
 [8 ↔ 9 switch with verified backups](../../../docs/beta8-to-beta9-cs.md).
 Use `./beta.sh selftest9` for disposable switch tests or `./beta.sh test9`
 on FreeBSD to include the signed worker and staged round trip.
+
+[Beta 10](../../../docs/beta10-lab-cs.md) is available for signed offline checks
+with `./beta.sh selftest10` or `./beta.sh test10` on FreeBSD. Beta 9 remains
+the live target.

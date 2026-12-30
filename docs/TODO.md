@@ -13,6 +13,13 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 10 offline preparation
+
+- [x] [Compare signed Beta 9 and 10 candidates](beta10-lab-cs.md) on synthetic transactions, renewed routes and expired evidence. Retain the independent write checks.
+- [x] Exercise native counter initialization, rate reconstruction, budget expiry and drift. Test the phase chart and normalized monitor output.
+- [x] Add an offline paired monitor screen for unequal workload, write count, initial limits and duration.
+- [ ] Before live activation rehearse the stopped manager, backup and recovery to Beta 9. Measure CPU, actual shaper behavior, delay and PPPoE recovery separately.
+
 ### Beta 9 offline preparation
 
 - [x] [Compare paired commit checks](beta9-lab-cs.md) with the verified Beta 8 tree. Exercise CLI expiry, native drift, quorum loss and cancellation.
