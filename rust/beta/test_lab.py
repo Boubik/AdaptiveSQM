@@ -31,13 +31,26 @@ class LabTests(unittest.TestCase):
 
     def test_source_change(self):
         for change in (dict(worker_pid=12), dict(interface='other'),
-                       dict(probe_quorum=False), dict(updated_at=100.)):
+                       dict(mode='apply_service'), dict(probe_quorum=False), dict(updated_at=100.)):
             with self.assertRaises(ValueError):
                 lab.compare_stream([self.rows[0],dict(self.rows[1],**change)],self.settings,self.session)
 
     def test_active_refused(self):
         with self.assertRaises(ValueError):
             lab.compare_stream(self.rows,dict(self.settings,active='YES'),self.session)
+
+    def test_active_telemetry_at_start(self):
+        with self.assertRaises(ValueError):
+            lab.compare_stream([dict(self.rows[0], mode='apply_service')], self.settings, self.session)
+
+    def test_existing_install_refused(self):
+        with patch.object(lab.os.path, 'lexists', return_value=False) as exists:
+            lab.fresh()
+            paths = [call.args[0] for call in exists.call_args_list]
+        for path in paths:
+            with self.subTest(path=path), patch.object(lab.os.path, 'lexists', side_effect=path.__eq__):
+                with self.assertRaises(ValueError):
+                    lab.fresh()
 
     def test_no_default_selection(self):
         self.assertIsNone(accept.runtime.PINNED_RUST)

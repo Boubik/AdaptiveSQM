@@ -47,12 +47,14 @@ case "${1-}" in
 esac
 mode=auto''')
     replace(tree/'install.sh', 'cd "$(dirname "$0")"', '''cd "$(dirname "$0")"
-if [ "$mode" = install-only ]; then
-    /usr/local/bin/python3 -I -S -B rust/beta/lab.py fresh
-fi''')
+case "$mode" in
+    check|install-only) gate=fresh ;;
+    *) gate=installed ;;
+esac
+/usr/local/bin/python3 -I -S -B rust/beta/lab.py "$gate" >&2''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_start() {', '''adaptive_sqm_start() {
-    if checkyesno adaptive_sqm_configured_enable; then
-        echo 'Beta lab requires disabled autostart.' >&2; return 1
+    if [ "$adaptive_sqm_configured_enable" != NO ] || [ "$adaptive_sqm_python" != /usr/local/bin/python3 ]; then
+        echo 'Beta lab requires disabled autostart and fixed Python.' >&2; return 1
     fi
     if checkyesno adaptive_sqm_active && [ "$adaptive_sqm_runtime" != isolated ]; then
         echo 'Beta lab refuses active legacy control.' >&2; return 1

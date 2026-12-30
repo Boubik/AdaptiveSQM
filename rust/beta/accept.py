@@ -99,6 +99,44 @@ def interrupted_probe(uid, gid, tmp, direction):
     return dict(match=ok, polls=len(polls), verified_rollbacks=len(rolled_back))
 
 
+def kernel_check(uid, gid):
+    """Independently verify the running child's authority on FreeBSD 15.1."""
+    parent, child = socket.socketpair()
+    with parent, child:
+        parent.settimeout(4)
+        proc = runtime.start(child, uid, gid, 5, True, list(RATES), list(FLOORS),
+                             list(CAPS), THRESHOLDS, diagnostic_history=False)
+        try:
+            child.close()
+            runtime.ready(parent, True)
+
+            def inspect(*args):
+                output = subprocess.check_output(['/usr/bin/procstat', *args, str(proc.pid)],
+                    text=True, timeout=2, env={'LC_ALL':'C'})
+                return [line.split() for line in output.splitlines()
+                        if line.split()[:2] == [str(proc.pid), 'asqm-worker']]
+
+            credentials, = inspect('-s')
+            if (list(map(int, credentials[2:8])) != [uid]*3 + [gid]*3 or
+                    credentials[8:] != ['077', 'C', str(gid)]):
+                raise ValueError('unexpected credentials or missing capability mode')
+            rows = inspect('-f', '-C')
+            fds = {row[2]: row for row in rows if row[2].isdigit()}
+            if (any(row[2] == 'ctty' for row in rows) or set(fds) != {'0','1','2'} or
+                    any(fds[k][3:4] + fds[k][5:7] != ['s', rights, 'UDS']
+                        for k, rights in [('0','rd,re'), ('1','wr,sd')]) or
+                    fds['2'][5:] != ['wr,sd', '-', '/dev/null']):
+                raise ValueError('unexpected descriptors or rights')
+            parent.close()
+            if proc.wait(timeout=3) != 0:
+                raise ValueError('unclean worker exit')
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=3)
+    return dict(capability_mode=True, descriptors=3, controlling_terminal=False)
+
+
 def main():
     digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     if NATIVE:
@@ -113,6 +151,8 @@ def main():
         uid, gid = os.getuid(), os.getgid()
         runtime.session = linux_session
     report = dict(worker=digest, system=platform.release(), capsicum=NATIVE, cases={})
+    if NATIVE:
+        report['kernel'] = kernel_check(uid, gid)
     for name in ('gain', 'rollback', 'decrease', 'budget', 'stop', 'fault', 'rotation',
                  'replacement_fault', 'continuous_stop', 'loss_down', 'loss_up'):
         with tempfile.TemporaryDirectory(prefix='asqm-beta-') as tmp:

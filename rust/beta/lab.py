@@ -53,6 +53,12 @@ def verify_hashes(root):
 
 def fresh():
     for path in (BASE, STATE, Path('/etc/rc.conf.d/adaptive_sqm'),
+                 Path('/usr/local/etc/rc.conf.d/adaptive_sqm'),
+                 Path('/usr/local/etc/newsyslog.conf.d/adaptive_sqm.conf'),
+                 Path('/var/log/adaptive_sqm'),
+                 Path('/usr/local/opnsense/mvc/app/controllers/OPNsense/AdaptiveSQM'),
+                 Path('/usr/local/opnsense/mvc/app/models/OPNsense/AdaptiveSQM'),
+                 Path('/usr/local/opnsense/mvc/app/views/OPNsense/AdaptiveSQM'),
                  Path('/usr/local/etc/rc.d/adaptive_sqm'), Path('/var/run/adaptive_sqm.pid'),
                  Path('/usr/local/opnsense/service/conf/actions.d/actions_adaptivesqm.conf')):
         if os.path.lexists(path):
@@ -74,7 +80,7 @@ def compare_stream(rows, settings, session):
         for i, sample in enumerate(rows, 1):
             if first is None:
                 first = sample
-            if (sample['profile'] != settings['profile'] or
+            if (sample['mode'] != 'observe' or sample['profile'] != settings['profile'] or
                     shadow.signature(first) != shadow.signature(sample)):
                 raise ValueError('changed observation source')
             env = shadow.project(sample, i, first, previous)
@@ -148,6 +154,9 @@ def main(action):
     elif action in ('installed','shadow'):
         sys.path[:0] = [str(ROOT),str(ROOT/'scripts'),str(ROOT/'contrib/experimental')]
         import supervised_entry as entry
+        import upgrade
+        if upgrade.plan():
+            raise ValueError('installed core differs from candidate')
         import worker_runtime as runtime
         for path in reversed(entry.ENTRY.parents):
             entry.protected(path, True)

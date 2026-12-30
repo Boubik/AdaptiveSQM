@@ -209,7 +209,7 @@ def rust_start(child,uid,gid,count,config,holds,learned):
         return subprocess.Popen([sys.executable,'-I','-S','-B','-c',RUST_BOOT,
             str(uid),str(gid),str(count),str(fd),payload.decode('ascii')],
             user=uid,group=gid,extra_groups=[],umask=0o077,cwd='/',env={},
-            close_fds=True,pass_fds=(fd,),stdin=child,stdout=child,stderr=subprocess.DEVNULL)
+            start_new_session=True,close_fds=True,pass_fds=(fd,),stdin=child,stdout=child,stderr=subprocess.DEVNULL)
 
 
 def start(child,uid,gid,count,capsicum,rates,floors,caps,thresholds=DEFAULT_THRESHOLDS,*,holds=(0.,0.),learned=(None,None),diagnostic_history=True):
