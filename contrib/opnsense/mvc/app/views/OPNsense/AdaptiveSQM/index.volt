@@ -58,6 +58,14 @@
     #asqm-overview .asqm-stats div {border-left:2px solid rgba(128,128,128,.35);padding-left:10px}
     #asqm-overview .asqm-stats dt {font-size:13px;font-weight:400}
     #asqm-overview .asqm-stats dd {margin:0;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+    #asqm-overview .asqm-heading .label {font-size:13px;padding:4px 8px;white-space:normal}
+    #asqm-overview .asqm-heading small {margin-left:auto}
+    #asqm-overview .asqm-memory {border-left:3px solid #428bca;padding:6px 10px;margin-bottom:12px;background:rgba(66,139,202,.07)}
+    #asqm-overview .asqm-memory b {margin-right:8px}
+    #asqm-overview .asqm-card {container-type:inline-size}
+    @container (max-width:380px) {
+        #asqm-overview .asqm-graph text {font-size:26px}
+    }
     #asqm-overview .asqm-guide {margin-bottom:10px}
     #asqm-overview .asqm-guide summary {cursor:pointer}
     #asqm-overview .asqm-guide summary:before {content:"+ ";font-weight:bold}
@@ -88,18 +96,18 @@
         <section id="asqm-beta" aria-label="Beta session" hidden>
             <div class="asqm-heading">
                 <b>AdaptiveSQM · Beta 2</b>
-                <span id="asqm-beta-state" role="status" class="label label-default"></span>
+                <span id="asqm-regulation" role="status" class="label label-default"></span>
                 <small id="asqm-beta-build" class="text-muted"></small>
             </div>
             <dl class="asqm-stats" id="asqm-session" hidden>
-                <div><dt>Session (hours)</dt><dd id="asqm-beta-hours">—</dd></div>
+                <div><dt>Session time</dt><dd id="asqm-beta-hours">—</dd></div>
                 <div><dt>Samples / min</dt><dd id="asqm-beta-rate">—</dd></div>
                 <div><dt>Broker CPU (one core)</dt><dd id="asqm-beta-cpu">—</dd></div>
                 <div><dt>Native rounds</dt><dd id="asqm-beta-rounds">—</dd></div>
                 <div><dt>Fallbacks</dt><dd id="asqm-beta-fallbacks">—</dd></div>
                 <div><dt>Rate writes</dt><dd id="asqm-beta-writes">—</dd></div>
             </dl>
-            <p class="text-muted" id="asqm-beta-note"></p>
+            <p><b>Session</b> · <span id="asqm-beta-state"></span> <span class="text-muted" id="asqm-beta-note"></span></p>
         </section>
         <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
@@ -137,7 +145,9 @@
             </div></div>
         </section>
         <p id="asqm-limit-basis" class="text-muted" hidden></p>
-        <p id="asqm-learned" class="text-muted" role="status" hidden></p>
+        <div id="asqm-memory" class="asqm-memory" hidden>
+            <b>Learned capacity</b><span id="asqm-learned" role="status"></span>
+        </div>
         <div class="asqm-heading form-inline">
             <h3>Connection history</h3>
             <label for="asqm-range">Time range</label>
@@ -386,6 +396,18 @@ $(function () {
         if (text !== undefined) { e.textContent = text; }
         return e;
     }
+    var plotLeft=92, plotRight=698;
+    function axisTime(t,includeDate){
+        var d=new Date(t*1000);
+        var clock=d.toLocaleTimeString(undefined,{hourCycle:"h23",hour:"2-digit",minute:"2-digit"});
+        return includeDate?d.toLocaleDateString(undefined,{month:"short",day:"numeric"})+" · "+clock:clock;
+    }
+    function axisRate(v){
+        if(v===0){return "0";}
+        if(v>=100000){return v.toExponential(1);}
+        if(v<0.01){return v.toPrecision(1);}
+        return String(Number(v.toFixed(v>=1000?0:v>=100?1:2)));
+    }
     var inspections=Object.create(null);
     var linkedCharts=["asqm-down-chart","asqm-up-chart","asqm-chart"];
     var costCharts=["asqm-cost-cpu-chart","asqm-cost-payload-chart","asqm-cost-peak-chart",
@@ -467,8 +489,8 @@ $(function () {
         if(!numeric(scale)||scale<=0){clearLinked(id,false);return;}
         var px=(e.clientX-rect.left-(rect.width-720*scale)/2)/scale;
         var py=(e.clientY-rect.top-(rect.height-210*scale)/2)/scale;
-        if(px<58||px>698||py<25||py>175){clearLinked(id,false);return;}
-        var t=state.start+(px-58)/640*(state.end-state.start),i=nearest(state.points,t);
+        if(px<plotLeft||px>plotRight||py<25||py>175){clearLinked(id,false);return;}
+        var t=state.start+(px-plotLeft)/(plotRight-plotLeft)*(state.end-state.start),i=nearest(state.points,t);
         // Do not report a distant point as a measurement in an empty interval.
         if(Math.abs(state.points[i].updated_at-t)>state.step/2){clearLinked(id,false);return;}
         inspectLinked(id,i,false);
@@ -498,7 +520,7 @@ $(function () {
         var end = chartEnd, start = end-range*60, points=rows;
         // Fit available data inside the chosen range, rather than leaving a large blank area.
         if(points.length){start=Math.max(start,Math.min(points[0].updated_at,end-60));}
-        function x(t) { return 58+(t-start)/(end-start)*640; }
+        function x(t) { return plotLeft+(t-start)/(end-start)*(plotRight-plotLeft); }
         var ymax = 1, seen = false;
         // Evaluate each series once. Discard these arrays after rendering,
         // keeping original rows for exact keyboard and pointer inspection.
@@ -512,19 +534,19 @@ $(function () {
         if (!seen) {
             delete inspections[id];
             clearInspection(id,false);
-            svg.appendChild(svgElement("text",{x:360,y:105,"text-anchor":"middle",fill:"currentColor","font-size":13},"No measurements in selected range"));
+            svg.appendChild(svgElement("text",{x:360,y:105,"text-anchor":"middle",fill:"currentColor","font-size":21},"No measurements in selected range"));
             return;
         }
         function y(v) { return 175-v/ymax*150; }
         if(id==="asqm-cost-cpu-chart"){
             ymax=Math.max(5.5,ymax);
-            svg.appendChild(svgElement("line",{x1:58,x2:698,y1:y(5),y2:y(5),
+            svg.appendChild(svgElement("line",{x1:plotLeft,x2:plotRight,y1:y(5),y2:y(5),
                 stroke:"#d99030","stroke-dasharray":"6 4","aria-hidden":"true"}));
         }
         [0,0.5,1].forEach(function (fraction) {
             var h=y(ymax*fraction);
-            svg.appendChild(svgElement("line",{x1:58,x2:698,y1:h,y2:h,stroke:"currentColor","stroke-opacity":"0.18"}));
-            svg.appendChild(svgElement("text",{x:50,y:h+4,"text-anchor":"end",fill:"currentColor","font-size":14},fmt(ymax*fraction)));
+            svg.appendChild(svgElement("line",{x1:plotLeft,x2:plotRight,y1:h,y2:h,stroke:"currentColor","stroke-opacity":"0.18"}));
+            svg.appendChild(svgElement("text",{x:plotLeft-9,y:h+6,"text-anchor":"end",fill:"currentColor","font-size":21},axisRate(ymax*fraction)));
         });
         var coords=points.map(function(r){return x(r.updated_at).toFixed(2);});
         series.forEach(function (line,index) {
@@ -559,9 +581,10 @@ $(function () {
                     "stroke-linecap":"round","stroke-width":4.8}));
             }else{dots.forEach(function(dot){svg.appendChild(dot);});}
         });
-        svg.appendChild(svgElement("text",{x:58,y:200,fill:"currentColor","font-size":14},at(start)));
-        svg.appendChild(svgElement("text",{x:698,y:200,fill:"currentColor","font-size":14,"text-anchor":"end"},at(end)));
-        var cursor=svgElement("line",{x1:58,x2:58,y1:25,y2:175,stroke:"currentColor","stroke-width":1.5,
+        var dates=new Date(start*1000).toDateString()!==new Date(end*1000).toDateString();
+        svg.appendChild(svgElement("text",{x:plotLeft,y:204,fill:"currentColor","font-size":21},axisTime(start,dates)));
+        svg.appendChild(svgElement("text",{x:plotRight,y:204,fill:"currentColor","font-size":21,"text-anchor":"end"},axisTime(end,dates)));
+        var cursor=svgElement("line",{x1:plotLeft,x2:plotLeft,y1:25,y2:175,stroke:"currentColor","stroke-width":1.5,
             "stroke-dasharray":"4 3",visibility:"hidden","pointer-events":"none"});
         svg.appendChild(cursor);
         inspections[id]={points:points,series:series,x:x,start:start,end:end,step:rangeStep(),range:range,cursor:cursor,selected:null};
@@ -576,6 +599,26 @@ $(function () {
                       {color:"#38a89d",label:"Peak",unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
                       {color:"#dc963c",label:"Limit",unit:"Mbit/s",get:function(r){return item(r,"limit_mbps",i);}}];
         draw(id,rows,series);
+    }
+    function elapsed(seconds) {
+        if(!numeric(seconds) || seconds<0){return "—";}
+        if(seconds<60){return Math.floor(seconds)+" s";}
+        var minutes=Math.floor(seconds/60), hours=Math.floor(minutes/60);
+        return hours?hours+" h "+minutes%60+" min":minutes+" min";
+    }
+    function regulation(sample,sup) {
+        if(sup && sup.degraded===true){return ["Regulation paused","warning"];}
+        if(sup && sup.phase==="waiting_wan"){return ["Waiting for WAN","warning"];}
+        if(sup && sup.phase==="starting"){return ["Starting","info"];}
+        if(!sample){return ["No fresh sample","default"];}
+        if(sample.mode==="observe"){return ["Monitoring only","info"];}
+        if(sample.probe_quorum!==true){return ["Check probe quorum","warning"];}
+        if(sample.baseline_ready!==true){return ["Calibrating","info"];}
+        if(sample.native_issue){return ["Check diagnostics","warning"];}
+        if(sample.mode==="apply_service" && sup && sup.phase==="running" && sup.degraded===false){
+            return ["Regulation active","success"];
+        }
+        return ["Regulation unconfirmed","default"];
     }
     function beta(data) {
         var build=data && data.beta_build;
@@ -598,18 +641,20 @@ $(function () {
             if(timed && seconds>=60 && numeric(rate) && rate<50){review.push("below 50 samples/min");}
             if(timed && seconds>=60 && numeric(cpu) && cpu>5){review.push("CPU above 5%");}
         }
+        var badge=regulation(s,data && data.supervisor);
+        $("#asqm-regulation").attr("class","label label-"+badge[1]).text(valid?badge[0]:"");
         $("#asqm-beta-build").text(valid?"Build "+build:"");
         $("#asqm-beta-state").attr("class","label "+(!s?"label-default":review.length?"label-warning":
-            s.baseline_ready!==true || seconds<60?"label-info":"label-success")).text(!s?"No fresh sample":review.length?"Review":
-            s.baseline_ready!==true || seconds<60?"Calibrating":"Collecting");
-        $("#asqm-beta-hours").text(timed?fmt(seconds/3600):"—");
+            s.baseline_ready!==true || seconds<60?"label-info":"label-default")).text(!s?"No fresh sample":review.length?"Review":
+            s.baseline_ready!==true?"Calibrating":"Collecting");
+        $("#asqm-beta-hours").text(timed?elapsed(seconds):"—");
         $("#asqm-beta-rate").text(fmt(rate));
         $("#asqm-beta-cpu").text(numeric(cpu)?fmt(cpu)+"%":"—");
         $("#asqm-beta-rounds").text(count(n.rounds)?String(n.rounds):"—");
         $("#asqm-beta-fallbacks").text(count(n.fallbacks)?String(n.fallbacks):"—");
         $("#asqm-beta-writes").text(count(d.writes_total)?String(d.writes_total):"—");
         $("#asqm-beta-note").text(!s?"Showing recorded history only. Check service status and WAN readiness.":review.length?review.join(" · "):
-            "Session averages and totals. "+(seconds>=259200?"72 h reached. Review the SSH report.":
+            (seconds>=259200?"72 h reached. Review the SSH report.":
             seconds>=86400?"24 h reached. Continue to 72 h.":"First review at 24 h."));
     }
     function live(sample) {
@@ -626,18 +671,32 @@ $(function () {
         $("#asqm-rtt").text(sample ? fmt(sample.excess_rtt_ms) : "—");
         $("#asqm-probes").text(sample && numeric(sample.probe_replies) ? sample.probe_replies : "—");
         $("#asqm-baseline").text(sample ? (sample.baseline_ready ? "Ready" : "Learning / unavailable") : "—");
-        $("#asqm-summary").text(sample ? [sample.profile || "Unknown profile",sample.mode || "Unknown mode","Updated "+at(sample.updated_at)].join(" · ") : "");
+        var profile=sample && sample.profile;
+        var mode=sample && (sample.mode==="apply_service"?"Adaptive shaping":sample.mode==="observe"?"Observe only":null);
+        $("#asqm-summary").text(sample ? [profile?profile.charAt(0).toUpperCase()+profile.slice(1):"Unknown profile",
+            mode || "Unknown mode","Updated "+at(sample.updated_at)].join(" · ") : "");
         var memory=sample && sample.learned_advice;
-        var reasons={exact_epoch_advice:"Verified prior capacity",source_matched_advice:"Prior capacity on the same configured WAN; new measurements required",
-            missing:"No saved capacity yet",unreadable:"Saved capacity unavailable",invalid_schema:"Saved capacity format unsupported",
-            scope_changed:"Saved capacity belongs to a different configuration",expired_or_out_of_bounds:"Saved capacity expired or outside bounds",
-            expired_or_invalidated:"Saved capacity expired or invalidated"};
+        var reasons={exact_epoch_advice:"Previously verified",source_matched_advice:"Same WAN · Recheck required",
+            missing:"No verified capacity saved yet.",unreadable:"Cannot read saved capacity.",invalid_schema:"Unsupported capacity record.",
+            scope_changed:"Previous estimates do not match this configuration. Waiting for new measurements.",
+            expired_or_out_of_bounds:"Previous estimates expired or exceed the configured range.",
+            expired_or_invalidated:"Previous estimates are no longer valid."};
         var memoryOk=memory && Array.isArray(memory.target_mbps) && memory.target_mbps.length===2 &&
-            memory.target_mbps.every(function(v){return v===null || (numeric(v) && v>0);}) &&
+            memory.target_mbps.every(function(v){return v===null || (numeric(v) && v>0 && v<=2000);}) &&
             Object.prototype.hasOwnProperty.call(reasons,memory.reason) && typeof memory.writable==="boolean";
-        $("#asqm-learned").prop("hidden",!memoryOk).text(memoryOk ?
-            "Remembered capacity (DL / UL): "+memory.target_mbps.map(fmt).join(" / ")+" Mbit/s · "+
-            reasons[memory.reason]+(memory.writable?"":" · Persistence unavailable")+" · Advisory, not current limit" : "");
+        var estimates=[], message="";
+        if(memoryOk){
+            memory.target_mbps.forEach(function(v,i){
+                if(v!==null){estimates.push((i?"Upload ":"Download ")+fmt(v)+" Mbit/s");}
+            });
+            var present=memory.reason==="exact_epoch_advice" || memory.reason==="source_matched_advice";
+            if(present===(estimates.length>0)){
+                message=(present?estimates.join(" · ")+" · ":"")+reasons[memory.reason]+
+                    (present?" · Advisory, not current limit":"")+(memory.writable?"":" · Saving unavailable");
+            }
+        }
+        $("#asqm-memory").prop("hidden",!message);
+        $("#asqm-learned").prop("hidden",!message).text(message);
         var obs=sample && sample.observation;
         var basis={full:"Latest sample: full shaper observation",
             idle:"Latest sample: idle telemetry · Limits are last verified rates",

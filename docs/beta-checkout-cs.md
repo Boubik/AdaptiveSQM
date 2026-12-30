@@ -62,7 +62,9 @@ Příznak rc40_backup_verified potvrzuje záznam migrace, ne externí zálohu.
 
 ## Nový přehled pro nainstalovaný Beta 2 Editor
 
-Pokud už máš jádro `95bf6df2bd5d` a web z revize `2e1976e`, můžeš
+Během dlouhodobého měření zachovej původní verzi. Nejprve dokonči
+[kontrolu relace](beta-release-review-cs.md). V příštím servisním okně
+s jádrem `95bf6df2bd5d` a webem z revize `2e1976e` nebo `359c246` můžeš
 v běžném shellu OPNsense aktualizovat pracovní kopii. Porovnej HEAD
 s důvěryhodnou revizí ještě před spuštěním nového kódu.
 
@@ -75,7 +77,8 @@ cd /root/AdaptiveSQM
 ./beta.sh status && ./beta.sh test
 ```
 
-Očekávej `web=OPNsense tables`, `settings_pending=false`, ověřený
+Před výměnou očekávej `web=OPNsense tables` nebo původní `overview=cards`.
+V obou případech vyžaduj `settings_pending=false`, ověřený
 záznam RC40 a úspěšný offline test. Zachovej stávající zálohy.
 Pouze u zastavené služby po kontrole onedoctor a původních rychlostí
 proveď následující krok. Pro ukončení běžící relace viz servisní okno níže.
@@ -85,11 +88,18 @@ proveď následující krok. Pro ukončení běžící relace viz servisní okno
 ```
 
 Mění se jen index.volt a jeho manifest. Ověř `web=OPNsense`,
-`overview=cards`, stejný profil a generaci nastavení. Při chybě
+`overview=cards-v2`, stejný profil a generaci nastavení. Při chybě
 nepokračuj. Po úspěchu obnov Overview bez cache. Bez čerstvého vzorku
 zůstává dostupná historie. Po ručním startu a kalibraci se objeví
 aktuální hodnoty. Proužky ukazují poměr provozu k limitu, nejvýše
 100 %. Číselný údaj zobrazuje i provoz nad limitem.
+
+V záhlaví rozlišuj **Regulation active** a stav sběru dat **Collecting**.
+Přehled vychází z poslední aktualizace. Bez potvrzení dohledu nezobrazí
+aktivní regulaci. Sekce **Learned capacity** ukazuje jen dostupné odhady.
+Při změně konfigurace se starý odhad nepoužije. Skutečné limity zůstávají
+na kartách Download a Upload. Přesný čas a hodnoty zobrazíš dotykem
+nebo šipkami na grafu.
 
 ## Beta 2 Editor
 

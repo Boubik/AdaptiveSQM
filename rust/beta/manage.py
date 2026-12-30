@@ -22,9 +22,10 @@ SECOND = '1e44b878e332ddff875c15c9498317897007bb43031bdf089589a97913528b64'
 REV = '95bf6df2bd5d2733a94ae4534889a48b333dd865'
 VIEWS = 'mvc/app/views/OPNsense/AdaptiveSQM/'
 TABLE_INDEX = '8d39f9e063cb2e271def9070c6aead7c3950770aa348d1e063926ed4b282ea7b'
+CARDS_INDEX = '2141bbbd558e3a4286ffb6d49d66f4e9321f3be4a0bab085777b7618db509352'
 PLUGIN = {
     VIEWS+'index.volt': (ROOT/'contrib/opnsense'/VIEWS/'index.volt',
-                         '2141bbbd558e3a4286ffb6d49d66f4e9321f3be4a0bab085777b7618db509352'),
+                         '7319a1c1952fef5629e4b861249aa4cddf0b0069146f62a65b89b2165ad52d50'),
     VIEWS+'settings.volt': (HERE/'settings.volt',
                             '690e176f989614d5f8895c8620e175f395f2559721a4cb567c9e384524777b09'),
 }
@@ -95,10 +96,12 @@ class Manager:
         self.original_ui = web_plan(kit,second,True)
         self.editor_views = web_plan(kit,second)
         self.web = web_plan(kit,second,plugin=True)
-        # 2e1976e used the same Settings, core and receipt format.
+        # Both older Overviews use the same Settings, core and receipt format.
         hashes = json.loads(self.web[kit.u.UI_MANIFEST][0])
-        hashes[VIEWS+'index.volt'] = TABLE_INDEX
-        self.table_manifest = ((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
+        self.previous_manifests = {}
+        for digest in (TABLE_INDEX, CARDS_INDEX):
+            hashes[VIEWS+'index.volt'] = digest
+            self.previous_manifests[digest] = ((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
         require(json.loads((previous/'BETA.json').read_bytes())['revision'] == PREVIOUS_REV,
                 'Wrong prior build')
         require(json.loads((second/'BETA.json').read_bytes())['revision'] == REV
@@ -174,15 +177,16 @@ class Manager:
         if with_web:
             index = s.u.UI_BASE+'/'+VIEWS+'index.volt'
             installed = now[index]
-            pinned = installed and installed[1]==0o644 and s.sha(installed[0])==TABLE_INDEX
+            digest = s.sha(installed[0]) if installed and installed[1]==0o644 else None
             # A cut between template and manifest writes leaves the old
             # manifest alone. Only a verified pending receipt allows this.
-            if pinned or pending is not None:
-                table = dict(second)
-                table[s.u.UI_MANIFEST] = self.table_manifest
-                if pinned:
-                    table[index] = installed
-                choices += (table,)
+            for expected, manifest in self.previous_manifests.items():
+                if digest==expected or pending is not None:
+                    prior_ui = dict(second)
+                    prior_ui[s.u.UI_MANIFEST] = manifest
+                    if digest==expected:
+                        prior_ui[index] = installed
+                    choices += (prior_ui,)
         for name, value in now.items():
             require(any(value==plan[name] for plan in choices),'Unexpected drift: '+name)
         if pending is None:
@@ -200,14 +204,19 @@ class Manager:
         if rev != s.RC40:
             s.entry.pinned_sources(self.root/s.u.BASE, os.geteuid())
         web = {REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
+        overview = None
         if rev == REV and now.get(s.u.UI_MANIFEST)==self.web[s.u.UI_MANIFEST]:
             web = 'OPNsense'
-        elif rev == REV and now.get(s.u.UI_MANIFEST)==self.table_manifest:
+            overview = 'cards-v2'
+        elif rev == REV and now.get(s.u.UI_MANIFEST)==self.previous_manifests[CARDS_INDEX]:
+            web = 'OPNsense'
+            overview = 'cards'
+        elif rev == REV and now.get(s.u.UI_MANIFEST)==self.previous_manifests[TABLE_INDEX]:
             web = 'OPNsense tables'
         cfg = s.mg.service_settings(now[s.u.RC][0])
         edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev==REV else None
         return dict(installed=rev, channel=channel, web=web,
-                    overview='cards' if web=='OPNsense' else None, profile=cfg['profile'],
+                    overview=overview, profile=cfg['profile'],
                     settings_pending=bool(edit and len(edit['accepted'])==2),
                     settings_generation=edit['generation'] if edit else None,
                     candidate=REV, rc40_backup_verified=True, autostart=cfg['enable'])

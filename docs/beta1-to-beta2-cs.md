@@ -54,7 +54,7 @@ df -h /root
 sh beta.sh test
 ```
 
-Vyžaduj dost místa pro dočasné soubory i zálohu, 41 testů s výsledkem OK,
+Vyžaduj dost místa pro dočasné soubory i zálohu, 43 testů s výsledkem OK,
 offline PASS a `"offline": true`. Test může trvat několik minut.
 Ověřuje i Capsicum, transakce a virtuální provoz. Živý WAN nepřepíná.
 

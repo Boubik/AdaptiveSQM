@@ -67,10 +67,12 @@ checks can remain pending while offline Alpha development proceeds.
   and `sh beta.sh selftest`. This earlier build has read-only settings.
 - [x] Beta 2 Editor 95bf6df validates proposed WAN and bandwidth settings,
   handles stale requests and interrupted saves, and restores original RC40
-  bytes after multiple edits under a disposable root. Production configuration
-  and live OPNsense behavior remain unverified.
-- [ ] Verify Volt rendering, configd responses, separate roles and the
-  matching service revision in a maintenance window on OPNsense.
+  bytes after multiple edits under a disposable root. The migrated trial also
+  confirmed two profile saves and ready health on OPNsense.
+- [x] Verify the original cards UI, service revision and positive diagnostics
+  on the migrated trial. See the [Beta 2 release review](beta-release-review-cs.md).
+- [ ] Verify cards-v2 on OPNsense in a later maintenance window. Check
+  configd denials and separate roles against the native security matrix.
 
 - [x] [Offline counter observer and IPC review](rust-beta.md) with synthetic FreeBSD counter records, bounded process tests and a FreeBSD target check.
 - [x] Package a digest-pinned controller for the existing broker with explicit lab-only selection and no active legacy fallback.
