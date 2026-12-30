@@ -34,6 +34,7 @@ jobs:
       - name: Check frozen inputs and exercise both switch directions
         run: |
           (cd rust/beta/download && sha256sum -c SHA256SUMS)
+          sh beta.sh selftest
           python3 -B rust/beta/migration/build.py "$RUNNER_TEMP/kit.tgz"
           tar -xzpf rust/beta/download/ASQM-switch.tar.gz -C "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/rebuilt"

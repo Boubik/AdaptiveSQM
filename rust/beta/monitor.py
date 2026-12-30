@@ -62,7 +62,7 @@ def cpu_seconds(text):
     return int(d or 0)*86400+int(h or 0)*3600+int(m)*60+float(s)
 
 
-def endpoint(report):
+def endpoint(report,revision=REV):
     def observe(key):
         def read():
             return report.process_resources(key,worker_receipt=report.worker_identity_receipt)
@@ -76,7 +76,7 @@ def endpoint(report):
         return identity,resources
     require(report.sqm.runtime_health(report.STATE).get('ready') is True,'not_ready')
     point=report.resource_snapshot(capture=lambda:report.interval_snapshot(watch=True),
-                                   observe=observe,expected=REV)
+                                   observe=observe,expected=revision)
     require(point[0][1].get('baseline_ready') is True,'calibrating')
     return point
 
@@ -104,10 +104,13 @@ def summary(row):
 
 
 def main():
-    report=load()
-    first=endpoint(report)
+    return measure(load(),REV)
+
+
+def measure(report,revision):
+    first=endpoint(report,revision)
     time.sleep(60)
-    second=endpoint(report)
+    second=endpoint(report,revision)
     require(first[1]==second[1],'worker_rotated_repeat_measurement')
     delta=report.interval_delta(first[0],second[0])
     delta['resources']=second[2]

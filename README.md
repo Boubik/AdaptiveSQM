@@ -13,6 +13,8 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## 2.0 Beta lab
 
+Already migrated from RC40? Use [one Git checkout for updates, monitoring and rollback](docs/beta-checkout-cs.md). Run `sh beta.sh help`.
+
 Existing isolated RC40 installations have a separate
 [SSH switch and rollback kit](rust/beta/migration/README.md).
 Start with the read-only compatibility check. Keep an independent console

@@ -11,3 +11,6 @@ The directory is excluded from Git exports so later builds cannot embed this arc
 For an existing, matching **isolated 1.21.0-rc40** installation use
 `ASQM-switch.tar.gz` and the [stopped migration and rollback guide](../migration/README.md).
 The fresh lab installer intentionally refuses in-place replacement.
+
+For a migrated installation use [beta.sh](../../../docs/beta-checkout-cs.md).
+Beta2.tar.gz is the pinned ff89168 candidate for that manager.

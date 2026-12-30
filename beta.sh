@@ -1,0 +1,31 @@
+#!/bin/sh
+# Git operations affect only this checkout. No command starts or stops a service.
+set -eu
+PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+unset CDPATH
+cd "$(dirname "$0")"
+branch=feature/2.0-rust-beta
+case "${1-help}" in
+    update)
+        url=$(git remote get-url origin)
+        [ "$#" -eq 1 ] && [ "$(git branch --show-current)" = "$branch" ] &&
+            [ "${url%.git}" = https://github.com/Boubik/AdaptiveSQM ] ||
+            { echo "Expected $branch and the official HTTPS origin." >&2; exit 1; }
+        changes=$(git status --porcelain --untracked-files=normal)
+        [ -z "$changes" ] || { echo 'Checkout busy or changed. Review git status.' >&2; exit 1; }
+        git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
+        git merge-base --is-ancestor HEAD "origin/$branch" ||
+            { echo 'Local history differs. No reset performed.' >&2; exit 1; }
+        exec git merge --ff-only "origin/$branch" ;;
+    help|-h|--help)
+        echo 'Checkout only: update'
+        echo 'Offline: selftest | test (FreeBSD)'
+        echo 'Inspect: status | verify | monitor (60 s) | report | watch (1 h)'
+        echo 'Stopped only: migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
+        exit 0 ;;
+esac
+umask 077
+python=/usr/local/bin/python3
+if [ "$(uname -s)" != FreeBSD ]; then python=python3; fi
+exec "$python" -I -S -B rust/beta/manage.py "$@"
