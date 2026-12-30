@@ -549,10 +549,12 @@ def live(action, manager):
                         'runpy.run_path(sys.argv[0],run_name="__main__")',
                         script,'--enable-fast'], cwd=tree,check=True)
         return
-    if action == 'monitor':
+    if action in ('monitor','check2','check3'):
         sys.path[:0] = [str(HERE), str(ROOT/'scripts')]
         import monitor
         import native_trial_report
+        if action!='monitor':
+            return monitor.editor_check(native_trial_report,manager,THIRD_REV if action=='check3' else REV)
         return dict(monitor.measure(native_trial_report, rev), installed=rev)
     flags = ['--brief'] if action == 'report' else ['--watch-hours','1','--watch-progress']
     subprocess.run([*PYTHON, ROOT/'scripts/native_trial_report.py','--expect-commit',rev,*flags],check=True)
@@ -560,7 +562,7 @@ def live(action, manager):
 
 def main(action):
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
-                       'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3'), 'Use sh beta.sh help')
+                       'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3'), 'Use sh beta.sh help')
     with tempfile.TemporaryDirectory(dir=ROOT, prefix='.asqm-') as name:
         work = Path(name)
         kit = unpack(work, 'ASQM-switch.tar.gz', KIT, 'ASQM-switch')
@@ -583,7 +585,7 @@ def main(action):
         sys.path.insert(0,str(kit))
         import switch
         # A missing future candidate must not disable Beta 2 monitoring or RC40 rollback.
-        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup'):
+        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup','check2','check3'):
             require_native(switch)
             meta = switch.u.existing(Path('/')/switch.u.INSTALL_METADATA)
             if meta and json.loads(meta[0]).get('source_commit')==THIRD_REV:

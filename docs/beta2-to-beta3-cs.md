@@ -35,6 +35,7 @@ Až po ověření pracovní kopie proveď kontroly.
 ```tcsh
 ./beta.sh status
 ./beta.sh plan3
+./beta.sh check2
 ./beta.sh test3
 ```
 
@@ -42,6 +43,8 @@ Až po ověření pracovní kopie proveď kontroly.
 Při přechodu na trojku očekávej `action=beta3`, zdroj `95bf6df2bd5d`,
 `settings_pending=false`, `rc40_backup_verified=true`, `autostart=NO`.
 Zaznamenej profil a `settings_generation`. Plán nepotvrzuje stav linky.
+Pokud dvojka ještě běží, ulož výsledek `check2` pro srovnání po přechodu.
+U již zastavené služby měření přeskoč. Kvůli němu službu nespouštěj.
 `test3` vyzkouší výměnu v dočasných kořenech a spustí testy balíčku
 s virtuálním shaperem. Zatíží procesor a disk. Vyžaduj dokončení bez chyb
 a závěrečné `"offline": true`. Pouze simulaci výměny spustí `./beta.sh selftest3`.
@@ -94,9 +97,26 @@ service adaptive_sqm onehealth
 ```
 
 ```tcsh
-./beta.sh monitor
+./beta.sh check3
 ./beta.sh report
 ```
+
+Po návratu na dvojku nahraď `check3` příkazem `./beta.sh check2`.
+Každý příkaz ověří konkrétní instalaci, počká až 120 sekund na připravenost
+a poté změří minutu. Celkový čas může být delší kvůli čekání na čerstvé
+vzorky. Kontroluje aktivní izolovaný režim, profil, UUID, stejnou relaci,
+kalibraci a oprávnění workeru. Sleduj také `native_start` a `native_end`.
+
+- `passed` znamená, že měřený interval prošel. Při nulovém počtu zápisů
+  výsledek neověřuje regulaci pod zátěží ani obnovu WAN.
+- `inconclusive` znamená například čekání na WAN, kalibraci nebo výměnu
+  workeru. Ověř `onehealth` a při stabilním stavu měření zopakuj.
+- `review` vyžaduje kontrolu pole `alerts` a reportu. Příčinou může být
+  méně než 50 vzorků za minutu, přes 5 % jednoho jádra pro broker,
+  chybějící údaje o limitech nebo přechod na náhradní měření.
+- `STOP` vyžaduje kontrolu skutečného stavu a výpisu chyby. Při neshodě
+  revize, profilu či relace nepovažuj výsledek za platné srovnání.
+  Žádná z těchto kontrol nemění limity, službu ani verzi.
 
 Obnov přehled bez cache a zkontroluj označení sestavení a hodnoty. Verze
 základního jádra 1.22.0-rc13 je pro obě Bety stejná. Rozlišuj je podle
@@ -122,7 +142,20 @@ Ten obnoví původní nastavení RC40 a zahodí pozdější změny profilu.
 
 ## Přerušení nebo chyba
 
-Ponech službu zastavenou. Zkontroluj `./beta.sh plan3` a `./beta.sh status`.
+Po ztrátě SSH se nejdřív znovu připoj a zjisti skutečný stav. Nepouštěj
+výměnu souběžně s původním procesem. Odpojení samo nepotvrzuje selhání.
+
+```tcsh
+cd /root/AdaptiveSQM
+service adaptive_sqm onestatus
+./beta.sh plan3
+./beta.sh status
+```
+
+U dokončené instalace zkontroluj `installed`. Plán vždy ukazuje další
+možný směr. Pokud je cílová verze už na místě, pokračuj kontrolou v kroku 4.
+Pokud služba již běží, neopakuj start. Při přerušené výměně ponech službu
+zastavenou.
 U neúplné operace status správně odmítne potvrdit instalaci. Pokud plán
 vrátí `interrupted=true` a `recovery=beta2`, ověř na konzoli, že služba
 neběží. Spusť `./beta.sh beta2` a krok 4. Při obnově správce vyžaduje

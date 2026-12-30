@@ -196,6 +196,34 @@ if __name__ == '__main__':
                     self.assertEqual(before,self.manager.inspect()[2])
                     self.assertFalse((self.root/s.MARKER).exists())
 
+        def test_third_abrupt_disconnect(self):
+            # Real process exit after a durable rename. No Python unwinding,
+            # service calls or interaction with the caller's SSH terminal.
+            import os
+            import signal
+            before=self.prepare_editors()
+            pid=os.fork()
+            if pid==0:
+                try:
+                    save=s.u.save
+                    def hangup(path,value):
+                        save(path,value)
+                        if path==self.root/s.u.BUNDLE_MANIFEST:
+                            signal.signal(signal.SIGHUP,signal.SIG_DFL)
+                            os.kill(os.getpid(),signal.SIGHUP)
+                    with patch.object(s.u,'save',hangup):
+                        self.switch('beta3')
+                finally:
+                    os._exit(1)
+            _,status=os.waitpid(pid,0)
+            self.assertTrue(os.WIFSIGNALED(status))
+            self.assertEqual(os.WTERMSIG(status),signal.SIGHUP)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third)
+            self.assertEqual(self.manager.preview()['recovery'],'beta2')
+            self.switch('beta2',self.fail)
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.assertFalse((self.root/s.MARKER).exists())
+
         def test_third_tamper_after_cut(self):
             self.prepare_editors()
             save=s.u.save

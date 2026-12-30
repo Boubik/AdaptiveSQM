@@ -12,7 +12,7 @@ class MonitorTests(unittest.TestCase):
 42 asqm-worker 1 s rw------ wr,sd UDS 0 0 -
 42 asqm-worker 2 v rw------ wr,sd - /dev/null'''
         self.row=dict(interval_seconds=60,samples=60,samples_per_minute=60,cpu_percent_of_one_core=2,
-                      native_light=dict(end_state='active',rounds=60,shaper_fast_reads=9,fallbacks=0),
+                      native_light=dict(start_state='active',end_state='active',rounds=60,shaper_fast_reads=9,fallbacks=0),
                       writes=2,confirmed_gains=1,initial_limit_mbps=[120,20],final_limit_mbps=[120,21],
                       resources=dict(controller=dict(open_descriptors=3,rss_kib=2560)))
 
@@ -52,3 +52,79 @@ class MonitorTests(unittest.TestCase):
                 mon,'endpoint',side_effect=[(None,1,{}),(None,2,{})]):
             with self.assertRaisesRegex(ValueError,'worker_rotated'):
                 mon.main()
+
+    def test_partial_or_missing_native_evidence(self):
+        for change in (dict(start_state='waiting'),dict(end_state='failed'),dict(rounds=0),
+                       dict(fallbacks=1),dict(fallbacks=None),dict(partial_cli=True)):
+            with self.subTest(change=change):
+                native=dict(self.row['native_light'],**change)
+                self.assertEqual(mon.summary(dict(self.row,native_light=native))['check'],'review')
+
+    def test_editor_minute(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts import native_trial_report as trial
+        rev='d'*40
+        info=dict(installed=rev,settings_pending=False,rc40_backup_verified=True,
+                  autostart='NO',settings_generation=3,profile='performance')
+        status=dict(phase='running',mode='active',runtime='isolated',version='1.22.0-rc13',
+                    runtime_session='f'*64,worker_pid=12,supervisor_pid=15,
+                    profile='performance',snapshot_interval_seconds=1,binding_policy='uuid')
+        key=(status['runtime_session'],12,15,rev,status['version'])
+        for scenario in ('pass','unready','wrong_revision','pending','profile','restart','changed_editor',
+                         'health','rotation','different_sample','short','missing_limits','observe','expired'):
+            with self.subTest(scenario=scenario):
+                manager=Mock()
+                first=dict(info)
+                last=dict(info)
+                if scenario=='pending':
+                    first['settings_pending']=True
+                if scenario=='changed_editor':
+                    last['settings_generation']=4
+                manager.status.side_effect=[first,last]
+                sqm=Mock()
+                sqm.wait_runtime_health.return_value=dict(ready=scenario!='unready',state='waiting_wan')
+                sqm.runtime_health.return_value=dict(ready=scenario!='health')
+                initial=dict(status)
+                final=dict(status)
+                if scenario=='profile':
+                    initial['profile']='balanced'
+                if scenario=='observe':
+                    initial['mode']='observe'
+                if scenario=='restart':
+                    final['runtime_session']='e'*64
+                row=dict(self.row)
+                if scenario=='short':
+                    row['interval_seconds']=5
+                if scenario=='missing_limits':
+                    row['final_limit_mbps']=None
+                report=SimpleNamespace(STATE=Path('/fixture'),sqm=sqm,pair=trial.pair,
+                    isolated_status_identity=trial.isolated_status_identity,
+                    read=Mock(side_effect=[initial,final]),interval_delta=Mock(return_value=row))
+                resources=dict(controller=dict(open_descriptors=3,rss_kib=2560,cpu_seconds=None))
+                observed=('c'*64,*key[1:]) if scenario=='different_sample' else key
+                points=[((observed,{}),1,resources),((key,{}),2 if scenario=='rotation' else 1,resources)]
+                with patch.object(mon,'endpoint',side_effect=points) as endpoint, patch.object(mon.time,'sleep') as sleep:
+                    def check():
+                        return mon.editor_check(report,manager,'b'*40 if scenario=='wrong_revision' else rev)
+                    if scenario in ('wrong_revision','pending','profile','restart','changed_editor',
+                                    'health','different_sample','observe','expired'):
+                        if scenario=='expired':
+                            endpoint.side_effect=ValueError('stale')
+                        with self.assertRaises(ValueError):
+                            check()
+                        if scenario in ('wrong_revision','pending','profile','different_sample','observe'):
+                            sleep.assert_not_called()
+                        continue
+                    result=check()
+                    sqm.wait_runtime_health.assert_called_once_with(report.STATE,120)
+                    if scenario=='unready':
+                        endpoint.assert_not_called()
+                    else:
+                        sleep.assert_called_once_with(60)
+                    expected='passed' if scenario=='pass' else ('review' if scenario in
+                             ('short','missing_limits') else 'inconclusive')
+                    self.assertEqual(result['check'],expected)
+                    self.assertTrue(result['read_only'])
+                    self.assertNotIn(status['runtime_session'],str(result))
