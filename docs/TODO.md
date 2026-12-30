@@ -50,11 +50,12 @@ The [offline Rust controller plan](rust-alpha.md) defines A1–A5. Update these
 boxes with links to reproducible evidence on the Alpha branch. Native S1–S5
 checks can remain pending while offline Alpha development proceeds.
 
-- [x] **A1** [27 deterministic traces](../rust/replay.py). Pin the Python reference and build deterministic input and result fixtures.
-- [x] **A2** Port the pure controller in safe Rust with bounded state. [Policy](../rust/controller/src/lib.rs) matched the first 946 records.
-- [x] **A3** [Worker replay](../rust/check.py). Compare virtual proposals, acknowledgements and recovery decisions.
-- [x] **A4** [Seeded and failure cases](../rust/stress.py). Exercise boundary cases, invalid input and long seeded traces.
-- [ ] **A5** [Verification script](../rust/verify.sh) running. Measure resource costs, run regression tests and document the Alpha verdict.
+- [x] **A1** Pin rc13 and [27 deterministic traces](../rust/replay.py).
+- [x] **A2** Port the [bounded policy](../rust/controller/src/lib.rs) for all four profiles.
+- [x] **A3** [Compare raw actions, proposals, ACKs and recovery](../rust/check.py).
+- [x] **A4** Exercise [failure cases and 72 simulated hours](../rust/stress.py).
+- [x] **A5** Run [offline verification](../rust/verify.sh) and record
+  [measurements, exclusions and the Beta recommendation](rust-alpha-results.md).
 
 ### Product backlog
 

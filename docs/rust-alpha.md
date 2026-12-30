@@ -120,18 +120,13 @@ parity only with zero unexplained decision, state or rejection differences and
 successful required tests. If evidence is insufficient, report the gap. A
 recommendation to advance still requires a separate decision before Beta.
 
-## Handoff
+### Reproduction on Linux
 
-- **Starting point** — 1.22.0-rc13 reference, offline Alpha planned.
-- **Reference smoke check** — On Python 3.12.16 the 63 controller tests passed.
-  Two runs of `scripts/replay_controller.py --scenario all` produced identical
-  output covering ten scenarios in both guard modes, 800 cycles and 28 virtual
-  actions. These summaries omit individual hold steps. A1 still needs full
-  event traces for differential testing.
-- A1 on b1a847c. Run `python3 -B rust/replay.py` for two generations,
-  a mutated expectation and SHA-256 over 27 traces (946 records). Pins in
-  `rust/reference.sha256` match rc13. Focused Python baseline passed 63/63.
-  Next implement A2 and compare with the captured pre-limit decision.
+Run `rust/verify.sh` from the repository root with Python 3.12 and stable Rust
+including rustfmt and Clippy. It runs the checks above, builds the executable
+and example with the committed lockfile, performs the long differential
+comparison and measures warm decision costs. See the [results and scope](rust-alpha-results.md)
+for individual commands and the Beta recommendation.
 
 ### Fixture v1
 
@@ -145,22 +140,21 @@ selects legacy semantics only for optional gates, gain and ceilings. Null
 RTT or hints mean unavailable. Zero is a measurement. Expected arrays follow
 `snapshot` field order, using Python internal units (Mbit/s) inside policy
 objects. Both raw and pending decisions use integer kbit/s.
-- A2 after 77225db. Python baseline 1774 tests, one root-only skip.
-  Rust rounding and granularity unit test passed. Policy remains private
-  until wired to the bounded A3 session. Serde derives strict input records
-  and serde_json provides round-trip float parsing and result serialization.
-  The executable dependency graph is pinned in Cargo.lock.
-- A3 on top of 6a0c0c8. Build with Cargo in release mode then run
-  `python3 -B rust/check.py`. Zero differences across the initial 946 events
-  including 36 proposals. The last snapshot field counts diagnostic rows.
-  Clippy passed. Next extend rejection and sustained coverage.
-- A4 on aa28375 with stress driver. `python3 -B rust/check.py --long`
-  passed seed 13 (7000 samples) and seed 40 (259200 samples, 75 sessions,
-  2966 ACKs, peak control history 120). No differences. Four Rust unit
-  tests passed including 3600-sample budget and 1800-row diagnostics limit.
-  Next run the complete verification and report timings.
-- A5 after a5bd4c1. On Linux run `rust/verify.sh` from the repository root.
-  For timing alone build the release example with
-  `cargo build --manifest-path rust/controller/Cargo.toml --release --example bench --locked`
-  then run `python3 -B rust/bench.py`. The example uses cpu-time for
-  process CPU accounting only. No timing APIs enter the policy.
+
+
+The offline executable reads one line at a time. Only the harness prefixes a
+new session with `!`. An ordinary frame cannot reset the library. One output
+line describes the current state after each input. A rejection sets the first
+field (closed) to true. A bad reset produces null. The comparator retains a
+failing synthetic session prefix in a temporary file. Replay that file on
+stdin of `rust/controller/target/release/adaptive-sqm`.
+
+## Handoff
+
+- Tested code on `feature/2.0-rust-alpha` at `9fb9af7`. The reference stays
+  at rc13. A1–A5 results are recorded in [the report](rust-alpha-results.md).
+- `python3 -B rust/replay.py` reproduces the pinned compact fixture digest.
+  `python3 -B rust/check.py --long` checks both policy and worker results
+  after building the release executable. No unexplained differences observed.
+- Stop at offline evaluation. A separate Beta decision is required before
+  FreeBSD adapter or broker integration. Native recovery and soak remain open.
