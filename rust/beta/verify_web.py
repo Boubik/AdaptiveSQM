@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from package import stage_overview, stage_five
 
-from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, SIXTH_PEM, SEVENTH_PEM, PLUGIN, require
+from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, SIXTH_PEM, SEVENTH_PEM, EIGHTH_PEM, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -49,6 +49,7 @@ def verify():
     verify_signature(5,FIFTH_PEM)
     verify_signature(6,SIXTH_PEM)
     verify_signature(7,SEVENTH_PEM)
+    verify_signature(8,EIGHTH_PEM)
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
     web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     third = read('AdaptiveSQM-Beta3-lab.tar.gz',THIRD,'AdaptiveSQM-Beta/')
@@ -123,6 +124,7 @@ if __name__=='__main__':
     import manage
     from test_status import check as check_status
     check_status()
+    manage.main('selftest8')
     with tempfile.TemporaryDirectory() as work:
         tree=manage.load_seventh(Path(work),True)
         manage.offline_seven(tree,'selftest7')

@@ -13,6 +13,14 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 8 offline preparation
+
+- [x] [Compare expired route proofs and wake delays](beta8-lab-cs.md) on synthetic observations.
+- [x] Attribute CLI selection, elapsed time and grouped child CPU. Validate the Beta 7 status decoder.
+- [x] Pin the signed offline candidate and verify startup guards.
+- [ ] Prepare a stopped managed switch, backup and interruption recovery before live trials.
+- [ ] Measure hardware cadence, CPU by command, renewal frequency and WAN recovery.
+
 ### Beta 7 offline preparation
 
 - [x] [Compare the post-commit bracket and cadence](beta7-lab-cs.md) with Beta 6.
