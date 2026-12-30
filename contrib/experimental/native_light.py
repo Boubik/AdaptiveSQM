@@ -358,29 +358,20 @@ def commit_checks(reader,collector):
     strict=reader.verify_online
     if strict is not sqm.verify_online:
         raise ValueError('Unexpected broker verifier')
-    # Reuse only threads within one serialized commit, never probe
-    # responses, capabilities or observations across checks.
     if type(collector.native_light) is Light:
         collector.native_light.proof_stamp=None
-    with ExitStack() as stack:
-        pool=None
-        def probe(hosts):
-            nonlocal pool
-            if pool is None:
-                pool=stack.enter_context(sqm.ThreadPoolExecutor(max_workers=3))
-            return list(pool.map(sqm.ping,hosts))
-        try:
-            reader.verify_online=lambda expected:verify_inner_quorum(collector,expected,probe)
-            yield
-        finally:
-            reader.verify_online=strict
+    try:
+        reader.verify_online=lambda expected:verify_inner_quorum(collector,expected)
+        yield
+    finally:
+        reader.verify_online=strict
 
 
-def verify_inner_quorum(collector,expected,probe=None):
+def verify_inner_quorum(collector,expected):
     stats=getattr(collector,'operation_stats',None)
     if stats is not None:
         stats['proof_calls']+=1
-    return _inner_quorum(collector,expected,stats,probe)
+    return _inner_quorum(collector,expected,stats)
 
 
 def _renewed(a):
@@ -416,7 +407,7 @@ def _proof_gate(a,renewable):
     return 'warming' if a.route_matches<3 else 'expired'
 
 
-def _inner_quorum(collector,expected,stats,probe):
+def _inner_quorum(collector,expected,stats):
     """Only between Reader.collect's independent full CLI route/snapshot edges.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
@@ -466,11 +457,9 @@ def _inner_quorum(collector,expected,stats,probe):
             reference=adapter.counter.clock()
             if sqm.route_from_observation(observation)!=expected:
                 raise sqm.WANInterrupted('CLI parity changed','route_changed')
-        if probe is None:
-            with sqm.ThreadPoolExecutor(max_workers=3) as pool:
-                replies=list(pool.map(sqm.ping,hosts))
-        else:
-            replies=probe(hosts)
+        # Release probe threads before spawning further CLI checks.
+        with sqm.ThreadPoolExecutor(max_workers=3) as pool:
+            replies=list(pool.map(sqm.ping,hosts))
         boundary()
     except ERRORS as exc:
         # The next independent observation must first rebuild parity.
