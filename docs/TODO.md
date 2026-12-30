@@ -13,6 +13,14 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 5 offline preparation
+
+- [x] [Compare IPFW and native WAN overhead](beta5-lab-cs.md) against Beta 4.
+  Keep CLI boundaries and verify unchanged simulated command counts.
+- [x] Separate session CPU from a recent interval and label historical faults.
+- [ ] Verify a signed 4 ↔ 5 managed switch with interrupted recovery, opt-in
+  boot, and a real PPPoE interruption before deployment.
+
 ### 1.22 stabilization and release evidence
 
 Keep the running appliance trial separate. Record the exact commit, platform,
