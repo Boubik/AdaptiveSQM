@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 import adaptive_sqm as sqm
 
+BETA_BUILD = None
 STATE = Path('/var/db/adaptive_sqm')
 
 def number(value):
@@ -225,6 +226,8 @@ def overview(state=STATE,range_name='recent',*,_chunks=None):
                 supervisor=supervisor_status(state),
                 history_available=True,history=[],history_range=range_name,
                 history_step_seconds=60 if range_name in ('recent','live') else sqm.ARCHIVE_RANGES[range_name][1])
+    if BETA_BUILD is not None:
+        result['beta_build']=BETA_BUILD
     if sample is not None:
         if sample.get('native_issue') in sqm.NATIVE_ISSUES:
             result['sample']['native_issue']=sample['native_issue']

@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 import adaptive_sqm as sqm
 from sqm_controller import NO_GAIN_RETRY_INITIAL, NO_GAIN_RETRY_MAX
 
+BETA_SERVICE = False
 RC=Path('/etc/rc.conf.d/adaptive_sqm')
 STATE=Path('/var/db/adaptive_sqm')
 DEFAULTS=dict(enable='NO',active='NO',interface='auto',profile='performance',
@@ -557,6 +558,8 @@ def main():
     args=p.parse_args()
     try:
         if os.geteuid()!=0: raise ValueError('Root backend required')
+        if BETA_SERVICE and args.action in ('save','restart'):
+            raise ValueError('Beta settings are locked. Use the SSH manager for migration.')
         if (args.action=='save') != (args.payload is not None):
             raise ValueError('Unexpected payload')
         state=STATE if args.action in ('migration-plan','migration-verify') else sqm.private_dir(STATE)
@@ -586,6 +589,9 @@ def main():
                         stop_progress=sqm.stop_progress(state,time.time()) if active else None,
                         stop_save=sqm.stop_result_projection(state,time.time()),
                         promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
+            if BETA_SERVICE:
+                result['beta_service']=True
+                result['recovery_offer']=None
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -600,7 +606,7 @@ def main():
                     else:
                         result=save(payload,state)
                 elif args.action=='stop':
-                    session=selected_stop_session(state) if running() else None
+                    session=selected_stop_session(state) if not BETA_SERVICE and running() else None
                     result=stop(state)
                 else:
                     if args.action=='restart': stop(state)

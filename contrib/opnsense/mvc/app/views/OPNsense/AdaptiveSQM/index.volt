@@ -41,9 +41,33 @@
     #asqm-overview .asqm-disclosure[open] > summary::after { content:"Collapse"; }
     #asqm-overview .asqm-disclosure-body { padding:12px; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
+    #asqm-beta {border-left:4px solid #27877e; background:rgba(39,135,126,.055)}
+    #asqm-beta .beta-head {display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px}
+    #asqm-beta .beta-head strong {font-size:17px}
+    #asqm-beta .beta-head small {margin-right:auto; font-variant-numeric:tabular-nums}
+    #asqm-beta dl {display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:12px; margin:12px 0 0}
+    #asqm-beta dt {font-size:12px; font-weight:normal}
+    #asqm-beta dd {font-size:18px; font-weight:600; font-variant-numeric:tabular-nums}
+    #asqm-beta-note {margin:10px 0 0}
 </style>
 <div class="tab-content content-box __mb" id="asqm-overview">
     <div class="content-box-main">
+        <section id="asqm-beta" class="asqm-card" aria-label="Beta session" hidden>
+            <div class="beta-head">
+                <strong>AdaptiveSQM 2.0 · Beta 2</strong>
+                <small class="text-muted" id="asqm-beta-build"></small>
+                <b id="asqm-beta-state" role="status"></b>
+            </div>
+            <dl>
+                <div><dt>Session hours</dt><dd id="asqm-beta-hours">—</dd></div>
+                <div><dt>Samples / min</dt><dd id="asqm-beta-rate">—</dd></div>
+                <div><dt>Broker CPU · 1 core</dt><dd id="asqm-beta-cpu">—</dd></div>
+                <div><dt>Native rounds</dt><dd id="asqm-beta-rounds">—</dd></div>
+                <div><dt>Fallbacks</dt><dd id="asqm-beta-fallbacks">—</dd></div>
+                <div><dt>Rate writes</dt><dd id="asqm-beta-writes">—</dd></div>
+            </dl>
+            <p class="text-muted" id="asqm-beta-note"></p>
+        </section>
         <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
             <label for="asqm-interval" >Interval</label>
@@ -518,6 +542,39 @@ $(function () {
                       {color:"#38a89d",label:"Peak",unit:"Mbit/s",get:function(r){return r.aggregate ? item(r.aggregate,"traffic_peak_mbps",i) : null;}},
                       {color:"#dc963c",label:"Limit",unit:"Mbit/s",get:function(r){return item(r,"limit_mbps",i);}}];
         draw(id,rows,series);
+    }
+    function beta(data) {
+        var build=data && data.beta_build;
+        var valid=typeof build==="string" && /^[a-f0-9]{12}$/.test(build);
+        $("#asqm-beta").prop("hidden",!valid);
+        var s=valid && data.available===true && data.sample;
+        var d=(s && s.diagnostics) || {}, n=d.native_light || {};
+        var seconds=d.worker_elapsed_seconds;
+        var timed=numeric(seconds) && seconds>0;
+        function count(v){return Number.isSafeInteger(v) && v>=0;}
+        var rate=timed && count(d.samples_total)?60*d.samples_total/seconds:null;
+        var cpu=numeric(d.cpu_core_fraction) && d.cpu_core_fraction>=0?100*d.cpu_core_fraction:null;
+        var review=[];
+        if(s){
+            if(s.probe_quorum!==true){review.push("probe quorum missing");}
+            if(s.native_issue || n.state!=="active"){review.push("native path unavailable");}
+            if(count(n.fallbacks) && n.fallbacks>0){review.push("check fallback history");}
+            if(!timed || !numeric(rate) || !numeric(cpu) || !count(n.fallbacks)){review.push("incomplete metrics");}
+            if(timed && seconds>=60 && numeric(rate) && rate<50){review.push("below 50 samples/min");}
+            if(timed && seconds>=60 && numeric(cpu) && cpu>5){review.push("CPU above 5%");}
+        }
+        $("#asqm-beta-build").text(valid?"Rust controller build · "+build:"");
+        $("#asqm-beta-state").text(!s?"No fresh sample":review.length?"Review":
+            s.baseline_ready!==true || seconds<60?"Calibrating":"Collecting");
+        $("#asqm-beta-hours").text(timed?fmt(seconds/3600):"—");
+        $("#asqm-beta-rate").text(fmt(rate));
+        $("#asqm-beta-cpu").text(numeric(cpu)?fmt(cpu)+"%":"—");
+        $("#asqm-beta-rounds").text(count(n.rounds)?String(n.rounds):"—");
+        $("#asqm-beta-fallbacks").text(count(n.fallbacks)?String(n.fallbacks):"—");
+        $("#asqm-beta-writes").text(count(d.writes_total)?String(d.writes_total):"—");
+        $("#asqm-beta-note").text(!s?"Check service status and WAN readiness.":review.length?review.join(" · "):
+            "Session averages and totals. "+(seconds>=259200?"72 h reached. Review the SSH report.":
+            seconds>=86400?"24 h reached. Continue to 72 h.":"First review at 24 h."));
     }
     function live(sample) {
         $("#asqm-down-limit").text(val(sample,"limit_mbps",0));
@@ -1025,6 +1082,7 @@ $(function () {
                     historyAt=null;
                     data=null;
                 }
+                beta(data);
                 live(data && data.available === true ? data.sample : null);
                 var sup=data && data.supervisor, reconnect=sup && sup.reconnect_wait;
                 var message=sup && sup.phase==="waiting_wan" ? "Waiting for WAN / shaper readiness" : "";
@@ -1051,7 +1109,7 @@ $(function () {
             })
             .fail(function () {
                 if(light){liveSupported=false;} historyAt=null;
-                $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
+                $("#asqm-wan-status").text(""); $("#asqm-availability-day").text("—"); $("#asqm-availability-week").text("—"); beta(null); live(null); loadedRange=requested; lastRows=[]; historyAvailable=false; history([],false); $("#asqm-refresh-state").text("Refresh failed"); })
             .always(function () { inflight=false; $("#asqm-refresh").prop("disabled",false); if(requested!==rangeName()){refresh();}else{schedule();} });
     }
     $("#asqm-auto").on("change",function(){auto=this.checked;store("auto",auto);schedule();});

@@ -62,6 +62,14 @@ esac
     fi''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
             'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta lab '+revision[:12]+' (Rust in isolated mode)"')
+    replace(tree/'management.py', 'BETA_SERVICE = False', 'BETA_SERVICE = True')
+    replace(tree/'overview.py', 'BETA_BUILD = None', f'BETA_BUILD = "{revision[:12]}"')
+    views = Path('contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM')
+    (tree/views/'settings.volt').write_bytes((tree/'rust/beta/settings.volt').read_bytes())
+    # The initial switch archive includes every original UI file except this view.
+    original = subprocess.check_output(['git','show',
+        'c98136405703e1143b73c82d2af09733ad257f20:'+str(views/'index.volt')],cwd=ROOT)
+    (tree/'rust/beta/rc40-index.volt').write_bytes(original)
     (tree/'BETA.json').write_text(json.dumps(dict(schema=1, revision=revision,
         target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
     lines = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(tree).as_posix()

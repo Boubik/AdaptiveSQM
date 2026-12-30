@@ -823,3 +823,48 @@ gapUI.requests[0].success({status:"ok",overview:{available:true,
 gapUI.requests[0].complete();
 assert.match(gapUI.control("health").label,/Native diagnostics rejected .native_shared_routes/);
 assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1.*121 s/);
+
+{
+    const app=harness();
+    const d={worker_elapsed_seconds:1942,samples_total:1853,cpu_core_fraction:0.0116,
+        native_light:{state:"active",rounds:1766,fallbacks:0},writes_total:1};
+    const payload={beta_build:"012345abcdef",available:true,history:[],sample:{
+        updated_at:Date.now()/1000,baseline_ready:true,probe_quorum:true,diagnostics:d}};
+    function show(){app.requests[0].success({status:"ok",overview:payload});}
+    show();
+    assert.equal(app.control("beta-state").label,"Collecting");
+    assert.equal(app.control("beta-cpu").label,"1.16%");
+    assert.equal(app.control("beta-writes").label,"1");
+    d.native_light.fallbacks=1; show();
+    assert.equal(app.control("beta-state").label,"Review");
+    payload.available=false;show();
+    assert.equal(app.control("beta-rate").label,"—");
+    payload.beta_build="<script>";show();
+    assert.equal(app.control("beta").props.hidden,true);
+    app.requests[0].failure();
+    assert.equal(app.control("beta-build").label,"");
+}
+{
+    const trial=fs.readFileSync(path.join(__dirname,"../rust/beta/settings.volt"),"utf8");
+    const app=harness({},trial.match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const settings={profile:"balanced",enable:"NO",active:"YES",interface:"auto",probe_targets:"fixture",
+        min_up:"auto",min_down:"auto",max_up:"",max_down:"",snapshot_interval:"1"};
+    const r={status:"ok",running:true,beta_service:true,settings,reload_pending:false,
+        recovery_pending:false,setup_state:"no_pending_receipt"};
+    function reply(row){const q=app.requests.at(-1); q.success(row);q.complete();}
+    reply({...r,beta_service:false});
+    app.event("trial-stop","click");assert.equal(app.posts.length,0);
+    app.event("trial-refresh","click");reply(r);
+    app.window.confirm=()=>false;
+    app.event("trial-stop","click");assert.equal(app.posts.length,0);
+    app.window.confirm=()=>true;
+    app.event("trial-stop","click");app.event("trial-stop","click");
+    assert.equal(app.posts.length,1);assert.match(app.posts[0].url,/management\/stop$/);
+    app.posts[0].callback({message:"OK"});
+    reply({...r,running:false,recovery_pending:true});
+    assert.equal(app.control("trial-start").props.disabled,true);
+    app.event("trial-refresh","click");reply({...r,running:false});
+    app.event("trial-start","click");assert.equal(app.posts.length,2);
+    assert.match(app.posts[1].url,/management\/start$/);
+}
+console.log("Beta dashboard, stale fields and explicit service controls passed");
