@@ -166,8 +166,20 @@ if __name__ == '__main__':
                     self.manager.backup(idle)
             self.assertEqual(list(path.parent.parent.glob('*/beta1.tar.gz')),[path])
             self.apply()
-            with self.assertRaisesRegex(ValueError,'Expected Beta 1'):
-                self.manager.backup(idle)
+            self.edit('balanced',browser=True)
+            before=self.manager.inspect()[2]
+            second_backup=Path(self.manager.backup(idle)['backup'])
+            self.assertEqual(second_backup.name,'beta2.tar.gz')
+            with manage.tarfile.open(second_backup) as archive:
+                for key,value in before.items():
+                    if value is not None:
+                        self.assertEqual(archive.extractfile(key).read(),value[0])
+            self.assertEqual(before,self.manager.inspect()[2])
+            with self.assertRaisesRegex(ValueError,'Invalid backup member'):
+                manage.verify_restore(second_backup,{'../escape':(b'',0o600)})
+            with self.assertRaisesRegex(ValueError,'Extra backup member'):
+                manage.verify_restore(second_backup,{})
+            self.rollback()
 
         def test_web_interrupted_after_view(self):
             self.web()

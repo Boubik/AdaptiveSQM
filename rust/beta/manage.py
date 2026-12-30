@@ -37,6 +37,24 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def verify_restore(path, files):
+    """Rehearse file recovery in a private scratch tree, never the running system."""
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch, tarfile.open(path,'r:gz') as archive:
+        for key,(data,mode) in files.items():
+            entry = archive.next()
+            require(entry is not None and entry.name==key and entry.isfile()
+                    and not Path(key).is_absolute() and '..' not in Path(key).parts
+                    and entry.mode==mode and entry.size==len(data), 'Invalid backup member')
+            restored = Path(scratch)/key
+            restored.parent.mkdir(parents=True,exist_ok=True)
+            with restored.open('xb') as out:
+                out.write(archive.extractfile(entry).read())
+                os.fchmod(out.fileno(),mode)
+            require(restored.read_bytes()==data and restored.stat().st_mode & 0o7777==mode,
+                    'Backup mismatch '+key)
+        require(archive.next() is None, 'Extra backup member')
+
+
 def unpack(folder, name, digest, prefix):
     raw = (HERE/'download'/name).read_bytes()
     require(hashlib.sha256(raw).hexdigest() == digest, 'Wrong SHA256 for '+name)
@@ -225,17 +243,24 @@ class Manager:
         """Export the verified installed files and OPNsense configuration outside Git."""
         s, root = self.s, self.root
         s.guard(root, lease, None)
-        require(self.status()['installed']==s.REV, 'Expected Beta 1')
+        status = self.status()
+        rev = status['installed']
+        require(rev in (s.REV, REV) and not status['settings_pending'],
+                'Expected settled Beta 1 or Beta 2 Editor')
+        number = 1 if rev == s.REV else 2
         row, pending, now, _, first, *_ = self.inspect()
-        require(pending is None and now==first, 'Incomplete Beta 1')
+        require(pending is None and (now==first if number==1 else
+                now[s.u.INSTALL_METADATA] and
+                len(json.loads(now[s.u.INSTALL_METADATA][0])['editor']['accepted'])==1),
+                'Incomplete Beta installation')
         now.update(s.current(root, s.PINS))
         now[s.BACKUP] = s.backup_value(row)
         xml = 'conf/config.xml'
         config = s.u.sqm.config_bytes(root/xml)
         files = {k:v for k,v in now.items() if v is not None}
         files[xml] = (config, 0o600)
-        folder = Path(tempfile.mkdtemp(prefix='ASQM-Beta1-',dir=root/'root'))
-        target = folder/'beta1.tar.gz'
+        folder = Path(tempfile.mkdtemp(prefix=f'ASQM-Beta{number}-',dir=root/'root'))
+        target = folder/f'beta{number}.tar.gz'
         tmp = folder/'backup.partial'
         with tmp.open('xb') as out:
             os.fchmod(out.fileno(),0o600)
@@ -246,12 +271,7 @@ class Manager:
                     archive.addfile(info,io.BytesIO(data))
             out.flush()
             os.fsync(out.fileno())
-        with tarfile.open(tmp,'r:gz') as archive:
-            require(archive.getnames()==list(files),'Incomplete backup')
-            for entry in archive:
-                data,mode = files[entry.name]
-                require(entry.isfile() and entry.mode==mode and archive.extractfile(entry).read()==data,
-                        'Backup mismatch '+entry.name)
+        verify_restore(tmp, files)
         s.guard(root,lease,None)
         s.match(root,now)
         require(self.check_web()==(s.u.UI_MANIFEST in now) and
