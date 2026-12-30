@@ -18,7 +18,8 @@ current code before reimplementing anything.
 - [x] [Compare fresh inner WAN proofs and counter cadence](beta6-lab-cs.md), including pre-dispatch drift.
 - [x] Expose recent command counts, broker process CPU and adapter thread cost.
 - [x] Verify signed offline kit, manual start guard and isolated FreeBSD worker.
-- [ ] Validate managed cutover, actual load budgets and physical PPPoE recovery separately.
+- [x] [Test managed 5 ↔ 6 switches](beta5-to-beta6-cs.md) in disposable roots, including verified backups and recovery.
+- [ ] Validate live cutover, actual load budgets and physical PPPoE recovery separately.
 
 ### Beta 5 offline preparation
 

@@ -153,10 +153,13 @@ def load_fifth(work, verify_signature):
     return unpack(folder,archive,FIFTH,'AdaptiveSQM-Beta')
 
 
-def transition_marker(s, second, third, *, fourth=False, fifth=False):
+def transition_marker(s, second, third, *, fourth=False, fifth=False, sixth=False):
     # Bind every path, mode, configuration generation and original RC40 anchor.
     def fingerprint(plan):
         return s.sha(s.encode({k:[s.u.digest(v),v[1] if v else None] for k,v in plan.items()}))
+    if sixth:
+        return s.encode(dict(operation='asqm-beta5-beta6',fifth=fingerprint(second),
+                             sixth=fingerprint(third))),0o600
     if fifth:
         return s.encode(dict(operation='asqm-beta4-beta5',fourth=fingerprint(second),
                              fifth=fingerprint(third))),0o600
@@ -168,7 +171,7 @@ def transition_marker(s, second, third, *, fourth=False, fifth=False):
 
 
 class Manager:
-    def __init__(self, kit, second, previous, web_tree, root=Path('/'), *, third=None, fourth=None, fifth=None):
+    def __init__(self, kit, second, previous, web_tree, root=Path('/'), *, third=None, fourth=None, fifth=None, sixth=None):
         self.s = kit
         self.root = root
         self.tree = second
@@ -266,6 +269,37 @@ class Manager:
             require(self.fifth_editor.BETA_SERVICE and self.fifth_editor.BETA_REVISION==FIFTH_REV,
                     'Wrong Beta 5 editor')
 
+        self.sixth = sixth
+        if sixth is not None:
+            require(fifth is not None,'Missing Beta 5 rollback kit')
+            self.sixth_core = kit.u.candidate_core(sixth)
+            self.sixth_web = web_plan(kit,sixth)
+            info = json.loads((sixth/'BETA.json').read_bytes())
+            require(info['revision']==SIXTH_REV and info['target']=='FreeBSD-15.1-amd64'
+                    and info['channel']=='Beta 6 lab' and self.sixth_core.keys()==self.fifth_core.keys()
+                    and self.sixth_web.keys()==self.fifth_web.keys(), 'Wrong Beta 6 build')
+            changes = {'usr/local/etc/rc.d/adaptive_sqm',kit.u.BUNDLE_MANIFEST,
+                       base+'overview.py',base+'management.py',
+                       *(base+'contrib/experimental/'+name+'.py' for name in
+                         ('native_light','regulation_cycle','supervised_runtime','trusted_measurements'))}
+            require({k for k,v in self.sixth_core.items() if self.fifth_core[k]!=v}==changes
+                    and {k for k,v in self.sixth_web.items() if self.fifth_web[k]!=v}
+                    ==allowed-{kit.u.UI_BASE+'/'+VIEWS+'logs.volt'},'Unexpected Beta 6 core or web changes')
+            spec = importlib.util.spec_from_file_location('sixth_editor',sixth/'management.py')
+            self.sixth_editor = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.sixth_editor)
+            require(self.sixth_editor.BETA_SERVICE and self.sixth_editor.BETA_REVISION==SIXTH_REV,
+                    'Wrong Beta 6 editor')
+
+    def sixth_plan(self, second):
+        u = self.s.u
+        meta = json.loads(second[u.INSTALL_METADATA][0])
+        meta['source_commit'] = SIXTH_REV
+        result = {**second, **self.sixth_core, u.INSTALL_METADATA:(self.sixth_editor.editor_bytes(meta),0o600)}
+        if u.UI_MANIFEST in second:
+            result.update(self.sixth_web)
+        return result
+
     def fifth_plan(self, second):
         u = self.s.u
         meta = json.loads(second[u.INSTALL_METADATA][0])
@@ -351,6 +385,9 @@ class Manager:
                 if json.loads(now[key][0])['source_commit']==FIFTH_REV:
                     require(self.fifth is not None,'Beta 5 detected. Use back4 first.')
                     editor = self.fifth_editor
+                if json.loads(now[key][0])['source_commit']==SIXTH_REV:
+                    require(self.sixth is not None,'Beta 6 detected. Use back5 first.')
+                    editor = self.sixth_editor
                 data,_,_ = editor.editor_context(root/s.STATE,root/rc,root/key)
                 if data != first[rc][0]:
                     # The pinned editor writes in JSON request order. settings()
@@ -381,7 +418,15 @@ class Manager:
                     if digest==expected:
                         prior_ui[index] = installed
                     choices += (prior_ui,)
-        if self.fifth is not None and (pending is None or switching):
+        if self.sixth is not None and (pending is None or switching):
+            pair = (self.fifth_plan(second),self.sixth_plan(second))
+            if switching:
+                require(pending==transition_marker(s,*pair,sixth=True) and len(edit['accepted'])==1,
+                        'Unrelated Beta 6 transaction')
+                choices = pair
+            else:
+                choices += (self.third_plan(second),self.fourth_plan(second),*pair)
+        elif self.fifth is not None and (pending is None or switching):
             pair = (self.fourth_plan(second),self.fifth_plan(second))
             if switching:
                 require(pending==transition_marker(s,*pair,fifth=True) and len(edit['accepted'])==1,
@@ -412,7 +457,7 @@ class Manager:
     def status(self):
         s = self.s
         _, pending, now, old, first, prior, previous_web, _ = self.inspect()
-        require(pending is None, 'Interrupted switch. Check plan5, plan4 or plan3 before recovery.')
+        require(pending is None, 'Interrupted switch. Check plan6, plan5, plan4 or plan3 before recovery.')
         builds = ((old,s.RC40,'RC40'), (first,s.REV,'Beta 1'), (prior,PREVIOUS_REV,'Beta 2'),
                   (previous_web,WEB_REV,'Beta 2 Web'))
         rev, channel = next(((rev, label) for plan,rev,label in builds if now==plan),
@@ -423,14 +468,18 @@ class Manager:
             rev, channel = FOURTH_REV, 'Beta 4 lab'
         if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==FIFTH_REV:
             rev, channel = FIFTH_REV, 'Beta 5 lab'
+        if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==SIXTH_REV:
+            rev, channel = SIXTH_REV, 'Beta 6 lab'
         if rev != s.RC40:
             s.entry.pinned_sources(self.root/s.u.BASE, os.geteuid())
-        web = {FIFTH_REV:'OPNsense', FOURTH_REV:'OPNsense', THIRD_REV:'OPNsense', REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
+        web = {SIXTH_REV:'OPNsense', FIFTH_REV:'OPNsense', FOURTH_REV:'OPNsense', THIRD_REV:'OPNsense', REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
         overview = 'cards-v2' if rev==THIRD_REV and web!='absent' else None
         if rev==FOURTH_REV and web!='absent':
             overview = 'cards-v3'
         if rev==FIFTH_REV and web!='absent':
             overview = 'cards-v4'
+        if rev==SIXTH_REV and web!='absent':
+            overview = 'cards-v5'
         if rev == REV and now.get(s.u.UI_MANIFEST)==self.web[s.u.UI_MANIFEST]:
             web = 'OPNsense'
             overview = 'cards-v2'
@@ -440,12 +489,12 @@ class Manager:
         elif rev == REV and now.get(s.u.UI_MANIFEST)==self.previous_manifests[TABLE_INDEX]:
             web = 'OPNsense tables'
         cfg = s.mg.service_settings(now[s.u.RC][0])
-        edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev in (REV,THIRD_REV,FOURTH_REV,FIFTH_REV) else None
+        edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev in (REV,THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV) else None
         return dict(installed=rev, channel=channel, web=web,
                     overview=overview, profile=cfg['profile'],
                     settings_pending=bool(edit and len(edit['accepted'])==2),
                     settings_generation=edit['generation'] if edit else None,
-                    candidate=rev if rev in (THIRD_REV,FOURTH_REV,FIFTH_REV) else REV, rc40_backup_verified=True, autostart=cfg['enable'])
+                    candidate=rev if rev in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV) else REV, rc40_backup_verified=True, autostart=cfg['enable'])
 
     def backup(self, lease):
         """Export the verified installed files and OPNsense configuration outside Git."""
@@ -453,9 +502,9 @@ class Manager:
         s.guard(root, lease, None)
         status = self.status()
         rev = status['installed']
-        require(rev in (s.REV, REV, THIRD_REV, FOURTH_REV, FIFTH_REV) and not status['settings_pending'],
+        require(rev in (s.REV, REV, THIRD_REV, FOURTH_REV, FIFTH_REV, SIXTH_REV) and not status['settings_pending'],
                 'Expected settled Beta installation')
-        number = {s.REV:1,REV:2,THIRD_REV:3,FOURTH_REV:4,FIFTH_REV:5}[rev]
+        number = {s.REV:1,REV:2,THIRD_REV:3,FOURTH_REV:4,FIFTH_REV:5,SIXTH_REV:6}[rev]
         row, pending, now, _, first, *_ = self.inspect()
         require(pending is None and (now==first if number==1 else
                 now[s.u.INSTALL_METADATA] and
@@ -499,7 +548,11 @@ class Manager:
         require(backup_hash(target)==digest,'Backup changed after verification')
         return dict(backup=str(target),sha256=digest,files=len(files),verified=True)
 
-    def pair(self, second, fourth, fifth=False):
+    def pair(self, second, fourth, fifth=False, sixth=False):
+        if sixth:
+            require(self.sixth is not None and not (fourth or fifth),'Missing or ambiguous Beta 6')
+            return ((FIFTH_REV,SIXTH_REV),('back5','beta6'),
+                    (self.fifth_plan(second),self.sixth_plan(second)))
         if fifth:
             require(self.fifth is not None and not fourth,'Missing or ambiguous Beta 5')
             return ((FOURTH_REV,FIFTH_REV),('back4','beta5'),
@@ -511,13 +564,13 @@ class Manager:
                     (self.third_plan(second),self.fourth_plan(second)))
         return (REV,THIRD_REV),('beta2','beta3'),(second,self.third_plan(second))
 
-    def preview(self, *, fourth=False, fifth=False):
+    def preview(self, *, fourth=False, fifth=False, sixth=False):
         """Read only. No native observation, lock, backup, stop or service start."""
         s = self.s
         _, pending, now, _, _, _, _, second = self.inspect()
-        versions,actions,plans = self.pair(second,fourth,fifth)
+        versions,actions,plans = self.pair(second,fourth,fifth,sixth)
         if pending is not None:
-            require(pending==transition_marker(s,*plans,fourth=fourth,fifth=fifth),'Pending unrelated migration')
+            require(pending==transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth),'Pending unrelated migration')
             return dict(read_only=True,interrupted=True,recovery=actions[0],service_started=False)
         status = self.status()
         require(status['installed'] in versions and not status['settings_pending'],
@@ -533,11 +586,12 @@ class Manager:
         """A cut may only recover the older member of the exact recorded pair."""
         s, root = self.s, self.root
         row, pending, now, _, _, _, _, second = self.inspect()
+        sixth = action in ('beta6','back5')
         fifth = action in ('beta5','back4')
         fourth = action in ('beta4','back3')
-        versions,actions,plans = self.pair(second,fourth,fifth)
+        versions,actions,plans = self.pair(second,fourth,fifth,sixth)
         require(action in actions,'Unknown editor switch')
-        receipt = transition_marker(s,*plans,fourth=fourth,fifth=fifth)
+        receipt = transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth)
         s.guard(root,lease,pending)
         require(pending is None or (pending==receipt and action==actions[0]),
                 'Interrupted switch. Use '+actions[0]+' for editor recovery.')
@@ -551,17 +605,17 @@ class Manager:
             if status['installed']==versions[index]:
                 return {}
             proof()
-            config = s.u.sqm.config_bytes(root/'conf/config.xml') if fourth or fifth else None
+            config = s.u.sqm.config_bytes(root/'conf/config.xml') if fourth or fifth or sixth else None
             backup = self.backup(lease)
             proof()
-            if fourth or fifth:
+            if fourth or fifth or sixth:
                 require(config==s.u.sqm.config_bytes(root/'conf/config.xml'),'Configuration changed during switch')
             require(backup_hash(Path(backup['backup']))==backup['sha256'],
                     'Backup changed before switch')
         def verify_inputs():
             if identity is not None:
                 identity()
-            if (fourth or fifth) and pending is None:
+            if (fourth or fifth or sixth) and pending is None:
                 require(config==s.u.sqm.config_bytes(root/'conf/config.xml') and
                         backup_hash(Path(backup['backup']))==backup['sha256'],
                         'Configuration or backup changed during switch')
@@ -612,6 +666,7 @@ class Manager:
         s, root = self.s, self.root
         row, pending, now, old, first, prior, previous_web, second = self.inspect()
         s.guard(root, lease, pending)
+        require(self.sixth is None or now!=self.sixth_plan(second),'Return to Beta 5 first with back5')
         require(self.fifth is None or now!=self.fifth_plan(second),'Return to Beta 4 first with back4')
         require(self.fourth is None or now!=self.fourth_plan(second),'Return to Beta 3 first with back3')
         require(pending in (None,s.marker(row)) and
@@ -657,14 +712,14 @@ def require_native(s):
 def live(action, manager):
     s = manager.s
     require_native(s)
-    if action in ('plan3','plan4','plan5'):
-        return manager.preview(fourth=action=='plan4',fifth=action=='plan5')
+    if action in ('plan3','plan4','plan5','plan6'):
+        return manager.preview(fourth=action=='plan4',fifth=action=='plan5',sixth=action=='plan6')
     if action == 'backup':
         with s.acceptance.stopped_lease() as lease:
             return manager.backup(lease)
     if action == 'migrate':
         return s.run('apply')
-    if action in ('apply','rollback','beta2','beta3','beta4','back3','beta5','back4'):
+    if action in ('apply','rollback','beta2','beta3','beta4','back3','beta5','back4','beta6','back5'):
         with s.acceptance.stopped_lease() as lease:
             backup = {}
             if action == 'rollback':
@@ -681,7 +736,7 @@ def live(action, manager):
                             baseline.append(before)
                         require(before==baseline[0],'Shaper changed during backup')
                         verify()
-                    if action in ('beta2','beta3','beta4','back3','beta5','back4'):
+                    if action in ('beta2','beta3','beta4','back3','beta5','back4','beta6','back5'):
                         backup = manager.transition(action,lease,proof,identity=verify)
                     else:
                         manager.change(action, lease, proof)
@@ -696,19 +751,19 @@ def live(action, manager):
         return dict(info, ready=health.get('ready'), phase=health.get('phase'), read_only=True)
     require(rev != s.RC40, 'Requires installed Beta')
     if action == 'fast':
-        tree = {FIFTH_REV:manager.fifth,FOURTH_REV:manager.fourth,THIRD_REV:manager.third,REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
+        tree = {SIXTH_REV:manager.sixth,FIFTH_REV:manager.fifth,FOURTH_REV:manager.fourth,THIRD_REV:manager.third,REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
         script = tree/'scripts/native_light_policy.py'
         subprocess.run([*PYTHON, '-c',
                         'import runpy,sys; sys.argv.pop(0); sys.path.insert(0,"scripts"); '
                         'runpy.run_path(sys.argv[0],run_name="__main__")',
                         script,'--enable-fast'], cwd=tree,check=True)
         return
-    if action in ('monitor','check2','check3','check4','check5'):
+    if action in ('monitor','check2','check3','check4','check5','check6'):
         sys.path[:0] = [str(HERE), str(ROOT/'scripts')]
         import monitor
         import native_trial_report
         if action!='monitor':
-            return monitor.editor_check(native_trial_report,manager,{'check2':REV,'check3':THIRD_REV,'check4':FOURTH_REV,'check5':FIFTH_REV}[action])
+            return monitor.editor_check(native_trial_report,manager,{'check2':REV,'check3':THIRD_REV,'check4':FOURTH_REV,'check5':FIFTH_REV,'check6':SIXTH_REV}[action])
         return dict(monitor.measure(native_trial_report, rev), installed=rev)
     flags = ['--brief'] if action == 'report' else ['--watch-hours','1','--watch-progress']
     subprocess.run([*PYTHON, ROOT/'scripts/native_trial_report.py','--expect-commit',rev,*flags],check=True)
@@ -746,13 +801,19 @@ print(json.dumps(dict(ready_ms=times,launches=len(times),max_ms=max(times))))
 '''
 
 
-def offline_six(work,action):
-    # This candidate has no live switch. Stop before loading the live manager.
+def load_sixth(work, verify_signature):
     folder=HERE/'download'
     archive='AdaptiveSQM-Beta6-lab.tar.gz'
-    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta6-lab.sig',
-                    folder/'Beta6-lab.pem',SIXTH_PEM],check=True)
-    tree=unpack(work,archive,SIXTH,'AdaptiveSQM-Beta')
+    if verify_signature:
+        subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta6-lab.sig',
+                        folder/'Beta6-lab.pem',SIXTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    target=work/'sixth'
+    target.mkdir(mode=0o700)
+    return unpack(target,archive,SIXTH,'AdaptiveSQM-Beta')
+
+
+def offline_six(tree,action):
+    folder=HERE/'download'
     info=json.loads((tree/'BETA.json').read_bytes())
     require(info['revision']==SIXTH_REV and info['channel']=='Beta 6 lab','Wrong lab revision')
     # Run only the signed rc guard in a shell function with synthetic settings.
@@ -768,7 +829,6 @@ def offline_six(work,action):
         require(result.returncode==expected,'Unexpected manual startup gate')
     if action=='test6':
         require(sys.platform.startswith('freebsd') and os.geteuid()==0,'FreeBSD lab only')
-        load_fifth(work,True)
         subprocess.run(['/bin/sh',tree/'rust/beta/smoke.sh'],check=True)
         subprocess.run([*PYTHON,tree/'rust/beta/transaction.py','--rehearse',
                         folder/'AdaptiveSQM-Beta5-lab.tar.gz'],check=True)
@@ -776,13 +836,11 @@ def offline_six(work,action):
 
 
 def main(action):
-    if action in ('selftest6','test6'):
-        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
-            return offline_six(Path(name),action)
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',
-                       'beta5','back4','test5','selftest5','plan5','check5','timing5'), 'Use sh beta.sh help')
+                       'beta5','back4','test5','selftest5','plan5','check5','timing5',
+                       'beta6','back5','plan6','check6','test6','selftest6','timing6'), 'Use sh beta.sh help')
     with tempfile.TemporaryDirectory(dir=ROOT, prefix='.asqm-') as name:
         work = Path(name)
         kit = unpack(work, 'ASQM-switch.tar.gz', KIT, 'ASQM-switch')
@@ -791,24 +849,29 @@ def main(action):
         (work/'web').mkdir(mode=0o700)
         web_tree = unpack(work/'web','Beta2-web.tar.gz', WEB, 'AdaptiveSQM-Beta')
         second = unpack(work, 'Beta2-editor.tar.gz', SECOND, 'AdaptiveSQM-Beta')
-        offline = action in ('test','selftest','test3','selftest3','test4','selftest4','test5','selftest5')
+        offline = action in ('test','selftest','test3','selftest3','test4','selftest4','test5','selftest5','test6','selftest6')
+        sixth = None
+        if action in ('beta6','back5','plan6','test6','selftest6','timing6','selftest','test'):
+            sixth = load_sixth(work,action!='back5')
         fifth = None
-        if action in ('beta5','back4','plan5','test5','selftest5','timing5','selftest','test'):
+        if sixth is not None or action in ('beta5','back4','plan5','test5','selftest5','timing5','selftest','test'):
             # Recovery must still work if the detached signature of the
             # departing version is lost. Both archive digests remain mandatory.
             fifth = load_fifth(work,action!='back4')
         fourth = None
         if fifth is not None or action in ('beta4','back3','test4','selftest4','plan4','selftest','test','timing4'):
             fourth = load_fourth(work,action!='back3')
-        if action in ('timing4','timing5'):
+        if action in ('timing4','timing5','timing6'):
             # Run only the verified lab acceptance suite with virtual measurements.
-            subprocess.run([*PYTHON,'-c',TIMING],cwd=fifth if action=='timing5' else fourth,check=True)
+            subprocess.run([*PYTHON,'-c',TIMING],cwd={'timing6':sixth,'timing5':fifth,'timing4':fourth}[action],check=True)
             return dict(offline=True)
         third = None
         if offline or fourth is not None or action in ('plan3','beta3','beta2'):
             third = load_third(work,action!='beta2')
         if offline:
-            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous, web_tree,third,action,*([fourth] if fourth else []),*([fifth] if fifth else [])],check=True)
+            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous, web_tree,third,action,*([fourth] if fourth else []),*([fifth] if fifth else []),*([sixth] if sixth else [])],check=True)
+            if action in ('test6','selftest6'):
+                return offline_six(sixth,action)
             if action == 'test':
                 subprocess.run(['/bin/sh',second/'rust/beta/smoke.sh'],check=True)
             if action=='test3':
@@ -821,17 +884,19 @@ def main(action):
         sys.path.insert(0,str(kit))
         import switch
         # A missing future candidate must not disable Beta 2 monitoring or RC40 rollback.
-        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup','check2','check3','check4','check5'):
+        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup','check2','check3','check4','check5','check6'):
             require_native(switch)
             meta = switch.u.existing(Path('/')/switch.u.INSTALL_METADATA)
             revision = json.loads(meta[0]).get('source_commit') if meta else None
-            if revision==FIFTH_REV:
+            if revision==SIXTH_REV:
+                sixth = load_sixth(work,False)
+            if revision in (FIFTH_REV,SIXTH_REV):
                 fifth = load_fifth(work,False)
-            if revision in (FOURTH_REV,FIFTH_REV):
+            if revision in (FOURTH_REV,FIFTH_REV,SIXTH_REV):
                 fourth = load_fourth(work,False)
-            if revision in (THIRD_REV,FOURTH_REV,FIFTH_REV):
+            if revision in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV):
                 third = load_third(work,False)
-        return live(action, Manager(switch, second, previous, web_tree, third=third, fourth=fourth, fifth=fifth))
+        return live(action, Manager(switch, second, previous, web_tree, third=third, fourth=fourth, fifth=fifth, sixth=sixth))
 
 
 if __name__ == '__main__':

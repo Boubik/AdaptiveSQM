@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from package import stage_overview, stage_five
 
-from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, PLUGIN, require
+from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, SIXTH_PEM, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -26,27 +26,28 @@ def read(name, digest, prefix):
                 for item in archive if item.isfile() and item.name.startswith(prefix)}
 
 
-def verify_fifth_signature():
+def verify_signature(number, pin):
     folder=HERE/'download'
-    archive=folder/'AdaptiveSQM-Beta5-lab.tar.gz'
-    sig=folder/'Beta5-lab.sig'
-    pem=folder/'Beta5-lab.pem'
+    archive=folder/f'AdaptiveSQM-Beta{number}-lab.tar.gz'
+    sig=folder/f'Beta{number}-lab.sig'
+    pem=folder/f'Beta{number}-lab.pem'
     def valid(src,signature,key):
-        return subprocess.run(['/bin/sh',HERE/'verify_lab.sh',src,signature,key,FIFTH_PEM],
+        return subprocess.run(['/bin/sh',HERE/'verify_lab.sh',src,signature,key,pin],
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
-    require(valid(archive,sig,pem),'Invalid Beta 5 lab signature')
+    require(valid(archive,sig,pem),f'Invalid Beta {number} lab signature')
     with tempfile.TemporaryDirectory() as work:
         changed=Path(work)/'changed'
         changed.write_bytes(archive.read_bytes()+b'x')
         require(not valid(changed,sig,pem),'Modified archive accepted')
-        require(not valid(archive,folder/'Beta4-lab.sig',pem),'Wrong signature accepted')
+        require(not valid(archive,folder/f'Beta{number-1}-lab.sig',pem),'Wrong signature accepted')
         # A second valid package must still be rejected by the key pin.
-        require(not valid(folder/'AdaptiveSQM-Beta4-lab.tar.gz',folder/'Beta4-lab.sig',
-                          folder/'Beta4-lab.pem'),'Wrong signing key accepted')
+        require(not valid(folder/f'AdaptiveSQM-Beta{number-1}-lab.tar.gz',folder/f'Beta{number-1}-lab.sig',
+                          folder/f'Beta{number-1}-lab.pem'),'Wrong signing key accepted')
 
 
 def verify():
-    verify_fifth_signature()
+    verify_signature(5,FIFTH_PEM)
+    verify_signature(6,SIXTH_PEM)
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
     web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     third = read('AdaptiveSQM-Beta3-lab.tar.gz',THIRD,'AdaptiveSQM-Beta/')
@@ -120,8 +121,19 @@ if __name__=='__main__':
     verify()
     import manage
     with tempfile.TemporaryDirectory() as work:
-        manage.offline_six(Path(work),'selftest6')
-        tree=Path(work)/'AdaptiveSQM-Beta'
+        tree=manage.load_sixth(Path(work),True)
+        manage.offline_six(tree,'selftest6')
+        prior=manage.load_fifth(Path(work),True)
+        require((tree/'management.py').read_bytes()==(prior/'management.py').read_bytes().replace(
+            FIFTH_REV.encode(),manage.SIXTH_REV.encode()),'Beta 6 editor mismatch')
+        require((tree/'overview.py').read_bytes()==git(manage.SIXTH_REV,'overview.py').replace(
+            b'BETA_BUILD = None',f'BETA_BUILD = "{manage.SIXTH_REV[:12]}"'.encode()),'Beta 6 build marker mismatch')
+        for path in (prior/BASE).rglob('*'):
+            if path.is_file() and path.relative_to(prior).as_posix()!=VIEWS+'index.volt':
+                expected=path.read_bytes()
+                if path.relative_to(prior).as_posix()==VIEWS+'settings.volt':
+                    expected=expected.replace(b'Beta 5 lab',b'Beta 6 lab')
+                require((tree/path.relative_to(prior)).read_bytes()==expected,'Beta 6 UI drift '+path.name)
         for name in ('native_light','supervised_runtime','trusted_measurements','regulation_cycle'):
             path='contrib/experimental/'+name+'.py'
             require((tree/path).read_bytes()==git(manage.SIXTH_REV,path),'Beta 6 core drift '+name)

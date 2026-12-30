@@ -35,5 +35,6 @@ Ed25519 lab key. Verify the manager checkout independently. Use `./beta.sh plan5
 to inspect the direction. Only `beta5` and `back4` switch the stopped pair.
 Keep the older kits and the original RC40 backup.
 
-[Beta 6 lab](../../../docs/beta6-lab-cs.md) is offline only. Use selftest6
-to verify the archive and manual start guard. No installed version is selected.
+[Beta 6 lab](../../../docs/beta6-lab-cs.md) supports the explicit stopped
+[5 ↔ 6 switch with verified backups](../../../docs/beta5-to-beta6-cs.md).
+Use selftest6 for the disposable switch suite and test6 for FreeBSD acceptance.

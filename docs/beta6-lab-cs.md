@@ -9,14 +9,9 @@ Klíč neslouží jako produkční identita. Před spuštěním je třeba důvě
 
 ## Rozsah
 
-Pětku nech běžet. Správce umí šestku pouze ověřit v dočasné složce.
-Výběr instalované verze, záloha RC40, nastavení i ruční spuštění zůstávají beze změny.
-Po aktualizaci čistého checkoutu stačí v běžném shellu spustit
-`./beta.sh selftest6` pro podpis, otisk archivu a kontrolu podmínek ručního startu.
-`smoke: false` zde znamená, že se nespouštěl worker.
-Na odděleném FreeBSD se dá použít `./beta.sh test6` pro test workera
-a přechody 5 → 6 → 5 → 6 v dočasném kořeni. Nedává oprávnění k živé migraci.
-Archiv nerozbaluj do instalace. Autostart zůstává zakázaný.
+Pro spravovanou instalaci použij [postup 5 ↔ 6 se zálohou](beta5-to-beta6-cs.md).
+Samotné ověření ani aktualizace checkoutu službu nezmění. Archiv nerozbaluj do
+instalace. Autostart zůstává zakázaný.
 
 ## Jedna simulovaná změna limitu
 
