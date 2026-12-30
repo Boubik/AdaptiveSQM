@@ -293,7 +293,7 @@ assert.equal(graphs.control("variation-panel").props.hidden,true);
 assert.equal(graphs.control("advanced-empty").props.hidden,false);
 console.log("Optional charts distinguish missing and zero metrics");
 
-const logView=fs.readFileSync(path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/logs.volt"),"utf8");
+const logView=fs.readFileSync(process.argv[4] || path.join(__dirname,"../contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM/logs.volt"),"utf8");
 const logHarness=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const logRows=[
     {ts:"2026-12-14T08:22:22+00:00",event:"isolated_worker_ready",limit_mbps:[155,30]},
@@ -310,7 +310,17 @@ logHarness.requests[0].success({available:true,events:logRows,
 }}});
 assert.match(logHarness.control("pause-summary").label,/WAN route: 2 completed, 12\.5 s, 1 unpaired/);
 assert.match(logHarness.control("pause-summary").label,/Configuration save: 1 completed, 3\.0 s/);
-assert.match(logHarness.control("last-fault").label,/different session.*counter_regressed.*line 140/);
+assert.match(logHarness.control(process.argv[4]?"old-fault":"last-fault").label,/different session.*counter_regressed.*line 140/);
+if(process.argv[4]){
+    assert.equal(logHarness.control("fault-history").props.hidden,false);
+    for(const matched of [true,null]){
+        const live=harness({},logView.match(/<script>([\s\S]*?)<\/script>/)[1]);
+        live.requests[0].success({available:true,events:[],last_fault:{matches_reported_session:matched,
+            fault:{reason:"current_evidence"}}});
+        assert.equal(live.control("fault-history").props.hidden,true);
+        assert.match(live.control("last-fault").label,/current_evidence/);
+    }
+}
 logHarness.requests[0].complete();
 for(const [kind,count] of [["learning",1],["all",5],["writes",1],["faults",1],["lifecycle",2],["recovery",1]]){
     logHarness.control("log-type").val(kind);

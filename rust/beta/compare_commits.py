@@ -1,0 +1,43 @@
+"""Run an identical synthetic commit against the verified Beta 8 and 9 trees."""
+import argparse
+import json
+from pathlib import Path
+import statistics
+import subprocess
+import tempfile
+
+import manage
+
+
+def compare(spawn, repeat):
+    with tempfile.TemporaryDirectory() as work:
+        root=Path(work)
+        trees={8:manage.load_eighth(root,True),9:manage.load_ninth(root)}
+        fixture='scripts/virtual_beta9_cost.py'
+        # Use the same signed harness with each tree's own broker and fixtures.
+        program='__file__='+repr(fixture)+'\n'+(trees[9]/fixture).read_text()
+        for age,expected in [(5,(75,57)),(22,(78,64)),(32,(96,96))]:
+            results={8:[],9:[]}
+            for iteration in range(repeat):
+                for version in ((8,9,9,8) if iteration%2==0 else (9,8,8,9)):
+                    rows=json.loads(subprocess.check_output(
+                        [*manage.PYTHON,'-c',program,str(age),'yes' if spawn else 'no'],
+                        cwd=trees[version],timeout=120))
+                    manage.require(len(rows)==5,'Unexpected run length')
+                    results[version].extend(rows)
+            for version,rows in results.items():
+                calls=rows[0]['calls']
+                manage.require(all(row['calls']==calls and row['total']==expected[version-8]
+                                   for row in rows),'Unexpected command budget')
+                cpu=[row['cpu_ms'] for row in rows]
+                print(json.dumps(dict(version=version,age=age,calls=calls,commands=sum(calls.values()),
+                    spawn_true=spawn,samples=len(cpu),median_cpu_ms=round(statistics.median(cpu),3),
+                    quartiles_ms=[round(x,3) for x in statistics.quantiles(cpu)])),flush=True)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--spawn',action='store_true',help='Start /usr/bin/true per simulated command')
+    parser.add_argument('--repeat',type=int,choices=range(1,6),default=1)
+    args=parser.parse_args()
+    compare(args.spawn,args.repeat)

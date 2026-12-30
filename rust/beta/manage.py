@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+NINTH = '1fdb6f83ffe238a81d9809b2b29e1b198c5da6b4bc76e3b88ecd82f83d3ac52b'
+NINTH_REV = '9639ea7d9c300c03d48e4bfa622c035e4c7f76fe'
+NINTH_PEM = 'fcf722bc45db0b2ff23d17ff12598326b3b34f83ff7fd5b0811a8173c74be55e'
 EIGHTH = '408a475142bb75d34b693feadda18d3a9f86987b2948f05da29f48cd84a2cee1'
 EIGHTH_REV = 'a491f7c808f0f5519968d1de9c12c58f583ee231'
 EIGHTH_PEM = 'd4b790a18244094e6edf863b3d9e2b585489b88bde400587d15a25d202686968'
@@ -1009,7 +1012,29 @@ def offline_eight(tree,action):
     return offline_lab(tree,EIGHTH_REV,8,action=='test8')
 
 
+def load_ninth(work):
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta9-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta9-lab.sig',
+                    folder/'Beta9-lab.pem',NINTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    target=work/'ninth'
+    target.mkdir(mode=0o700)
+    return unpack(target,archive,NINTH,'AdaptiveSQM-Beta')
+
+
+def offline_nine(tree,action):
+    subprocess.run([*PYTHON,'-c',
+        'import sys,unittest; sys.path[:0]=["tests","."]; unittest.main(module=None,argv=["","test_beta9","test_beta8","test_beta7"])'],
+        cwd=tree,check=True)
+    return offline_lab(tree,NINTH_REV,9,action=='test9')
+
+
 def main(action):
+    if action in ('test9','selftest9'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            work=Path(name)
+            load_eighth(work,True)
+            return offline_nine(load_ninth(work),action)
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',

@@ -13,6 +13,14 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 9 offline preparation
+
+- [x] [Compare paired commit checks](beta9-lab-cs.md) with the verified Beta 8 tree. Exercise CLI expiry, native drift, quorum loss and cancellation.
+- [x] Report command counts by phase, session CPU by command group and older faults separately. Replay 120 delayed cycles and compare the no-write matrices.
+- [x] Pin the signed FreeBSD candidate for offline verification. Preserve the active Beta 8 manager.
+- [ ] Before live trials, rehearse a stopped 8 ↔ 9 manager with verified backup and interrupted recovery.
+- [ ] Measure hardware cadence, CPU under load, full-cycle CLI totals, packet delay and WAN recovery.
+
 ### Beta 8 offline preparation
 
 - [x] [Compare expired route proofs and wake delays](beta8-lab-cs.md) on synthetic observations.

@@ -15,6 +15,7 @@ def check():
         kit=manage.unpack(root,'ASQM-switch.tar.gz',manage.KIT,'ASQM-switch')
         seven=manage.load_seventh(root,True)
         eight=manage.load_eighth(root,True)
+        nine=manage.load_ninth(root)
         f=pub.PublicationTests()
         try:
             f.setUp()
@@ -38,6 +39,14 @@ def check():
             f.assertTrue(manage.signed_health(eight,f.state)['ready'])
             (f.state/'heartbeat').unlink()
             f.assertFalse(manage.signed_health(eight,f.state)['ready'])
+            f.publisher=pub.telemetry.Publisher(f.state,pub.SESSION,os.getppid(),os.getpid(),
+                                                'performance',clock=lambda:0.,metrics_interval=2)
+            f.publisher.light_stats=dict.fromkeys(pub.sqm._NATIVE_LAYOUTS[15],0)
+            f.publisher.light_stats.update(state='active',rounds=1,reads=1,echo_sent=3)
+            f.publish()
+            f.assertTrue(manage.signed_health(nine,f.state)['ready'])
+            (f.state/'heartbeat').unlink()
+            f.assertFalse(manage.signed_health(nine,f.state)['ready'])
         finally:
             f.doCleanups()
 
