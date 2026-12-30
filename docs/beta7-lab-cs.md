@@ -18,7 +18,7 @@ cd /root/AdaptiveSQM
 První kontrola ověří oba podepsané archivy, syntetická měření a podmínky ručního startu.
 Druhá na FreeBSD pod rootem přidá skutečný proces Rustu nad virtuální WAN a
 zkoušku 6 → 7 → 6 → 7 v dočasném kořeni. Zatíží CPU, proto ji odděl od měření Bety 6.
-Žádný z příkazů nezastaví službu ani nezmění běžící instalaci. Živý přechod zatím chybí.
+Žádný z příkazů nezastaví službu ani nezmění běžící instalaci. Pro spravovaný přechod viz [postup 6 ↔ 7 se zálohou](beta6-to-beta7-cs.md).
 
 ## Co měří porovnání
 
@@ -62,5 +62,5 @@ fázi zápisu a dokončenou inicializaci čítačů. Výdaje adaptéru se překr
 s těmito údaji. Časy nezahrnují čekání ani CPU potomků. Součet nepopisuje
 celou režii procesu. Starší verze nemají tyto hodnoty.
 
-Před nasazením zbývá ověřit spravovaný přechod se zálohou, návrat při přerušení,
+Na zařízení zbývá ověřit přechod pod dohledem,
 skutečný výpadek PPPoE, režii při srovnatelné zátěži a delší běh na zařízení.

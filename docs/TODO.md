@@ -18,7 +18,7 @@ current code before reimplementing anything.
 - [x] [Compare the post-commit bracket and cadence](beta7-lab-cs.md) with Beta 6.
 - [x] Expose proof attempts, verified results and broker CPU by operation in diagnostics.
 - [x] Sign the offline candidate and verify simulation and startup guard with `./beta.sh selftest7`.
-- [ ] Verify a managed 6 ↔ 7 transition with backup and interrupted recovery before live trials.
+- [x] Test the [managed 6 ↔ 7 switch](beta6-to-beta7-cs.md), backup and interrupted recovery in disposable roots.
 - [ ] Measure idle and busy CPU, cadence, CLI counts and real PPPoE recovery on hardware.
 
 ### Beta 6 offline preparation

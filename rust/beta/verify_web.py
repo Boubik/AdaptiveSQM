@@ -121,7 +121,18 @@ def verify():
 if __name__=='__main__':
     verify()
     import manage
-    manage.main("selftest7")
+    with tempfile.TemporaryDirectory() as work:
+        tree=manage.load_seventh(Path(work),True)
+        manage.offline_seven(tree,'selftest7')
+        from package import stage_seven
+        index=Path(work)/'index.volt'
+        index.write_bytes(git(manage.SEVENTH_REV,VIEWS+'index.volt'))
+        stage_seven(index,git(manage.SEVENTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==(tree/VIEWS/'index.volt').read_bytes(),'Beta 7 view drift')
+        for path in ['adaptive_sqm.py','scripts/native_trial_report.py']+[
+                'contrib/experimental/'+name+'.py' for name in
+                ('native_light','supervised_runtime','trusted_measurements','regulation_cycle')]:
+            require((tree/path).read_bytes()==git(manage.SEVENTH_REV,path),'Beta 7 core drift '+path)
     with tempfile.TemporaryDirectory() as work:
         tree=manage.load_sixth(Path(work),True)
         manage.offline_six(tree,'selftest6')
