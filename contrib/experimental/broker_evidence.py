@@ -69,7 +69,7 @@ class Reader:
         route = self.route() if edges is None else edges.begin()
         if not token(route):
             raise ValueError('Invalid route evidence')
-        before = snapshot_fields(self.snapshot())
+        before = snapshot_fields(self.snapshot() if edges is None else edges.opening_snapshot())
         # The trusted verifier raises on missing quorum/changed route.
         # No client-supplied readiness flags are consulted.
         self.verify_online(route)

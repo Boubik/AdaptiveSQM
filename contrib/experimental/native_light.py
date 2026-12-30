@@ -380,13 +380,16 @@ class CommitEdges:
         self.stats=collector.operation_stats
         self.live=self.observation=None
         self.cancelled=False
+        self.compact=getattr(collector,'compact_commit',False) is True
+        self.prepared_anchor=None
 
     def begin(self):
         # The exit still obtains the complete independent CLI route triplet.
         # Only the entry may use a fresh native set and one CLI address read.
         self.live=self.observation=None
         a=self.adapter
-        if (self.cancelled or self.collector.native_light is not a or _proof_gate(a,True) is not None
+        if (self.cancelled or self.collector.native_light is not a or
+                _proof_gate(a,True) not in ((None,'renew') if self.compact else (None,))
                 or self.reader.route is not sqm.route_identity):
             return self.reader.route()
         observation=sqm.wan_interface_observation()
@@ -403,14 +406,33 @@ class CommitEdges:
         self.stats['entry_native']+=1
         return a.route
 
+    def opening_snapshot(self):
+        # Only the read following a previous, successful supplemental check
+        # can use this path. Spend a separate kernel read and preserve a
+        # read for the final supplemental comparison. The full CLI exit
+        # snapshot, independent write brackets and receipt remain mandatory.
+        anchor,self.prepared_anchor=self.prepared_anchor,None
+        if (anchor is None or self.observation is None or self.cancelled or
+                self.reader.snapshot is not getattr(self.reader,"commit_snapshot",None) or
+                type(self.adapter.window) is not RuleWindow or self.adapter.window.left<2):
+            return self.reader.snapshot()
+        fresh=self._compare(anchor)
+        return self.reader.snapshot() if fresh is None else fresh
+
     def finish(self,live):
-        # Called only after both full CLI snapshots, quorum, exit routes,
+        # Called only after both independent snapshots, quorum, exit routes,
         # source checks and evidence deadline. The comparison is single use.
         self.live=live
         self.observation=None
 
     def supplemental(self):
         live,self.live=self.live,None
+        checked=self._compare(live)
+        if checked is not None and self.compact and not self.cancelled:
+            self.prepared_anchor=checked
+        return checked
+
+    def _compare(self,live):
         a=self.adapter
         persistent=getattr(self.reader,'measurement_persistent',None)
         if (live is None or self.collector.native_light is not a or
@@ -515,7 +537,7 @@ def _proof_gate(a,renewable):
 
 
 def _inner_quorum(collector,expected,stats,edges):
-    """Inside a fresh route bracket with two independent full CLI snapshots.
+    """Inside a fresh route bracket with independent snapshots and full CLI exit.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
     listing and two complete native path sets. A failed inner check cannot

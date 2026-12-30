@@ -29,10 +29,20 @@
             }
         }
         $("#asqm-external").prop("hidden",true);
+        $("#asqm-phases").prop("hidden",true);
         if(timed && !s.native_issue && seconds>0 && n && count(n.entry_native) && count(n.extra_native)){
             costs.push("Native entry routes "+n.entry_native+" · Supplemental shaper checks "+n.extra_native);
             var phases=["poll","commit","prime"];
             if(phases.every(function(k){return count(n[k+"_commands"]);})){
+                var total=phases.reduce(function(sum,k){return sum+n[k+"_commands"];},0);
+                if(total>0 && total<=9007199254740991){
+                    phases.forEach(function(k){
+                        var calls=n[k+"_commands"],share=100*calls/total;
+                        $("#asqm-share-"+k).val(share);
+                        $("#asqm-phase-"+k).text(calls+" · "+fmt(share)+"%");
+                    });
+                    $("#asqm-phases").prop("hidden",false);
+                }
                 costs.push("External commands by phase · "+phases.map(function(k){
                     return k+" "+n[k+"_commands"];}).join(" · "));
             }

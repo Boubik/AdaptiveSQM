@@ -464,7 +464,7 @@ class Collector:
         start=self.clock()
         # No change to authorization or write readback. Only after a
         # settled commit, start a new measured counter epoch. Both outer
-        # CLI route checks remain. Pair the CLI shaper inventory with
+        # route checks remain. Pair the CLI shaper inventory with
         # new kernel reads and the netstat endpoint with two direct reads.
         if adapter is None:
             self.state(rates)
@@ -472,7 +472,13 @@ class Collector:
         else:
             adapter.load_streak=0
             adapter.last_load_end=None
-            if (self._state(rates,route_before=True,route_after=False,
+            # A settled paired commit just verified the complete CLI route.
+            # Re-read native IPv4/peer/index and all paths before the full
+            # shaper inventory. Retain the independent exit CLI triplet.
+            direct=getattr(self,'compact_commit',False) is True
+            if direct and (adapter is not self.native_light or not adapter.load_route(False)):
+                raise ValueError('Post-commit opening route mismatch')
+            if (self._state(rates,route_before=not direct,route_after=False,
                             load_adapter=adapter,renew_streak=1) is False or
                     not adapter.load_route(False)):
                 raise ValueError('Post-commit entry mismatch')
@@ -1023,9 +1029,11 @@ class Collector:
         before=release[1] if released else start
         self.previous=(at,counters,rates)
         if self.compact_poll and not force_full and quorum and 0<=at-before<=.4:
-            # Never advance a counter by more than 200 ms. Actual elapsed
+            # Never advance a counter by more than 240 ms. Actual elapsed
             # time remains authoritative, including when demand changes.
             cap=.20 if getattr(self,'paired_commit',False) is True else .15
+            if getattr(self,"compact_commit",False) is True:
+                cap=.24
             self.acquisition_lead=(self.previous,min(cap,at-before))
         self.quality.append(missing)
         missed_targets=0

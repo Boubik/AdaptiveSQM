@@ -120,7 +120,17 @@ def interval_costs(row,native):
     if proof is not None and 'entry_native' in native:
         proof.update(entry_native=native['entry_native'],extra_native=native['extra_native'])
         phases={k:native[k+'_commands'] for k in ('poll','commit','prime')}
-    return dict(inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
+    counts=row.get('native_command_counts')
+    rates=None
+    if (type(duration) in (float,int) and duration>0 and isinstance(counts,dict)
+            and all(type(counts.get(k)) is int and counts[k]>=0
+                    for k in ('ipfw','route','ping','netstat','ifconfig'))):
+        rates={k:round(counts[k]*60/duration,3) for k in ('ipfw','route','ping','netstat','ifconfig')}
+    writes=(row.get('rate_writes') or {}).get('sample')
+    per_write=(round(phases['commit']/writes,3) if phases is not None and type(writes) is int
+               and writes>0 else None)
+    return dict(cli_per_minute=rates,commit_commands_per_sample_write=per_write,
+                inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
                 child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),
                 adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
                 cli_per_sample=row.get('native_calls_per_sample'),

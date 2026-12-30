@@ -107,8 +107,9 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     lead=getattr(collector,'acquisition_lead',None)
     credit=0.
     paired=getattr(collector,'paired_commit',False) is True
+    cap=.24 if getattr(collector,"compact_commit",False) is True else (.20 if paired else .15)
     if (type(lead) is tuple and len(lead)==2 and lead[0] is collector.previous
-            and type(lead[1]) in (int,float) and 0<=lead[1]<=(.20 if paired else .15)):
+            and type(lead[1]) in (int,float) and 0<=lead[1]<=cap):
         credit=lead[1]
     deadline=collector.previous[0]+1.-credit
     while not stopping():
@@ -1529,6 +1530,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
             return sqm.snapshot(persistent_reader=persistent)
         reader=broker_evidence.Reader(sources,observed_snapshot,sqm.route_identity,sqm.verify_online)
         reader.measurement_persistent=persistent
+        reader.commit_snapshot=observed_snapshot
         # The isolated production runtime holds the same writer lease across
         # every fresh policy/worker epoch. No old intent or baseline is reused.
         gate=native_backend.FirewallEpoch() if (rotate_workers or counter_source_factory is not None
@@ -1784,6 +1786,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                         light_stats.setdefault(key,0)
                                     collector.operation_stats=light_stats
                                     collector.paired_commit=True
+                                    collector.compact_commit=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

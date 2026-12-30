@@ -892,7 +892,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
     if(process.argv[3]){
-        assert.match(view,/Beta 9 lab/);
+        assert.match(view,/Beta 10 lab/);
         payload.history_available=true;
         payload.interval_cpu={percent:4.85,seconds:61,ended:1700000000};show();
         assert.match(app.control("minute").label,/61 s.*4.85%/);
@@ -921,6 +921,13 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
         show();
         assert.match(cost.label,/Native entry routes 6.*commit 31/s);
         assert.equal(app.control("cpu-route").label,"1.00%");
+        assert.equal(app.control("phases").props.hidden,false);
+        assert.equal(app.control("phase-commit").label,"31 · 51.67%");
+        assert.equal(app.control("share-prime").value,400/60);
+        d.native_light.poll_commands=-1;show();
+        assert.equal(app.control("phases").props.hidden,true);
+        Object.assign(d.native_light,{poll_commands:0,commit_commands:0,prime_commands:0});show();
+        assert.equal(app.control("phases").props.hidden,true);
         assert.equal(app.control("external").props.hidden,false);
         delete d.native_light.child_ping_us;show();
         assert.equal(app.control("external").props.hidden,true);
@@ -1012,7 +1019,7 @@ console.log("Beta settings validation, discard, confirmation and revision checks
 // Optionally exercise the final staged Beta 3 template, including package substitutions.
 if(process.argv[2]){
     const view=fs.readFileSync(process.argv[2],"utf8");
-    assert.match(view,process.argv[3]?/Beta 9 lab/:/Beta 3 lab/);
+    assert.match(view,process.argv[3]?/Beta 10 lab/:/Beta 3 lab/);
     const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
     for(const pending of [true,false,undefined]){
         const app=harness({},script);

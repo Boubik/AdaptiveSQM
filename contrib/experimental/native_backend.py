@@ -321,6 +321,9 @@ class Backend:
         if self.dispatch_check is not None:
             self.dispatch_check()
         i=DIRECTIONS.index(intent.direction)
+        edges=getattr(self.reader,'commit_edges',None)
+        if edges is not None:
+            edges.prepared_anchor=None
         self.dispatch_attempted=True
         result=self.ops.write_rate(live,i,intent.desired[i]/1000)
         signature,observed=snapshot_fields(result)

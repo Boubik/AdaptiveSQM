@@ -15,7 +15,7 @@ from test_inventory import QUEUES,SCHED
 import native_counter_source as native
 
 
-def transaction(age=5,paired=True,spawn=False,fault=None):
+def transaction(age=5,paired=True,spawn=False,fault=None,compact=False):
     f=Proof()
     setup=f.setUp
     def configure():
@@ -24,6 +24,7 @@ def transaction(age=5,paired=True,spawn=False,fault=None):
         a.route_reference=10-age
         f.collector.renew_proofs=True
         f.collector.paired_commit=paired
+        f.collector.compact_commit=compact
         fields=sqm.OPERATION_FIELDS+sqm.DETAIL_FIELDS+getattr(sqm,'COMMIT_FIELDS',())
         f.collector.operation_stats=dict.fromkeys(fields,0)
         rules=CUSTOM.replace('igc0','pppoe0')
@@ -40,6 +41,7 @@ def transaction(age=5,paired=True,spawn=False,fault=None):
         def initialize(reader,*args,**kw):
             original(reader,*args,**kw)
             reader.measurement_persistent=persistent
+            reader.commit_snapshot=reader.snapshot
         for context in (patch.multiple(sqm,run=run,BINDING=binding,
                 BINDING_TOKEN=sqm.binding_token(binding),read_persistent=persistent),
                 patch.object(c.broker_evidence.Reader,'__init__',initialize)):
@@ -64,7 +66,7 @@ def transaction(age=5,paired=True,spawn=False,fault=None):
 
 if __name__=='__main__':
     if len(sys.argv)>1:
-        print(json.dumps([transaction(int(sys.argv[1]),spawn=sys.argv[2]=='yes') for _ in range(6)][1:]))
+        print(json.dumps([transaction(int(sys.argv[1]),spawn=sys.argv[2]=='yes',compact=True) for _ in range(6)][1:]))
     else:
         for age in (5,22,32):
             for flag in (False,True):
