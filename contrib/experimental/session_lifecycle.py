@@ -411,7 +411,13 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         raise
                     raise RouteRebindBoundary('Verified WAN epoch changed') from exc
                 except RouteUnavailable as exc:
-                    if pending_gain or not continuous_wan_wait or not wan_route_missing(exc):
+                    if pending_gain:
+                        if (wan_wait is None or not wan_route_missing(exc) or
+                                exc.reason=='probe_route_mismatch'):
+                            raise
+                        if cycle.pending_wan_receipt(initial)!=receipt:
+                            raise ValueError('WAN pause recovery journal changed')
+                    elif not continuous_wan_wait or not wan_route_missing(exc):
                         raise
                     invalidate_reference()
                     consecutive=0
@@ -864,7 +870,14 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         resync_times=[t for t in resync_times if now-t<300.]
                         if not continuous_wan_wait and (awaiting_sample or len(resync_times)>=3):
                             raise ValueError('WAN pause budget exhausted') from exc
-                        receipt=cycle.config_pause_candidate(initial,kind='WAN')
+                        pending_gain=recover_pending_quorum and backend.gain.probe is not None
+                        if pending_gain:
+                            if exc.reason=='probe_route_mismatch':
+                                raise
+                            cycle.check()
+                            receipt=cycle.pending_wan_receipt(initial)
+                        else:
+                            receipt=cycle.config_pause_candidate(initial,kind='WAN')
                         previous=collector.previous
                         if previous is None or previous[2]!=policy.rates:
                             raise ValueError('WAN pause counter epoch unavailable')
@@ -873,8 +886,16 @@ def run_rotating(policy,backend,collector,worker,*,count,stopping,wait,publish,p
                         cycle.client.close()
                         stack.close()
                         collector.discard_calibration()
-                        backend.gain.reset()
-                        wan_pause=(receipt,previous[1],holds,now)
+                        if pending_gain:
+                            # Keep the original epoch and intent. Only the full
+                            # quorum recovery path may undo the interrupted probe.
+                            backend.gain.failed=True
+                            backend.gain.before.clear()
+                            backend.gain.after.clear()
+                            pause=(receipt,previous[1],holds,now,True,False,None,'wan_route_unavailable')
+                        else:
+                            backend.gain.reset()
+                            wan_pause=(receipt,previous[1],holds,now)
                         resync_times.append(now)
                     except IdentitySourceError as exc:
                         if config_wait is None or not config_lock_busy(exc):

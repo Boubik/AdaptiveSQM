@@ -1937,6 +1937,72 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(self.v.writes,[(0,205.)])
         self.assertIn('unconfirmed_increase',self.v.journal())
 
+    def test_pending_wan_loss_requires_same_epoch_and_two_fresh_polls(self):
+        from adaptive_sqm import RouteUnavailable,atomic_json
+        for scenario in ('down','up','quorum_first','source','marker','native','route',
+                         'counter','mismatch','timeout','stop'):
+            with self.subTest(scenario=scenario):
+                self.setUp()
+                v=self.v
+                direction=int(scenario=='up')
+                polls=[]
+                rollbacks=[]
+                route=v.reader.route
+                missing=False
+                def read():
+                    if missing:
+                        reason='probe_route_mismatch' if scenario=='mismatch' else 'wan_interface_missing'
+                        raise RouteUnavailable('fixture WAN unavailable',reason)
+                    return route()
+                def wait():
+                    nonlocal missing
+                    pending=v.backend.gain.probe is not None
+                    missing=pending and scenario!='quorum_first'
+                    load=(.5,.5) if v.now<16 or polls else ((195.,1.),(1.,39.))[direction]
+                    v.advance(load,(None,None,14.) if pending else (10.,12.,14.))
+                def paused():
+                    nonlocal missing
+                    self.assertTrue(self.clients[-1].closed)
+                    self.assertEqual(len(v.writes),1)
+                    self.assertIn('unconfirmed_increase',v.journal())
+                    polls.append(1)
+                    missing=len(polls) in (1,3) or scenario=='timeout'
+                    v.advance((.1,.1),(None,None,14.) if len(polls)==5 else (10.,12.,14.))
+                    if scenario=='source':
+                        v.source='e'*64
+                    elif scenario=='marker':
+                        row=v.journal()
+                        row.pop('unconfirmed_increase')
+                        atomic_json(v.path,row)
+                    elif scenario=='native':
+                        v.live=(v.live[0],(206.,40.),v.live[2])
+                    elif scenario=='route':
+                        v.route='d'*64
+                    elif scenario=='counter':
+                        v.counts=(0,0)
+                    elif scenario=='stop':
+                        self.stop=True
+                self.wait=wait
+                v.reader.route=read
+                def run():
+                    return self.run_cycle(count=40,resync_notice=lambda *_:None,quorum_wait=paused,
+                        wan_wait=lambda _:self.fail('settled rebind during gain'),
+                        recover_pending_quorum=True,pending_rollback_notice=rollbacks.append)
+                if scenario in ('down','up','quorum_first'):
+                    result=run()
+                    self.assertEqual((len(polls),len(rollbacks),result['gain_confirmations']),(7,1,0))
+                    self.assertEqual(len(v.writes),2)
+                    self.assertEqual(v.writes[-1],(direction,(200.,40.)[direction]))
+                    self.assertFalse(v.path.exists())
+                else:
+                    with self.assertRaises(ValueError):
+                        run()
+                    self.assertEqual(len(polls),0 if scenario=='mismatch' else
+                                     30 if scenario=='timeout' else 2 if scenario in ('route','counter') else 1)
+                    self.assertEqual(v.writes,[(0,205.)])
+                    self.assertTrue(v.path.exists())
+                    self.assertFalse(rollbacks)
+
     def test_wan_error_after_dispatch_does_not_pause_or_replay(self):
         from adaptive_sqm import RouteUnavailable
         original=self.worker

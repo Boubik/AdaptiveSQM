@@ -54,6 +54,9 @@ case "$mode" in
 esac
 /usr/local/bin/python3 -I -S -B rust/beta/lab.py "$gate" >&2''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_start() {', '''adaptive_sqm_start() {
+    if [ -e /var/db/adaptive_sqm/rc40-switch.json ] || [ -L /var/db/adaptive_sqm/rc40-switch.json ]; then
+        /usr/local/bin/python3 -I -S -B -c 'import sys; sys.path.insert(0,"/usr/local/opnsense/scripts/adaptive_sqm"); import management as m; m.require_complete_editor(m.STATE,m.RC,m.BETA_METADATA)' || return 1
+    fi
     if [ "$adaptive_sqm_configured_enable" != NO ] || [ "$adaptive_sqm_python" != /usr/local/bin/python3 ]; then
         echo 'Beta lab requires disabled autostart and fixed Python.' >&2; return 1
     fi
@@ -61,18 +64,23 @@ esac
         echo 'Beta lab refuses active legacy control.' >&2; return 1
     fi''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
-            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta lab '+revision[:12]+' (Rust in isolated mode)"')
+            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta 3 lab '+revision[:12]+' (Rust in isolated mode)"')
     replace(tree/'management.py', 'BETA_SERVICE = False', 'BETA_SERVICE = True')
     replace(tree/'management.py', 'BETA_REVISION = None', f'BETA_REVISION = "{revision}"')
     replace(tree/'overview.py', 'BETA_BUILD = None', f'BETA_BUILD = "{revision[:12]}"')
     views = Path('contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM')
     (tree/views/'settings.volt').write_bytes((tree/'rust/beta/settings.volt').read_bytes())
+    # Keep the Beta 2 manager's pinned templates untouched.
+    replace(tree/views/'settings.volt', 'Beta 2 · Isolated', 'Beta 3 lab · Isolated')
+    replace(tree/views/'settings.volt', 'clean && r.beta_editor!==false',
+            'clean && r.beta_editor===true && r.pending_edit===false')
+    replace(tree/views/'index.volt', 'AdaptiveSQM · Beta 2', 'AdaptiveSQM · Beta 3 lab')
     # The initial switch archive includes every original UI file except this view.
     original = subprocess.check_output(['git','show',
         'c98136405703e1143b73c82d2af09733ad257f20:'+str(views/'index.volt')],cwd=ROOT)
     (tree/'rust/beta/rc40-index.volt').write_bytes(original)
     (tree/'BETA.json').write_text(json.dumps(dict(schema=1, revision=revision,
-        target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
+        channel='Beta 3 lab', target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
     lines = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(tree).as_posix()
              for p in sorted(tree.rglob('*')) if p.is_file()]
     (tree/'BETA.SHA256').write_text('\n'.join(lines)+'\n')

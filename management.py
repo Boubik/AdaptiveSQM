@@ -598,6 +598,12 @@ def editor_context(state,rc,metadata):
     return data,meta,revision(raw+b'\0'+data)
 
 
+def require_complete_editor(state,rc,metadata):
+    _,meta,_=editor_context(state,rc,metadata)
+    if len(meta['editor']['accepted'])!=1:
+        raise ValueError('Interrupted Beta edit. Save settings again before starting.')
+
+
 def editor_commit(state,rc,metadata,current,new):
     """Hold management, supervisor and writer locks. Order both durable renames."""
     data,meta,_=current
@@ -787,7 +793,7 @@ def main():
                     result=stop(state)
                 else:
                     if BETA_SERVICE:
-                        editor_context(state,RC,BETA_METADATA)
+                        require_complete_editor(state,RC,BETA_METADATA)
                     if args.action=='restart': stop(state)
                     result=start(state)
             if args.action=='stop' and session and not recovery_pending(state):

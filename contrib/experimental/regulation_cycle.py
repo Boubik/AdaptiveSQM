@@ -128,7 +128,21 @@ class Cycle:
         Caller owns the writer and vendor leases. Never use this weaker
         observation to authorize a write or replace a worker.
         """
+        return self._pause_receipt(initial,pending_gain,local=False)
+
+    def pending_wan_receipt(self,initial):
+        """Local evidence only. Never sufficient for dispatch or a new worker."""
+        if self.backend.authorized is not None or self.backend.dispatch_check is not None:
+            raise ValueError('WAN pause during transaction')
+        return self._pause_receipt(initial,True,local=True)
+
+    def _pause_receipt(self,initial,pending_gain,*,local):
         p=self.policy
+        def check_state():
+            if not local:
+                self.collector.state(p.rates)
+            elif self.backend.reader.sources()!=self.backend.reader.source:
+                raise ValueError('WAN pause source changed')
         if (type(pending_gain) is not bool or self.closed or p.closed or p.pending is not None or
                 self.client.pending is not None or self.backend.prepared is not None or
                 (self.backend.gain.probe is not None)!=pending_gain or tuple(self.client.rates)!=p.rates):
@@ -146,7 +160,7 @@ class Cycle:
             marker=dict(direction=i,before=[v/1000 for v in intent.previous],
                         after=[v/1000 for v in intent.desired])
         self.backend.guard()
-        self.collector.state(p.rates)
+        check_state()
         live=self.backend.snapshot(p.rates)
         row=self.backend.journal(live)
         fields={'schema','route','identity','binding_token','initial','allowed','probe_targets'}
@@ -158,7 +172,7 @@ class Cycle:
                 row['initial']!=[v/1000 for v in initial] or
                 row['allowed']!=[list(live[1])]):
             raise ValueError('Quorum pause recovery state unresolved')
-        self.collector.state(p.rates)
+        check_state()
         self.backend.guard()
         if self.backend.ops.read_recovery(self.backend.path)!=row:
             raise ValueError('Quorum pause recovery journal changed')

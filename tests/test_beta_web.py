@@ -22,6 +22,13 @@ class BetaWeb(unittest.TestCase):
             for args in [('save','e30='),('restart',)]:
                 self.assertEqual(self.invoke(*args)['status'],'failed')
 
+    def test_interrupted_edit_blocks_start(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mg.sqm,'private_dir',return_value=Path(tmp)), \
+             patch.object(mg.sqm,'open_lock',side_effect=lambda path:path.open('wb')), \
+             patch.object(mg,'editor_context',return_value=(b'',{'editor':{'accepted':['old','new']}},'')), \
+             patch.object(mg,'start',side_effect=AssertionError):
+            self.assertIn('Interrupted Beta edit',self.invoke('start')['message'])
+
     def test_stop_never_promotes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mg.sqm,'private_dir',return_value=Path(tmp)), \
              patch.object(mg.sqm,'open_lock',side_effect=lambda path:path.open('wb')), \

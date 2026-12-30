@@ -63,9 +63,17 @@ def linux_session(uid, gid, count, rates, floors, caps, thresholds=THRESHOLDS,
             proc.wait(timeout=3)
 
 
-def interrupted_probe(uid, gid, tmp, direction):
+def interrupted_probe(uid, gid, tmp, direction, wan=False):
     v = Virtual(tmp)
     polls, rolled_back, clients = [], [], []
+    from adaptive_sqm import RouteUnavailable
+    route = v.reader.route
+    missing = False
+    def read_route():
+        if missing:
+            raise RouteUnavailable('fixture WAN unavailable', 'wan_no_ipv4')
+        return route()
+    v.reader.route = read_route
 
     @contextmanager
     def worker(rates, holds, budget):
@@ -75,6 +83,8 @@ def interrupted_probe(uid, gid, tmp, direction):
             yield pair
 
     def wait():
+        nonlocal missing
+        missing = wan and not polls and v.backend.gain.probe is not None
         if polls:
             v.advance((.1, .1))
             return
@@ -84,15 +94,18 @@ def interrupted_probe(uid, gid, tmp, direction):
     def pause():
         if not clients[-1].closed or len(v.writes) != 1 or 'unconfirmed_increase' not in v.journal():
             raise ValueError('unsafe quorum pause')
+        nonlocal missing
         polls.append(1)
-        v.advance((.1, .1), (None, None, 14.) if len(polls) <= 3 else (10., 12., 14.))
+        missing = wan and len(polls) in (1, 3)
+        lost = len(polls) == 5 if wan else len(polls) <= 3
+        v.advance((.1, .1), (None, None, 14.) if lost else (10., 12., 14.))
 
     result = lifecycle.session_lifecycle.run_rotating(
         v.policy, v.backend, v.collector, worker, count=40, stopping=lambda:False,
         wait=wait, publish=lambda row:None, progress=lambda:None, worker_budget=32,
-        rotate_at=20, resync_notice=lambda *args:None, quorum_wait=pause, recover_pending_quorum=True,
+        rotate_at=20, resync_notice=lambda *args:None, wan_wait=(lambda _: None) if wan else None, quorum_wait=pause, recover_pending_quorum=True,
         preserve_calibration=True, pending_rollback_notice=rolled_back.append)
-    ok = (result['restored'] and len(polls)==5 and len(rolled_back)==1 and
+    ok = (result['restored'] and len(polls)==(7 if wan else 5) and len(rolled_back)==1 and
           rolled_back[0].desired==RATES and len(v.writes)==2 and
           v.writes[0][0]==direction and v.writes[1]==(direction,RATES[direction]/1000)
           and all(c.closed for c in clients) and not v.path.exists())
@@ -154,14 +167,14 @@ def main():
     if NATIVE:
         report['kernel'] = kernel_check(uid, gid)
     for name in ('gain', 'rollback', 'decrease', 'budget', 'stop', 'fault', 'rotation',
-                 'replacement_fault', 'continuous_stop', 'loss_down', 'loss_up'):
+                 'replacement_fault', 'continuous_stop', 'loss_down', 'loss_up', 'wan_down', 'wan_up'):
         with tempfile.TemporaryDirectory(prefix='asqm-beta-') as tmp:
             if name in ('gain', 'rollback', 'decrease'):
                 with runtime.session(uid, gid, 48, list(RATES), list(FLOORS),
                                      list(CAPS), THRESHOLDS) as (client, alive):
                     result = trace(Virtual(tmp), client, alive, name)
-            elif name.startswith('loss_'):
-                result = interrupted_probe(uid, gid, tmp, int(name == 'loss_up'))
+            elif name.startswith(('loss_', 'wan_')):
+                result = interrupted_probe(uid, gid, tmp, int(name.endswith('_up')), name.startswith('wan_'))
             elif name in ('replacement_fault', 'continuous_stop'):
                 result = native_worker_rotation.scenario(uid, gid, name, tmp)
             elif name == 'rotation':
