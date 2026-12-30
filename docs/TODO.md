@@ -18,7 +18,7 @@ current code before reimplementing anything.
 - [x] [Compare expired route proofs and wake delays](beta8-lab-cs.md) on synthetic observations.
 - [x] Attribute CLI selection, elapsed time and grouped child CPU. Validate the Beta 7 status decoder.
 - [x] Pin the signed offline candidate and verify startup guards.
-- [ ] Prepare a stopped managed switch, backup and interruption recovery before live trials.
+- [x] Test the [managed 7 ↔ 8 switch](beta7-to-beta8-cs.md), backup and interruption recovery in disposable roots.
 - [ ] Measure hardware cadence, CPU by command, renewal frequency and WAN recovery.
 
 ### Beta 7 offline preparation

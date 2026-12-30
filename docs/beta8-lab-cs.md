@@ -42,7 +42,7 @@ Selftest ověří oba archivy, scénáře brokeru a ruční start. Vrací
 Test8 pod rootem na FreeBSD zahrnuje i worker s virtuální WAN a výměnu
 7 → 8 → 7 → 8 v dočasné složce. Vyžaduj závěrečné `smoke=true`.
 Žádný z těchto příkazů neaktivuje osmičku. Živý přechod vyžaduje samostatný
-postup se zálohou a ověřením obnovy při přerušení.
+[postup se zálohou a ověřením obnovy při přerušení](beta7-to-beta8-cs.md).
 
 ## Ověření tras při zápisu
 

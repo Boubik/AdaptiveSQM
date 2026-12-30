@@ -124,7 +124,18 @@ if __name__=='__main__':
     import manage
     from test_status import check as check_status
     check_status()
-    manage.main('selftest8')
+    with tempfile.TemporaryDirectory() as work:
+        tree=manage.load_eighth(Path(work),True)
+        manage.offline_eight(tree,'selftest8')
+        from package import stage_eight
+        index=Path(work)/'index.volt'
+        index.write_bytes(git(manage.EIGHTH_REV,VIEWS+'index.volt'))
+        stage_eight(index,git(manage.EIGHTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==(tree/VIEWS/'index.volt').read_bytes(),'Beta 8 view drift')
+        for path in ['adaptive_sqm.py','scripts/native_trial_report.py']+[
+                'contrib/experimental/'+name+'.py' for name in
+                ('native_light','supervised_runtime','isolated_telemetry')]:
+            require((tree/path).read_bytes()==git(manage.EIGHTH_REV,path),'Beta 8 core drift '+path)
     with tempfile.TemporaryDirectory() as work:
         tree=manage.load_seventh(Path(work),True)
         manage.offline_seven(tree,'selftest7')

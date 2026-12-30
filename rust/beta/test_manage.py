@@ -11,6 +11,7 @@ def idle():
 
 if __name__ == '__main__':
     kit, second, previous, web_tree, third = map(Path, sys.argv[1:6])
+    eighth = Path(sys.argv[11]) if len(sys.argv)>11 else None
     seventh = Path(sys.argv[10]) if len(sys.argv)>10 else None
     sixth = Path(sys.argv[9]) if len(sys.argv)>9 else None
     fifth = Path(sys.argv[8]) if len(sys.argv)>8 else None
@@ -64,6 +65,144 @@ if __name__ == '__main__':
             self.manager=manage.Manager(s,second,previous,web_tree,self.root,
                                         third=third,fourth=fourth,fifth=fifth)
             return self.manager.inspect()[2]
+
+        def prepare_eighth(self,web=True):
+            self.prepare_seventh(web)
+            self.switch('beta7')
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,
+                                        third=third,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth)
+            return self.manager.inspect()[2]
+
+        def test_eighth_roundtrip(self):
+            before=self.prepare_eighth()
+            anchor=s.u.existing(self.root/s.BACKUP)
+            preview=self.manager.preview(eighth=True)
+            self.assertEqual(preview['action'],'beta8')
+            self.assertEqual(preview['target'],manage.EIGHTH_REV)
+            self.assertFalse(set(preview['changed_files']) & {s.u.RC,s.LIGHT,s.WORKER})
+            manual=self.manager.backup(idle)
+            self.assertTrue(manual['verified'])
+            backup=self.switch('beta8')
+            self.assertNotEqual(manual['backup'],backup['backup'])
+            self.assertEqual(manage.backup_hash(Path(manual['backup'])),manual['sha256'])
+            self.assertEqual(manage.backup_hash(Path(backup['backup'])),backup['sha256'])
+            self.assertEqual(Path(backup['backup']).name,'beta7.tar.gz')
+            self.assertFalse(s.u.plan(self.root,eighth,True))
+            self.assertEqual(self.manager.status()['installed'],manage.EIGHTH_REV)
+            self.assertEqual(self.manager.preview(eighth=True)['action'],'back7')
+            # Exercise the actual dispatch after importing the frozen switch kit.
+            # The monitor must use the current decoder to see Beta 8 proof counters.
+            with patch.object(manage,'require_native'), patch.dict(sys.modules), patch.object(sys,'path',sys.path[:]):
+                import monitor
+                with patch.object(monitor,'editor_check') as check:
+                    manage.live('check8',self.manager)
+                    report,manager,revision=check.call_args.args
+                    self.assertIs(manager,self.manager)
+                    self.assertEqual(revision,manage.EIGHTH_REV)
+                    self.assertIn('proof_renewed',report.sqm.DETAIL_FIELDS)
+            self.assertEqual(self.switch('beta8',self.fail),{})
+            with self.assertRaises(ValueError):
+                self.switch('back6',self.fail)
+            with self.assertRaises(ValueError):
+                self.manager.change('rollback',idle,self.fail)
+            self.assertEqual(Path(self.switch('back7')['backup']).name,'beta8.tar.gz')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.switch('beta8')
+            with patch.object(self.manager,'editor',self.manager.eighth_editor):
+                self.assertEqual(self.edit('performance',browser=True)['status'],'ok')
+            saved=s.u.existing(self.root/s.u.RC)
+            self.switch('back7')
+            status=self.manager.status()
+            self.assertEqual((status['profile'],status['settings_generation']),('performance',2))
+            self.assertEqual(saved,s.u.existing(self.root/s.u.RC))
+            self.assertEqual(anchor,s.u.existing(self.root/s.BACKUP))
+
+        def test_eighth_headless(self):
+            before=self.prepare_eighth(False)
+            self.switch('beta8')
+            self.assertEqual(self.manager.status()['web'],'absent')
+            self.switch('back7')
+            self.assertEqual(before,self.manager.inspect()[2])
+
+        def test_eighth_cuts(self):
+            before=self.prepare_eighth()
+            save=s.u.save
+            for action in ('beta8','back7'):
+                for key in (s.MARKER,s.u.BUNDLE_MANIFEST,s.u.UI_MANIFEST,s.u.INSTALL_METADATA):
+                    with self.subTest(action=action,key=key):
+                        if action=='back7':
+                            self.switch('beta8')
+                        def cut(path,value):
+                            save(path,value)
+                            if path==self.root/key:
+                                raise test_switch.PowerLoss()
+                        with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                            self.switch(action)
+                        self.manager=manage.Manager(s,second,previous,web_tree,self.root,
+                                                    third=third,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth)
+                        for wrong in ('beta8','back6','beta7','beta2'):
+                            with self.assertRaises(ValueError):
+                                self.switch(wrong,self.fail)
+                        self.assertEqual(self.manager.preview(eighth=True)['recovery'],'back7')
+                        self.switch('back7',self.fail)
+                        self.assertEqual(before,self.manager.inspect()[2])
+                        self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_eighth_command_requires_stable_stopped_observation(self):
+            from contextlib import nullcontext
+            before=self.prepare_eighth()
+            manager=self.manager
+            stable=dict(ok=True,fingerprint='before')
+            changed=dict(ok=True,fingerprint='after')
+            with patch.object(manage,'require_native'), \
+                 patch.object(s.acceptance,'stopped_lease',side_effect=lambda:nullcontext(idle)) as lease, \
+                 patch.object(s.launch_identity,'authorized_identity',side_effect=lambda:nullcontext((1,1,idle))), \
+                 patch.object(s.u.sqm,'BINDING',object()), \
+                 patch.object(s.acceptance,'stopped_observation') as observe:
+                self.assertTrue(manage.live('plan8',manager)['read_only'])
+                lease.assert_not_called()
+                observe.side_effect=[stable,stable,changed,changed]
+                with self.assertRaisesRegex(ValueError,'Shaper changed during backup'):
+                    manage.live('beta8',manager)
+                self.assertEqual(before,manager.inspect()[2])
+                observe.side_effect=None
+                observe.return_value=stable
+                for action,revision in [('beta8',manage.EIGHTH_REV),('back7',manage.SEVENTH_REV)]:
+                    result=manage.live(action,manager)
+                    self.assertFalse(result['service_started'])
+                    self.assertEqual(result['installed'],revision)
+                    self.assertTrue(result['verified'])
+
+        def test_eighth_guard_failures(self):
+            before=self.prepare_eighth()
+            for key in ('var/run/adaptive_sqm.pid',s.STATE+'/recovery.json'):
+                path=self.root/key
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'1')
+                with self.assertRaises(ValueError):
+                    self.switch('beta8',self.fail)
+                path.unlink()
+            def mutate():
+                if list((self.root/'root').glob('ASQM-Beta7-*/beta7.tar.gz')):
+                    (self.root/'conf/config.xml').write_bytes(b'<opnsense><changed/></opnsense>')
+            with self.assertRaisesRegex(ValueError,'Configuration changed'):
+                self.switch('beta8',mutate)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_eighth_failed_backup_and_identity(self):
+            before=self.prepare_eighth()
+            def tamper():
+                for path in (self.root/'root').glob('ASQM-Beta7-*/beta7.tar.gz'):
+                    path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Backup changed'):
+                self.switch('beta8',tamper)
+            self.assertEqual(self.manager.inspect()[2],before)
+            verify=Mock(side_effect=[None,ValueError('identity changed')])
+            with self.assertRaisesRegex(ValueError,'identity changed'):
+                self.manager.transition('beta8',idle,idle,identity=verify)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
 
         def prepare_seventh(self,web=True):
             self.prepare_sixth(web)
@@ -731,13 +870,16 @@ if __name__ == '__main__':
         def test_seventh_abrupt_disconnect(self):
             self.disconnect(True,latest=True,six=True,seven=True)
 
-        def disconnect(self,new,latest=False,six=False,seven=False):
+        def test_eighth_abrupt_disconnect(self):
+            self.disconnect(True,latest=True,six=True,seven=True,eight=True)
+
+        def disconnect(self,new,latest=False,six=False,seven=False,eight=False):
             # Real process exit after a durable rename. No Python unwinding,
             # service calls or interaction with the caller's SSH terminal.
             import os
             import signal
-            before=self.prepare_seventh() if seven else self.prepare_sixth() if six else self.prepare_fifth() if latest else self.prepare_fourth() if new else self.prepare_editors()
-            forward,back=('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
+            before=self.prepare_eighth() if eight else self.prepare_seventh() if seven else self.prepare_sixth() if six else self.prepare_fifth() if latest else self.prepare_fourth() if new else self.prepare_editors()
+            forward,back=('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
             pid=os.fork()
             if pid==0:
                 try:
@@ -754,8 +896,8 @@ if __name__ == '__main__':
             _,status=os.waitpid(pid,0)
             self.assertTrue(os.WIFSIGNALED(status))
             self.assertEqual(os.WTERMSIG(status),signal.SIGHUP)
-            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth if new else None,fifth=fifth if latest else None,sixth=sixth if six else None,seventh=seventh if seven else None)
-            self.assertEqual(self.manager.preview(fourth=new and not latest,fifth=latest and not six,sixth=six and not seven,seventh=seven)['recovery'],back)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth if new else None,fifth=fifth if latest else None,sixth=sixth if six else None,seventh=seventh if seven else None,eighth=eighth if eight else None)
+            self.assertEqual(self.manager.preview(fourth=new and not latest,fifth=latest and not six,sixth=six and not seven,seventh=seven and not eight,eighth=eight)['recovery'],back)
             self.switch(back,self.fail)
             self.assertEqual(before,self.manager.inspect()[2])
             self.assertFalse((self.root/s.MARKER).exists())
@@ -775,8 +917,13 @@ if __name__ == '__main__':
         def test_seventh_tamper_after_cut(self):
             self.tamper_after_cut(True,latest=True,six=True,seven=True)
 
-        def tamper_after_cut(self,new,latest=False,six=False,seven=False):
-            if seven:
+        def test_eighth_tamper_after_cut(self):
+            self.tamper_after_cut(True,latest=True,six=True,seven=True,eight=True)
+
+        def tamper_after_cut(self,new,latest=False,six=False,seven=False,eight=False):
+            if eight:
+                self.prepare_eighth()
+            elif seven:
                 self.prepare_seventh()
             elif six:
                 self.prepare_sixth()
@@ -786,7 +933,7 @@ if __name__ == '__main__':
                 self.prepare_fourth()
             else:
                 self.prepare_editors()
-            forward,back=('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
+            forward,back=('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
             save=s.u.save
             def cut(path,value):
                 save(path,value)
@@ -1253,6 +1400,9 @@ if __name__ == '__main__':
 
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_switch)
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Updates))
+    if sys.argv[6] in ('selftest8','test8'):
+        suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
+                                 if k.startswith('test_eighth_'))
     if sys.argv[6] in ('selftest7','test7'):
         suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
                                  if k.startswith('test_seventh_'))

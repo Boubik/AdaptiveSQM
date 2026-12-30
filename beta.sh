@@ -23,7 +23,7 @@ case "${1-help}" in
         echo 'Offline: selftest | selftest3 (editor switches) | test or test3 (FreeBSD)'
         echo 'Inspect: plan3 (preview) | status | verify | monitor (60 s) | report | watch (1 h)'
         echo 'Read-only running editor: check2 | check3 (wait for ready, then measure one minute)'
-        echo 'Stopped only: backup (Beta 1, 2 Editor, 3, 4, 5 or 6) | migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
+        echo 'Stopped only: backup (Beta 1, 2 Editor, 3, 4, 5, 6, 7 or 8) | migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
         echo 'Stopped lab only: beta3 (Beta 2 Editor to 3) | beta2 (return to Beta 2 Editor or recover interrupted switch)'
         echo 'Beta 4 lab offline: selftest4 | test4 (FreeBSD) | timing4 (FreeBSD virtual worker launches)'
         echo 'Read-only: plan4 (3/4 switch preview) | check4 (running Beta 4)'
@@ -37,7 +37,9 @@ case "${1-help}" in
         echo "Beta 7 lab: selftest7 (6/7 switches) | test7 (also FreeBSD smoke and staged round trip)"
         echo "Read-only: plan7 (6/7 switch preview) | check7 (running Beta 7)"
         echo "Stopped lab only: beta7 (6 to 7) | back6 (7 to 6 or interrupted 6/7 recovery). Both back up before a new switch."
-        echo "Beta 8 offline only: selftest8 (signed simulation) | test8 (FreeBSD smoke and staged round trip)"
+        echo "Beta 8 lab: selftest8 (7/8 switches) | test8 (FreeBSD smoke and staged round trip)"
+        echo "Read-only: plan8 (7/8 switch preview) | check8 (running Beta 8)"
+        echo "Stopped lab only: beta8 (7 to 8) | back7 (8 to 7 or interrupted 7/8 recovery). Both back up before a new switch."
         exit 0 ;;
 esac
 umask 077
