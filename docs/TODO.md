@@ -64,7 +64,11 @@ checks can remain pending while offline Alpha development proceeds.
 - [x] [Beta 2 Web](beta-checkout-cs.md) candidate 37fff80. Exercise the
   packaged session panel, explicit service controls and stopped rollback
   with `node tests/test_dashboard.js`, `python3 -B rust/beta/verify_web.py`
-  and `sh beta.sh selftest`. Keep settings locked for the migrated trial.
+  and `sh beta.sh selftest`. This earlier build has read-only settings.
+- [x] Beta 2 Editor 95bf6df validates proposed WAN and bandwidth settings,
+  handles stale requests and interrupted saves, and restores original RC40
+  bytes after multiple edits under a disposable root. Production configuration
+  and live OPNsense behavior remain unverified.
 - [ ] Verify Volt rendering, configd responses, separate roles and the
   matching service revision in a maintenance window on OPNsense.
 

@@ -25,7 +25,7 @@ def read(name, digest, prefix):
 
 def verify():
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
-    web = read('Beta2-web.tar.gz',SECOND,'AdaptiveSQM-Beta/')
+    web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     paths = set(subprocess.check_output(['git','ls-tree','-r','--name-only',RC40,BASE],
                                        cwd=ROOT,text=True).splitlines())
     for source in (first,web):
@@ -38,7 +38,8 @@ def verify():
         if path not in (VIEWS+'index.volt',VIEWS+'settings.volt'):
             require(original==web[path],'Requires separate activation review '+path)
     require(web['management.py']==git(REV,'management.py').replace(
-        b'BETA_SERVICE = False',b'BETA_SERVICE = True'),'Management bridge mismatch')
+        b'BETA_SERVICE = False',b'BETA_SERVICE = True').replace(
+        b'BETA_REVISION = None',f'BETA_REVISION = "{REV}"'.encode()),'Management bridge mismatch')
     require(web['overview.py']==git(REV,'overview.py').replace(
         b'BETA_BUILD = None',f'BETA_BUILD = "{REV[:12]}"'.encode()),'Build marker mismatch')
     print(f'Verified {len(paths)} UI files in both directions and both Python entry points')

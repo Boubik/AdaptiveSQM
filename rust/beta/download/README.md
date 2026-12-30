@@ -15,6 +15,7 @@ The fresh lab installer intentionally refuses in-place replacement.
 For a migrated installation use [beta.sh](../../../docs/beta-checkout-cs.md).
 Beta2.tar.gz is the earlier ff89168 build.
 
-Beta2-web.tar.gz (37fff80) is the current managed candidate. Keep both
+Beta2-web.tar.gz (37fff80) is the earlier read-only web build.
+Beta2-editor.tar.gz (95bf6df) is the current managed candidate. Keep all
 older archives for identification and rollback. Use the manager to apply
 the update in a maintenance window. Never unpack it onto the live tree.

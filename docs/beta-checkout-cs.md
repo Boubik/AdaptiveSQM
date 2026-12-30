@@ -58,12 +58,12 @@ Správce nepotřebuje staré pracovní složky. Ponech nezávislou zálohu
 /var/db/adaptive_sqm/rc40-switch.json, vazby ani účty.
 Příznak rc40_backup_verified potvrzuje záznam migrace, ne externí zálohu.
 
-## Beta 2 Web
+## Beta 2 Editor
 
 Dokud běží původní Beta 1, ponech službu i web beze změn. Po aktualizaci
 pracovní kopie spustí `sh beta.sh status` také kontrolu webových souborů.
 U instalace s webem RC40 očekávej před instalací `web=RC40` a kandidáta
-`37fff80ab94ca616124908b5b12178a69a655809`. Údaj `web=absent` označuje
+`95bf6df2bd5d2733a94ae4534889a48b333dd865`. Údaj `web=absent` označuje
 instalaci bez webu. Ta zůstane bez webu. Neúplný web, změněné soubory,
 cizí manifest nebo nedokončená aktivace výměnu zablokují. Zachovej
 původní zálohu. Chybu neobcházej mazáním souborů.
@@ -85,12 +85,49 @@ V nabídce Services → AdaptiveSQM po instalaci zkontroluj následující.
 - **Settings** zobrazuje konfiguraci a umožňuje ruční Start a Stop
   přes stávající chráněné API. Start může měnit rychlosti. Stop ukončí
   měření bez uložení rychlostí do config.xml. Při nejasném výsledku
-  nejdřív ověř stav přes SSH. Uložení nastavení a Restart jsou v této
-  sestavě zakázané i na serveru kvůli návratu na RC40.
+  nejdřív ověř stav přes SSH. Pro úpravy používej jen verzi s údajem
+  `web=Editor`. Původní web RC40 během pokusu používej jen ke čtení.
 - **Diagnostics** a **Log File** nadále používají samostatná oprávnění.
   Ověř v izolovaném testu účet pouze pro Overview, účet pro správu a
   zamítnutí změn s globálním oprávněním pouze pro čtení. Přes web
   neprováděj výměnu verze ani obnovu žurnálu.
+
+## Úpravy v Services → AdaptiveSQM → Settings
+
+Editor umožňuje vybrat jeden ze čtyř profilů, změnit WAN a tři různé
+cíle IPv4 a nastavit minimum i maximum pro každý směr v Mbit/s.
+Prázdné pole rozhraní nebo rychlosti znamená automatickou volbu.
+Desetinnou čárku formulář převede na tečku. Ruční hodnoty mají rozsah
+0,001 až 2 000 Mbit/s a nejvýše tři desetinná místa. Interval musí
+obsahovat výchozí rychlost příslušného shaperu v OPNsense. Při změně WAN
+se znovu ověří trasy a přiřazení ke stávajícím UUID. Editor nevytváří
+nové vazby. Izolovaný režim vyžaduje aktivní řízení a sekundové měření.
+Autostart zůstává během testu vypnutý.
+
+1. Před úpravou zkontroluj stav a měj připravenou konzoli. Tlačítko
+   **Discard changes** vrátí hodnoty načtené ve formuláři.
+2. U zastavené služby **Save** uloží hodnoty bez spuštění. Za běhu
+   **Save and restart** po potvrzení ukončí aktuální relaci. Kontrola
+   proběhne před zastavením a znovu po něm. Změny se zapisují pod zámky
+   správy, dohledu a zápisů. Při neúspěšném startu zůstanou nové hodnoty
+   uložené. Ověř stav před dalším pokusem.
+3. Po startu počkej na kalibraci a ověř `service adaptive_sqm onehealth`
+   a `sh beta.sh monitor`. Otevřený starý formulář nemůže přepsat novější
+   uložení. Při konfliktu obnov stránku a hodnoty zkontroluj.
+
+Editor ukládá změny do rc souboru Bety. Původní soukromá záloha RC40
+zůstává nedotčená. Záznam v installed.json uchovává otisk zálohy, číslo
+revize a otisk schváleného souboru. Příkaz `sh beta.sh status` uvádí
+profil a číslo revize `settings_generation`. Při přerušeném zápisu může dočasně
+obsahovat původní i nový otisk. Pokud `sh beta.sh status` hlásí
+`settings_pending=true`, nejprve ověř skutečný stav a načtené hodnoty.
+Potvrď je opětovným uložením u zastavené služby, případně proveď návrat
+podle postupu níže. Ruční úprava mimo editor, poškozená záloha nebo změna
+identity vyžadují kontrolu přes SSH. Nikdy nepřepisuj otisky ručně.
+
+Po návratu na RC40 se obnoví původní konfigurační soubor včetně jeho
+oprávnění. Úpravy z Bety se do RC40 nepřenesou. Editor nemění config.xml.
+Historie i naučené hodnoty zůstávají na místě.
 
 ## Později v servisním okně
 
@@ -110,7 +147,7 @@ Vyber právě jednu operaci.
 
 | Příkaz | Výsledek |
 | --- | --- |
-| `sh beta.sh apply` | Beta 1 eba5b07 nebo Beta 2 ff89168 → Beta 2 Web 37fff80, zachová nastavení a ověřenou rychlou politiku |
+| `sh beta.sh apply` | Beta 1 eba5b07, Beta 2 ff89168 nebo Beta 2 Web 37fff80 → Beta 2 Editor 95bf6df, zachová nastavení a ověřenou rychlou politiku |
 | `sh beta.sh rollback` | Beta 1 i 2 → RC40 c981364 včetně původního autostartu a volby měření |
 | `sh beta.sh migrate` | Znovu z odpovídající RC40 na Betu 1, vypne autostart |
 

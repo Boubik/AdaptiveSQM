@@ -10,7 +10,7 @@ def idle():
 
 
 if __name__ == '__main__':
-    kit, second, previous = map(Path, sys.argv[1:])
+    kit, second, previous, web_tree = map(Path, sys.argv[1:])
     sys.path[:0] = [str(kit), str(Path(__file__).resolve().parent)]
     import manage
     import test_switch
@@ -23,7 +23,7 @@ if __name__ == '__main__':
             self.addCleanup(self.fixture.doCleanups)
             self.fixture.setUp()
             self.root = self.fixture.root
-            self.manager = manage.Manager(s, second, previous, self.root)
+            self.manager = manage.Manager(s, second, previous, web_tree, self.root)
             if self._testMethodName != 'test_active_fast_policy':
                 self.fixture.apply()
 
@@ -52,13 +52,13 @@ if __name__ == '__main__':
         def test_web_roundtrip_and_previous_upgrade(self):
             self.web()
             self.assertEqual(self.manager.status()['web'],'RC40')
-            _,_,now,_,_,prior,_ = self.manager.inspect()
+            _,_,now,_,_,prior,_,_ = self.manager.inspect()
             for k,v in prior.items():
                 if now[k]!=v:
                     s.u.save(self.root/k,v)
             self.assertEqual(self.manager.status()['installed'],manage.PREVIOUS_REV)
             self.apply()
-            self.assertEqual(self.manager.status()['web'],'Beta 2')
+            self.assertEqual(self.manager.status()['web'],'Editor')
             s.match(self.root,self.manager.web)
             self.assertFalse(s.u.plan(self.root,second,True))
             self.rollback()
@@ -106,6 +106,143 @@ if __name__ == '__main__':
                 self.apply()
             self.assertEqual(self.manager.status()['installed'],s.REV)
             s.match(self.root,self.manager.original_ui)
+
+        def context(self):
+            return self.manager.editor.editor_context(self.root/s.STATE,self.root/s.u.RC,
+                                                      self.root/s.u.INSTALL_METADATA)
+
+        def edit(self, profile, *, active=False, revision=None, fail_start=False):
+            m=self.manager.editor
+            data,_,token=self.context()
+            values=dict(m.settings(data),profile=profile,interface='pppoe0',
+                        min_up='5.125',max_down='300',probe_targets='9.9.9.9,8.8.8.8,1.1.1.1')
+            payload=dict(operation='beta_apply' if active else 'beta_save',
+                         settings=values,revision=revision or token)
+            # Replace only native observation and service controls. Use real locks
+            # and the packaged editor against the disposable filesystem.
+            with patch.object(m,'running',side_effect=[active,False,False]), \
+                 patch.object(m,'editor_scope',return_value=((185900,37100),'pppoe0')), \
+                 patch.object(m.sqm,'WRITER_LOCK',self.root/'var/run/trial.lock'), \
+                 patch.object(m,'stop') as stop,patch.object(m,'start',side_effect=RuntimeError() if fail_start else None) as start:
+                try:
+                    result=m.beta_edit(payload,self.root/s.STATE,self.root/s.u.RC,self.root/s.u.INSTALL_METADATA)
+                except ValueError:
+                    stop.assert_not_called()
+                    start.assert_not_called()
+                    raise
+                self.assertEqual(stop.call_count,int(active))
+                self.assertEqual(start.call_count,int(active and (fail_start or result['status']=='ok')))
+                return result
+
+        def test_multiple_saves_stale_page_and_rollback(self):
+            self.web()
+            # Simulate the former read-only Beta 2 Web before updating.
+            _,_,now,_,_,_,web,_=self.manager.inspect()
+            for k,v in web.items():
+                if now[k]!=v:
+                    s.u.save(self.root/k,v)
+            self.assertEqual(self.manager.status()['installed'],manage.WEB_REV)
+            self.apply()
+            original=s.u.existing(self.root/s.BACKUP)
+            token=self.context()[2]
+            self.assertEqual(self.edit('throughput')['status'],'ok')
+            with self.assertRaisesRegex(ValueError,'changed'):
+                self.edit('balanced',revision=token,active=True)
+            self.assertEqual(self.edit('performance',active=True)['status'],'ok')
+            self.assertEqual(self.edit('balanced',active=True,fail_start=True)['status'],'failed')
+            self.assertEqual(self.manager.editor.settings(self.context()[0])['profile'],'balanced')
+            status=self.manager.status()
+            self.assertFalse(status['settings_pending'])
+            self.assertEqual(status['settings_generation'],3)
+            self.assertEqual(status['profile'],'balanced')
+            self.assertEqual(original,s.u.existing(self.root/s.BACKUP))
+            self.rollback()
+            s.match(self.root,self.manager.original_ui)
+
+        def test_editor_pending_before_and_after_rc(self):
+            self.apply()
+            m=self.manager.editor
+            original=self.context()[0]
+            replace=m.os.replace
+            def cut(path,dest):
+                if dest==self.root/s.u.RC:
+                    raise test_switch.PowerLoss()
+                replace(path,dest)
+            with patch.object(m.os,'replace',cut),self.assertRaises(test_switch.PowerLoss):
+                self.edit('low-latency')
+            self.assertTrue(self.manager.status()['settings_pending'])
+            self.assertEqual(self.context()[0],original)
+            def cut_after(path,dest):
+                replace(path,dest)
+                if dest==self.root/s.u.RC:
+                    raise test_switch.PowerLoss()
+            with patch.object(m.os,'replace',cut_after),self.assertRaises(test_switch.PowerLoss):
+                self.edit('performance')
+            self.assertEqual(m.settings(self.context()[0])['profile'],'performance')
+            self.assertTrue(self.manager.status()['settings_pending'])
+            self.rollback()
+
+        def test_editor_restore_interrupted_after_rc(self):
+            self.apply()
+            self.edit('throughput')
+            save=s.u.save
+            def cut(path,value):
+                save(path,value)
+                if path==self.root/s.u.RC:
+                    raise test_switch.PowerLoss()
+            with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                self.rollback()
+            self.rollback()
+
+        def test_configd_get_save_and_replay(self):
+            import base64
+            import io
+            import json
+            from types import SimpleNamespace
+            self.web()
+            self.apply()
+            m=self.manager.editor
+            rc=self.root/s.u.RC
+            metadata=self.root/s.u.INSTALL_METADATA
+            def invoke(*args):
+                out=io.StringIO()
+                with patch.object(m.sys,'argv',['management.py',*args]),patch.object(m.sys,'stdout',out):
+                    m.main()
+                return json.loads(out.getvalue())
+            # The test process remains unprivileged. Redirect all installed paths
+            # before simulating a configd call with the original base64 transport.
+            with patch.object(m,'os',SimpleNamespace(geteuid=lambda:0,path=m.os.path,
+                                                     **{k:getattr(m.os,k) for k in ('open','close','fdopen','fstat',
+                                                        'fsync','replace','fchmod','O_RDONLY','O_NOFOLLOW','O_NONBLOCK')})), \
+                 patch.object(m,'STATE',self.root/s.STATE),patch.object(m,'RC',rc), \
+                 patch.object(m,'BETA_METADATA',metadata),patch.object(m,'running',return_value=False), \
+                 patch.object(m.sqm,'WRITER_LOCK',self.root/'var/run/trial.lock'), \
+                 patch.object(m,'editor_scope',return_value=((185900,37100),'fixture')), \
+                 patch.object(m,'read_rc',side_effect=lambda path=rc:s.u.existing(path)[0]), \
+                 patch.object(m,'recovery_offer',return_value=None), \
+                 patch.object(m.beta_edit,'__defaults__',(rc,metadata)):
+                row=invoke('get')
+                self.assertTrue(row['beta_editor'])
+                request=dict(operation='beta_save',revision=row['revision'],
+                             settings=dict(row['settings'],profile='throughput'))
+                raw=base64.b64encode(json.dumps(request).encode()).decode()
+                self.assertEqual(invoke('save',raw)['status'],'ok')
+                self.assertEqual(invoke('save',raw)['status'],'failed')
+                self.assertEqual(invoke('get')['settings']['profile'],'throughput')
+            self.rollback()
+
+        def test_editor_manual_drift(self):
+            self.apply()
+            self.edit('performance')
+            path=self.root/s.u.RC
+            raw=path.read_bytes()
+            path.write_bytes(raw.replace(b'performance',b'balanced'))
+            with self.assertRaises(ValueError):
+                self.rollback()
+            path.write_bytes(raw)
+            (self.root/s.PINS[0]).write_bytes(b'drift')
+            with self.assertRaises(ValueError):
+                self.edit('balanced')
 
         def test_live_and_pending_refused(self):
             for name in ('var/run/adaptive_sqm.pid',s.MARKER,s.STATE+'/recovery.json'):

@@ -1,5 +1,6 @@
 """Private, ephemeral checkout of immutable kits. Never control the daemon."""
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -15,8 +16,10 @@ ROOT = HERE.parents[1]
 KIT = 'd3d4738ccdf7e092c1e83c23dd0d35a2c2c888232b360f8be9d237a99bfdd77b'
 PREVIOUS = '8e7b68eb10ac6c7cb7c23fdf8e55a036e75e84f76103e3aa093a6b6f67e214af'
 PREVIOUS_REV = 'ff89168eaa17c132df93a2245480cc78e49ba2bc'
-SECOND = 'b99a6b700e8b9fc8b3d7e66f73c674abb130bea4d2a5300ad6b54049dcdc0b91'
-REV = '37fff80ab94ca616124908b5b12178a69a655809'
+WEB = 'b99a6b700e8b9fc8b3d7e66f73c674abb130bea4d2a5300ad6b54049dcdc0b91'
+WEB_REV = '37fff80ab94ca616124908b5b12178a69a655809'
+SECOND = '1e44b878e332ddff875c15c9498317897007bb43031bdf089589a97913528b64'
+REV = '95bf6df2bd5d2733a94ae4534889a48b333dd865'
 PYTHON = [sys.executable, '-I', '-S', '-B']
 
 
@@ -61,11 +64,20 @@ def web_plan(s, tree, original=False):
 
 
 class Manager:
-    def __init__(self, kit, second, previous, root=Path('/')):
+    def __init__(self, kit, second, previous, web_tree, root=Path('/')):
         self.s = kit
         self.root = root
         self.tree = second
         self.previous = previous
+        self.web_tree = web_tree
+        self.web_core = kit.u.candidate_core(web_tree)
+        self.web_views = web_plan(kit,web_tree)
+        require(json.loads((web_tree/'BETA.json').read_bytes())['revision'] == WEB_REV,
+                'Wrong web build')
+        spec = importlib.util.spec_from_file_location('beta_editor',second/'management.py')
+        self.editor = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.editor)
+        require(self.editor.BETA_SERVICE and self.editor.BETA_REVISION == REV,'Wrong editor')
         self.prior = kit.u.candidate_core(previous)
         self.second = kit.u.candidate_core(second)
         self.original_ui = web_plan(kit,second,True)
@@ -102,37 +114,67 @@ class Manager:
             result[s.u.INSTALL_METADATA] = (json.dumps(meta,sort_keys=True).encode()+b'\n',0o600)
             return result
         prior = candidate(self.prior,PREVIOUS_REV)
+        previous_web = candidate(self.web_core,WEB_REV)
         second = candidate(self.second,REV)
         if with_web:
+            previous_web.update(self.web_views)
             second.update(self.web)
         pending = s.u.existing(root/s.MARKER)
         require(pending in (None, s.marker(row)), 'Unrelated upgrade transaction')
-        for key, value in now.items():
-            require(value in (old[key], first[key], prior[key], second[key]), 'Unexpected drift: '+key)
+        rc, key = s.u.RC, s.u.INSTALL_METADATA
+        meta = json.loads(second[key][0])
+        anchor = s.sha(s.backup_value(row)[0])
+        edit = dict(backup=anchor,generation=0,accepted=[s.sha(first[rc][0])])
+        if now[key] and now[key] not in (old[key],first[key],prior[key],previous_web[key]):
+            require(len(now[key][0])<=4096,'Invalid editor metadata')
+            edit = json.loads(now[key][0])['editor']
+            require(isinstance(edit,dict) and set(edit)=={'backup','generation','accepted'}
+                    and edit['backup']==anchor and type(edit['generation']) is int
+                    and 0<=edit['generation']<2**53 and type(edit['accepted']) is list
+                    and len(edit['accepted']) in (1,2) and all(
+                        type(v) is str and len(v)==64 and all(c in '0123456789abcdef' for c in v)
+                        for v in edit['accepted']), 'Invalid editor receipt')
+            # During rollback the original RC may have been restored just before
+            # power loss. Only the exact original bytes and our receipt allow this.
+            if pending is None or now[rc]!=old[rc]:
+                data,_,_ = self.editor.editor_context(root/s.STATE,root/rc,root/key)
+                rendered = self.editor.render(first[rc][0],self.editor.settings(data),stable=True)
+                require(data in (first[rc][0],rendered),'Unexpected RC changes')
+                second[rc] = (data,first[rc][1])
+        second[key] = (self.editor.editor_bytes(dict(meta,editor=edit)),0o600)
+        choices = (old,first,prior,previous_web,second)
+        for name, value in now.items():
+            require(any(value==plan[name] for plan in choices),'Unexpected drift: '+name)
         if pending is None:
-            require(now in (old, first, prior, second), 'Mixed installation without receipt')
-        return row, pending, now, old, first, prior, second
+            require(now in choices, 'Mixed installation without receipt')
+        return row, pending, now, old, first, prior, previous_web, second
 
     def status(self):
         s = self.s
-        _, pending, now, old, first, prior, _ = self.inspect()
+        _, pending, now, old, first, prior, previous_web, _ = self.inspect()
         require(pending is None, 'Interrupted switch. Review stopped rollback.')
-        rev = s.RC40 if now == old else s.REV if now == first else PREVIOUS_REV if now == prior else REV
+        builds = ((old,s.RC40,'RC40'), (first,s.REV,'Beta 1'), (prior,PREVIOUS_REV,'Beta 2'),
+                  (previous_web,WEB_REV,'Beta 2 Web'))
+        rev, channel = next(((rev, label) for plan,rev,label in builds if now==plan),
+                            (REV,'Beta 2 Editor'))
         if rev != s.RC40:
             s.entry.pinned_sources(self.root/s.u.BASE, os.geteuid())
-        return dict(installed=rev, channel={s.RC40:'RC40',s.REV:'Beta 1',PREVIOUS_REV:'Beta 2',REV:'Beta 2 Web'}[rev],
-                    web=('Beta 2' if rev==REV else 'RC40') if s.u.UI_MANIFEST in now else 'absent',
-                    candidate=REV, rc40_backup_verified=True,
-                    autostart=s.mg.service_settings(now[s.u.RC][0])['enable'])
+        web = {REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
+        cfg = s.mg.service_settings(now[s.u.RC][0])
+        edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev==REV else None
+        return dict(installed=rev, channel=channel, web=web, profile=cfg['profile'],
+                    settings_pending=bool(edit and len(edit['accepted'])==2),
+                    settings_generation=edit['generation'] if edit else None,
+                    candidate=REV, rc40_backup_verified=True, autostart=cfg['enable'])
 
     def change(self, action, lease, proof):
         s, root = self.s, self.root
-        row, pending, now, old, first, prior, second = self.inspect()
+        row, pending, now, old, first, prior, previous_web, second = self.inspect()
         s.guard(root, lease, pending)
         if action == 'rollback':
             target = old
         else:
-            require(action == 'apply' and pending is None and now in (first,prior,second),
+            require(action == 'apply' and pending is None and now in (first,prior,previous_web,second),
                     'Expected a complete migrated Beta')
             target = second
         if pending is None and now == target:
@@ -146,6 +188,8 @@ class Manager:
         s.plans(root, row)
         if pending is None:
             s.u.save(root/s.MARKER, s.marker(row))
+        # The editor receipt must outlive the edited RC during rollback.
+        now[s.u.INSTALL_METADATA] = now.pop(s.u.INSTALL_METADATA)
         try:
             s.replace(root, now, target, lease, row)
         except Exception:
@@ -190,7 +234,7 @@ def live(action, manager):
         return dict(info, ready=health.get('ready'), phase=health.get('phase'), read_only=True)
     require(rev != s.RC40, 'Requires installed Beta')
     if action == 'fast':
-        tree = {REV:manager.tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
+        tree = {REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
         script = tree/'scripts/native_light_policy.py'
         subprocess.run([*PYTHON, '-c',
                         'import runpy,sys; sys.argv.pop(0); sys.path.insert(0,"scripts"); '
@@ -214,15 +258,17 @@ def main(action):
         kit = unpack(work, 'ASQM-switch.tar.gz', KIT, 'ASQM-switch')
         (work/'prior').mkdir(mode=0o700)
         previous = unpack(work/'prior', 'Beta2.tar.gz', PREVIOUS, 'AdaptiveSQM-Beta')
-        second = unpack(work, 'Beta2-web.tar.gz', SECOND, 'AdaptiveSQM-Beta')
+        (work/'web').mkdir(mode=0o700)
+        web_tree = unpack(work/'web','Beta2-web.tar.gz', WEB, 'AdaptiveSQM-Beta')
+        second = unpack(work, 'Beta2-editor.tar.gz', SECOND, 'AdaptiveSQM-Beta')
         if action in ('test','selftest'):
-            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous],check=True)
+            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous, web_tree],check=True)
             if action == 'test':
                 subprocess.run(['/bin/sh',second/'rust/beta/smoke.sh'],check=True)
             return dict(offline=True)
         sys.path.insert(0,str(kit))
         import switch
-        return live(action, Manager(switch, second, previous))
+        return live(action, Manager(switch, second, previous, web_tree))
 
 
 if __name__ == '__main__':
