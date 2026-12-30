@@ -145,3 +145,8 @@ selects legacy semantics only for optional gates, gain and ceilings. Null
 RTT or hints mean unavailable. Zero is a measurement. Expected arrays follow
 `snapshot` field order, using Python internal units (Mbit/s) inside policy
 objects. Both raw and pending decisions use integer kbit/s.
+- A2 after 77225db. Python baseline 1774 tests, one root-only skip.
+  Rust rounding and granularity unit test passed. Policy remains private
+  until wired to the bounded A3 session. Serde derives strict input records
+  and serde_json provides round-trip float parsing and result serialization.
+  The executable dependency graph is pinned in Cargo.lock.
