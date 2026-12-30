@@ -4,7 +4,7 @@ import io
 import subprocess
 import tarfile
 
-from manage import HERE, ROOT, KIT, SECOND, REV, require
+from manage import HERE, ROOT, KIT, SECOND, REV, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -30,6 +30,10 @@ def verify():
                                        cwd=ROOT,text=True).splitlines())
     for source in (first,web):
         require(paths=={p for p in source if p.startswith(BASE)},'Changed web inventory')
+    require({BASE+k for k in PLUGIN}=={VIEWS+'index.volt',VIEWS+'settings.volt'},
+            'Unexpected plugin inventory')
+    for key,(path,digest) in PLUGIN.items():
+        require(hashlib.sha256(path.read_bytes()).hexdigest()==digest,'Plugin mismatch '+key)
     for path in paths:
         original = web['rust/beta/rc40-index.volt'] if path==VIEWS+'index.volt' else first[path]
         require(original==git(RC40,path),'Rollback mismatch '+path)

@@ -1,68 +1,141 @@
 <style>
-#asqm-trial {padding:16px; max-width:1100px}
-#asqm-trial .trial-bar {display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px}
-#asqm-trial .trial-bar strong {margin-right:auto; font-size:17px}
-#asqm-trial .trial-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:16px}
-#asqm-trial section {border:1px solid rgba(128,128,128,.35); border-radius:5px; padding:16px}
-#asqm-trial h4 {margin-top:0}
-#asqm-trial section, #asqm-trial .trial-pair > div {min-width:0}
-#asqm-trial .trial-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px}
-#asqm-trial label {display:block; font-weight:600; margin:12px 0 5px}
-#asqm-trial .form-control {width:100%; min-width:0; height:36px; border-radius:4px; padding:6px 9px}
-#asqm-trial section p {margin:14px 0 0}
-#asqm-trial-change {margin-right:auto; overflow-wrap:anywhere}
-#asqm-trial-result:not(:empty) {padding:10px; border-left:3px solid #27877e; background:rgba(39,135,126,.08)}
-@media(max-width:520px){#asqm-trial {padding:10px} #asqm-trial .form-control {font-size:16px} #asqm-trial-change {width:100%}}
-#asqm-trial .trial-note {margin:16px 0; line-height:1.55}
+#asqm-trial .table {width:100%; table-layout:fixed; margin-bottom:0}
+#asqm-trial .field-col {width:27%}
+#asqm-trial td {vertical-align:middle; white-space:normal; overflow-wrap:anywhere}
+#asqm-trial thead th {font-size:16px; padding:10px 8px}
+#asqm-trial label {margin:0}
+#asqm-trial .form-control, #asqm-trial .bootstrap-select, #asqm-trial .input-group {width:100%; max-width:346px}
+#asqm-trial .input-group {display:table}
+#asqm-trial .input-group .form-control {width:100%}
+#asqm-trial .btn-link {padding:0 4px; vertical-align:baseline}
+#asqm-trial [hidden] {display:none!important}
+#asqm-trial .help-block {margin:5px 0 0; max-width:640px}
+#asqm-trial .trial-actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+#asqm-trial .trial-footer {padding:10px}
+#asqm-trial-result {margin:0}
+#asqm-trial-result:empty {display:none}
+@media (max-width:680px) {
+    #asqm-trial table, #asqm-trial tbody, #asqm-trial thead, #asqm-trial tr, #asqm-trial td, #asqm-trial th {display:block; width:100%}
+    #asqm-trial colgroup {display:none}
+    #asqm-trial tbody td+td {padding-top:2px; padding-bottom:9px; border-top:0}
+    #asqm-trial .form-control, #asqm-trial .bootstrap-select, #asqm-trial .input-group {max-width:none; font-size:16px}
+}
 </style>
 <div id="asqm-trial" class="tab-content content-box __mb">
-    <div class="trial-bar">
-        <strong>AdaptiveSQM · Beta 2</strong>
-        <span id="asqm-trial-state" role="status">Loading…</span>
-        <button id="asqm-trial-refresh" class="btn btn-default" type="button">Refresh</button>
-        <button id="asqm-trial-start" class="btn btn-primary" type="button" disabled>Start</button>
-        <button id="asqm-trial-stop" class="btn btn-danger" type="button" disabled>Stop</button>
-    </div>
-    <p id="asqm-trial-result" role="status"></p>
-    <div class="trial-grid">
-        <section>
-            <h4>Regulation</h4>
-            <label for="asqm-trial-profile">Latency profile</label>
-            <select class="form-control" id="asqm-trial-profile" disabled>
-                <option value="low-latency">Low latency</option>
-                <option value="balanced">Balanced</option>
-                <option value="performance">Performance</option>
-                <option value="throughput">Throughput</option>
-            </select>
-            <label for="asqm-trial-interface">WAN interface</label>
-            <input id="asqm-trial-interface" class="form-control" maxlength="15" placeholder="Automatic" disabled>
-            <label for="asqm-trial-probe_targets">Three IPv4 probe targets</label>
-            <input id="asqm-trial-probe_targets" class="form-control" maxlength="100" placeholder="Comma-separated addresses" disabled>
-            <p class="text-muted">Use distinct addresses reachable through this WAN. Automatic detection uses the current route.</p>
-        </section>
-        <section>
-            <h4>Bandwidth limits · Mbit/s</h4>
-            <div class="trial-pair">
-                <div><label for="asqm-trial-min_down">Download floor</label>
-                <input class="form-control" id="asqm-trial-min_down" inputmode="decimal" maxlength="8" placeholder="Automatic" disabled></div>
-                <div><label for="asqm-trial-max_down">Download ceiling</label>
-                <input class="form-control" id="asqm-trial-max_down" inputmode="decimal" maxlength="8" placeholder="Automatic" disabled></div>
-                <div><label for="asqm-trial-min_up">Upload floor</label>
-                <input class="form-control" id="asqm-trial-min_up" inputmode="decimal" maxlength="8" placeholder="Automatic" disabled></div>
-                <div><label for="asqm-trial-max_up">Upload ceiling</label>
-                <input class="form-control" id="asqm-trial-max_up" inputmode="decimal" maxlength="8" placeholder="Automatic" disabled></div>
+    <div class="form-inline">
+        <table class="table table-striped table-condensed">
+            <colgroup><col class="field-col"><col></colgroup>
+            <thead><tr><th colspan="2">
+                <span class="pull-right">
+                    <button id="asqm-trial-help" type="button" class="btn btn-link btn-xs" aria-pressed="false">
+                        <small>full help</small> <i id="asqm-help-icon" class="fa fa-toggle-off fa-fw text-danger" aria-hidden="true"></i>
+                    </button>
+                </span>
+                <b>General settings</b>
+            </th></tr></thead>
+            <tbody>
+                <tr><td><b>Service</b></td><td>
+                    <div class="trial-actions">
+                        <span id="asqm-trial-state" class="label label-default" role="status">Loading…</span>
+                        <span class="btn-group">
+                            <button id="asqm-trial-start" class="btn btn-default btn-sm" type="button" aria-label="Start" title="Start" disabled><i class="fa fa-play fa-fw" aria-hidden="true"></i></button>
+                            <button id="asqm-trial-stop" class="btn btn-default btn-sm" type="button" aria-label="Stop" title="Stop" disabled><i class="fa fa-stop fa-fw" aria-hidden="true"></i></button>
+                            <button id="asqm-trial-refresh" class="btn btn-default btn-sm" type="button" aria-label="Refresh" title="Refresh"><i class="fa fa-refresh fa-fw" aria-hidden="true"></i></button>
+                        </span>
+                        <small class="text-muted">Beta 2 · Isolated · Active · 1 s · Manual start</small>
+                    </div>
+                </td></tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-profile-help" aria-controls="asqm-trial-profile-hint" aria-expanded="false" aria-label="Help for latency profile"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-profile">Latency profile</label></td>
+                    <td>
+                        <select class="selectpicker" id="asqm-trial-profile" data-width="100%" data-container="body" data-style="btn-default" disabled>
+                            <option value="low-latency">Low latency</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="performance">Performance</option>
+                            <option value="throughput">Throughput</option>
+                        </select>
+                        <p id="asqm-trial-profile-hint" class="help-block" hidden>Choose the delay thresholds for congestion control. Lower thresholds favour latency over throughput.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-interface-help" aria-controls="asqm-trial-interface-hint" aria-expanded="false" aria-label="Help for wan interface"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-interface">WAN interface</label></td>
+                    <td>
+                        <input type="text" id="asqm-trial-interface" class="form-control" maxlength="15" placeholder="Automatic" disabled>
+                        <p id="asqm-trial-interface-hint" class="help-block" hidden>Leave empty for automatic detection or enter a device name such as pppoe0. The existing shaper binding must match.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-probe_targets-help" aria-controls="asqm-trial-probe_targets-hint" aria-expanded="false" aria-label="Help for icmp targets"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-probe_targets">ICMP targets</label></td>
+                    <td>
+                        <input type="text" id="asqm-trial-probe_targets" class="form-control" maxlength="100" placeholder="Three IPv4 addresses" disabled>
+                        <p id="asqm-trial-probe_targets-hint" class="help-block" hidden>Enter three distinct IPv4 addresses separated by commas. All three must route through this WAN.</p>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+        <table class="table table-striped table-condensed">
+            <colgroup><col class="field-col"><col></colgroup>
+            <thead><tr><th colspan="2"><b>Bandwidth limits</b></th></tr></thead>
+            <tbody>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-min_down-help" aria-controls="asqm-trial-min_down-hint" aria-expanded="false" aria-label="Help for minimum download"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-min_down">Minimum download</label></td>
+                    <td>
+                        <div class="input-group">
+                            <input type="text" id="asqm-trial-min_down" class="form-control" inputmode="decimal" maxlength="8" placeholder="Automatic" aria-describedby="asqm-trial-min_down-unit" disabled>
+                            <span id="asqm-trial-min_down-unit" class="input-group-addon">Mbit/s</span>
+                        </div>
+                        <p id="asqm-trial-min_down-hint" class="help-block" hidden>Leave empty for an automatic floor of 20% of the starting download rate.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-max_down-help" aria-controls="asqm-trial-max_down-hint" aria-expanded="false" aria-label="Help for maximum download"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-max_down">Maximum download</label></td>
+                    <td>
+                        <div class="input-group">
+                            <input type="text" id="asqm-trial-max_down" class="form-control" inputmode="decimal" maxlength="8" placeholder="Automatic" aria-describedby="asqm-trial-max_down-unit" disabled>
+                            <span id="asqm-trial-max_down-unit" class="input-group-addon">Mbit/s</span>
+                        </div>
+                        <p id="asqm-trial-max_down-hint" class="help-block" hidden>Leave empty for an automatic ceiling. Include the configured download rate in the selected range.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-min_up-help" aria-controls="asqm-trial-min_up-hint" aria-expanded="false" aria-label="Help for minimum upload"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-min_up">Minimum upload</label></td>
+                    <td>
+                        <div class="input-group">
+                            <input type="text" id="asqm-trial-min_up" class="form-control" inputmode="decimal" maxlength="8" placeholder="Automatic" aria-describedby="asqm-trial-min_up-unit" disabled>
+                            <span id="asqm-trial-min_up-unit" class="input-group-addon">Mbit/s</span>
+                        </div>
+                        <p id="asqm-trial-min_up-hint" class="help-block" hidden>Leave empty for an automatic floor of 20% of the starting upload rate.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <td><button class="btn btn-link btn-xs" type="button" id="asqm-trial-max_up-help" aria-controls="asqm-trial-max_up-hint" aria-expanded="false" aria-label="Help for maximum upload"><i class="fa fa-info-circle fa-fw" aria-hidden="true"></i></button>
+                        <label for="asqm-trial-max_up">Maximum upload</label></td>
+                    <td>
+                        <div class="input-group">
+                            <input type="text" id="asqm-trial-max_up" class="form-control" inputmode="decimal" maxlength="8" placeholder="Automatic" aria-describedby="asqm-trial-max_up-unit" disabled>
+                            <span id="asqm-trial-max_up-unit" class="input-group-addon">Mbit/s</span>
+                        </div>
+                        <p id="asqm-trial-max_up-hint" class="help-block" hidden>Leave empty for an automatic ceiling. Include the configured upload rate in the selected range.</p>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+        <div class="trial-footer">
+            <div class="trial-actions">
+                <button id="asqm-trial-save" type="button" class="btn btn-primary" disabled>Save</button>
+                <button id="asqm-trial-reset" type="button" class="btn btn-default" disabled>Discard changes</button>
+                <span id="asqm-trial-change" class="text-muted" role="status"></span>
             </div>
-            <p class="text-muted">Leave a field empty for automatic limits. The automatic floor is 20% of the starting rate. Use up to three decimal places. Each range must include the configured shaper rate.</p>
-            <p>Isolated control · Active · 1 s samples · Manual start</p>
-        </section>
+            <p class="help-block">Saving while running ends this session and restarts the service. Returning to RC40 restores its original settings.</p>
+            <p id="asqm-trial-result" role="status"></p>
+        </div>
     </div>
-    <div class="trial-bar trial-note">
-        <span id="asqm-trial-change" role="status"></span>
-        <button id="asqm-trial-reset" type="button" class="btn btn-default" disabled>Discard changes</button>
-        <button id="asqm-trial-save" type="button" class="btn btn-primary" disabled>Save</button>
-    </div>
-    <p class="trial-note">Changes apply only to this Beta. Returning to RC40 restores its original settings. Stop ends the session without saving rates to OPNsense.</p>
-    <p class="text-muted">Use the SSH manager in /root/AdaptiveSQM for upgrades and rollback. Keep an independent console available.</p>
 </div>
 <script>
 $(function(){
@@ -72,6 +145,20 @@ $(function(){
     var fields=["profile","interface","probe_targets","min_down","max_down","min_up","max_up"];
     var saved=null, token=null, active=false, dirty=false, retry=false, limit=0;
     function el(name){return $("#asqm-trial-"+name);}
+    var expanded={};
+    function help(k,open){
+        expanded[k]=open;
+        el(k+"-hint").prop("hidden",!open);
+        el(k+"-help").attr("aria-expanded",String(open));
+        var all=fields.every(function(f){return expanded[f];});
+        el("help").attr("aria-pressed",String(all));
+        $("#asqm-help-icon").attr("class",all?"fa fa-toggle-on fa-fw text-success":"fa fa-toggle-off fa-fw text-danger");
+    }
+    fields.forEach(function(k){el(k+"-help").on("click",function(){help(k,!expanded[k]);});});
+    el("help").on("click",function(){
+        var open=el("help").attr("aria-pressed")!=="true";
+        fields.forEach(function(k){help(k,open);});
+    });
     function fill(){
         fields.forEach(function(k){var v=saved?saved[k]:"";el(k).val(v==="auto"?"":v);});
         dirty=false;
@@ -112,6 +199,8 @@ $(function(){
         var error=token?problem(v):"";
         el("refresh").prop("disabled",busy);
         fields.forEach(function(k){el(k).prop("disabled",busy || !token);});
+        if(typeof el("profile").selectpicker==="function"){el("profile").selectpicker("refresh");}
+        el("change").attr("class",error?"text-danger":dirty || retry?"text-warning":"text-muted");
         ["start","stop"].forEach(function(k){el(k).prop("disabled",busy || dirty || allowed!==k);});
         el("reset").prop("disabled",busy || !dirty);
         el("save").prop("disabled",busy || !token || !!error || (!dirty && !retry))
@@ -122,7 +211,7 @@ $(function(){
     function clear(){
         allowed=null;token=null;saved=null;active=false;retry=false;
         fill();
-        el("state").text("Status unavailable");
+        el("state").attr("class","label label-default").text("Status unavailable");
     }
     function load(){
         if(busy){return;}
@@ -143,13 +232,13 @@ $(function(){
                 Number.isFinite(limit) && limit>0){
                 token=r.revision;retry=r.pending_edit===true;
             }
-            el("state").text(active?"Running":clean?"Stopped":"Stopped · Check diagnostics before starting");
+            el("state").attr("class",active?"label label-success":clean?"label label-default":"label label-warning").text(active?"Running":clean?"Stopped":"Stopped · Check diagnostics before starting");
         }).fail(clear).always(function(){busy=false;controls();});
     }
     function submit(name,payload){
         busy=true;allowed=null;controls();el("result").text("Waiting for service…");
         ajaxCall(base+name,payload,function(r){
-            el("result").text(r && typeof r.message==="string"?r.message:"Check service status before retrying.");
+            el("result").attr("class",r && r.status==="ok"?"text-success":"text-danger").text(r && typeof r.message==="string"?r.message:"Check service status before retrying.");
             busy=false;load();
         });
     }

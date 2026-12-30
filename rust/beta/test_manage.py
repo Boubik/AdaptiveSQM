@@ -58,11 +58,47 @@ if __name__ == '__main__':
                     s.u.save(self.root/k,v)
             self.assertEqual(self.manager.status()['installed'],manage.PREVIOUS_REV)
             self.apply()
-            self.assertEqual(self.manager.status()['web'],'Editor')
+            self.assertEqual(self.manager.status()['web'],'OPNsense')
             s.match(self.root,self.manager.web)
-            self.assertFalse(s.u.plan(self.root,second,True))
+            self.assertFalse(s.u.plan(self.root,second))
+            self.assertEqual({k for k,v in self.manager.web.items() if self.manager.editor_views[k]!=v},
+                             {s.u.UI_MANIFEST,*(s.u.UI_BASE+'/'+rel for rel in manage.PLUGIN)})
             self.rollback()
             s.match(self.root,self.manager.original_ui)
+
+        def test_plugin_upgrade_preserves_edits(self):
+            self.web()
+            self.apply()
+            self.assertEqual(self.edit('throughput')['status'],'ok')
+            for k,v in self.manager.editor_views.items():
+                s.u.save(self.root/k,v)
+            self.assertEqual(self.manager.status()['web'],'Editor')
+            before=self.context()
+            self.apply()
+            self.assertEqual(self.manager.status()['web'],'OPNsense')
+            self.assertEqual(self.context(),before)
+            self.rollback()
+
+        def test_stopped_backup(self):
+            self.web()
+            (self.root/'root').mkdir(mode=0o700,exist_ok=True)
+            (self.root/'conf').mkdir(exist_ok=True)
+            (self.root/'conf/config.xml').write_bytes(b'<opnsense/>')
+            result=self.manager.backup(idle)
+            path=Path(result['backup'])
+            self.assertEqual(path.parent.stat().st_mode & 0o777,0o700)
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            self.assertEqual(s.sha(path.read_bytes()),result['sha256'])
+            with manage.tarfile.open(path) as archive:
+                for k in (*s.PINS,s.BACKUP,s.WORKER,s.u.RC,s.u.UI_MANIFEST,'conf/config.xml'):
+                    self.assertEqual(archive.extractfile(k).read(),(self.root/k).read_bytes())
+            with patch.object(s.u.sqm,'config_bytes',side_effect=[b'a',b'b']):
+                with self.assertRaisesRegex(ValueError,'Changed during backup'):
+                    self.manager.backup(idle)
+            self.assertEqual(list(path.parent.parent.glob('*/beta1.tar.gz')),[path])
+            self.apply()
+            with self.assertRaisesRegex(ValueError,'Expected Beta 1'):
+                self.manager.backup(idle)
 
         def test_web_interrupted_after_view(self):
             self.web()

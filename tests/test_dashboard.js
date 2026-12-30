@@ -880,6 +880,15 @@ console.log("Beta dashboard, stale fields and explicit service controls passed")
     function click(k){app.event("trial-"+k,"click");}
     reply(r);
     assert.equal(app.control("trial-save").props.disabled,true);
+    click("profile-help");
+    assert.equal(app.control("trial-profile-hint").props.hidden,false);
+    click("help");
+    assert.equal(app.control("trial-max_up-hint").props.hidden,false);
+    click("help");
+    assert.equal(app.control("trial-profile-hint").props.hidden,true);
+    assert.equal(app.control("trial-max_up-hint").props.hidden,true);
+    assert.equal(app.requests.length,1);
+    assert.equal(app.posts.length,0);
     edit("profile","performance"); edit("min_down","150");edit("max_down","100");
     click("save");click("stop");assert.equal(app.posts.length,0);
     click("reset");assert.equal(app.control("trial-profile").val(),"balanced");

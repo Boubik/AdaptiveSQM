@@ -20,6 +20,13 @@ WEB = 'b99a6b700e8b9fc8b3d7e66f73c674abb130bea4d2a5300ad6b54049dcdc0b91'
 WEB_REV = '37fff80ab94ca616124908b5b12178a69a655809'
 SECOND = '1e44b878e332ddff875c15c9498317897007bb43031bdf089589a97913528b64'
 REV = '95bf6df2bd5d2733a94ae4534889a48b333dd865'
+VIEWS = 'mvc/app/views/OPNsense/AdaptiveSQM/'
+PLUGIN = {
+    VIEWS+'index.volt': (ROOT/'contrib/opnsense'/VIEWS/'index.volt',
+                         '8d39f9e063cb2e271def9070c6aead7c3950770aa348d1e063926ed4b282ea7b'),
+    VIEWS+'settings.volt': (HERE/'settings.volt',
+                            '690e176f989614d5f8895c8620e175f395f2559721a4cb567c9e384524777b09'),
+}
 PYTHON = [sys.executable, '-I', '-S', '-B']
 
 
@@ -46,7 +53,7 @@ def unpack(folder, name, digest, prefix):
     return folder/prefix
 
 
-def web_plan(s, tree, original=False):
+def web_plan(s, tree, original=False, *, plugin=False):
     """Use the exact original manifest format, including unchanged MVC and configd files."""
     u = s.u
     files, hashes = {}, {}
@@ -57,6 +64,10 @@ def web_plan(s, tree, original=False):
             if rel.endswith('/index.volt'):
                 src = tree/'rust/beta/rc40-index.volt'
         data = src.read_bytes()
+        if plugin and rel in PLUGIN:
+            path, digest = PLUGIN[rel]
+            data = path.read_bytes()
+            require(u.ui.digest(data)==digest, 'Changed plugin template '+rel)
         hashes[rel] = u.ui.digest(data)
         files[u.UI_BASE+'/'+rel] = (data,0o644)
     files[u.UI_MANIFEST] = ((json.dumps(hashes,sort_keys=True)+'\n').encode(),0o600)
@@ -81,7 +92,8 @@ class Manager:
         self.prior = kit.u.candidate_core(previous)
         self.second = kit.u.candidate_core(second)
         self.original_ui = web_plan(kit,second,True)
-        self.web = web_plan(kit,second)
+        self.editor_views = web_plan(kit,second)
+        self.web = web_plan(kit,second,plugin=True)
         require(json.loads((previous/'BETA.json').read_bytes())['revision'] == PREVIOUS_REV,
                 'Wrong prior build')
         require(json.loads((second/'BETA.json').read_bytes())['revision'] == REV
@@ -142,7 +154,8 @@ class Manager:
                 require(data in (first[rc][0],rendered),'Unexpected RC changes')
                 second[rc] = (data,first[rc][1])
         second[key] = (self.editor.editor_bytes(dict(meta,editor=edit)),0o600)
-        choices = (old,first,prior,previous_web,second)
+        legacy = {**second, **self.editor_views} if with_web else second
+        choices = (old,first,prior,previous_web,second,legacy)
         for name, value in now.items():
             require(any(value==plan[name] for plan in choices),'Unexpected drift: '+name)
         if pending is None:
@@ -160,12 +173,57 @@ class Manager:
         if rev != s.RC40:
             s.entry.pinned_sources(self.root/s.u.BASE, os.geteuid())
         web = {REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
+        if rev == REV and now.get(s.u.UI_MANIFEST)==self.web[s.u.UI_MANIFEST]:
+            web = 'OPNsense'
         cfg = s.mg.service_settings(now[s.u.RC][0])
         edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev==REV else None
         return dict(installed=rev, channel=channel, web=web, profile=cfg['profile'],
                     settings_pending=bool(edit and len(edit['accepted'])==2),
                     settings_generation=edit['generation'] if edit else None,
                     candidate=REV, rc40_backup_verified=True, autostart=cfg['enable'])
+
+    def backup(self, lease):
+        """Export the verified installed files and OPNsense configuration outside Git."""
+        s, root = self.s, self.root
+        s.guard(root, lease, None)
+        require(self.status()['installed']==s.REV, 'Expected Beta 1')
+        row, pending, now, _, first, *_ = self.inspect()
+        require(pending is None and now==first, 'Incomplete Beta 1')
+        now.update(s.current(root, s.PINS))
+        now[s.BACKUP] = s.backup_value(row)
+        xml = 'conf/config.xml'
+        config = s.u.sqm.config_bytes(root/xml)
+        files = {k:v for k,v in now.items() if v is not None}
+        files[xml] = (config, 0o600)
+        folder = Path(tempfile.mkdtemp(prefix='ASQM-Beta1-',dir=root/'root'))
+        target = folder/'beta1.tar.gz'
+        tmp = folder/'backup.partial'
+        with tmp.open('xb') as out:
+            os.fchmod(out.fileno(),0o600)
+            with tarfile.open(fileobj=out,mode='w:gz') as archive:
+                for key,(data,mode) in files.items():
+                    info = tarfile.TarInfo(key)
+                    info.size,info.mode = len(data),mode
+                    archive.addfile(info,io.BytesIO(data))
+            out.flush()
+            os.fsync(out.fileno())
+        with tarfile.open(tmp,'r:gz') as archive:
+            require(archive.getnames()==list(files),'Incomplete backup')
+            for entry in archive:
+                data,mode = files[entry.name]
+                require(entry.isfile() and entry.mode==mode and archive.extractfile(entry).read()==data,
+                        'Backup mismatch '+entry.name)
+        s.guard(root,lease,None)
+        s.match(root,now)
+        require(self.check_web()==(s.u.UI_MANIFEST in now) and
+                config==s.u.sqm.config_bytes(root/xml),'Changed during backup')
+        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        with (folder/'SHA256').open('x') as out:
+            out.write(digest+'  '+target.name+'\n')
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.rename(target)
+        return dict(backup=str(target),sha256=digest,files=len(files),verified=True)
 
     def change(self, action, lease, proof):
         s, root = self.s, self.root
@@ -174,7 +232,7 @@ class Manager:
         if action == 'rollback':
             target = old
         else:
-            require(action == 'apply' and pending is None and now in (first,prior,previous_web,second),
+            require(action == 'apply' and pending is None and now != old,
                     'Expected a complete migrated Beta')
             target = second
         if pending is None and now == target:
@@ -208,6 +266,9 @@ def live(action, manager):
             and platform.release().startswith('15.1-RELEASE') and
             Path('/usr/local/sbin/opnsense-version').is_file(), 'Requires OPNsense FreeBSD 15.1 amd64')
     s.native_backend.native_preflight()
+    if action == 'backup':
+        with s.acceptance.stopped_lease() as lease:
+            return manager.backup(lease)
     if action == 'migrate':
         return s.run('apply')
     if action in ('apply','rollback'):
@@ -252,7 +313,7 @@ def live(action, manager):
 
 def main(action):
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
-                       'apply','rollback','migrate','fast'), 'Use sh beta.sh help')
+                       'apply','rollback','migrate','fast','backup'), 'Use sh beta.sh help')
     with tempfile.TemporaryDirectory(dir=ROOT, prefix='.asqm-') as name:
         work = Path(name)
         kit = unpack(work, 'ASQM-switch.tar.gz', KIT, 'ASQM-switch')

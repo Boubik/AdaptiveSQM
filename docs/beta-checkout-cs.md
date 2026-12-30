@@ -1,5 +1,7 @@
 # Správa migrované Bety v /root/AdaptiveSQM
 
+[Přechod z Bety 1 na Betu 2 přes SSH včetně zálohy a zkoušky webu](beta1-to-beta2-cs.md)
+
 Pro OPNsense na FreeBSD 15.1-RELEASE amd64 po migraci z izolované RC40.
 Všechny příkazy spouštěj z kořene důvěryhodné pracovní kopie vlastněné
 rootem. Nevyžadují Cargo. Nepoužívej běžný install.sh na migrovanou Betu.
@@ -86,7 +88,7 @@ V nabídce Services → AdaptiveSQM po instalaci zkontroluj následující.
   přes stávající chráněné API. Start může měnit rychlosti. Stop ukončí
   měření bez uložení rychlostí do config.xml. Při nejasném výsledku
   nejdřív ověř stav přes SSH. Pro úpravy používej jen verzi s údajem
-  `web=Editor`. Původní web RC40 během pokusu používej jen ke čtení.
+  `web=OPNsense`. Původní web RC40 během pokusu používej jen ke čtení.
 - **Diagnostics** a **Log File** nadále používají samostatná oprávnění.
   Ověř v izolovaném testu účet pouze pro Overview, účet pro správu a
   zamítnutí změn s globálním oprávněním pouze pro čtení. Přes web
@@ -147,7 +149,7 @@ Vyber právě jednu operaci.
 
 | Příkaz | Výsledek |
 | --- | --- |
-| `sh beta.sh apply` | Beta 1 eba5b07, Beta 2 ff89168 nebo Beta 2 Web 37fff80 → Beta 2 Editor 95bf6df, zachová nastavení a ověřenou rychlou politiku |
+| `sh beta.sh apply` | Beta 1 eba5b07, Beta 2 ff89168 nebo Beta 2 Web 37fff80 nebo starší vzhled Editor → Beta 2 Editor 95bf6df, zachová nastavení a ověřenou rychlou politiku |
 | `sh beta.sh rollback` | Beta 1 i 2 → RC40 c981364 včetně původního autostartu a volby měření |
 | `sh beta.sh migrate` | Znovu z odpovídající RC40 na Betu 1, vypne autostart |
 

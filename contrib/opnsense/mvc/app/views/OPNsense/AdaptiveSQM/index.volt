@@ -1,8 +1,9 @@
 <style>
     #asqm-overview { padding: 16px; padding-bottom: 48px; }
     #asqm-overview [hidden] { display:none !important; }
+    #asqm-overview .row { margin-left:0; margin-right:0; }
     #asqm-overview .asqm-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
-    #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 5px; margin-bottom: 12px; }
+    #asqm-overview .asqm-card { padding: 12px 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 0; margin-bottom: 12px; }
     #asqm-overview .asqm-value { font-size: 23px; font-weight: 600; }
     #asqm-overview .asqm-graph { width: 100%; max-height: 240px; display: block; cursor:crosshair; }
     #asqm-overview .asqm-graph:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
@@ -28,7 +29,7 @@
     }
     /* Keep native details/summary keyboard and accessibility semantics.
        OPNsense themes can hide the browser's default disclosure marker. */
-    #asqm-overview .asqm-disclosure { border:1px solid rgba(128,128,128,.45); border-radius:5px; margin-bottom:16px; }
+    #asqm-overview .asqm-disclosure { border:1px solid rgba(128,128,128,.45); border-radius:0; margin-bottom:16px; }
     #asqm-overview .asqm-disclosure > summary { display:flex; align-items:center; gap:10px; padding:12px 14px; cursor:pointer; font-weight:600; list-style:none; background:rgba(128,128,128,.08); border-radius:4px; }
     #asqm-overview .asqm-disclosure > summary::-webkit-details-marker { display:none; }
     #asqm-overview .asqm-disclosure > summary::marker { content:""; }
@@ -41,33 +42,34 @@
     #asqm-overview .asqm-disclosure[open] > summary::after { content:"Collapse"; }
     #asqm-overview .asqm-disclosure-body { padding:12px; }
     #asqm-overview .asqm-scroll { max-height: 300px; overflow: auto; }
-    #asqm-beta {border-left:4px solid #27877e; background:rgba(39,135,126,.055)}
-    #asqm-beta .beta-head {display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px}
-    #asqm-beta .beta-head strong {font-size:17px}
-    #asqm-beta .beta-head small {margin-right:auto; font-variant-numeric:tabular-nums}
-    #asqm-beta dl {display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:12px; margin:12px 0 0}
-    #asqm-beta dt {font-size:12px; font-weight:normal}
-    #asqm-beta dd {font-size:18px; font-weight:600; font-variant-numeric:tabular-nums}
-    #asqm-beta-note {margin:10px 0 0}
+    #asqm-overview .asqm-table {margin-bottom:12px; table-layout:fixed; font-variant-numeric:tabular-nums}
+    #asqm-overview .asqm-table td, #asqm-overview .asqm-table th {vertical-align:middle; overflow-wrap:anywhere}
+    #asqm-overview .asqm-table thead th {font-size:16px; padding:10px 8px}
+    #asqm-overview .asqm-table .label {font-size:12px}
+    #asqm-overview .asqm-table .asqm-reading {font-weight:600; text-align:right}
+    @media (max-width:650px){
+        #asqm-beta tbody tr {display:grid; grid-template-columns:60% 40%}
+        #asqm-beta, #asqm-beta tbody, #asqm-beta thead, #asqm-beta thead tr, #asqm-beta th {display:block; width:100%}
+        #asqm-beta-build {display:block}
+    }
 </style>
 <div class="tab-content content-box __mb" id="asqm-overview">
     <div class="content-box-main">
-        <section id="asqm-beta" class="asqm-card" aria-label="Beta session" hidden>
-            <div class="beta-head">
-                <strong>AdaptiveSQM 2.0 · Beta 2</strong>
-                <small class="text-muted" id="asqm-beta-build"></small>
-                <b id="asqm-beta-state" role="status"></b>
-            </div>
-            <dl>
-                <div><dt>Session hours</dt><dd id="asqm-beta-hours">—</dd></div>
-                <div><dt>Samples / min</dt><dd id="asqm-beta-rate">—</dd></div>
-                <div><dt>Broker CPU · 1 core</dt><dd id="asqm-beta-cpu">—</dd></div>
-                <div><dt>Native rounds</dt><dd id="asqm-beta-rounds">—</dd></div>
-                <div><dt>Fallbacks</dt><dd id="asqm-beta-fallbacks">—</dd></div>
-                <div><dt>Rate writes</dt><dd id="asqm-beta-writes">—</dd></div>
-            </dl>
-            <p class="text-muted" id="asqm-beta-note"></p>
-        </section>
+        <table id="asqm-beta" class="table table-striped table-condensed asqm-table" aria-label="Beta session" hidden>
+            <thead><tr><th colspan="4">
+                <span id="asqm-beta-state" role="status" class="label label-default pull-right"></span>
+                <b>AdaptiveSQM · Beta 2</b> <small id="asqm-beta-build" class="text-muted"></small>
+            </th></tr></thead>
+            <tbody>
+                <tr><td>Session (hours)</td><td class="asqm-reading" id="asqm-beta-hours">—</td>
+                    <td>Samples / min</td><td class="asqm-reading" id="asqm-beta-rate">—</td></tr>
+                <tr><td>Broker CPU (one core)</td><td class="asqm-reading" id="asqm-beta-cpu">—</td>
+                    <td>Native rounds</td><td class="asqm-reading" id="asqm-beta-rounds">—</td></tr>
+                <tr><td>Fallbacks</td><td class="asqm-reading" id="asqm-beta-fallbacks">—</td>
+                    <td>Rate writes</td><td class="asqm-reading" id="asqm-beta-writes">—</td></tr>
+            </tbody>
+            <tfoot><tr><td colspan="4" id="asqm-beta-note" class="text-muted"></td></tr></tfoot>
+        </table>
         <div class="asqm-toolbar">
             <label class="checkbox-inline"><input type="checkbox" id="asqm-auto" checked> Auto refresh</label>
             <label for="asqm-interval" >Interval</label>
@@ -82,28 +84,16 @@
         <p id="asqm-health" role="status" class="text-muted">Loading…</p>
         <p id="asqm-summary"></p>
         <p id="asqm-wan-status" class="text-muted" role="status"></p>
-        <div class="row">
-            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
-                <div class="text-muted">Download limit</div>
-                <div class="asqm-value"><span id="asqm-down-limit">—</span> <small>Mbit/s</small></div>
-                <div>Traffic: <span id="asqm-down-traffic">—</span> Mbit/s</div>
-            </div></div>
-            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
-                <div class="text-muted">Upload limit</div>
-                <div class="asqm-value"><span id="asqm-up-limit">—</span> <small>Mbit/s</small></div>
-                <div>Traffic: <span id="asqm-up-traffic">—</span> Mbit/s</div>
-            </div></div>
-            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
-                <div class="text-muted">Excess RTT</div>
-                <div class="asqm-value"><span id="asqm-rtt">—</span> <small>ms</small></div>
-                <div>Baseline: <span id="asqm-baseline">—</span></div>
-            </div></div>
-            <div class="col-sm-6 col-lg-3"><div class="asqm-card">
-                <div class="text-muted">Probe replies</div>
-                <div class="asqm-value"><span id="asqm-probes">—</span> / 3</div>
-                <div>ICMP targets</div>
-            </div></div>
-        </div>
+        <table class="table table-striped table-condensed asqm-table" aria-label="Live measurements">
+            <thead><tr><th colspan="3"><b>Live measurements</b></th></tr></thead>
+            <tbody>
+                <tr><th>Direction</th><th class="text-right">Limit (Mbit/s)</th><th class="text-right">Traffic (Mbit/s)</th></tr>
+                <tr><td><i class="fa fa-arrow-down fa-fw text-muted" aria-hidden="true"></i> Download</td><td id="asqm-down-limit" class="asqm-reading">—</td><td id="asqm-down-traffic" class="asqm-reading">—</td></tr>
+                <tr><td><i class="fa fa-arrow-up fa-fw text-muted" aria-hidden="true"></i> Upload</td><td id="asqm-up-limit" class="asqm-reading">—</td><td id="asqm-up-traffic" class="asqm-reading">—</td></tr>
+                <tr><th>Probe replies</th><th class="text-right">Excess RTT (ms)</th><th class="text-right">Baseline</th></tr>
+                <tr><td><span id="asqm-probes">—</span> / 3</td><td id="asqm-rtt" class="asqm-reading">—</td><td id="asqm-baseline" class="asqm-reading">—</td></tr>
+            </tbody>
+        </table>
         <p id="asqm-limit-basis" class="text-muted" hidden></p>
         <p id="asqm-learned" class="text-muted" role="status" hidden></p>
         <h3>Connection history</h3>
@@ -563,8 +553,9 @@ $(function () {
             if(timed && seconds>=60 && numeric(rate) && rate<50){review.push("below 50 samples/min");}
             if(timed && seconds>=60 && numeric(cpu) && cpu>5){review.push("CPU above 5%");}
         }
-        $("#asqm-beta-build").text(valid?"Rust controller build · "+build:"");
-        $("#asqm-beta-state").text(!s?"No fresh sample":review.length?"Review":
+        $("#asqm-beta-build").text(valid?"Build "+build:"");
+        $("#asqm-beta-state").attr("class","label pull-right "+(!s?"label-default":review.length?"label-warning":
+            s.baseline_ready!==true || seconds<60?"label-info":"label-success")).text(!s?"No fresh sample":review.length?"Review":
             s.baseline_ready!==true || seconds<60?"Calibrating":"Collecting");
         $("#asqm-beta-hours").text(timed?fmt(seconds/3600):"—");
         $("#asqm-beta-rate").text(fmt(rate));

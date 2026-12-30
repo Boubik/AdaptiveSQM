@@ -22,7 +22,7 @@ case "${1-help}" in
         echo 'Checkout only: update'
         echo 'Offline: selftest | test (FreeBSD)'
         echo 'Inspect: status | verify | monitor (60 s) | report | watch (1 h)'
-        echo 'Stopped only: migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
+        echo 'Stopped only: backup (Beta 1) | migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
         exit 0 ;;
 esac
 umask 077
