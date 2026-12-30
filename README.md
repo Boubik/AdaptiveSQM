@@ -13,9 +13,13 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## 2.0 Beta lab
 
+[Beta 2 Editor ↔ Beta 3 lab over SSH (Czech)](docs/beta2-to-beta3-cs.md).
+Use `./beta.sh plan3` for a read-only file preview. Only switch in a separate
+maintenance window with a stopped service. The default `apply` still targets Beta 2.
+
 [Beta 1 → Beta 2 over SSH with backup and web checks (Czech)](docs/beta1-to-beta2-cs.md)
 
-Already migrated from RC40? Use [one Git checkout for updates, monitoring and rollback](docs/beta-checkout-cs.md). Run `sh beta.sh help`.
+Already migrated from RC40? Use [one Git checkout for updates, monitoring and rollback](docs/beta-checkout-cs.md). Run `./beta.sh help`.
 
 Existing isolated RC40 installations have a separate
 [SSH switch and rollback kit](rust/beta/migration/README.md).

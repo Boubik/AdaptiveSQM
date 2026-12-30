@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def idle():
@@ -10,7 +10,7 @@ def idle():
 
 
 if __name__ == '__main__':
-    kit, second, previous, web_tree = map(Path, sys.argv[1:])
+    kit, second, previous, web_tree, third = map(Path, sys.argv[1:6])
     sys.path[:0] = [str(kit), str(Path(__file__).resolve().parent)]
     import manage
     import test_switch
@@ -23,7 +23,7 @@ if __name__ == '__main__':
             self.addCleanup(self.fixture.doCleanups)
             self.fixture.setUp()
             self.root = self.fixture.root
-            self.manager = manage.Manager(s, second, previous, web_tree, self.root)
+            self.manager = manage.Manager(s, second, previous, web_tree, self.root,third=third)
             if self._testMethodName != 'test_active_fast_policy':
                 self.fixture.apply()
 
@@ -34,6 +34,224 @@ if __name__ == '__main__':
             self.manager.change('rollback',idle,None)
             s.match(self.root,self.fixture.initial)
             self.assertEqual(self.manager.status()['installed'],s.RC40)
+
+        def prepare_editors(self, web=True):
+            if web:
+                self.web()
+            self.apply()
+            (self.root/'root').mkdir(mode=0o700,exist_ok=True)
+            (self.root/'conf').mkdir(exist_ok=True)
+            (self.root/'conf/config.xml').write_bytes(b'<opnsense/>')
+            self.edit('balanced',browser=True)
+            return self.manager.inspect()[2]
+
+        def switch(self,action,proof=idle):
+            return self.manager.transition(action,idle,proof)
+
+        def test_third_roundtrip_and_edit(self):
+            before=self.prepare_editors()
+            anchor=s.u.existing(self.root/s.BACKUP)
+            calls=[]
+            result=self.switch('beta3',lambda:calls.append(1))
+            self.assertEqual(len(calls),2)
+            self.assertEqual(Path(result['backup']).name,'beta2.tar.gz')
+            self.assertTrue(result['verified'])
+            self.assertEqual(self.manager.status()['installed'],manage.THIRD_REV)
+            self.assertFalse(s.u.plan(self.root,third,True))
+            self.assertEqual(self.switch('beta3',self.fail),{})
+            for action in ('apply','rollback'):
+                with self.assertRaisesRegex(ValueError,'Return to Beta 2'):
+                    self.manager.change(action,idle,self.fail)
+            self.assertEqual(Path(self.switch('beta2')['backup']).name,'beta3.tar.gz')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.switch('beta3')
+            with patch.object(self.manager,'editor',self.manager.third_editor):
+                self.assertEqual(self.edit('performance',browser=True)['status'],'ok')
+            saved=s.u.existing(self.root/s.u.RC)
+            self.switch('beta2')
+            status=self.manager.status()
+            self.assertEqual((status['profile'],status['settings_generation']),('performance',2))
+            self.assertEqual(saved,s.u.existing(self.root/s.u.RC))
+            self.assertEqual(anchor,s.u.existing(self.root/s.BACKUP))
+            self.rollback()
+
+        def test_third_command_requires_stable_stopped_observation(self):
+            from contextlib import nullcontext
+            before=self.prepare_editors()
+            manager=self.manager
+            stable=dict(ok=True,fingerprint='before')
+            changed=dict(ok=True,fingerprint='after')
+            with patch.object(manage,'require_native'), \
+                 patch.object(s.acceptance,'stopped_lease',side_effect=lambda:nullcontext(idle)) as lease, \
+                 patch.object(s.launch_identity,'authorized_identity',side_effect=lambda:nullcontext((1,1,idle))), \
+                 patch.object(s.u.sqm,'BINDING',object()), \
+                 patch.object(s.acceptance,'stopped_observation') as observe:
+                self.assertTrue(manage.live('plan3',manager)['read_only'])
+                lease.assert_not_called()
+                observe.side_effect=[stable,stable,changed,changed]
+                with self.assertRaisesRegex(ValueError,'Shaper changed during backup'):
+                    manage.live('beta3',manager)
+                self.assertEqual(before,manager.inspect()[2])
+                observe.side_effect=None
+                observe.return_value=stable
+                for action,revision in [('beta3',manage.THIRD_REV),('beta2',manage.REV)]:
+                    result=manage.live(action,manager)
+                    self.assertFalse(result['service_started'])
+                    self.assertEqual(result['installed'],revision)
+                    self.assertTrue(result['verified'])
+
+        def test_third_identity_lost_before_completion(self):
+            before=self.prepare_editors()
+            verify=Mock(side_effect=[None,ValueError('identity changed')])
+            with self.assertRaisesRegex(ValueError,'identity changed'):
+                self.manager.transition('beta3',idle,idle,identity=verify)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_every_editor_write_boundary(self):
+            # Replay the states left by a crash immediately after each durable
+            # replace, including receipt creation and the metadata commit.
+            original=self.prepare_editors()
+            manager=self.manager
+            target=manager.third_plan(original)
+            receipt=manage.transition_marker(s,original,target)
+            for source,dest in ((original,target),(target,original)):
+                changes=sorted((k for k in source if source[k]!=dest[k]),
+                               key=lambda k:k==s.u.INSTALL_METADATA)
+                self.assertEqual(len(changes),10)
+                for cut in range(len(changes)+1):
+                    with self.subTest(cut=cut,forward=source==original):
+                        s.u.save(self.root/s.MARKER,receipt)
+                        for i,key in enumerate(changes):
+                            s.u.save(self.root/key,(dest if i<cut else source)[key])
+                        self.switch('beta2',self.fail)
+                        s.match(self.root,original)
+                        self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_third_plan_no_writes(self):
+            before=self.prepare_editors()
+            with patch.object(s.u,'save',side_effect=AssertionError), patch.object(s.u,'remove',side_effect=AssertionError):
+                plan=self.manager.preview()
+            self.assertTrue(plan['read_only'])
+            self.assertEqual((plan['target'],plan['action']),(manage.THIRD_REV,'beta3'))
+            self.assertEqual(list((self.root/'root').iterdir()),[])
+            self.switch('beta3')
+            after=self.manager.inspect()[2]
+            self.assertEqual(plan['changed_files'],sorted(k for k in before if before[k]!=after[k]))
+            self.assertEqual(self.manager.preview()['action'],'beta2')
+            self.assertEqual(self.manager.preview()['changed_files'],plan['changed_files'])
+            self.assertEqual(self.manager.status()['settings_generation'],1)
+
+        def test_third_backup_drift_before_commit(self):
+            before=self.prepare_editors()
+            def proof():
+                for path in (self.root/'root').glob('ASQM-Beta2-*/beta2.tar.gz'):
+                    path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Backup changed before switch'):
+                self.switch('beta3',proof)
+            self.assertFalse((self.root/s.MARKER).exists())
+            self.assertEqual(before,self.manager.inspect()[2])
+
+        def test_third_downgrade_io_failure(self):
+            self.prepare_editors()
+            self.switch('beta3')
+            before=self.manager.inspect()[2]
+            save=s.u.save
+            def fail(path,value):
+                save(path,value)
+                if path==self.root/s.u.INSTALL_METADATA and value!=before[s.u.INSTALL_METADATA]:
+                    raise OSError('fixture')
+            with patch.object(s.u,'save',fail),self.assertRaisesRegex(OSError,'fixture'):
+                self.switch('beta2')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.assertEqual(self.manager.status()['installed'],manage.THIRD_REV)
+
+        def test_third_headless(self):
+            before=self.prepare_editors(False)
+            self.switch('beta3')
+            self.assertEqual(self.manager.status()['web'],'absent')
+            self.switch('beta2')
+            self.assertEqual(before,self.manager.inspect()[2])
+
+        def test_third_cut_and_recover(self):
+            before=self.prepare_editors()
+            save=s.u.save
+            for action,key in [('beta3',s.MARKER),('beta3',s.u.BUNDLE_MANIFEST),
+                               ('beta3',s.u.UI_MANIFEST),('beta3',s.u.INSTALL_METADATA),
+                               ('beta2',s.u.UI_MANIFEST)]:
+                with self.subTest(action=action,key=key):
+                    if action=='beta2':
+                        self.switch('beta3')
+                    def cut(path,value):
+                        save(path,value)
+                        if path==self.root/key:
+                            raise test_switch.PowerLoss()
+                    with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                        self.switch(action)
+                    self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third)
+                    with self.assertRaisesRegex(ValueError,'Interrupted switch'):
+                        self.switch('beta3',self.fail)
+                    self.assertEqual(self.manager.preview()['recovery'],'beta2')
+                    self.switch('beta2',self.fail)
+                    self.assertEqual(before,self.manager.inspect()[2])
+                    self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_third_tamper_after_cut(self):
+            self.prepare_editors()
+            save=s.u.save
+            def cut(path,value):
+                save(path,value)
+                if path==self.root/s.u.UI_MANIFEST:
+                    raise test_switch.PowerLoss()
+            with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                self.switch('beta3')
+            for name in (s.MARKER,s.u.RC,s.WORKER,s.PINS[0],s.BACKUP):
+                path=self.root/name
+                old=s.u.existing(path)
+                save(path,(b'foreign',old[1]))
+                with self.assertRaises(ValueError):
+                    self.switch('beta2',self.fail)
+                self.assertEqual(path.read_bytes(),b'foreign')
+                self.assertTrue((self.root/s.MARKER).exists())
+                save(path,old)
+            self.switch('beta2',self.fail)
+
+        def test_third_refusals(self):
+            before=self.prepare_editors()
+            for name in ('var/run/adaptive_sqm.pid',s.STATE+'/recovery.json',s.STATE+'/broker-pending.json'):
+                path=self.root/name
+                s.u.save(path,(b'pending',0o600))
+                with self.assertRaises(ValueError):
+                    self.switch('beta3',self.fail)
+                s.u.remove(path)
+            with patch.object(manage,'verify_restore',side_effect=ValueError('bad backup')),self.assertRaisesRegex(ValueError,'bad backup'):
+                self.switch('beta3')
+            with self.assertRaisesRegex(ValueError,'new evidence'):
+                self.switch('beta3',Mock(side_effect=[None,ValueError('new evidence')]))
+            self.assertEqual(before,self.manager.inspect()[2])
+            data,meta,_=self.context()
+            meta['editor']['accepted'].append('a'*64)
+            s.u.save(self.root/s.u.INSTALL_METADATA,(self.manager.editor.editor_bytes(meta),0o600))
+            with self.assertRaisesRegex(ValueError,'settled'):
+                self.switch('beta3',self.fail)
+
+        def test_third_regular_error_restores_previous_cards(self):
+            self.install_previous_ui(cards=True)
+            (self.root/'root').mkdir(mode=0o700,exist_ok=True)
+            (self.root/'conf').mkdir(exist_ok=True)
+            (self.root/'conf/config.xml').write_bytes(b'<opnsense/>')
+            before=self.manager.inspect()[2]
+            save=s.u.save
+            def fail(path,value):
+                save(path,value)
+                if path==self.root/s.u.UI_MANIFEST and value!=before[s.u.UI_MANIFEST]:
+                    raise OSError('fixture')
+            with patch.object(s.u,'save',fail),self.assertRaisesRegex(OSError,'fixture'):
+                self.switch('beta3')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.switch('beta3')
+            self.switch('beta2')
+            self.assertEqual(self.manager.status()['overview'],'cards-v2')
 
         def test_update_and_return(self):
             self.assertEqual(lab.verify_hashes(second)['revision'],manage.REV)
@@ -96,7 +314,7 @@ if __name__ == '__main__':
             pin=patch.object(manage,key,s.sha(data))
             pin.start()
             self.addCleanup(pin.stop)
-            self.manager=manage.Manager(s,second,previous,web_tree,self.root)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third)
             index=s.u.UI_BASE+'/'+manage.VIEWS+'index.volt'
             s.u.save(self.root/index,(data,0o644))
             s.u.save(self.root/s.u.UI_MANIFEST,self.manager.previous_manifests[s.sha(data)])
@@ -446,4 +664,7 @@ if __name__ == '__main__':
 
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_switch)
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Updates))
+    if sys.argv[6] in ('selftest3','test3'):
+        suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
+                                 if k.startswith('test_third_'))
     sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())

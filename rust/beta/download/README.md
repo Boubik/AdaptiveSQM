@@ -22,4 +22,6 @@ the update in a maintenance window. Never unpack it onto the live tree.
 
 [Beta 3 lab](../../../docs/beta3-lab-cs.md) is a separate offline test archive.
 Its disposable test signature does not establish a production release identity.
-The manager still selects Beta 2 Editor. Do not install this archive over Beta 2.
+The default apply command still selects Beta 2 Editor. Only the explicit
+[stopped lab switch](../../../docs/beta2-to-beta3-cs.md) selects Beta 3.
+Never unpack the archive over an installed service.

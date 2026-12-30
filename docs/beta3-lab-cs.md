@@ -3,7 +3,7 @@
 Běžící Betu 2 ponech beze změny. Správce v Git checkoutu nadále nabízí
 Betu 2 Editor. Archiv z revize `32877c34a7d8370f5848f1a165f98fae05e0ec1b`
 je samostatný testovací sestavovací výstup pro FreeBSD 15.1 amd64.
-Není určen k přechodu z Bety 2. Nemění verzi základního jádra 1.22.0-rc13.
+Přechod z Bety 2 zajišťuje [novější správce v Gitu](beta2-to-beta3-cs.md). Nemění verzi základního jádra 1.22.0-rc13.
 Používá stejnou binárku Rust jako Beta 2, změny obnovy jsou v brokeru.
 
 ## Obnova při výpadku
@@ -77,7 +77,7 @@ vyžaduje párová aplikační data. Zatím máme syntetické ověření výpoč
 
 ## Před přechodem na Betu 3
 
-Zbývá integrační přechod z Bety 2 včetně návratu na původní sestavení,
+Zbývá živá zkouška přechodu z Bety 2 i návratu na dvojku,
 obnova ze skutečné zálohy, balíček pro pkg a trvalý podpis vydavatele.
 Čistá instalace bez migračního záznamu RC40 zatím nemá plnohodnotný editor.
 Na samostatném OPNsense ověř role, CSRF, configd, výpadky PPPoE a IPFW pod

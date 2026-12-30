@@ -1,5 +1,7 @@
 # Správa migrované Bety v /root/AdaptiveSQM
 
+[Samostatný přechod Beta 2 Editor ↔ Beta 3 lab a obnova](beta2-to-beta3-cs.md)
+
 [Přechod z Bety 1 na Betu 2 přes SSH včetně zálohy a zkoušky webu](beta1-to-beta2-cs.md)
 
 Pro OPNsense na FreeBSD 15.1-RELEASE amd64 po migraci z izolované RC40.
