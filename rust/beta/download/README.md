@@ -7,3 +7,7 @@ Follow the [Czech lab guide](../../../docs/rust-beta-cs.md) starting with
 `sh rust/beta/smoke.sh`. Keep existing installations untouched.
 
 The directory is excluded from Git exports so later builds cannot embed this archive.
+
+For an existing, matching **isolated 1.21.0-rc40** installation use
+`ASQM-switch.tar.gz` and the [stopped migration and rollback guide](../migration/README.md).
+The fresh lab installer intentionally refuses in-place replacement.

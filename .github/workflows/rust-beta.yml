@@ -20,3 +20,25 @@ jobs:
       - run: python3 -I -S -B rust/beta/accept.py
       - run: python3 -B rust/beta/test_lab.py
       - run: python3 -B rust/check.py --long
+  rc40-switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Check frozen inputs and exercise both switch directions
+        run: |
+          (cd rust/beta/download && sha256sum -c SHA256SUMS)
+          python3 -B rust/beta/migration/build.py "$RUNNER_TEMP/kit.tgz"
+          tar -xzpf rust/beta/download/ASQM-switch.tar.gz -C "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/rebuilt"
+          tar -xzpf "$RUNNER_TEMP/kit.tgz" -C "$RUNNER_TEMP/rebuilt"
+          diff -qr "$RUNNER_TEMP/ASQM-switch" "$RUNNER_TEMP/rebuilt/ASQM-switch"
+          cd "$RUNNER_TEMP/ASQM-switch"
+          sh -n beta.sh
+          python3 -I -S -B test_switch.py

@@ -13,6 +13,11 @@ Adaptive bandwidth control for OPNsense. AdaptiveSQM adjusts existing FQ-CoDel d
 
 ## 2.0 Beta lab
 
+Existing isolated RC40 installations have a separate
+[SSH switch and rollback kit](rust/beta/migration/README.md).
+Start with the read-only compatibility check. Keep an independent console
+and a system snapshot for the stopped switch.
+
 For the isolated FreeBSD 15.1 amd64 controller trial, read the
 [Beta build and security report](docs/rust-beta.md) and
 [Czech OPNsense test procedure](docs/rust-beta-cs.md). Use only the
