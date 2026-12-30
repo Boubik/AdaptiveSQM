@@ -62,16 +62,24 @@ def cpu_seconds(text):
     return int(d or 0)*86400+int(h or 0)*3600+int(m)*60+float(s)
 
 
+def store_times(raw,resources,broker,worker,at):
+    roles={str(broker):'broker',str(worker):'controller'}
+    for line in raw.splitlines():
+        fields=line.split()
+        require(len(fields)==2 and fields[0] in roles,'worker_changed')
+        resources[roles.pop(fields[0])].update(cpu_seconds=cpu_seconds(fields[1]),at=at)
+    require(not roles,'worker_changed')
+
+
 def endpoint(report,revision=REV):
     def observe(key):
         def read():
             return report.process_resources(key,worker_receipt=report.worker_identity_receipt)
         identity,resources=read()
         authority(*identity[-1][:3])
-        raw=subprocess.check_output(['/bin/ps','-p',str(identity[-1][0]),'-o','time='],
+        raw=subprocess.check_output(['/bin/ps','-p',str(key[1])+','+str(identity[-1][0]),'-o','pid=','-o','time='],
             env={'LC_ALL':'C'},timeout=4,stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
-        resources['controller']['cpu_seconds']=cpu_seconds(raw)
-        resources['controller']['at']=time.monotonic()
+        store_times(raw,resources,key[1],identity[-1][0],time.monotonic())
         require(read()[0]==identity,'worker_changed')
         return identity,resources
     require(report.sqm.runtime_health(report.STATE).get('ready') is True,'not_ready')
@@ -89,7 +97,11 @@ def interval_costs(row,native):
     if (type(samples) is int and samples>0 and
             all(type(native.get(k+'_cpu_us')) is int and native[k+'_cpu_us']>=0 for k in fields)):
         cpu={k:round(native[k+'_cpu_us']/samples,3) for k in fields}
-    return dict(cli_counts=row.get('native_command_counts'),
+    duration=row.get('interval_seconds')
+    portion=None
+    if cpu and type(duration) in (float,int) and duration>0:
+        portion=round(sum(native[k+'_cpu_us'] for k in fields)/(duration*10000),4)
+    return dict(adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
                 cli_per_sample=row.get('native_calls_per_sample'),
                 adapter_cpu_us_per_sample=cpu,observation=row.get('observation'))
 
@@ -110,6 +122,7 @@ def summary(row):
     return dict(check='review' if alerts else 'passed',alerts=alerts,
         seconds=row['interval_seconds'],samples=row['samples'],samples_per_minute=row['samples_per_minute'],
         broker_and_reaped_children_cpu_pct=row['cpu_percent_of_one_core'],
+        broker_process_cpu_pct=row.get('broker_process_cpu_pct'),
         rust_cpu_pct=row.get('rust_cpu_pct'),rust_rss_kib=worker['rss_kib'],rust_fds=worker['open_descriptors'],capsicum_at_both_ends=True,
         native_start=native.get('start_state'),native_end=native.get('end_state'),native_rounds=native.get('rounds'),
         fast_shaper_reads=native.get('shaper_fast_reads'),fallbacks=native.get('fallbacks'),
@@ -132,12 +145,13 @@ def measure(report,revision,*,session=None):
     require(first[1]==second[1],'worker_rotated_repeat_measurement')
     delta=report.interval_delta(first[0],second[0])
     delta['resources']=second[2]
-    a,b=(point[2]['controller'] for point in (first,second))
-    if a['cpu_seconds'] is not None and b['cpu_seconds'] is not None:
-        cpu=b['cpu_seconds']-a['cpu_seconds']
-        elapsed=b['at']-a['at']
-        require(0<=cpu<=elapsed+.1 and elapsed>=59,'worker_changed')
-        delta['rust_cpu_pct']=round(100*cpu/elapsed,3)
+    for role,field in [('controller','rust_cpu_pct'),('broker','broker_process_cpu_pct')]:
+        a,b=(point[2].get(role,{}) for point in (first,second))
+        if a.get('cpu_seconds') is not None and b.get('cpu_seconds') is not None:
+            cpu=b['cpu_seconds']-a['cpu_seconds']
+            elapsed=b['at']-a['at']
+            require(0<=cpu and elapsed>=59 and (role=='broker' or cpu<=elapsed+.1),'worker_changed')
+            delta[field]=round(100*cpu/elapsed,3)
     return summary(delta)
 
 

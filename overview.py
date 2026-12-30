@@ -236,8 +236,18 @@ def interval_cpu(rows,sample,now):
     duration=b['worker_elapsed_seconds']-a['worker_elapsed_seconds']
     if (55<=duration<=75 and 55<=b['updated_at']-a['updated_at']<=75 and
             0<=now-b['updated_at']<=90 and a['samples_total']<b['samples_total']):
-        return dict(percent=100*(b['worker_cpu_seconds']-a['worker_cpu_seconds'])/duration,
+        result=dict(percent=100*(b['worker_cpu_seconds']-a['worker_cpu_seconds'])/duration,
                     seconds=duration,ended=b['updated_at'])
+        samples=b['samples_total']-a['samples_total']
+        result['samples_per_minute']=60*samples/duration
+        names=('route','ipfw','netstat','ping','ifconfig')
+        counters=[r.get('subprocess_calls_total') for r in (a,b,sample)]
+        if (all(type(c) is dict and all(type(c.get(k)) is int for k in names) for c in counters)
+                and all(0<=counters[0][k]<=counters[1][k]<=counters[2][k]<=2**53-1 for k in names)):
+            counts={k:counters[1][k]-counters[0][k] for k in names}
+            result['commands_per_sample']=sum(counts.values())/samples
+            result['commands']=counts
+        return result
 
 
 def overview(state=STATE,range_name='recent',*,_chunks=None):

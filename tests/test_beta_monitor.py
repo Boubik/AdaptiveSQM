@@ -56,8 +56,18 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(costs()['adapter_cpu_us_per_sample'],dict(route=200,echo=0,shaper=750))
         self.assertEqual(costs()['cli_counts'],row['native_command_counts'])
         self.assertEqual(costs()['cli_per_sample'],2)
+        self.assertEqual(costs()['adapter_thread_cpu_pct'],.095)
         row['native_light']['echo_cpu_us']=True
         self.assertIsNone(costs()['adapter_cpu_us_per_sample'])
+
+    def test_process_cpu(self):
+        resources=dict(controller={},broker={})
+        mon.store_times(' 77 0:00.01\n 12 1:05.90\n',resources,12,77,5)
+        self.assertEqual(resources['broker']['cpu_seconds'],65.9)
+        self.assertEqual(resources['controller']['cpu_seconds'],.01)
+        for raw in ('12 0:00.12','12 0:00.12\n12 0:01.00','12 0:01.00\n17 0:00.05'):
+            with self.assertRaises(ValueError):
+                mon.store_times(raw,resources,12,77,5)
 
     def test_rotation(self):
         with patch.object(mon,'load'),patch.object(mon.time,'sleep'),patch.object(

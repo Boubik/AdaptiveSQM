@@ -12,7 +12,12 @@ class OverviewTests(unittest.TestCase):
         a=dict(version=ui.sqm.VERSION,mode='apply_service',worker_pid=12,supervisor_pid=15,
                updated_at=100,worker_elapsed_seconds=80,worker_cpu_seconds=8,samples_total=75)
         b=dict(a,updated_at=160,worker_elapsed_seconds=140,worker_cpu_seconds=11,samples_total=130)
-        self.assertEqual(ui.interval_cpu([a,b],b,170),dict(percent=5,seconds=60,ended=160))
+        self.assertEqual(ui.interval_cpu([a,b],b,170),dict(percent=5,seconds=60,ended=160,samples_per_minute=55))
+        a['subprocess_calls_total']=dict(route=12,ipfw=8,netstat=0,ping=0,ifconfig=1)
+        b['subprocess_calls_total']=dict(a['subprocess_calls_total'],route=67,ipfw=63)
+        self.assertEqual(ui.interval_cpu([a,b],b,170)['commands_per_sample'],2)
+        b['subprocess_calls_total']['route']=0
+        self.assertNotIn('commands',ui.interval_cpu([a,b],b,170))
         for change in (dict(worker_pid=13),dict(supervisor_pid=16),dict(updated_at=0),
                        dict(worker_cpu_seconds=14),dict(worker_elapsed_seconds=3)):
             self.assertIsNone(ui.interval_cpu([dict(a,**change),b],b,170))
