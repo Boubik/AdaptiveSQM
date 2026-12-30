@@ -88,6 +88,20 @@ class TrialReportTests(unittest.TestCase):
         perf['elapsed_seconds']=60
         self.assertEqual(trial.soak_summary(row)['alerts'],['low_cadence','cpu_budget'])
 
+    def test_short_cpu_does_not_clear_session_alert(self):
+        perf=dict(elapsed_seconds=298,average_samples_per_minute=52,average_cpu_percent_of_one_core=5.79)
+        recent=dict(windows=4,cpu_percent_one_core=4.85,elapsed_seconds=181)
+        row=dict(last_sample=dict(age_seconds=1,performance=perf),health=dict(ready=True),
+                 report_version_matches=True,recent_performance=recent)
+        self.assertEqual(trial.soak_summary(row)['cpu_comparison'],'session_high_only')
+        self.assertEqual(trial.soak_summary(row)['alerts'],['cpu_budget'])
+        recent['cpu_percent_one_core']=6
+        self.assertEqual(trial.soak_summary(row)['cpu_comparison'],'both_high')
+        perf['average_cpu_percent_of_one_core']=5
+        self.assertEqual(trial.soak_summary(row)['cpu_comparison'],'recent_high_only')
+        recent['elapsed_seconds']=59
+        self.assertEqual(trial.soak_summary(row)['cpu_comparison'],'insufficient_history')
+
     def test_soak_session_budget(self):
         perf=dict(elapsed_seconds=86400,average_samples_per_minute=56,average_cpu_percent_of_one_core=3)
         sample=dict(age_seconds=2,performance=perf)

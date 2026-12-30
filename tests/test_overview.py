@@ -7,6 +7,17 @@ import overview
 import adaptive_sqm as sqm
 
 class OverviewTests(unittest.TestCase):
+    def test_interval_cpu(self):
+        import overview as ui
+        a=dict(version=ui.sqm.VERSION,mode='apply_service',worker_pid=12,supervisor_pid=15,
+               updated_at=100,worker_elapsed_seconds=80,worker_cpu_seconds=8,samples_total=75)
+        b=dict(a,updated_at=160,worker_elapsed_seconds=140,worker_cpu_seconds=11,samples_total=130)
+        self.assertEqual(ui.interval_cpu([a,b],b,170),dict(percent=5,seconds=60,ended=160))
+        for change in (dict(worker_pid=13),dict(supervisor_pid=16),dict(updated_at=0),
+                       dict(worker_cpu_seconds=14),dict(worker_elapsed_seconds=3)):
+            self.assertIsNone(ui.interval_cpu([dict(a,**change),b],b,170))
+        self.assertIsNone(ui.interval_cpu([a,b],b,300))
+
     def test_encoded_batches_are_complete_or_discarded(self):
         import contextlib
         import io

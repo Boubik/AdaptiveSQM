@@ -81,16 +81,17 @@ class WanReader(CounterReader):
         buf=getattr(scratch,'link_buf',None)
         if buf is None:
             scratch.link_buf=buf=(ctypes.c_uint8*WIDTH)()
+            scratch.link_view=memoryview(buf).cast("B")
             scratch.last_link=None
         # A partial prefix must never inherit a valid discriminator.
-        buf[16]=255
+        scratch.link_view[:]=_LINK_POISON
         row=self._collect(interface,self.link,buf)
-        raw=bytes(buf)
         last=scratch.last_link
         if (last is not None and last[0] is interface and
-                last[1][0]==row['ifindex'] and last[1][1][0]==raw):
+                last[1][0]==row['ifindex'] and last[1][1][0].startswith(scratch.link_view)):
             self.local=last[2]
             return row,last[1]
+        raw=bytes(buf)
         rows=checked_rows((raw,))
         link=(row['ifindex'],rows)
         self.local=raw[:4]
@@ -491,6 +492,7 @@ def checked_rows(rows):
 
 
 # Invalid discriminator in every unused row, even after a short native fill.
+_LINK_POISON=b"\xff"*WIDTH
 _ADDRESS_POISON=b'\xff'*(CAPACITY*WIDTH)
 
 
@@ -533,7 +535,7 @@ class AddressReader:
             # Always query the kernel. Reuse only the immutable representation
             # of identical, previously validated bytes and interface index.
             last=local.last
-            if last is not None and index.value==last[0] and first==last[1][0]:
+            if last is not None and index.value==last[0] and last[1][0].startswith(first):
                 return last
             local.last=index.value,checked_rows((bytes(first),))
             return local.last

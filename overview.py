@@ -217,6 +217,29 @@ def project(row):
 _encode=json.JSONEncoder(allow_nan=False,separators=(',',':')).encode
 
 
+def interval_cpu(rows,sample,now):
+    """Last complete minute in the same broker session. Display only."""
+    if not sample or len(rows)<2:
+        return None
+    a,b=rows[-2:]
+    for row in (a,b,sample):
+        if row.get('version')!=sqm.VERSION or row.get('mode')!='apply_service':
+            return None
+        for key in ('worker_pid','supervisor_pid'):
+            if type(row.get(key)) is not int or row[key]<=1 or row[key]!=sample.get(key):
+                return None
+        for key in ('updated_at','worker_elapsed_seconds','worker_cpu_seconds','samples_total'):
+            if nonnegative(row.get(key)) is None or row[key]>2**53-1:
+                return None
+            if row is sample and not a[key]<=b[key]<=sample[key]:
+                return None
+    duration=b['worker_elapsed_seconds']-a['worker_elapsed_seconds']
+    if (55<=duration<=75 and 55<=b['updated_at']-a['updated_at']<=75 and
+            0<=now-b['updated_at']<=90 and a['samples_total']<b['samples_total']):
+        return dict(percent=100*(b['worker_cpu_seconds']-a['worker_cpu_seconds'])/duration,
+                    seconds=duration,ended=b['updated_at'])
+
+
 def overview(state=STATE,range_name='recent',*,_chunks=None):
     if range_name not in ('recent','live') and range_name not in sqm.ARCHIVE_RANGES:
         raise ValueError('Unknown overview range')
@@ -272,7 +295,10 @@ def overview(state=STATE,range_name='recent',*,_chunks=None):
                     _chunks.append(_encode(history)[1:-1])
                     history.clear()
         if range_name=='recent':
-            consume(sqm.read_history(state,120))
+            rows=sqm.read_history(state,120)
+            consume(rows)
+            if BETA_BUILD is not None:
+                result['interval_cpu']=interval_cpu(rows,sample,time.time())
         elif _chunks is None:
             consume(sqm.read_archive(state,range_name))
         else:

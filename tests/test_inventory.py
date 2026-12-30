@@ -24,6 +24,14 @@ SCHED = ''.join(
 
 
 class InventoryTests(unittest.TestCase):
+    def test_sparse_dense_and_mixed_boundaries(self):
+        for sep in ('\n','\r','\r\n','\v','\x85','\u2028'):
+            for line in ('queue 1 pipe','pipe 2','// queue','allow'):
+                text=('x'*2048+'\n'+sep.join(['allow',line,line,'deny'])+'\n')*21+line
+                self.assertEqual(sqm._shaping_lines(text),
+                    [x for x in text.splitlines() if 'queue' in x or 'pipe' in x])
+
+
     def inspect(self, rules=RULES, queues=QUEUES, sched=SCHED, requested='auto', routes=('igc0',)*3):
         return sqm.inventory_from_text(rules,queues,sched,requested,routes)
 

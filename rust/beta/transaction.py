@@ -1,5 +1,8 @@
 """Test the staged installer plan in an isolated temporary root only."""
+import hashlib
+import io
 import os
+import tarfile
 from pathlib import Path
 import sys
 import tempfile
@@ -8,6 +11,36 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT),str(ROOT/'contrib/experimental')]
 import upgrade
 import supervised_entry as entry
+
+
+def rehearse(target, archive, metadata):
+    """Only invoked inside check's disposable installation root."""
+    raw=Path(archive).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!='343dd6602955461f18f1d9f1a3b02fcf8ea731902dc4013ff1716123f38df170':
+        raise ValueError('Expected pinned Beta 4 archive')
+    with tempfile.TemporaryDirectory() as work:
+        with tarfile.open(fileobj=io.BytesIO(raw)) as bundle:
+            bundle.extractall(work,filter='data')
+        previous=Path(work)/'AdaptiveSQM-Beta'
+        mg=upgrade.mg
+        values=dict(mg.DEFAULTS,active='YES',enable='NO')
+        fragment=mg.render(b'adaptive_sqm_runtime="isolated"\n',values,stable=True)
+        rc=target/upgrade.RC
+        rc.write_bytes(fragment)
+        rc.chmod(0o600)
+        # Rehearse a future explicit opt-in in memory. Never install YES.
+        opt_in=mg.render(fragment,dict(values,enable='YES'),stable=True)
+        if (mg.settings(opt_in)!=dict(values,enable='YES') or
+                mg.render(opt_in,values,stable=True)!=fragment):
+            raise ValueError('Autostart preview changed unrelated settings')
+        for index,source in enumerate((previous,ROOT,previous,ROOT),10):
+            changed=upgrade.apply(target,source,'20260101-000000-'+str(index),
+                                  with_ui=True,metadata=metadata)
+            if (not changed or upgrade.plan(target,source,True) or
+                    upgrade.existing(rc)!=(fragment,0o600)):
+                raise ValueError('Unexpected staged upgrade or settings drift')
+        rc.unlink()
+        print('Staged 4 -> 5 -> 4 -> 5 passed, manual start preserved')
 
 
 def check():
@@ -21,7 +54,11 @@ def check():
         (target/'var/run').mkdir()
         base = target/upgrade.BASE
         metadata = dict(version=upgrade.sqm.VERSION)
-        files = upgrade.apply(target, ROOT, '20260101-000000-1', with_ui=True, metadata=metadata)
+        if len(sys.argv)==3 and sys.argv[1]=='--rehearse':
+            rehearse(target,sys.argv[2],metadata)
+            files=upgrade.candidate_core(ROOT)
+        else:
+            files = upgrade.apply(target, ROOT, '20260101-000000-1', with_ui=True, metadata=metadata)
         if not files or upgrade.plan(target, ROOT, True):
             raise ValueError('non-idempotent staged installation')
         sources = entry.pinned_sources(base, os.geteuid())

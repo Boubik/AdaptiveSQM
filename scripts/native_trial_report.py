@@ -709,6 +709,13 @@ def soak_summary(row):
                   for v in (fault['version'],row['installed_version'])))
     complete=(all(valid(n) for n in (elapsed,cpu,rate)) and elapsed>=86400 and
               recent.get('windows',0)>=10 and valid(recent.get('cpu_percent_one_core')))
+    window=recent.get('elapsed_seconds')
+    short=recent.get('cpu_percent_one_core')
+    comparison='insufficient_history'
+    if (all(valid(x) for x in (cpu,elapsed,window,short)) and 60<=window<=elapsed
+            and type(recent.get('windows')) is int and recent['windows']>=2):
+        comparison=(('both_high' if short>5 else 'session_high_only') if cpu>5 else
+                    ('recent_high_only' if short>5 else 'within_budget'))
     if complete and recent['cpu_percent_one_core']>5:
         alerts.append('recent_cpu_budget')
     return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
@@ -721,7 +728,7 @@ def soak_summary(row):
                     row.get('expected_commit_matches') is True and (fault is None or historic)),
                 reached_hours=[h for h in (24,48,72) if valid(elapsed) and elapsed>=3600*h],
                 alerts=alerts,session_hours=round(elapsed/3600,2) if valid(elapsed) else None,
-                recent_cpu_percent=recent.get('cpu_percent_one_core'),
+                cpu_comparison=comparison,recent_seconds=window,recent_cpu_percent=short,
                 session_cpu_percent=cpu,minimum_hours=24,cpu_budget_percent=5,
                 scope='Current session averages and recent history only. No uptime or release guarantee.')
 

@@ -13,3 +13,14 @@
         }
         $("#asqm-session-cost").prop("hidden",!costs.length).text(costs.length?
             "Session average per sample · "+costs.join(" · "):"");
+        // A dated history observation, never carried into the live health decision.
+        if(!s || data.history_range!=="live"){
+            var interval=s && data.history_available && data.interval_cpu;
+            var visible=!!interval && numeric(interval.percent) && interval.percent>=0 &&
+                numeric(interval.seconds) && interval.seconds>=55 && interval.seconds<=75 &&
+                numeric(interval.ended) && interval.ended>0 && interval.ended<8640000000000;
+            $("#asqm-minute").prop("hidden",!visible).text(visible?
+                "Broker CPU · last recorded "+Math.round(interval.seconds)+" s ending "+
+                new Date(interval.ended*1000).toLocaleTimeString()+" · "+fmt(interval.percent)+
+                "% of one core"+(interval.percent>5?" · above 5%":""):"");
+        }

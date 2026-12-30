@@ -156,11 +156,14 @@ def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
 
 def _parse_shaper(rules,queues,blocks,iface,selected):
     iface = iface or IFACE
+    # Literal LF lets the regex engine skip non-start bytes. Prefix once
+    # to include the first line. Keep multiline whitespace semantics intact.
+    anchored='\n'+rules
     # Resolve the actual active queue -> scheduler mapping, not a fixed ID.
     ids = []
     for i, (direction, name) in enumerate([('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')]):
         comment = (re.escape(selected[i])+r'\s+[^\n]+') if selected else (r'[^\n]*\b'+name)
-        matches = re.findall(r'^\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*$', rules, re.M)
+        matches = re.findall(r'\n\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*$', anchored, re.M)
         if len(matches) != 1:
             raise ValueError('Expected exactly one matching '+(selected[i] if selected else name)+' rule')
         q = matches[0]
@@ -348,7 +351,30 @@ def snapshot_from_text(rules, queues, sched, iface, selected=None):
 
 def _shaping_lines(rules):
     # Both exclusive-child patterns require one of these literal keywords.
-    return [line for line in rules.splitlines() if 'queue' in line or 'pipe' in line]
+    # Skip unrelated LF spans in large sparse listings. Each keyword has
+    # its own monotone cursor, including when the other never occurs.
+    selected=[]
+    start=0
+    size=len(rules)
+    if size>1024:
+        queue=rules.find('queue')
+        pipe=rules.find('pipe')
+        for _ in range(16):
+            hit=min(queue if queue>=0 else size,pipe if pipe>=0 else size)
+            if hit==size:
+                return selected
+            begin=max(start,rules.rfind('\n',start,hit)+1)
+            end=rules.find('\n',hit)
+            start=end+1 if end>=0 else size
+            # Keep all splitlines boundaries, duplicates and comments.
+            selected.extend(line for line in rules[begin:start].splitlines()
+                            if 'queue' in line or 'pipe' in line)
+            if 0<=queue<start:
+                queue=rules.find('queue',start)
+            if 0<=pipe<start:
+                pipe=rules.find('pipe',start)
+    selected.extend(line for line in rules[start:].splitlines() if 'queue' in line or 'pipe' in line)
+    return selected
 
 
 # Match Python splitlines boundaries without copying every active flow.
