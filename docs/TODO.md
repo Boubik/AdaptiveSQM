@@ -50,7 +50,7 @@ The [offline Rust controller plan](rust-alpha.md) defines A1–A5. Update these
 boxes with links to reproducible evidence on the Alpha branch. Native S1–S5
 checks can remain pending while offline Alpha development proceeds.
 
-- [ ] **A1** Pin the Python reference and build deterministic input and result fixtures.
+- [x] **A1** [27 deterministic traces](../rust/replay.py). Pin the Python reference and build deterministic input and result fixtures.
 - [ ] **A2** Port the pure controller in safe Rust with bounded state.
 - [ ] **A3** Compare virtual proposals, acknowledgements and recovery decisions.
 - [ ] **A4** Exercise boundary cases, invalid input and long seeded traces.

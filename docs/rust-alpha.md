@@ -128,6 +128,20 @@ recommendation to advance still requires a separate decision before Beta.
   output covering ten scenarios in both guard modes, 800 cycles and 28 virtual
   actions. These summaries omit individual hold steps. A1 still needs full
   event traces for differential testing.
-- **Next** — A1. No Rust implementation or parity result is claimed yet.
-- **Record on resumption** — last verified revision, checks and results,
-  outstanding differences, any blocked dependency and next independent task.
+- A1 on b1a847c. Run `python3 -B rust/replay.py` for two generations,
+  a mutated expectation and SHA-256 over 27 traces (946 records). Pins in
+  `rust/reference.sha256` match rc13. Focused Python baseline passed 63/63.
+  Next implement A2 and compare with the captured pre-limit decision.
+
+### Fixture v1
+
+Each named trace contains pairs of independent compact JSON strings. Input
+starts with a reset (initial rates, floors, caps and nullable launch hints in
+down/up kbit/s, low/high/severe ms, absolute increase/decrease holds in
+seconds, diagnostics flag). Following frames are channel schema 1 sample or
+applied messages, with sequence starting at one, monotonic seconds, traffic
+in Mbit/s, excess delay and raw RTT in ms, other rates in kbit/s. Omission
+selects legacy semantics only for optional gates, gain and ceilings. Null
+RTT or hints mean unavailable. Zero is a measurement. Expected arrays follow
+`snapshot` field order, using Python internal units (Mbit/s) inside policy
+objects. Both raw and pending decisions use integer kbit/s.
