@@ -1,0 +1,8 @@
+[package]
+name = "asqm-observer"
+version = "2.0.0-beta.0"
+edition = "2021"
+publish = false
+
+[target.'cfg(target_os = "freebsd")'.dependencies]
+capsicum = "=0.4.5"
