@@ -150,3 +150,7 @@ objects. Both raw and pending decisions use integer kbit/s.
   until wired to the bounded A3 session. Serde derives strict input records
   and serde_json provides round-trip float parsing and result serialization.
   The executable dependency graph is pinned in Cargo.lock.
+- A3 on top of 6a0c0c8. Build with Cargo in release mode then run
+  `python3 -B rust/check.py`. Zero differences across the initial 946 events
+  including 36 proposals. The last snapshot field counts diagnostic rows.
+  Clippy passed. Next extend rejection and sustained coverage.

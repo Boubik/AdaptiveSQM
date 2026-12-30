@@ -51,8 +51,8 @@ boxes with links to reproducible evidence on the Alpha branch. Native S1–S5
 checks can remain pending while offline Alpha development proceeds.
 
 - [x] **A1** [27 deterministic traces](../rust/replay.py). Pin the Python reference and build deterministic input and result fixtures.
-- [ ] **A2** Port the pure controller in safe Rust with bounded state. [Policy](../rust/controller/src/lib.rs) implemented, differential check pending.
-- [ ] **A3** Compare virtual proposals, acknowledgements and recovery decisions.
+- [x] **A2** Port the pure controller in safe Rust with bounded state. [Policy](../rust/controller/src/lib.rs) matched the first 946 records.
+- [x] **A3** [Worker replay](../rust/check.py). Compare virtual proposals, acknowledgements and recovery decisions.
 - [ ] **A4** Exercise boundary cases, invalid input and long seeded traces.
 - [ ] **A5** Measure resource costs, run regression tests and document the Alpha verdict.
 

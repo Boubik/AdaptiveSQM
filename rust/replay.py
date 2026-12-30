@@ -76,7 +76,7 @@ def snapshot(e):
             c.retry_delay, c.increase_scale, c.blocked_until, c.down_until,
             c.no_response, c.learned_hint, c.probe, c.feedback,
             c.last_result, c.feedback_result, len(c.hist),
-            c.hist[-1] if c.hist else None]
+            c.hist[-1] if c.hist else None, len(c.telemetry)]
 
 
 def event(e, row):
