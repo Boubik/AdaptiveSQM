@@ -184,3 +184,37 @@ Mbit/s steps at and above 1 Gbit/s.
   capability entry failures, inherited rights, denial of additional device
   and network access, and child cleanup. Keep native broker recovery,
   journal interruption, writer isolation and rollback under separate gates.
+
+## Monitoring a running migration trial
+
+For the unmodified eba5b07 installation migrated by the 373eeea kit, keep
+[monitor.py](../rust/beta/monitor.py) **outside** the existing verified
+/root/asqm-migration/ASQM-switch directory. Verify its SHA-256 against
+the reviewed commit before running it with isolated root Python.
+
+```sh
+/usr/local/bin/python3 -I -S -B /root/asqm-monitor.py
+```
+
+The check takes a minute plus publication waits. It reads local state and
+process tables only. It never starts a service, creates another worker,
+issues probes, acknowledges proposals or changes the shaper. It verifies
+the kit and installed core, then requires fresh measurements and a stable
+session. At both ends it checks the controller's parent, dedicated account,
+Capsicum flag, descriptor set and rights. A process change, including
+scheduled rotation, makes the comparison inconclusive. Retry on a stable
+session. The kernel checks corroborate the running process, not executable
+attestation. The result omits process identifiers and session tokens.
+
+Read broker CPU (including reaped children) separately from the live Rust
+child's ps time delta. The latter is rounded and can be null on unsupported
+formats. RSS is an endpoint snapshot. A zero fast shaper count can mean
+there was no qualifying load. Compare intervals under similar load and
+distinguish active native measurements from fallback. A passing minute
+cannot establish long-term stability or validate rate changes under load.
+
+The development report now marks the first 60 seconds as a startup window
+for average CPU and cadence only. A matching live health failure still
+raises an alert immediately. Explicitly unrelated faults from another
+version remain visible as historical evidence. This change does not
+replace the frozen reporter inside an existing migration kit.

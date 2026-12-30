@@ -78,6 +78,16 @@ class TrialReportTests(unittest.TestCase):
             self.assertEqual(trial.brief_report(row)['last_sample']['native_issue'],'native_recovery')
             self.assertIn('native_recovery',trial.soak_summary(row)['alerts'])
 
+    def test_warmup_keeps_health_alerts(self):
+        perf=dict(elapsed_seconds=3,average_samples_per_minute=20,average_cpu_percent_of_one_core=68)
+        row=dict(last_sample=dict(age_seconds=1,performance=perf),health=dict(ready=True),
+                 report_version_matches=True)
+        self.assertEqual(trial.soak_summary(row)['alerts'],[])
+        self.assertTrue(trial.soak_summary(row)['startup_window'])
+        self.assertEqual(trial.soak_summary(dict(row,health=None))['alerts'],['not_ready'])
+        perf['elapsed_seconds']=60
+        self.assertEqual(trial.soak_summary(row)['alerts'],['low_cadence','cpu_budget'])
+
     def test_soak_session_budget(self):
         perf=dict(elapsed_seconds=86400,average_samples_per_minute=56,average_cpu_percent_of_one_core=3)
         sample=dict(age_seconds=2,performance=perf)
@@ -94,6 +104,12 @@ class TrialReportTests(unittest.TestCase):
         run=dict(row,last_sample=dict(sample,native_light=native),expected_commit_matches=True)
         self.assertTrue(trial.soak_summary(run)['ready_for_72h_review'])
         self.assertEqual(trial.soak_summary(run)['recovered_fallbacks'],4)
+        prior=dict(matches_reported_session=False,version='1.20.0-rc26')
+        observed=dict(run,installed_version=sqm.VERSION,last_fault=prior)
+        self.assertTrue(trial.soak_summary(observed)['ready_for_72h_review'])
+        for change in (dict(version=sqm.VERSION),dict(version='?'),
+                       dict(matches_reported_session=True),dict(matches_reported_session=None)):
+            self.assertFalse(trial.soak_summary(dict(observed,last_fault=dict(prior,**change)))['ready_for_72h_review'])
         for override in (dict(recoveries=3),dict(retry_seconds=1),dict(shaper_cli=1),
                          dict(echo_cli=None),dict(state='wan'),dict(recoveries=4.0)):
             result=trial.soak_summary(dict(run,last_sample=dict(sample,native_light=dict(native,**override))))

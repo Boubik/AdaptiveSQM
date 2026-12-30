@@ -694,20 +694,31 @@ def soak_summary(row):
         alerts.append('native_fallback')
     if row.get('promotion_handoff') or (row.get('last_stop') or {}).get('matches_last_reported_session'):
         alerts.append('session_review')
-    if valid(rate) and rate<50:
+    # Startup includes source verification, native compilation and warm-up.
+    # Retain raw figures and all health alerts while waiting for one minute.
+    startup=valid(elapsed) and elapsed<60
+    if not startup and valid(rate) and rate<50:
         alerts.append('low_cadence')
-    if valid(cpu) and cpu>5:
+    if not startup and valid(cpu) and cpu>5:
         alerts.append('cpu_budget')
+    fault=row.get('last_fault')
+    historic=(type(fault) is dict and fault.get('matches_reported_session') is False
+              and type(fault.get('version')) is str and type(row.get('installed_version')) is str
+              and fault['version']!=row['installed_version'] and
+              all(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?',v)
+                  for v in (fault['version'],row['installed_version'])))
     complete=(all(valid(n) for n in (elapsed,cpu,rate)) and elapsed>=86400 and
               recent.get('windows',0)>=10 and valid(recent.get('cpu_percent_one_core')))
     if complete and recent['cpu_percent_one_core']>5:
         alerts.append('recent_cpu_budget')
     return dict(state='review' if alerts else 'within_budget' if complete else 'collecting',
+                startup_window=startup,performance_minimum_seconds=60,
+                fault_scope='other_version' if historic else 'none' if fault is None else 'review',
                 sample_age_budget_seconds=age_budget,
                 recovered_fallbacks=failures if recovered else 0,
                 ready_for_72h_review=bool(complete and elapsed>=72*3600 and not alerts and active and
                     (recovered or type(failures) is int and native.get('fallbacks')==0) and
-                    row.get('expected_commit_matches') is True and row.get('last_fault') is None),
+                    row.get('expected_commit_matches') is True and (fault is None or historic)),
                 reached_hours=[h for h in (24,48,72) if valid(elapsed) and elapsed>=3600*h],
                 alerts=alerts,session_hours=round(elapsed/3600,2) if valid(elapsed) else None,
                 recent_cpu_percent=recent.get('cpu_percent_one_core'),

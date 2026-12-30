@@ -1,0 +1,132 @@
+"""Read-only, two-endpoint check for the eba5b07 Beta. Keep outside ASQM-switch."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import stat
+import subprocess
+import sys
+import time
+
+KIT = Path('/root/asqm-migration/ASQM-switch')
+SWITCH_SHA = '111f75c6860613661ba769040d41a861fc20030a62dc2ce21daba616f600d4bb'
+REV = 'eba5b074e13f887158b8c95875e56e8f52faa4ca'
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def load():
+    require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+            and sys.platform.startswith('freebsd') and os.geteuid()==0, 'use_root_python_-I_-S_-B')
+    for folder in (KIT,*KIT.parents):
+        st=folder.lstat()
+        require(st.st_uid==0 and stat.S_ISDIR(st.st_mode) and not st.st_mode&0o022,'unsafe_directory')
+    script=KIT/'switch.py'
+    st=script.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid==0 and not st.st_mode&0o7022 and
+            st.st_nlink==1 and st.st_size<65536 and
+            hashlib.sha256(script.read_bytes()).hexdigest()==SWITCH_SHA,'wrong_switch_kit')
+    kit=runpy.run_path(str(script))
+    require(kit['REV']==REV and not kit['u'].plan(), 'installed_core_mismatch')
+    import native_trial_report as report
+    return report
+
+
+def authority(pid,uid,gid,run=subprocess.check_output):
+    def rows(*flags):
+        data=run(['/usr/bin/procstat',*flags,str(pid)],stdin=subprocess.DEVNULL,
+                 stderr=subprocess.DEVNULL,timeout=4,env={'LC_ALL':'C'},text=True)
+        return [r.split() for r in data.splitlines() if r.split()[:2]==[str(pid),'asqm-worker']]
+    creds=rows('-s')
+    require(len(creds)==1 and creds[0][2:]==[str(uid)]*3+[str(gid)]*3+['077','C',str(gid)],
+            'worker_identity_or_capsicum')
+    files=rows('-f','-C')
+    fds={row[2]:row for row in files if row[2].isdigit()}
+    require(not any(row[2]=='ctty' for row in files) and set(fds)=={'0','1','2'}
+            and all(fds[k][3]=='s' and fds[k][5:7]==[rights,'UDS']
+                    for k,rights in [('0','rd,re'),('1','wr,sd')])
+            and fds['2'][5:]==['wr,sd','-','/dev/null'],'worker_rights')
+
+
+def cpu_seconds(text):
+    # FreeBSD ps TIME, usually minutes:seconds.centiseconds.
+    found=re.fullmatch(r'(?:(\d{1,5})-)?(?:(\d{1,4}):)?(\d{1,8}):([0-5]\d(?:\.\d{1,6})?)',text.strip())
+    if not found:
+        return None
+    d,h,m,s=found.groups()
+    return int(d or 0)*86400+int(h or 0)*3600+int(m)*60+float(s)
+
+
+def endpoint(report):
+    def observe(key):
+        def read():
+            return report.process_resources(key,worker_receipt=report.worker_identity_receipt)
+        identity,resources=read()
+        authority(*identity[-1][:3])
+        raw=subprocess.check_output(['/bin/ps','-p',str(identity[-1][0]),'-o','time='],
+            env={'LC_ALL':'C'},timeout=4,stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,text=True)
+        resources['controller']['cpu_seconds']=cpu_seconds(raw)
+        resources['controller']['at']=time.monotonic()
+        require(read()[0]==identity,'worker_changed')
+        return identity,resources
+    require(report.sqm.runtime_health(report.STATE).get('ready') is True,'not_ready')
+    point=report.resource_snapshot(capture=lambda:report.interval_snapshot(watch=True),
+                                   observe=observe,expected=REV)
+    require(point[0][1].get('baseline_ready') is True,'calibrating')
+    return point
+
+
+def summary(row):
+    native=row.get('native_light') or {}
+    worker=row['resources']['controller']
+    require(worker['open_descriptors']==3,'unexpected_fd_count')
+    alerts=[]
+    if row['samples_per_minute']<50:
+        alerts.append('low_cadence')
+    if row['cpu_percent_of_one_core']>5:
+        alerts.append('broker_cpu_budget')
+    if native.get('end_state')!='active' or native.get('partial_cli') or native.get('fallbacks'):
+        alerts.append('review_native_path')
+    return dict(check='review' if alerts else 'passed',alerts=alerts,
+        seconds=row['interval_seconds'],samples=row['samples'],samples_per_minute=row['samples_per_minute'],
+        broker_and_reaped_children_cpu_pct=row['cpu_percent_of_one_core'],
+        rust_cpu_pct=row.get('rust_cpu_pct'),rust_rss_kib=worker['rss_kib'],rust_fds=worker['open_descriptors'],capsicum_at_both_ends=True,
+        native_end=native.get('end_state'),native_rounds=native.get('rounds'),
+        fast_shaper_reads=native.get('shaper_fast_reads'),fallbacks=native.get('fallbacks'),
+        writes=row['writes'],confirmed_gains=row['confirmed_gains'],
+        mean_traffic_mbps=row.get('traffic_sample_mean_mbps'),
+        starting_limits_mbps=row['initial_limit_mbps'],ending_limits_mbps=row['final_limit_mbps'])
+
+
+def main():
+    report=load()
+    first=endpoint(report)
+    time.sleep(60)
+    second=endpoint(report)
+    require(first[1]==second[1],'worker_rotated_repeat_measurement')
+    delta=report.interval_delta(first[0],second[0])
+    delta['resources']=second[2]
+    a,b=(point[2]['controller'] for point in (first,second))
+    if a['cpu_seconds'] is not None and b['cpu_seconds'] is not None:
+        cpu=b['cpu_seconds']-a['cpu_seconds']
+        elapsed=b['at']-a['at']
+        require(0<=cpu<=elapsed+.1 and elapsed>=59,'worker_changed')
+        delta['rust_cpu_pct']=round(100*cpu/elapsed,3)
+    return summary(delta)
+
+
+if __name__=='__main__':
+    try:
+        result=main()
+    except Exception as exc:
+        known={'worker_identity_or_capsicum','worker_rights','not_ready','calibrating',
+               'worker_changed','installed_core_mismatch','wrong_switch_kit','unsafe_directory',
+               'unexpected_fd_count','worker_rotated_repeat_measurement','use_root_python_-I_-S_-B'}
+        result=dict(check='inconclusive',reason=str(exc) if str(exc) in known else 'check_fresh_session_and_kit')
+    print(json.dumps(result,allow_nan=False))
+    sys.exit(0 if result['check']=='passed' else 2)
