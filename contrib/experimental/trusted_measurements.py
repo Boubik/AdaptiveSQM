@@ -445,9 +445,11 @@ class Collector:
             raise ValueError('Measurement collection deadline exceeded')
         return sum(v is not None for v in replies)>=2,counters
 
-    def prime(self,rates,*,minimum_counters=None):
+    def prime(self,rates,*,minimum_counters=None,after_commit=False):
         """Start a new rate interval after commit; retain RTT calibration."""
         self.require_open()
+        adapter=self.prime_adapter(self) if after_commit and minimum_counters is not None else None
+        prior_full=self.last_full
         if self.native_tail:
             self.recent.clear()
             self.quality.clear()
@@ -460,8 +462,23 @@ class Collector:
         self.was_low_demand=False
         self.baseline_hints=[0,0,0]
         start=self.clock()
-        self.state(rates)
-        counters=self.read_counters(verify=True)
+        # No change to authorization or write readback. Only after a
+        # settled commit, start a new measured counter epoch. Both outer
+        # CLI route checks remain. Pair the CLI shaper inventory with
+        # new kernel reads and the netstat endpoint with two direct reads.
+        if adapter is None:
+            self.state(rates)
+            counters=self.read_counters(verify=True)
+        else:
+            adapter.load_streak=0
+            adapter.last_load_end=None
+            if (self._state(rates,route_before=True,route_after=False,
+                            load_adapter=adapter,renew_streak=1) is False or
+                    not adapter.load_route(False)):
+                raise ValueError('Post-commit entry mismatch')
+            counters=adapter.periodic_reference(minimum_counters)
+            if counters is None:
+                raise ValueError('Post-commit counter mismatch')
         if minimum_counters is not None:
             if (type(minimum_counters) is not tuple or len(minimum_counters)!=2 or
                     not all(integer(v,0,2**64-1) for v in minimum_counters)):
@@ -469,9 +486,21 @@ class Collector:
             if any(a<b for a,b in zip(counters,minimum_counters)):
                 raise ValueError('Counter regressed during reprime')
         at=self.clock()
-        self.state(rates)
-        if not 0<=at-start<=self.clock()-start<=2:
+        if adapter is None:
+            self.state(rates)
+        elif (adapter is not self.native_light or not adapter.load_route(False) or
+              self._state(rates,route_before=False,route_after=True,load_adapter=adapter,
+                          renew_streak=1,paired_exit=True) is False):
+            raise ValueError('Post-commit exit mismatch')
+        end=self.clock()
+        if not 0<=at-start<=end-start<=2:
             raise ValueError('Counter prime deadline exceeded')
+        if adapter is not None:
+            # One fresh paired bracket. Only the next settled, calibrated
+            # poll can use normal native load sensing. Pending gain still
+            # forces the independent CLI poll and calibration stays strict.
+            self.last_full=prior_full  # A write never postpones the periodic full poll.
+            self.operation_stats['paired_primes']+=1
         self.previous=(at,counters,rates)
         self.native_tail=False
 
@@ -989,9 +1018,12 @@ class Collector:
             self.reset_interval()
             self.previous=(at,counters,rates)
             return None
+        release=getattr(self,'poll_release',None)
+        released=(release is not None and release[0] is self.previous and 0<=start-release[1]<=.25)
+        before=release[1] if released else start
         self.previous=(at,counters,rates)
-        if self.compact_poll and not force_full and quorum and 0<=at-start<=.4:
-            self.acquisition_lead=(self.previous,min(.15,at-start))
+        if self.compact_poll and not force_full and quorum and 0<=at-before<=.4:
+            self.acquisition_lead=(self.previous,min(.15,at-before))
         self.quality.append(missing)
         missed_targets=0
         for mask in self.quality:

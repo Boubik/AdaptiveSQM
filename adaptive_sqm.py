@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """AdaptiveSQM 1.22.0-rc13: multi-window adaptive SQM for OPNsense/FreeBSD."""
 import argparse
+from functools import lru_cache
 import io
 from itertools import chain
 from operator import itemgetter
@@ -154,6 +155,24 @@ def parse_shaper(rules, queues, schedulers, iface=None, selected=None):
     return _parse_shaper(rules,queues,_scheduler_blocks(schedulers),iface,selected)
 
 
+# Cache only the grammar for a bounded set of selected IDs. Always
+# re-scan the fresh listing, including duplicate and overlapping rules.
+@lru_cache(maxsize=8)
+def _queue_pattern(iface,direction,name,selected,q):
+    comment=(selected+r'\s+[^\n]+') if selected is not None else (r'[^\n]*\b'+name)
+    tail=r'\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment
+    if q is None:
+        return re.compile(r'\n\d+\s+queue\s+(\d+)'+tail+r'\s*$',re.M)
+    return re.compile(r'\d+\s+queue\s+'+q+tail+r'\s*')
+
+
+@lru_cache(maxsize=8)
+def _child_patterns(q,sid):
+    return (re.compile(r'(?m)^q'+q+r'\s+.*$'),
+            re.compile(r'^\d+\s+(?:queue\s+'+q+r'|pipe\s+'+str(sid)+r')\b'),
+            re.compile(r'\bsched\s+'+str(sid)+r'\b'))
+
+
 def _parse_shaper(rules,queues,blocks,iface,selected):
     iface = iface or IFACE
     # Literal LF lets the regex engine skip non-start bytes. Prefix once
@@ -162,8 +181,7 @@ def _parse_shaper(rules,queues,blocks,iface,selected):
     # Resolve the actual active queue -> scheduler mapping, not a fixed ID.
     ids = []
     for i, (direction, name) in enumerate([('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')]):
-        comment = (re.escape(selected[i])+r'\s+[^\n]+') if selected else (r'[^\n]*\b'+name)
-        matches = re.findall(r'\n\d+\s+queue\s+(\d+)\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*$', anchored, re.M)
+        matches=_queue_pattern(iface,direction,name,re.escape(selected[i]) if selected else None,None).findall(anchored)
         if len(matches) != 1:
             raise ValueError('Expected exactly one matching '+(selected[i] if selected else name)+' rule')
         q = matches[0]
@@ -393,18 +411,17 @@ def _snapshot_parts(rules,queues,blocks,iface,selected,lines):
         if not param or not children or not re.match(r'^\d+$', children[1].strip()):
             raise ValueError('Cannot verify exclusive FQ-CoDel scheduler')
         q = children[1].strip()
-        queue_line = re.search(r'(?m)^q'+q+r'\s+.*$', queues)
-        matching = [line.strip() for line in lines
-                    if re.match(r'^\d+\s+(?:queue\s+'+q+r'|pipe\s+'+str(sid)+r')\b', line)]
+        queue,rule,scheduler=_child_patterns(q,sid)
+        queue_line=queue.search(queues)
+        matching=[line.strip() for line in lines if rule.match(line)]
         if not queue_line or len(matching) != 1 or 'queue '+q+' ' not in matching[0]:
             raise ValueError('Shared or unexpected shaper rule')
         # Verify that the exclusive child is the exact rule selected for this
         # direction, not merely another child sharing the same scheduler.
         direction, name = [('in','SQM_DOWN_QUEUE'), ('out','SQM_UP_QUEUE')][i]
-        comment = (re.escape(selected[i])+r'\s+[^\n]+') if selected else (r'[^\n]*\b'+name)
-        if not re.fullmatch(r'\d+\s+queue\s+'+q+r'\s+ip from any to any '+direction+r' via '+re.escape(iface)+r'\s+//\s*'+comment+r'\s*',matching[0]):
+        if not _queue_pattern(iface,direction,name,re.escape(selected[i]) if selected else None,q).fullmatch(matching[0]):
             raise ValueError('Scheduler child does not match the selected rule')
-        if not re.search(r'\bsched\s+'+str(sid)+r'\b',queue_line[0]):
+        if not scheduler.search(queue_line[0]):
             raise ValueError('Scheduler child has inconsistent queue mapping')
         end=_LINE_END.search(block)
         header=block[:end.start()] if end else block
@@ -3241,11 +3258,15 @@ _NATIVE_BASE=(
     'light_route_sets','light_cli_sets','transition_rounds','echo_c_rounds','echo_io_rounds')
 _NATIVE_LAYOUTS=tuple(_NATIVE_BASE+tail for tail in (
     (),('long_rule_checks',),('light_shared_sets',),('long_rule_checks','light_shared_sets')))
+OPERATION_FIELDS=('proof_calls','proof_cli','proof_verified','paired_primes',
+                  'poll_cpu_us','commit_cpu_us','prime_cpu_us')
+_NATIVE_LAYOUTS+=tuple(layout+OPERATION_FIELDS for layout in _NATIVE_LAYOUTS)
 _NATIVE_VALUES=tuple(itemgetter(*keys) for keys in _NATIVE_LAYOUTS)
 
 
 def pack_native_light(value):
     layout=int('long_rule_checks' in value)+2*int('light_shared_sets' in value)
+    layout+=4*int('proof_calls' in value)
     if len(value)==len(_NATIVE_LAYOUTS[layout]):
         try:
             return {'native_v1':[layout,*_NATIVE_VALUES[layout](value)]}
@@ -3295,6 +3316,8 @@ def project_native_light(row,*,trace=None):
         if 'shaper_fast_reads' not in value:
             return reject()
         counters+=('route_entries','route_entry_checks','route_exits','route_cpu_us','shaper_cpu_us','echo_cpu_us')
+        if 'proof_calls' in value:
+            counters+=OPERATION_FIELDS
     if type(value) is dict and 'shaper_fast_reads' in value:
         if 'rule_reads' not in counters or 'transition_rounds' not in value:
             return reject()
@@ -3315,6 +3338,9 @@ def project_native_light(row,*,trace=None):
             value['state'] not in ('cli','waiting','active','counter','echo','wan','setup','quorum') or
             any(type(value[k]) is not int or not 0<=value[k]<2**53 for k in counters)):
         return reject('native_schema')
+    if ('proof_calls' in value and (value['proof_cli']+value['proof_verified']>value['proof_calls']
+            or value['paired_primes']>value['proof_calls'])):
+        return reject()
     if (('echo_sent' in value and (value['echo_matched']>value['echo_sent'] or
                 value.get('cli_echo_rounds',0)>value['rounds'] or
                 value['echo_sent']<3*(value['rounds']-value.get('cli_echo_rounds',0)+value.get('transition_rounds',0)))) or

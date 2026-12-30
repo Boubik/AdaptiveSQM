@@ -366,6 +366,13 @@ def commit_checks(reader,collector):
 
 
 def verify_inner_quorum(collector,expected):
+    stats=getattr(collector,'operation_stats',None)
+    if stats is not None:
+        stats['proof_calls']+=1
+    return _inner_quorum(collector,expected,stats)
+
+
+def _inner_quorum(collector,expected,stats):
     """Only between Reader.collect's independent full CLI route/snapshot edges.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
@@ -382,6 +389,8 @@ def verify_inner_quorum(collector,expected):
             not 0<=adapter.counter.clock()-adapter.route_reference<20 or
             (adapter.recovery is not None and adapter.recovery.stage is not None) or
             type(adapter.address_reader) is not AddressReader or type(adapter.routes) is not RouteReader):
+        if stats is not None:
+            stats['proof_cli']+=1
         return sqm.verify_online(expected)
 
     interface,hosts,index=adapter.interface,adapter.hosts,adapter.route_index
@@ -422,6 +431,24 @@ def verify_inner_quorum(collector,expected):
         raise sqm.WANInterrupted('Inner WAN verification failed',getattr(exc,'reason','route_check_failed')) from exc
     if sum(v is not None for v in replies)<2:
         raise sqm.WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
+
+    if stats is not None:
+        stats['proof_verified']+=1
+
+
+def prime_adapter(c):
+    # This hook is installed on the continuous CLI counter broker only.
+    a=c.native_light
+    if (type(a) is Light and not a.closed and a.sparse and a.load_enabled and
+            a.native_address and not a.force_parity and not a.validate and
+            a.route_matches>=3 and a.route_reference is not None and
+            0<=a.counter.clock()-a.route_reference<18 and a.anchored_shaper() and
+            a.window.reference is not None and a.route==c.route and
+            a.echo is not None and a.ip is not None and a.local==a.ip and
+            a.recovery is not None and a.recovery.stage is None and
+            c.periodic_cli is True and c.verified_counters is None and
+            c.compact_poll and c.lean_idle and not c.native_tail):
+        return a
 
 
 class Light:

@@ -113,6 +113,8 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     while not stopping():
         remaining=deadline-clock()
         if remaining<=0:
+            if getattr(collector,'operation_stats',None) is not None:
+                collector.poll_release=(collector.previous,clock())
             return
         sleep(min(.1,remaining))
 
@@ -1771,7 +1773,12 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                             if config.count is None and light_stats is not None:
                                 recovery=native_light.Recovery(collector,fresh_light,light_stats)
                                 source_stack.callback(recovery.close)
-                                collector.commit_checks=lambda: native_light.commit_checks(reader,collector)
+                                collector.commit_checks=lambda c=collector: native_light.commit_checks(reader,c)
+                                collector.prime_adapter=native_light.prime_adapter
+                                if 'route_cpu_us' in light_stats:
+                                    for key in sqm.OPERATION_FIELDS:
+                                        light_stats.setdefault(key,0)
+                                    collector.operation_stats=light_stats
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

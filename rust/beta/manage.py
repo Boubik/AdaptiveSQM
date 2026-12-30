@@ -759,6 +759,8 @@ def live(action, manager):
                         script,'--enable-fast'], cwd=tree,check=True)
         return
     if action in ('monitor','check2','check3','check4','check5','check6'):
+        # switch keeps its private reference. Decode current telemetry using the checkout.
+        sys.modules.pop("adaptive_sqm",None)
         sys.path[:0] = [str(HERE), str(ROOT/'scripts')]
         import monitor
         import native_trial_report

@@ -101,7 +101,15 @@ def interval_costs(row,native):
     portion=None
     if cpu and type(duration) in (float,int) and duration>0:
         portion=round(sum(native[k+'_cpu_us'] for k in fields)/(duration*10000),4)
-    return dict(adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
+    proof=operations=None
+    if 'proof_calls' in native:
+        proof={k:native[k] for k in ('proof_calls','proof_verified','proof_cli','paired_primes')}
+        proof['native_started']=proof['proof_calls']-proof['proof_cli']
+        if type(duration) in (float,int) and duration>0:
+            operations={k:round(native[k+'_cpu_us']/(duration*10000),4)
+                        for k in ('poll','commit','prime')}
+    return dict(inner_checks=proof,broker_thread_cpu_pct=operations,
+                adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),
                 cli_per_sample=row.get('native_calls_per_sample'),
                 adapter_cpu_us_per_sample=cpu,observation=row.get('observation'))
 
