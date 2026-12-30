@@ -868,3 +868,32 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.match(app.posts[1].url,/management\/start$/);
 }
 console.log("Beta dashboard, stale fields and explicit service controls passed");
+{
+    const view=fs.readFileSync(path.join(__dirname,"../rust/beta/settings.volt"),"utf8");
+    const app=harness({},view.match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const settings={profile:"balanced",enable:"NO",active:"YES",interface:"auto",probe_targets:"1.1.1.1,8.8.8.8,9.9.9.9",
+        min_up:"auto",min_down:"auto",max_up:"",max_down:"",snapshot_interval:"1"};
+    const r={status:"ok",running:true,beta_service:true,beta_editor:true,settings,reload_pending:false,
+        recovery_pending:true,setup_state:"no_pending_receipt",rate_policy:{automatic_max_mbps:2000},revision:"a".repeat(64)};
+    function reply(row){const q=app.requests.at(-1); q.success(row);q.complete();}
+    function edit(k,v){app.control("trial-"+k).val(v);app.event("trial-"+k,"input");}
+    function click(k){app.event("trial-"+k,"click");}
+    reply(r);
+    assert.equal(app.control("trial-save").props.disabled,true);
+    edit("profile","performance"); edit("min_down","150");edit("max_down","100");
+    click("save");click("stop");assert.equal(app.posts.length,0);
+    click("reset");assert.equal(app.control("trial-profile").val(),"balanced");
+    edit("max_up","50,5");app.window.confirm=()=>false;
+    click("save");assert.equal(app.posts.length,0);
+    app.window.confirm=()=>true;click("save");click("save");assert.equal(app.posts.length,1);
+    const post=app.posts[0];assert.equal(post.payload.operation,"beta_apply");
+    assert.equal(post.payload.settings.max_up,"50.5");assert.equal(post.payload.settings.min_up,"auto");
+    assert.equal(post.payload.revision,r.revision);post.callback({message:"Saved"});
+    reply({...r,running:false,recovery_pending:false});
+    edit("interface","pppoe0");click("save");
+    assert.equal(app.posts[1].payload.operation,"beta_save");
+    app.posts[1].callback({message:"Reload"});
+    reply({...r,beta_editor:false});edit("profile","throughput");click("save");
+    assert.equal(app.posts.length,2);
+}
+console.log("Beta settings validation, discard, confirmation and revision checks passed");

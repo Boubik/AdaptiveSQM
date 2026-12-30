@@ -63,6 +63,7 @@ esac
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
             'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta lab '+revision[:12]+' (Rust in isolated mode)"')
     replace(tree/'management.py', 'BETA_SERVICE = False', 'BETA_SERVICE = True')
+    replace(tree/'management.py', 'BETA_REVISION = None', f'BETA_REVISION = "{revision}"')
     replace(tree/'overview.py', 'BETA_BUILD = None', f'BETA_BUILD = "{revision[:12]}"')
     views = Path('contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM')
     (tree/views/'settings.volt').write_bytes((tree/'rust/beta/settings.volt').read_bytes())

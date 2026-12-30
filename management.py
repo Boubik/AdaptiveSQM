@@ -93,7 +93,7 @@ def settings(data):
 def revision(data):
     return hashlib.sha256(data).hexdigest()
 
-def render(data,values):
+def render(data,values,*,stable=False):
     validate(values)
     parse_rc(data)
     output=[]
@@ -102,6 +102,9 @@ def render(data,values):
         if m and m[1].startswith(PREFIX) and m[1][len(PREFIX):] in DEFAULTS:
             continue
         output.append(line)
+    if stable:
+        while output and not output[-1]:
+            output.pop()
     output.extend(PREFIX+k+'="'+v+'"' for k,v in values.items())
     return ('\n'.join(output)+'\n').encode()
 
@@ -550,6 +553,166 @@ def selected_stop_session(state):
     return None
 
 
+BETA_REVISION = None
+BETA_METADATA = Path(__file__).with_name('installed.json')
+
+
+def editor_bytes(meta):
+    return json.dumps(meta,sort_keys=True).encode()+b'\n'
+
+
+def editor_context(state,rc,metadata):
+    """Check the migration anchor and current generation before accepting any edit."""
+    data=read_rc(rc)
+    raw=sqm._bounded_private_bytes(metadata,4096)
+    meta=json.loads(raw)
+    backup=sqm._bounded_private_bytes(state/'rc40-switch.json',65536)
+    record=json.loads(backup)
+    if not isinstance(meta,dict) or not isinstance(record,dict):
+        raise ValueError('Missing Beta migration state')
+    edit=meta.get('editor')
+    row=record.get('payload')
+    if (not isinstance(edit,dict) or set(edit)!={'backup','generation','accepted'} or
+            not isinstance(row,dict) or not isinstance(row.get('pins'),dict) or
+            set(meta)!={'version','previous_version','source_commit','installed_at','editor'} or
+            meta['source_commit']!=BETA_REVISION or not BETA_REVISION or
+            meta['version']!=sqm.VERSION or meta['previous_version']!='1.21.0-rc40' or
+            meta['installed_at']!=row.get('created') or raw!=editor_bytes(meta) or
+            edit['backup']!=revision(backup) or
+            type(edit['generation']) is not int or not 0<=edit['generation']<2**53 or
+            type(edit['accepted']) is not list or len(edit['accepted']) not in (1,2) or
+            not all(isinstance(v,str) and re.fullmatch('[a-f0-9]{64}',v) for v in edit['accepted']) or
+            revision(data) not in edit['accepted']):
+        raise ValueError('Beta settings or migration record changed. Verify via SSH.')
+    for name in ('binding.json','service-identity.json'):
+        if revision(sqm._bounded_private_bytes(state/name,2*1024*1024))!=row['pins'].get('var/db/adaptive_sqm/'+name):
+            raise ValueError('Binding or service identity changed')
+    if (stat.S_IMODE(rc.lstat().st_mode)!=row['saved']['etc/rc.conf.d/adaptive_sqm'][1] or
+            any(stat.S_IMODE(path.lstat().st_mode)!=0o600 for path in
+                (metadata,state/'rc40-switch.json',state/'binding.json',state/'service-identity.json'))):
+        raise ValueError('Unexpected file permissions')
+    cfg=service_settings(data)
+    if (parse_rc(data).get(PREFIX+'runtime')!='isolated' or diagnostic_rc_options(data)
+            or cfg['active']!='YES' or cfg['enable']!='NO' or cfg['snapshot_interval']!='1'):
+        raise ValueError('Invalid isolated Beta configuration')
+    return data,meta,revision(raw+b'\0'+data)
+
+
+def editor_commit(state,rc,metadata,current,new):
+    """Hold management, supervisor and writer locks. Order both durable renames."""
+    data,meta,_=current
+    accepted=meta['editor']['accepted']
+    if data==new and len(accepted)==1:
+        return
+    generation=meta['editor']['generation']+1
+    def mark(hashes):
+        changed=dict(meta,editor=dict(meta['editor'],generation=generation,accepted=hashes))
+        sqm._atomic_json_bytes(metadata,editor_bytes(changed),durable=True)
+        return changed
+    if data!=new:
+        staged=mark([revision(data),revision(new)])
+        if editor_context(state,rc,metadata)[:2]!=(data,staged):
+            raise ValueError('Settings changed during save')
+        mode=stat.S_IMODE(rc.lstat().st_mode)
+        fd,tmp=tempfile.mkstemp(prefix='.asqm-editor-',dir=rc.parent)
+        try:
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(new)
+                stream.flush()
+                os.fchmod(stream.fileno(),mode)
+                os.fsync(stream.fileno())
+            if editor_context(state,rc,metadata)[:2]!=(data,staged):
+                raise ValueError('Settings changed before replacement')
+            os.replace(tmp,rc)
+            directory=os.open(rc.parent,os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        if editor_context(state,rc,metadata)[:2]!=(new,staged):
+            raise ValueError('Settings readback failed')
+    final=mark([revision(new)])
+    if editor_context(state,rc,metadata)[:2]!=(new,final):
+        raise ValueError('Settings commit not confirmed')
+
+
+def editor_scope(state,values):
+    """Check proposed routes and persistent restoration limits, without writing IPFW."""
+    try:
+        binding=sqm.load_binding(state/'binding.json')
+        selected=sqm.binding_rules(binding)
+        sqm.configure_targets(sqm.probe_targets(values['probe_targets']))
+        config=sqm.read_persistent()
+        live=sqm.collect_inventory(values['interface'],selected)
+        sqm.verify_binding(binding,sqm.setup_plan(config,live,selected))
+        rates=sqm.configured_binding_rates(config,binding)
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError,TypeError,KeyError):
+        raise ValueError('Check WAN, probe routes and the saved shaper binding.') from None
+    for side,rate in zip(('down','up'),rates):
+        floor=sqm.parse_floor(values['min_'+side])
+        cap=values['max_'+side]
+        if ((floor is not None and round(floor*1000)>rate) or
+                (cap and round(float(cap)*1000)<rate)):
+            raise ValueError('Limits must include the configured '+side+' rate of '+str(rate/1000)+' Mbit/s.')
+    return rates,live['interface']
+
+
+def beta_edit(payload,state,rc=RC,metadata=BETA_METADATA):
+    """Only explicit Beta operations may write. Caller holds management.lock."""
+    if (type(payload) is not dict or set(payload)!={'operation','revision','settings'}
+            or payload['operation'] not in ('beta_save','beta_apply')):
+        raise ValueError('Reload Beta Settings before editing')
+    values=validate(payload['settings'])
+    if values['enable']!='NO' or values['active']!='YES' or values['snapshot_interval']!='1':
+        raise ValueError('Beta requires manual start, active mode and one-second samples')
+    apply=payload['operation']=='beta_apply'
+    current=editor_context(state,rc,metadata)
+    data,meta,token=current
+    if token!=payload['revision']:
+        raise ValueError('Settings changed. Refresh and review before saving.')
+    # Stable rendering avoids accumulating whitespace over repeated edits.
+    new=render(data,values,stable=True)
+    if len(new)>32768 or settings(new)!=values:
+        raise ValueError('Invalid rendered settings')
+    def guard():
+        sqm.require_setup_finalized(state)
+        sqm.require_no_reload(state)
+        for name in ('install-resume.json','upgrade-pending.json','broker-pending.json'):
+            if os.path.lexists(state/name):
+                raise ValueError('Pending transaction. Check SSH status.')
+        if editor_context(state,rc,metadata)!=current:
+            raise ValueError('Settings changed. Refresh before saving.')
+    guard()
+    if running()!=apply:
+        raise ValueError('Service state changed. Refresh before saving.')
+    if values==settings(data) and len(meta['editor']['accepted'])==1:
+        return dict(status='ok',message='No changes.')
+    scope=editor_scope(state,values)
+    guard()
+    if apply:
+        stop(state)
+    try:
+        stopped_clean(state)
+        with sqm.open_lock(state/'supervisor.lock') as sl, sqm.open_lock(sqm.WRITER_LOCK) as wl:
+            for stream in (sl,wl):
+                fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            stopped_clean(state)
+            if editor_scope(state,values)!=scope:
+                raise ValueError('WAN or configured rates changed')
+            guard()
+            editor_commit(state,rc,metadata,current,new)
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+        return dict(status='failed',message='Save not confirmed. Check service and settings via SSH before retrying.')
+    if apply:
+        try:
+            start(state)
+        except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+            return dict(status='failed',message='Settings saved. Start not confirmed. Inspect SSH status before retrying.')
+    return dict(status='ok',message='Settings saved. '+('Start requested. Check Overview.' if apply else 'Service remains stopped.'))
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=('get','save','start','stop','restart','migration-plan','migration-verify'))
@@ -558,10 +721,14 @@ def main():
     args=p.parse_args()
     try:
         if os.geteuid()!=0: raise ValueError('Root backend required')
-        if BETA_SERVICE and args.action in ('save','restart'):
-            raise ValueError('Beta settings are locked. Use the SSH manager for migration.')
+        if BETA_SERVICE and args.action=='restart':
+            raise ValueError('Use the explicit Beta Apply action.')
         if (args.action=='save') != (args.payload is not None):
             raise ValueError('Unexpected payload')
+        if BETA_SERVICE and args.action=='save':
+            request=decode(args.payload)
+            if type(request) is not dict or request.get('operation') not in ('beta_save','beta_apply'):
+                raise ValueError('Reload Beta Settings before editing')
         state=STATE if args.action in ('migration-plan','migration-verify') else sqm.private_dir(STATE)
         if args.action=='migration-verify':
             data=read_rc()
@@ -591,13 +758,23 @@ def main():
                         promotion_handoff=sqm.promotion_handoff_projection(state),stop_policy=display_stop_policy(state,data))
             if BETA_SERVICE:
                 result['beta_service']=True
+                result['beta_editor']=False
+                try:
+                    actual,meta,token=editor_context(state,RC,BETA_METADATA)
+                    if actual==data:
+                        result.update(beta_editor=True,revision=token,
+                                      pending_edit=len(meta['editor']['accepted'])==2)
+                except (OSError,ValueError,TypeError,KeyError,IndexError,RecursionError):
+                    result['beta_editor']=False
                 result['recovery_offer']=None
         else:
             with sqm.open_lock(state/'management.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 if args.action=='save':
-                    payload=decode(args.payload)
-                    if type(payload) is dict and payload.get('operation')=='stop_policy':
+                    payload=request if BETA_SERVICE else decode(args.payload)
+                    if BETA_SERVICE:
+                        result=beta_edit(payload,state)
+                    elif type(payload) is dict and payload.get('operation')=='stop_policy':
                         result=set_stop_policy(state,payload)
                     elif type(payload) is dict and payload.get('operation')=='recovery_start':
                         result=recovery_start(state,payload)
@@ -609,13 +786,15 @@ def main():
                     session=selected_stop_session(state) if not BETA_SERVICE and running() else None
                     result=stop(state)
                 else:
+                    if BETA_SERVICE:
+                        editor_context(state,RC,BETA_METADATA)
                     if args.action=='restart': stop(state)
                     result=start(state)
             if args.action=='stop' and session and not recovery_pending(state):
                 result=stop_promotion(state,*session)
     except (ValueError,RuntimeError,argparse.ArgumentTypeError,UnicodeError) as e:
         result=dict(status='failed',message=str(e))
-    except (OSError,subprocess.SubprocessError,RecursionError,OverflowError):
+    except (OSError,subprocess.SubprocessError,RecursionError,OverflowError,KeyError,IndexError,TypeError):
         result=dict(status='failed',message='Operation failed, busy or timed out. Check CLI status before retrying.')
     print(json.dumps(result,allow_nan=False))
     return 1 if args.action=="stop" and result.get("status")!="ok" and args.rc_stop else 0

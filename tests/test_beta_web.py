@@ -36,3 +36,26 @@ class BetaWeb(unittest.TestCase):
             row=overview.overview(Path(tmp),'live')
             self.assertEqual(row['beta_build'],'123456abcdef')
             self.assertFalse(row['available'])
+
+    def test_isolated_invariants(self):
+        for key,value in [('enable','YES'),('active','NO'),('snapshot_interval','2'),
+                          ('interface','bad route'),('profile','other'),('max_down','9000')]:
+            values=dict(mg.DEFAULTS,active='YES')
+            values[key]=value
+            with self.assertRaises((ValueError,mg.argparse.ArgumentTypeError)),patch.object(mg,'stop',side_effect=AssertionError):
+                mg.beta_edit(dict(settings=values,revision='stale',operation='beta_apply'),Path('/fixture'))
+
+    def test_proposed_scope_requires_recovery_rates(self):
+        with patch.object(mg.sqm,'load_binding',return_value={}),patch.object(mg.sqm,'binding_rules'), \
+             patch.object(mg.sqm,'configure_targets'),patch.object(mg.sqm,'read_persistent'), \
+             patch.object(mg.sqm,'collect_inventory',return_value=dict(interface='test')), \
+             patch.object(mg.sqm,'verify_binding') as verify, patch.object(mg.sqm,'setup_plan'), \
+             patch.object(mg.sqm,'configured_binding_rates',return_value=(180000,40000)):
+            values=dict(mg.DEFAULTS,active='YES',min_down='180',max_up='40')
+            self.assertEqual(mg.editor_scope(Path('/fixture'),values),((180000,40000),'test'))
+            for change in (dict(min_down='180.001'),dict(max_up='39.999')):
+                with self.assertRaisesRegex(ValueError,'configured'):
+                    mg.editor_scope(Path('/fixture'),dict(values,**change))
+            verify.side_effect=ValueError()
+            with self.assertRaisesRegex(ValueError,'WAN'):
+                mg.editor_scope(Path('/fixture'),values)
