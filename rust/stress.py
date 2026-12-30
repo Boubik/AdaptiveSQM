@@ -78,6 +78,18 @@ def edges():
             delay=None, traffic=[65, 1]) for t in range(1, 85)])
 
 
+    yield 'stale-gap', run(session(), [{}]*4 + [dict(at=7.6+i) for i in range(5)])
+    yield 'mixed-feedback', run(session(), [dict(traffic=[99, 7], raw=70)]*2 +
+                                      [dict(traffic=[0, 0])]*8)
+    yield 'warm-up', run(session(hints=(None, 30000)),
+        [dict(traffic=[0, 20], learned_ceiling=[None, 30000])]*5 +
+        [dict(traffic=[0, 21], learned_ceiling=[None, 30000])]*3)
+    yield 'repeated-no-gain', run(session(), [{}]*2200)
+    # Samples at high cadence stress both window eviction and subsecond gates.
+    yield 'dense', run(session(diagnostics=True), [
+        dict(at=t/100., traffic=[0, 0], delay=0, raw=0) for t in range(1900)])
+
+
 def sustained(seed, seconds):
     rng = random.Random(seed)
     cfg = session()

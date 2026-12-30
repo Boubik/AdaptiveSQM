@@ -97,7 +97,7 @@ def run(config, rows):
     e = start(config)
     yield encode(config), encode(snapshot(e))
     for at, row in enumerate(rows, 1):
-        yield event(e, sample(e, at, **row))
+        yield event(e, sample(e, **({'at': at} | row)))
         if e.closed:
             raise ValueError(f'unexpected reference rejection at {at}')
         if e.pending:
@@ -134,7 +134,18 @@ def cases():
 
 
 def compare(name, step, expected, actual):
-    if json.loads(expected) != json.loads(actual):
+    # Python equates True with 1. Preserve boolean types, but allow a
+    # diagnostic float and integer with exactly the same numeric value.
+    def same(a, b):
+        if type(a) is list:
+            return (type(b) is list and len(a) == len(b) and
+                    all(same(x, y) for x, y in zip(a, b)))
+        if type(a) is dict:
+            return (type(b) is dict and a.keys() == b.keys() and
+                    all(same(x, b[k]) for k, x in a.items()))
+        return (type(a) is bool) == (type(b) is bool) and a == b
+
+    if not same(json.loads(expected), json.loads(actual)):
         raise ValueError(f'{name} step {step}: expected {expected}, got {actual}')
 
 
@@ -155,8 +166,10 @@ def fixtures():
             raise
     else:
         raise ValueError('negative control missed')
-    print(len(first), 'traces', sum(len(t) for _, t in first), 'events',
-          hashlib.sha256(encode(first).encode()).hexdigest())
+    digest = hashlib.sha256(encode(first).encode()).hexdigest()
+    if digest != 'be27025ba9f10f46492aa82260006c100e8e45ddf901ef8fa3051ac77cb3a243':
+        raise ValueError(f'rc13 fixture drift: {digest}')
+    print(len(first), 'traces', sum(len(t) for _, t in first), 'events', digest)
 
 
 if __name__ == '__main__':

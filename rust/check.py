@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import subprocess
+import tempfile
 from replay import ROOT, cases, compare, fixtures
 
 BINARY = ROOT / 'rust/controller/target/release/adaptive-sqm'
@@ -12,11 +13,19 @@ def check(traces):
     with subprocess.Popen([BINARY], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, bufsize=1) as proc:
         for name, trace in traces:
+            prefix = []
             counts['resets'] += 1
             for index, (data, expected) in enumerate(trace):
-                proc.stdin.write(('!' if not index else '') + data + '\n')
+                prefix.append(('!' if not index else '') + data + '\n')
+                proc.stdin.write(prefix[-1])
                 actual = proc.stdout.readline()
-                compare(name, index, expected, actual)
+                try:
+                    compare(name, index, expected, actual)
+                except ValueError as exc:
+                    # Only synthetic inputs since the most recent rotation.
+                    with tempfile.NamedTemporaryFile('w', delete=False) as failed:
+                        failed.writelines(prefix)
+                    raise ValueError(f'{name} step {index}, replay stdin {failed.name}') from exc
                 state = json.loads(actual)
                 counts['events'] += 1
                 counts['rejects'] += state[0]

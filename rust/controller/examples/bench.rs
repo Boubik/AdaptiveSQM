@@ -2,6 +2,7 @@
 use serde_json::json;
 use std::{fs, time::Instant};
 fn main() {
+    let mut baseline = None;
     for pass in 0..=10 {
         let mut trace = adaptive_sqm::workload();
         let mut times = Vec::with_capacity(3500);
@@ -38,7 +39,10 @@ fn main() {
             mem("VmHWM:")
         ]);
         if pass == 0 {
-            result.as_array_mut().unwrap().push(json!(actions))
+            result.as_array_mut().unwrap().push(json!(actions));
+            baseline = Some(actions);
+        } else {
+            assert_eq!(Some(actions), baseline);
         }
         println!("{result}");
     }
