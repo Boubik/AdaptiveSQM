@@ -18,7 +18,8 @@ current code before reimplementing anything.
 - [x] [Compare signed Beta 9 and 10 candidates](beta10-lab-cs.md) on synthetic transactions, renewed routes and expired evidence. Retain the independent write checks.
 - [x] Exercise native counter initialization, rate reconstruction, budget expiry and drift. Test the phase chart and normalized monitor output.
 - [x] Add an offline paired monitor screen for unequal workload, write count, initial limits and duration.
-- [ ] Before live activation rehearse the stopped manager, backup and recovery to Beta 9. Measure CPU, actual shaper behavior, delay and PPPoE recovery separately.
+- [x] Rehearse the [stopped manager, backup and recovery to Beta 9](beta9-to-beta10-cs.md) in disposable installations.
+- [ ] Measure CPU, actual shaper behavior, delay and PPPoE recovery separately.
 
 ### Beta 9 offline preparation
 

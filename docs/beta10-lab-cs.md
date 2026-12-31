@@ -2,7 +2,7 @@
 
 Tento balíček pro FreeBSD 15.1 amd64 slouží k testování mimo živou instalaci.
 Správce ponechá aktivní Betu 9 a původní zálohu RC40 beze změn.
-Živé přepnutí 9 ↔ 10 není součástí tohoto kroku.
+Pro živou výměnu použij [postup se zálohou a návratem](beta9-to-beta10-cs.md).
 
 ## SSH z výchozího shellu OPNsense
 
@@ -27,7 +27,7 @@ service adaptive_sqm onehealth
 ./beta.sh status
 ```
 
-Očekávej 26 testů, izolovaný worker, virtuální WAN, odmítnutí změněných
+Očekávej 8 testů migrace, 26 testů balíčku, izolovaný worker, virtuální WAN, odmítnutí změněných
 souborů a zkoušku výměny 9 → 10 → 9 → 10. Poslední JSON musí uvádět
 `offline=true`, `manual_start_guard=true` a `smoke=true`. Samotný příkaz
 `./beta.sh selftest10` vynechává část pro FreeBSD a vrací `smoke=false`.

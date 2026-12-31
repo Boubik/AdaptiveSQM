@@ -16,6 +16,7 @@ def check():
         seven=manage.load_seventh(root,True)
         eight=manage.load_eighth(root,True)
         nine=manage.load_ninth(root)
+        ten=manage.load_tenth(root)
         f=pub.PublicationTests()
         try:
             f.setUp()
@@ -45,8 +46,10 @@ def check():
             f.publisher.light_stats.update(state='active',rounds=1,reads=1,echo_sent=3)
             f.publish()
             f.assertTrue(manage.signed_health(nine,f.state)['ready'])
+            f.assertTrue(manage.signed_health(ten,f.state)['ready'])
             (f.state/'heartbeat').unlink()
             f.assertFalse(manage.signed_health(nine,f.state)['ready'])
+            f.assertFalse(manage.signed_health(ten,f.state)['ready'])
         finally:
             f.doCleanups()
 

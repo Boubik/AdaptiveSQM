@@ -11,6 +11,7 @@ def idle():
 
 if __name__ == '__main__':
     kit, second, previous, web_tree, third = map(Path, sys.argv[1:6])
+    tenth = Path(sys.argv[13]) if len(sys.argv)>13 else None
     ninth = Path(sys.argv[12]) if len(sys.argv)>12 else None
     eighth = Path(sys.argv[11]) if len(sys.argv)>11 else None
     seventh = Path(sys.argv[10]) if len(sys.argv)>10 else None
@@ -66,6 +67,144 @@ if __name__ == '__main__':
             self.manager=manage.Manager(s,second,previous,web_tree,self.root,
                                         third=third,fourth=fourth,fifth=fifth)
             return self.manager.inspect()[2]
+
+        def prepare_tenth(self,web=True):
+            self.prepare_ninth(web)
+            self.switch('beta9')
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,
+                                        third=third,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth)
+            return self.manager.inspect()[2]
+
+        def test_tenth_roundtrip(self):
+            before=self.prepare_tenth()
+            anchor=s.u.existing(self.root/s.BACKUP)
+            preview=self.manager.preview(tenth=True)
+            self.assertEqual(preview['action'],'beta10')
+            self.assertEqual(preview['target'],manage.TENTH_REV)
+            self.assertFalse(set(preview['changed_files']) & {s.u.RC,s.LIGHT,s.WORKER})
+            manual=self.manager.backup(idle)
+            self.assertTrue(manual['verified'])
+            backup=self.switch('beta10')
+            self.assertNotEqual(manual['backup'],backup['backup'])
+            self.assertEqual(manage.backup_hash(Path(manual['backup'])),manual['sha256'])
+            self.assertEqual(manage.backup_hash(Path(backup['backup'])),backup['sha256'])
+            self.assertEqual(Path(backup['backup']).name,'beta9.tar.gz')
+            self.assertFalse(s.u.plan(self.root,tenth,True))
+            self.assertEqual(self.manager.status()['installed'],manage.TENTH_REV)
+            self.assertEqual(self.manager.preview(tenth=True)['action'],'back9')
+            # Exercise the actual dispatch after importing the frozen switch kit.
+            # The monitor must use the current decoder to see Beta 10 commit counters.
+            with patch.object(manage,'require_native'), patch.dict(sys.modules), patch.object(sys,'path',sys.path[:]):
+                import monitor
+                with patch.object(monitor,'editor_check') as check:
+                    manage.live('check10',self.manager)
+                    report,manager,revision=check.call_args.args
+                    self.assertIs(manager,self.manager)
+                    self.assertEqual(revision,manage.TENTH_REV)
+                    self.assertIn('entry_native',report.sqm.COMMIT_FIELDS)
+            self.assertEqual(self.switch('beta10',self.fail),{})
+            with self.assertRaises(ValueError):
+                self.switch('back8',self.fail)
+            with self.assertRaises(ValueError):
+                self.manager.change('rollback',idle,self.fail)
+            self.assertEqual(Path(self.switch('back9')['backup']).name,'beta10.tar.gz')
+            self.assertEqual(before,self.manager.inspect()[2])
+            self.switch('beta10')
+            with patch.object(self.manager,'editor',self.manager.tenth_editor):
+                self.assertEqual(self.edit('performance',browser=True)['status'],'ok')
+            saved=s.u.existing(self.root/s.u.RC)
+            self.switch('back9')
+            status=self.manager.status()
+            self.assertEqual((status['profile'],status['settings_generation']),('performance',2))
+            self.assertEqual(saved,s.u.existing(self.root/s.u.RC))
+            self.assertEqual(anchor,s.u.existing(self.root/s.BACKUP))
+
+        def test_tenth_headless(self):
+            before=self.prepare_tenth(False)
+            self.switch('beta10')
+            self.assertEqual(self.manager.status()['web'],'absent')
+            self.switch('back9')
+            self.assertEqual(before,self.manager.inspect()[2])
+
+        def test_tenth_cuts(self):
+            before=self.prepare_tenth()
+            save=s.u.save
+            for action in ('beta10','back9'):
+                for key in (s.MARKER,s.u.BUNDLE_MANIFEST,s.u.UI_MANIFEST,s.u.INSTALL_METADATA):
+                    with self.subTest(action=action,key=key):
+                        if action=='back9':
+                            self.switch('beta10')
+                        def cut(path,value):
+                            save(path,value)
+                            if path==self.root/key:
+                                raise test_switch.PowerLoss()
+                        with patch.object(s.u,'save',cut),self.assertRaises(test_switch.PowerLoss):
+                            self.switch(action)
+                        self.manager=manage.Manager(s,second,previous,web_tree,self.root,
+                                                    third=third,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth)
+                        for wrong in ('beta10','back8','beta9','beta2'):
+                            with self.assertRaises(ValueError):
+                                self.switch(wrong,self.fail)
+                        self.assertEqual(self.manager.preview(tenth=True)['recovery'],'back9')
+                        self.switch('back9',self.fail)
+                        self.assertEqual(before,self.manager.inspect()[2])
+                        self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_tenth_command_requires_stable_stopped_observation(self):
+            from contextlib import nullcontext
+            before=self.prepare_tenth()
+            manager=self.manager
+            stable=dict(ok=True,fingerprint='before')
+            changed=dict(ok=True,fingerprint='after')
+            with patch.object(manage,'require_native'), \
+                 patch.object(s.acceptance,'stopped_lease',side_effect=lambda:nullcontext(idle)) as lease, \
+                 patch.object(s.launch_identity,'authorized_identity',side_effect=lambda:nullcontext((1,1,idle))), \
+                 patch.object(s.u.sqm,'BINDING',object()), \
+                 patch.object(s.acceptance,'stopped_observation') as observe:
+                self.assertTrue(manage.live('plan10',manager)['read_only'])
+                lease.assert_not_called()
+                observe.side_effect=[stable,stable,changed,changed]
+                with self.assertRaisesRegex(ValueError,'Shaper changed during backup'):
+                    manage.live('beta10',manager)
+                self.assertEqual(before,manager.inspect()[2])
+                observe.side_effect=None
+                observe.return_value=stable
+                for action,revision in [('beta10',manage.TENTH_REV),('back9',manage.NINTH_REV)]:
+                    result=manage.live(action,manager)
+                    self.assertFalse(result['service_started'])
+                    self.assertEqual(result['installed'],revision)
+                    self.assertTrue(result['verified'])
+
+        def test_tenth_guard_failures(self):
+            before=self.prepare_tenth()
+            for key in ('var/run/adaptive_sqm.pid',s.STATE+'/recovery.json'):
+                path=self.root/key
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'1')
+                with self.assertRaises(ValueError):
+                    self.switch('beta10',self.fail)
+                path.unlink()
+            def mutate():
+                if list((self.root/'root').glob('ASQM-Beta9-*/beta9.tar.gz')):
+                    (self.root/'conf/config.xml').write_bytes(b'<opnsense><changed/></opnsense>')
+            with self.assertRaisesRegex(ValueError,'Configuration changed'):
+                self.switch('beta10',mutate)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
+
+        def test_tenth_failed_backup_and_identity(self):
+            before=self.prepare_tenth()
+            def tamper():
+                for path in (self.root/'root').glob('ASQM-Beta9-*/beta9.tar.gz'):
+                    path.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Backup changed'):
+                self.switch('beta10',tamper)
+            self.assertEqual(self.manager.inspect()[2],before)
+            verify=Mock(side_effect=[None,ValueError('identity changed')])
+            with self.assertRaisesRegex(ValueError,'identity changed'):
+                self.manager.transition('beta10',idle,idle,identity=verify)
+            self.assertEqual(self.manager.inspect()[2],before)
+            self.assertFalse((self.root/s.MARKER).exists())
 
         def prepare_ninth(self,web=True):
             self.prepare_eighth(web)
@@ -1015,13 +1154,16 @@ if __name__ == '__main__':
         def test_ninth_abrupt_disconnect(self):
             self.disconnect(True,latest=True,six=True,seven=True,eight=True,nine=True)
 
-        def disconnect(self,new,latest=False,six=False,seven=False,eight=False,nine=False):
+        def test_tenth_abrupt_disconnect(self):
+            self.disconnect(True,latest=True,six=True,seven=True,eight=True,nine=True,ten=True)
+
+        def disconnect(self,new,latest=False,six=False,seven=False,eight=False,nine=False,ten=False):
             # Real process exit after a durable rename. No Python unwinding,
             # service calls or interaction with the caller's SSH terminal.
             import os
             import signal
-            before=self.prepare_ninth() if nine else self.prepare_eighth() if eight else self.prepare_seventh() if seven else self.prepare_sixth() if six else self.prepare_fifth() if latest else self.prepare_fourth() if new else self.prepare_editors()
-            forward,back=('beta9','back8') if nine else ('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
+            before=self.prepare_tenth() if ten else self.prepare_ninth() if nine else self.prepare_eighth() if eight else self.prepare_seventh() if seven else self.prepare_sixth() if six else self.prepare_fifth() if latest else self.prepare_fourth() if new else self.prepare_editors()
+            forward,back=('beta10','back9') if ten else ('beta9','back8') if nine else ('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
             pid=os.fork()
             if pid==0:
                 try:
@@ -1038,8 +1180,8 @@ if __name__ == '__main__':
             _,status=os.waitpid(pid,0)
             self.assertTrue(os.WIFSIGNALED(status))
             self.assertEqual(os.WTERMSIG(status),signal.SIGHUP)
-            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth if new else None,fifth=fifth if latest else None,sixth=sixth if six else None,seventh=seventh if seven else None,eighth=eighth if eight else None,ninth=ninth if nine else None)
-            self.assertEqual(self.manager.preview(fourth=new and not latest,fifth=latest and not six,sixth=six and not seven,seventh=seven and not eight,eighth=eight and not nine,ninth=nine)['recovery'],back)
+            self.manager=manage.Manager(s,second,previous,web_tree,self.root,third=third,fourth=fourth if new else None,fifth=fifth if latest else None,sixth=sixth if six else None,seventh=seventh if seven else None,eighth=eighth if eight else None,ninth=ninth if nine else None,tenth=tenth if ten else None)
+            self.assertEqual(self.manager.preview(fourth=new and not latest,fifth=latest and not six,sixth=six and not seven,seventh=seven and not eight,eighth=eight and not nine,ninth=nine and not ten,tenth=ten)['recovery'],back)
             self.switch(back,self.fail)
             self.assertEqual(before,self.manager.inspect()[2])
             self.assertFalse((self.root/s.MARKER).exists())
@@ -1065,8 +1207,13 @@ if __name__ == '__main__':
         def test_ninth_tamper_after_cut(self):
             self.tamper_after_cut(True,latest=True,six=True,seven=True,eight=True,nine=True)
 
-        def tamper_after_cut(self,new,latest=False,six=False,seven=False,eight=False,nine=False):
-            if nine:
+        def test_tenth_tamper_after_cut(self):
+            self.tamper_after_cut(True,latest=True,six=True,seven=True,eight=True,nine=True,ten=True)
+
+        def tamper_after_cut(self,new,latest=False,six=False,seven=False,eight=False,nine=False,ten=False):
+            if ten:
+                self.prepare_tenth()
+            elif nine:
                 self.prepare_ninth()
             elif eight:
                 self.prepare_eighth()
@@ -1080,7 +1227,7 @@ if __name__ == '__main__':
                 self.prepare_fourth()
             else:
                 self.prepare_editors()
-            forward,back=('beta9','back8') if nine else ('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
+            forward,back=('beta10','back9') if ten else ('beta9','back8') if nine else ('beta8','back7') if eight else ('beta7','back6') if seven else ('beta6','back5') if six else ('beta5','back4') if latest else ('beta4','back3') if new else ('beta3','beta2')
             save=s.u.save
             def cut(path,value):
                 save(path,value)
@@ -1547,6 +1694,9 @@ if __name__ == '__main__':
 
     suite = unittest.defaultTestLoader.loadTestsFromModule(test_switch)
     suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Updates))
+    if sys.argv[6] in ('selftest10','test10'):
+        suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
+                                 if k.startswith('test_tenth_'))
     if sys.argv[6] in ('selftest9','test9'):
         suite=unittest.TestSuite(Updates(k) for k in unittest.defaultTestLoader.getTestCaseNames(Updates)
                                  if k.startswith('test_ninth_'))
