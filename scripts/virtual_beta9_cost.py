@@ -15,7 +15,7 @@ from test_inventory import QUEUES,SCHED
 import native_counter_source as native
 
 
-def transaction(age=5,paired=True,spawn=False,fault=None,compact=False):
+def transaction(age=5,paired=True,spawn=False,fault=None,compact=False,refresh=False):
     f=Proof()
     setup=f.setUp
     def configure():
@@ -25,6 +25,7 @@ def transaction(age=5,paired=True,spawn=False,fault=None,compact=False):
         f.collector.renew_proofs=True
         f.collector.paired_commit=paired
         f.collector.compact_commit=compact
+        f.collector.refresh_commit=refresh
         fields=sqm.OPERATION_FIELDS+sqm.DETAIL_FIELDS+getattr(sqm,'COMMIT_FIELDS',())
         f.collector.operation_stats=dict.fromkeys(fields,0)
         rules=CUSTOM.replace('igc0','pppoe0')
@@ -66,7 +67,7 @@ def transaction(age=5,paired=True,spawn=False,fault=None,compact=False):
 
 if __name__=='__main__':
     if len(sys.argv)>1:
-        print(json.dumps([transaction(int(sys.argv[1]),spawn=sys.argv[2]=='yes',compact=True) for _ in range(6)][1:]))
+        print(json.dumps([transaction(int(sys.argv[1]),spawn=sys.argv[2]=='yes',compact=True,refresh=True) for _ in range(6)][1:]))
     else:
         for age in (5,22,32):
             for flag in (False,True):

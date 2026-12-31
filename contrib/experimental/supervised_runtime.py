@@ -111,6 +111,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     if (type(lead) is tuple and len(lead)==2 and lead[0] is collector.previous
             and type(lead[1]) in (int,float) and 0<=lead[1]<=cap):
         credit=lead[1]
+    jitter=.12 if paired and getattr(collector,"refresh_commit",False) is True else (.10 if paired else .05)
     deadline=collector.previous[0]+1.-credit
     while not stopping():
         remaining=deadline-clock()
@@ -118,7 +119,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
             if getattr(collector,'operation_stats',None) is not None:
                 # Include bounded scheduler oversleep, never a missed cycle.
                 released=clock()
-                collector.poll_release=(collector.previous,deadline if 0<=released-deadline<=(.10 if paired else .05) else released)
+                collector.poll_release=(collector.previous,deadline if 0<=released-deadline<=jitter else released)
             return
         sleep(min(.1,remaining))
 
@@ -1787,6 +1788,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     collector.operation_stats=light_stats
                                     collector.paired_commit=True
                                     collector.compact_commit=True
+                                    collector.refresh_commit=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

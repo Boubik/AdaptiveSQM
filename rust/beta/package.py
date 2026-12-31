@@ -96,6 +96,13 @@ def stage_ten(path,snippet):
 </style>""")
 
 
+def stage_eleven(path,snippet):
+    stage_ten(path,snippet)
+    replace(path,'Beta 10 lab','Beta 11 lab')
+    marker='<section id="asqm-phases" hidden>'
+    replace(path,marker,'<p id="asqm-route-proof" hidden></p>'+marker)
+
+
 def stage(tree, revision):
     worker = TARGET/'asqm-worker'
     elf = worker.read_bytes()
@@ -138,14 +145,14 @@ esac
         echo 'Beta lab refuses active legacy control.' >&2; return 1
     fi''')
     replace(tree/'contrib/freebsd/adaptive_sqm', 'adaptive_sqm_status() {',
-            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta 10 lab '+revision[:12]+' (Rust in isolated mode)"')
+            'adaptive_sqm_status() {\n    echo "AdaptiveSQM 2.0 Beta 11 lab '+revision[:12]+' (Rust in isolated mode)"')
     replace(tree/'management.py', 'BETA_SERVICE = False', 'BETA_SERVICE = True')
     replace(tree/'management.py', 'BETA_REVISION = None', f'BETA_REVISION = "{revision}"')
     replace(tree/'overview.py', 'BETA_BUILD = None', f'BETA_BUILD = "{revision[:12]}"')
     views = Path('contrib/opnsense/mvc/app/views/OPNsense/AdaptiveSQM')
     (tree/views/'settings.volt').write_bytes((tree/'rust/beta/settings.volt').read_bytes())
     # Keep the Beta 2 manager's pinned templates untouched.
-    replace(tree/views/'settings.volt', 'Beta 2 · Isolated', 'Beta 10 lab · Isolated')
+    replace(tree/views/'settings.volt', 'Beta 2 · Isolated', 'Beta 11 lab · Isolated')
     replace(tree/views/'settings.volt', 'clean && r.beta_editor!==false',
             'clean && r.beta_editor===true && r.pending_edit===false')
     replace(tree/views/'logs.volt','"Last recorded broker fault ("+relation+")"',
@@ -160,13 +167,13 @@ esac
             'var historical=last.matches_reported_session===false; '
             '$("#asqm-fault-history").prop("hidden",!historical); '
             '$(historical?"#asqm-old-fault":"#asqm-last-fault").text([')
-    stage_ten(tree/views/'index.volt', (tree/'rust/beta/session-cost.js').read_text())
+    stage_eleven(tree/views/'index.volt', (tree/'rust/beta/session-cost.js').read_text())
     # The initial switch archive includes every original UI file except this view.
     original = subprocess.check_output(['git','show',
         'c98136405703e1143b73c82d2af09733ad257f20:'+str(views/'index.volt')],cwd=ROOT)
     (tree/'rust/beta/rc40-index.volt').write_bytes(original)
     (tree/'BETA.json').write_text(json.dumps(dict(schema=1, revision=revision,
-        channel='Beta 10 lab', target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
+        channel='Beta 11 lab', target='FreeBSD-15.1-amd64', worker_sha256=digest), sort_keys=True)+'\n')
     lines = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(tree).as_posix()
              for p in sorted(tree.rglob('*')) if p.is_file()]
     (tree/'BETA.SHA256').write_text('\n'.join(lines)+'\n')

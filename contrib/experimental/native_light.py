@@ -383,14 +383,48 @@ class CommitEdges:
         self.compact=getattr(collector,'compact_commit',False) is True
         self.prepared_anchor=None
 
+        self.refresh=self.compact and getattr(collector,'refresh_commit',False) is True
+        self.counted=False
+        self.local=None
+        self.first=True
+
+    def scope(self):
+        a=self.adapter
+        return (a.route_reference,a.route_matches,a.route_index,a.route,a.address_anchor,
+                a.path_key,a.interface,a.hosts,a.window,a.routes,a.address_reader)
+
+    def gate(self):
+        gate=_proof_gate(self.adapter,True)
+        if self.local is None:
+            return gate
+        started,scope=self.local
+        if (self.cancelled or self.collector.native_light is not self.adapter or
+                gate not in ('renew','expired') or self.scope()!=scope):
+            raise sqm.WANInterrupted('Commit scope changed','route_changed')
+        if not 0<=self.adapter.counter.clock()-started<=2:
+            raise EvidenceFreshnessExpired('Local route comparison expired')
+        return None
+
     def begin(self):
         # The exit still obtains the complete independent CLI route triplet.
         # Only the entry may use a fresh native set and one CLI address read.
         self.live=self.observation=None
         a=self.adapter
         if (self.cancelled or self.collector.native_light is not a or
-                _proof_gate(a,True) not in ((None,'renew') if self.compact else (None,))
-                or self.reader.route is not sqm.route_identity):
+                self.reader.route is not sqm.route_identity):
+            return self.reader.route()
+        # Do not impose the previous comparison deadline on a new
+        # receipt. Start over with full CLI evidence after expiry.
+        if self.local is not None and a.counter.clock()-self.local[0]>2:
+            self.local=None
+            self.refresh=False
+        gate=self.gate()
+        # A stale measurement can never authorize a native entry. Pair a
+        # complete new CLI triplet with the native entry in this commit only.
+        rebuild=self.refresh and gate in ('renew','expired')
+        if rebuild:
+            stamp=(a.counter.clock(),self.scope())
+        elif gate not in ((None,'renew') if self.compact else (None,)):
             return self.reader.route()
         observation=sqm.wan_interface_observation()
         try:
@@ -399,6 +433,13 @@ class CommitEdges:
                 raise ValueError('Entry address changed')
             _native_edge(self.collector,a,a.interface,a.hosts,a.route_index,rows,
                          re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation),a.route)
+            if rebuild:
+                if sqm.route_from_observation(observation)!=a.route:
+                    raise ValueError('Entry CLI route changed')
+                self.local=stamp
+                self.gate()
+        except EvidenceFreshnessExpired:
+            raise
         except ERRORS as exc:
             a.disable('wan','route_lookup')
             raise sqm.WANInterrupted('Commit entry changed','route_changed') from exc
@@ -407,11 +448,19 @@ class CommitEdges:
         return a.route
 
     def opening_snapshot(self):
-        # Only the read following a previous, successful supplemental check
+        # The read following a previous, successful supplemental check
         # can use this path. Spend a separate kernel read and preserve a
         # read for the final supplemental comparison. The full CLI exit
         # snapshot, independent write brackets and receipt remain mandatory.
         anchor,self.prepared_anchor=self.prepared_anchor,None
+        # For the first opening only, spend a fourth read if available.
+        # The window supplies expectations only. Read rules, queues, FQ,
+        # rates and persistent binding again and retain the full CLI exit.
+        if self.first and self.refresh and self.observation is not None:
+            w=self.adapter.window
+            if type(w) is RuleWindow and w.left>=4 and w.anchor is not None:
+                anchor=w.anchor[0]
+        self.first=False
         if (anchor is None or self.observation is None or self.cancelled or
                 self.reader.snapshot is not getattr(self.reader,"commit_snapshot",None) or
                 type(self.adapter.window) is not RuleWindow or self.adapter.window.left<2):
@@ -436,7 +485,7 @@ class CommitEdges:
         a=self.adapter
         persistent=getattr(self.reader,'measurement_persistent',None)
         if (live is None or self.collector.native_light is not a or
-                _proof_gate(a,True) is not None or not callable(persistent) or
+                self.gate() is not None or not callable(persistent) or
                 sqm.BINDING is None or type(a.window) is not RuleWindow):
             return None
         w=a.window
@@ -462,7 +511,7 @@ class CommitEdges:
                 raise ValueError('Commit shaper or scope changed')
             # A natural deadline crossing cancels the undispatched intent
             # through the existing fresh receipt path. Never retry a write.
-            gate=_proof_gate(a,True)
+            gate=self.gate()
             age=w.clock()-w.checked_at
             if not age>=0 or gate not in (None,'renew','expired'):
                 raise ValueError('Commit clock or adapter changed')
@@ -545,7 +594,8 @@ def _inner_quorum(collector,expected,stats,edges):
     """
     adapter=collector.native_light
     detail=stats is not None and 'proof_renewed' in stats
-    gate=_proof_gate(adapter,getattr(collector,'renew_proofs',False) is True)
+    local=edges is not None and edges.local is not None and not edges.cancelled
+    gate=edges.gate() if local else _proof_gate(adapter,getattr(collector,'renew_proofs',False) is True)
     if gate not in (None,'renew'):
         if stats is not None:
             stats['proof_cli']+=1
@@ -587,6 +637,11 @@ def _inner_quorum(collector,expected,stats,edges):
     if sum(v is not None for v in replies)<2:
         raise sqm.WANInterrupted('Probe quorum missing during recovery','probe_quorum_lost')
 
+    if local:
+        edges.gate()
+        if detail and not edges.counted:
+            stats['proof_renewed']+=1
+            edges.counted=True
     if gate=='renew':
         if (not 0<=adapter.counter.clock()-reference<=2 or
                 adapter.address_anchor[:2]!=(index,rows) or adapter.route_index!=index or

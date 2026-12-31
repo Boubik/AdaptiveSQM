@@ -1,5 +1,6 @@
         // Session means. Adapter CPU is a subset of broker CPU.
         var costs=[];
+        $("#asqm-route-proof").prop("hidden",true).text("");
         if(timed && count(d.samples_total) && d.samples_total>0){
             if(numeric(d.native_calls_per_second) && d.native_calls_per_second>=0){
                 costs.push(fmt(d.native_calls_per_second*seconds/d.samples_total)+" external commands/sample");
@@ -12,6 +13,15 @@
                     costs.push("Native share "+fmt(100*attempts/n.proof_calls)+"% · Renewed "+n.proof_renewed);
                     var reasons=["inactive","recovery","adapter","anchor","warming","expired","clock"];
                     var cli=reasons.filter(function(k){return count(n["cli_"+k]) && n["cli_"+k]>0;});
+                    var names=["inactive adapter","recovery","adapter unavailable","missing anchor",
+                        "warming up","expired route comparison","clock discontinuity"];
+                    if(reasons.every(function(k){return count(n["cli_"+k]);}) &&
+                            reasons.reduce(function(sum,k){return sum+n["cli_"+k];},0)===n.proof_cli){
+                        $("#asqm-route-proof").prop("hidden",false).text("Route checks · CLI "+
+                            n.proof_cli+" of "+n.proof_calls+" · renewed "+n.proof_renewed+
+                            (cli.length?" · "+cli.map(function(k){
+                                return names[reasons.indexOf(k)]+" "+n["cli_"+k];}).join(", "):""));
+                    }
                     if(cli.length){costs.push("CLI reasons "+cli.map(function(k){
                         return k+" "+n["cli_"+k];}).join(", "));}
                 }
