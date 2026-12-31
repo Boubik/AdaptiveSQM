@@ -387,6 +387,7 @@ class CommitEdges:
         self.counted=False
         self.local=None
         self.first=True
+        self.expected_rates=None
 
     def scope(self):
         a=self.adapter
@@ -459,7 +460,13 @@ class CommitEdges:
         if self.first and self.refresh and self.observation is not None:
             w=self.adapter.window
             if type(w) is RuleWindow and w.left>=4 and w.anchor is not None:
-                anchor=w.anchor[0]
+                # A verified write can precede the next rule reference.
+                # Select full CLI evidence BEFORE reading the kernel if the
+                # reference belongs to a different broker rate epoch. Never
+                # catch or retry a mismatch from a native read.
+                from broker_evidence import snapshot_fields
+                if snapshot_fields(w.anchor[0])[1]==self.expected_rates:
+                    anchor=w.anchor[0]
         self.first=False
         if (anchor is None or self.observation is None or self.cancelled or
                 self.reader.snapshot is not getattr(self.reader,"commit_snapshot",None) or

@@ -160,6 +160,9 @@ class Backend:
 
     def evidence(self):
         self.guard()
+        edges=getattr(self.reader,'commit_edges',None)
+        if edges is not None:
+            edges.expected_rates=self.policy.rates
         self.last=self.reader.collect()
         return self.last
 
