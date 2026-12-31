@@ -1789,6 +1789,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     collector.paired_commit=True
                                     collector.compact_commit=True
                                     collector.refresh_commit=True
+                                    collector.adaptive_prime=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

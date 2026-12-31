@@ -13,7 +13,7 @@ import native_echo
 import native_light as light
 
 
-def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False,step_ms=1000,reopen_errors=()):
+def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=False,all_cli_checks=False,sparse=False,exit_fixture=False,recover=False,window_fixture=None,strict_calibration=False,step_ms=1000,reopen_errors=(),permission=False,adaptive=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     class FusedLink(Link):
         fused=0
@@ -74,6 +74,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
         route_ticks.clear()
         counter_ticks.clear()
         c=v.collector
+        c.adaptive_prime=adaptive
         c.periodic_cli=True
         c.counters=Mock(wraps=c.counters)
         c.lean_idle=c.lean_demand=c.compact_poll=True
@@ -138,7 +139,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
                 if fault=='index' and n==count//2:
                     link.index=8
                 if fault=='transport' and n==count//2:
-                    adapter.echo=Mock(side_effect=OSError('synthetic socket loss'))
+                    adapter.echo=Mock(side_effect=OSError(errno.EPERM,'denied') if permission else OSError('synthetic socket loss'))
                 if fault=='quorum' and n==count//2:
                     wire.receive=lambda timeout:None
                 if all_cli_checks:
@@ -183,7 +184,7 @@ def replay(fault=None,count=3500,*,burst_period=0,pulse=0,mixed=False,reference=
             if fault=='transport' and recover:
                 details=[call.kwargs for call in light.notice.call_args_list
                          if call.args[:2]==('fallback','transport')]
-                if (len(details)!=1 or details[0].get('transport_kind')!='socket' or
+                if (len(details)!=1 or details[0].get('transport_kind')!=('permission' if permission else 'socket') or
                         details[0].get('transport_phase') not in ('transition','probe')):
                     raise ValueError('Missing bounded transport diagnosis')
             if recover and light.sqm.project_native_light(dict(native_light=stats)) is None:

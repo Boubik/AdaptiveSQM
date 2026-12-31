@@ -27,3 +27,17 @@ class CapacityTransitionTests(unittest.TestCase):
     def test_lean_worker_matches_full_controller_through_capacity_transitions(self):
         self.assertEqual(virtual_capacity.run(None,diagnostic_history=False),
                          virtual_capacity.run(None,diagnostic_history=True))
+
+    def test_upload_drop_and_stop(self):
+        row=virtual_capacity.run(None,upload=True)
+        self.assertTrue(row['restored'])
+        rates=row['phase_rates']
+        self.assertLess(rates[2000],rates[1500])
+        self.assertLessEqual(max(rates.values()),41.)
+
+    @unittest.expectedFailure
+    def test_upload_retraces_after_sustained_capacity_drop(self):
+        # Known limitation: reduced probe steps may no longer demonstrate
+        # the required independent gain. Do not lower the safety threshold.
+        rates=virtual_capacity.run(None,upload=True)['phase_rates']
+        self.assertGreater(rates[3200],rates[2000])

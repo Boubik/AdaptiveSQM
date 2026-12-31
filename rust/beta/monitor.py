@@ -157,6 +157,8 @@ def summary(row):
         rust_cpu_pct=row.get('rust_cpu_pct'),rust_rss_kib=worker['rss_kib'],rust_fds=worker['open_descriptors'],capsicum_at_both_ends=True,
         native_start=native.get('start_state'),native_end=native.get('end_state'),native_rounds=native.get('rounds'),
         fast_shaper_reads=native.get('shaper_fast_reads'),fallbacks=native.get('fallbacks'),
+        native_recovery={key:native.get(key) for key in
+            ('partial_cli','recoveries','retry_attempts','cli_echo_rounds')},
         interval_costs=interval_costs(row,native),
         writes=row['writes'],confirmed_gains=row['confirmed_gains'],
         mean_traffic_mbps=row.get('traffic_sample_mean_mbps'),

@@ -448,6 +448,8 @@ class Collector:
     def prime(self,rates,*,minimum_counters=None,after_commit=False):
         """Start a new rate interval after commit; retain RTT calibration."""
         self.require_open()
+        # Include any synchronous CLI/native renewal in the two-second deadline.
+        start=self.clock()
         adapter=self.prime_adapter(self) if after_commit and minimum_counters is not None else None
         prior_full=self.last_full
         if self.native_tail:
@@ -461,7 +463,6 @@ class Collector:
         self.was_idle=False
         self.was_low_demand=False
         self.baseline_hints=[0,0,0]
-        start=self.clock()
         # No change to authorization or write readback. Only after a
         # settled commit, start a new measured counter epoch. Both outer
         # route checks remain. Pair the CLI shaper inventory with

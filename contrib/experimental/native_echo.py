@@ -137,7 +137,10 @@ class EchoRounds:
         if code==errno.ENOBUFS:
             raise ProbeBufferFault()
         if code:
-            raise OSError(code,'Native echo exchange failed')
+            error=OSError(code,'Native echo exchange failed')
+            # Only aggregate progress, never packet data or a target.
+            error.echo_sent=sent
+            raise error
         end=tick(self.clock)
         # A saturated receive budget can suppress all timings even when
         # partial matches were counted. Never publish a partial mismatch.

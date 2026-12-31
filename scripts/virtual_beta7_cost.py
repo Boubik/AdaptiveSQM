@@ -16,7 +16,7 @@ import adaptive_sqm as sqm
 import supervised_runtime as runtime
 
 
-def bracket(fast,forced=False,fault=None,compact=False):
+def bracket(fast,forced=False,fault=None,compact=False,adaptive=False):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     observation='inet 192.0.2.10 --> 192.0.2.1 netmask 0xffffffff'
     link=Link()
@@ -68,6 +68,7 @@ def bracket(fast,forced=False,fault=None,compact=False):
                 b.append(10.)
         c.prime_adapter=light.prime_adapter
         c.compact_commit=compact
+        c.adaptive_prime=adaptive
         c.operation_stats=dict.fromkeys(sqm.OPERATION_FIELDS,0)
         c.operation_stats['proof_calls']=1
         for m in (cli,ifconfig,ref):

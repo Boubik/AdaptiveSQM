@@ -89,6 +89,17 @@ def transport_kind(exc):
     return 'validation'
 
 
+def permission_detail(exc):
+    for _ in range(3):
+        if isinstance(exc,OSError) and exc.errno in (errno.EACCES,errno.EPERM):
+            sent=getattr(exc,'echo_sent',None)
+            return dict(denial='eperm' if exc.errno==errno.EPERM else 'eacces',
+                        progress=('unknown' if type(sent) is not int or not 0<=sent<=3
+                                  else 'send' if sent<3 else 'after_send'))
+        exc=getattr(exc,'__cause__',None)
+    return {}
+
+
 def notice(outcome,reason,**counts):
     try:
         sqm.emit(event='isolated_native_light',outcome=outcome,reason=reason,**counts)
@@ -280,7 +291,7 @@ class Recovery:
         self.collector.recovery=None
         self.collector.native_light.close()
 
-    def failed(self,adapter,stage,*,retry_kind=None):
+    def failed(self,adapter,stage,*,retry_kind=None,early=False):
         if self.index is None:
             self.index=adapter.counter.index or adapter.route_index
         causes=('wan','index','address','scope','route_lookup','route_identity','route_cli',
@@ -289,12 +300,15 @@ class Recovery:
         self.stats['retry_cause']=causes.index(stage)+1 if stage in causes else 0
         self.stage=stage
         self.stable=None
-        self.until=self.clock()+self.delay
-        self.stats.update(retry_seconds=self.delay,shaper_cli=int(stage=='shaper'),echo_cli=int(stage=='transport'))
+        # Only the first denied established probe after a stable period.
+        # Repeated denials keep exponential backoff. Never replay a packet.
+        delay=5 if early and self.delay==30 and stage=='transport' else self.delay
+        self.until=self.clock()+delay
+        self.stats.update(retry_seconds=delay,shaper_cli=int(stage=='shaper'),echo_cli=int(stage=='transport'))
         if retry_kind is None:
-            adapter.log('scheduled',stage,seconds=self.delay)
+            adapter.log('scheduled',stage,seconds=delay)
         else:
-            adapter.log('scheduled',stage,seconds=self.delay,transport_phase='open',transport_kind=retry_kind)
+            adapter.log('scheduled',stage,seconds=delay,transport_phase='open',transport_kind=retry_kind)
         self.delay=min(900,2*self.delay)
 
     def recovered(self,adapter):
@@ -669,14 +683,23 @@ def prime_adapter(c):
     if (type(a) is Light and not a.closed and a.sparse and a.load_enabled and
             a.native_address and not a.force_parity and not a.validate and
             a.route_reference is not None and a.route_matches>=2 and
-            ((a.route_matches>=3 and 0<=a.counter.clock()-a.route_reference<18) or
-             (0<=a.counter.clock()-a.route_reference<30 and _renewed(a))) and a.anchored_shaper() and
+            a.window is not None and a.window.shaper is not None and a.window.anchor is not None and
             a.window.reference is not None and a.route==c.route and
             a.echo is not None and a.ip is not None and a.local==a.ip and
             a.recovery is not None and a.recovery.stage is None and
             c.periodic_cli is True and c.verified_counters is None and
             c.compact_poll and c.lean_idle and not c.native_tail):
-        return a
+        age=a.counter.clock()-a.route_reference
+        if ((a.route_matches>=3 and 0<=age<18) or (0<=age<30 and _renewed(a))) and a.anchored_shaper():
+            return a
+        # A complete fresh CLI/native entry can rebuild an exhausted read
+        # budget. Both the shaper reference and route must be renewed.
+        if (getattr(c,'adaptive_prime',False) is True and c.compact_commit is True
+                and a.route_matches>=3 and 0<=age<30 and a.address_anchor is not None
+                and a.path_key is not None and type(a.window) is RuleWindow):
+            if not a.load_route(True):
+                raise ValueError('Post-commit WAN renewal failed')
+            return a
 
 
 class Light:
@@ -1384,8 +1407,13 @@ class Light:
         self.release_echo()
         manager.echo_retried=False
         self.stats['fallbacks']+=1
-        self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=kind)
-        manager.failed(self,'transport')
+        detail=permission_detail(exc) if kind=='permission' else {}
+        self.log('fallback','transport',rounds=self.rounds,transport_phase=phase,transport_kind=kind,**detail)
+        if (kind=='permission' and phase=='probe' and self.rounds>0 and
+                getattr(manager.collector,'adaptive_prime',False) is True):
+            manager.failed(self,'transport',early=True)
+        else:
+            manager.failed(self,'transport')
 
     def transition_probe(self):
         # Quorum only. The caller still checks both route boundaries
