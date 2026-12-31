@@ -51,6 +51,7 @@ case "${1-help}" in
         echo "Stopped only: beta11 (10 to 11) | back10 (11 to 10 or interrupted switch recovery)"
         echo "Beta 12 rate epoch fix: selftest12 | test12 (FreeBSD) | plan12 | check12"
         echo "Stopped only: beta12 (11 to 12) | back11 (12 to 11 or interrupted switch recovery)"
+        echo "Beta 13 offline only: selftest13 | test13 (FreeBSD smoke and staged round trip)"
         exit 0 ;;
 esac
 umask 077

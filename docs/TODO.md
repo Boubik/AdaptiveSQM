@@ -13,6 +13,12 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 13 offline candidate
+
+- [x] [Test transport denial, CLI overlap reporting and post-write renewal](beta13-lab-cs.md).
+- [x] Reproduce the upload recovery limit and compare a Python-only probe sizing experiment.
+- [ ] Verify the actual permission source on FreeBSD, matched CPU and cadence under load, and upload behavior across link profiles before changing the worker.
+
 ### Beta 12 rate epoch correction
 
 - [x] Reproduce stale opening rates and preserve the native mismatch guard. See [recovery and upgrade](beta12-recovery-cs.md).

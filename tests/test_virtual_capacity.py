@@ -35,9 +35,13 @@ class CapacityTransitionTests(unittest.TestCase):
         self.assertLess(rates[2000],rates[1500])
         self.assertLessEqual(max(rates.values()),41.)
 
-    @unittest.expectedFailure
-    def test_upload_retraces_after_sustained_capacity_drop(self):
-        # Known limitation: reduced probe steps may no longer demonstrate
-        # the required independent gain. Do not lower the safety threshold.
-        rates=virtual_capacity.run(None,upload=True)['phase_rates']
-        self.assertGreater(rates[3200],rates[2000])
+    def test_experimental_upload_retraces_with_same_broker(self):
+        import virtual_upload_probe
+        result=virtual_upload_probe.compare()
+        ref=result['reference']
+        candidate=result['experimental']
+        self.assertTrue(candidate['restored'])
+        self.assertEqual(candidate['cap_kbit'],ref['cap_kbit'])
+        self.assertGreater(candidate['phase_rates'][3200],candidate['phase_rates'][2000])
+        self.assertGreater(candidate['phase_rates'][3200],ref['phase_rates'][3200])
+        self.assertLessEqual(candidate['phase_rates'][3200],41.)
