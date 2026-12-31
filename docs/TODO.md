@@ -13,6 +13,11 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 12 rate epoch correction
+
+- [x] Reproduce stale opening rates and preserve the native mismatch guard. See [recovery and upgrade](beta12-recovery-cs.md).
+- [ ] Verify successive upload changes, rollback and health on OPNsense under load.
+
 ### Beta 11 offline preparation
 
 - [x] [Compare signed Beta 10 and 11 packages](beta11-lab-cs.md) with fresh, renewing and expired route evidence. Recheck WAN and shaper drift, read budgets, deadlines and probe loss.

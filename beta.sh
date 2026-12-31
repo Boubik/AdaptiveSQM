@@ -23,7 +23,7 @@ case "${1-help}" in
         echo 'Offline: selftest | selftest3 (editor switches) | test or test3 (FreeBSD)'
         echo 'Inspect: plan3 (preview) | status | verify | monitor (60 s) | report | watch (1 h)'
         echo 'Read-only running editor: check2 | check3 (wait for ready, then measure one minute)'
-        echo 'Stopped only: backup (Beta 1, 2 Editor, 3, 4, 5, 6, 7, 8, 9, 10 or 11) | migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
+        echo 'Stopped only: backup (Beta 1, 2 Editor, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12) | migrate (RC40 to Beta 1) | apply (Beta 1 to 2) | fast | rollback (to RC40)'
         echo 'Stopped lab only: beta3 (Beta 2 Editor to 3) | beta2 (return to Beta 2 Editor or recover interrupted switch)'
         echo 'Beta 4 lab offline: selftest4 | test4 (FreeBSD) | timing4 (FreeBSD virtual worker launches)'
         echo 'Read-only: plan4 (3/4 switch preview) | check4 (running Beta 4)'
@@ -49,6 +49,8 @@ case "${1-help}" in
         echo "Beta 11: selftest11 (switch simulations) | test11 (also FreeBSD smoke and staged round trip)"
         echo "Read-only: plan11 (10/11 preview) | check11 (running Beta 11)"
         echo "Stopped only: beta11 (10 to 11) | back10 (11 to 10 or interrupted switch recovery)"
+        echo "Beta 12 rate epoch fix: selftest12 | test12 (FreeBSD) | plan12 | check12"
+        echo "Stopped only: beta12 (11 to 12) | back11 (12 to 11 or interrupted switch recovery)"
         exit 0 ;;
 esac
 umask 077
