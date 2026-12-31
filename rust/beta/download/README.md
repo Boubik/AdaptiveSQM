@@ -50,7 +50,7 @@ on FreeBSD to include the signed worker and staged round trip.
 Use `./beta.sh selftest10` for switch simulations or `./beta.sh test10`
 on FreeBSD to include the signed worker and staged round trip.
 
-[Beta 11](../../../docs/beta11-lab-cs.md) is offline only. Use
+[Beta 11](../../../docs/beta11-lab-cs.md) supports the [stopped 10 ↔ 11 switch](../../../docs/beta10-to-beta11-cs.md). Use
 `./beta.sh selftest11` for signed simulations or `./beta.sh test11` on
 FreeBSD for worker checks and a disposable 10 → 11 → 10 → 11 rehearsal.
 The active Beta 10 installation and RC40 backup are outside this rehearsal.

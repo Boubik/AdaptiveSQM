@@ -1,8 +1,7 @@
 # AdaptiveSQM Beta 11 · offline zkouška
 
 Podepsaný balíček pro FreeBSD 15.1 amd64 slouží k ověření mimo živou
-instalaci. Správce dál obsluhuje Betu 10. Příkaz pro její nahrazení
-jedenáctkou zatím nenabízí. Záloha RC40 zůstává beze změny.
+instalaci. Správce dál obsluhuje Betu 10. Pro výměnu použij [postup se zálohou a návratem na Betu 10](beta10-to-beta11-cs.md).
 
 ## Ověření přes SSH
 
@@ -33,7 +32,7 @@ service adaptive_sqm onehealth
 ./beta.sh status
 ```
 
-Očekávej 33 testů balíčku, izolovaný worker, virtuální změny rychlostí,
+Očekávej 8 testů výměny, 33 testů balíčku, izolovaný worker, virtuální změny rychlostí,
 odmítnutí změněných souborů a zkoušku 10 → 11 → 10 → 11 v dočasné složce.
 Výsledný JSON musí uvádět `offline=true`, `manual_start_guard=true` a
 `smoke=true`. Příkaz `./beta.sh selftest11` vynechá část pro FreeBSD.

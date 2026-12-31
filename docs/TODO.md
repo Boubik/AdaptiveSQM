@@ -17,7 +17,7 @@ current code before reimplementing anything.
 
 - [x] [Compare signed Beta 10 and 11 packages](beta11-lab-cs.md) with fresh, renewing and expired route evidence. Recheck WAN and shaper drift, read budgets, deadlines and probe loss.
 - [x] Show route check reasons and suppress inconsistent totals. Preserve measured counter timing and the 240 ms cap.
-- [ ] Prepare an explicit stopped switch and verified rollback to Beta 10 before live trials.
+- [x] Prepare the [stopped switch and verified rollback to Beta 10](beta10-to-beta11-cs.md).
 - [ ] Measure matched idle and loaded intervals on OPNsense, including actual CPU, command counts, latency and WAN recovery.
 
 ### Beta 10 offline preparation
