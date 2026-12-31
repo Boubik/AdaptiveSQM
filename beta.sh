@@ -46,6 +46,7 @@ case "${1-help}" in
         echo "Beta 10 lab: selftest10 (9/10 switches and signed simulations) | test10 (FreeBSD smoke and staged round trip)"
         echo "Read-only: plan10 (9/10 switch preview) | check10 (running Beta 10)"
         echo "Stopped lab only: beta10 (9 to 10) | back9 (10 to 9 or interrupted 9/10 recovery). Both back up before a new switch."
+        echo "Beta 11 offline only: selftest11 (signed simulations) | test11 (FreeBSD smoke and staged round trip)"
         exit 0 ;;
 esac
 umask 077

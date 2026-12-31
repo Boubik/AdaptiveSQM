@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from package import stage_overview, stage_five
 
-from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, SIXTH_PEM, SEVENTH_PEM, EIGHTH_PEM, NINTH_PEM, TENTH_PEM, PLUGIN, require
+from manage import HERE, ROOT, KIT, SECOND, REV, THIRD, THIRD_REV, FOURTH, FOURTH_REV, FIFTH, FIFTH_REV, FIFTH_PEM, SIXTH_PEM, SEVENTH_PEM, EIGHTH_PEM, NINTH_PEM, TENTH_PEM, ELEVENTH_PEM, PLUGIN, require
 
 RC40 = 'c98136405703e1143b73c82d2af09733ad257f20'
 BASE = 'contrib/opnsense/'
@@ -52,6 +52,7 @@ def verify():
     verify_signature(8,EIGHTH_PEM)
     verify_signature(9,NINTH_PEM)
     verify_signature(10,TENTH_PEM)
+    verify_signature(11,ELEVENTH_PEM)
     first = read('ASQM-switch.tar.gz',KIT,'ASQM-switch/AdaptiveSQM-Beta/')
     web = read('Beta2-editor.tar.gz',SECOND,'AdaptiveSQM-Beta/')
     third = read('AdaptiveSQM-Beta3-lab.tar.gz',THIRD,'AdaptiveSQM-Beta/')
@@ -126,6 +127,18 @@ if __name__=='__main__':
     import manage
     from test_status import check as check_status
     check_status()
+    with tempfile.TemporaryDirectory() as work:
+        tree=manage.load_eleventh(Path(work))
+        manage.offline_eleven(tree,'selftest11')
+        from package import stage_eleven
+        index=Path(work)/'index.volt'
+        index.write_bytes(git(manage.ELEVENTH_REV,VIEWS+'index.volt'))
+        stage_eleven(index,git(manage.ELEVENTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==(tree/VIEWS/'index.volt').read_bytes(),'Beta 11 view drift')
+        for path in ['adaptive_sqm.py','scripts/native_trial_report.py']+[
+                'contrib/experimental/'+name+'.py' for name in
+                ('native_light','supervised_runtime','trusted_measurements','broker_evidence','native_backend','regulation_cycle')]:
+            require((tree/path).read_bytes()==git(manage.ELEVENTH_REV,path),'Beta 11 core drift '+path)
     with tempfile.TemporaryDirectory() as work:
         tree=manage.load_tenth(Path(work))
         manage.offline_ten(tree,'selftest10')

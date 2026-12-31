@@ -49,3 +49,8 @@ on FreeBSD to include the signed worker and staged round trip.
 [9 ↔ 10 switch with verified backups](../../../docs/beta9-to-beta10-cs.md).
 Use `./beta.sh selftest10` for switch simulations or `./beta.sh test10`
 on FreeBSD to include the signed worker and staged round trip.
+
+[Beta 11](../../../docs/beta11-lab-cs.md) is offline only. Use
+`./beta.sh selftest11` for signed simulations or `./beta.sh test11` on
+FreeBSD for worker checks and a disposable 10 → 11 → 10 → 11 rehearsal.
+The active Beta 10 installation and RC40 backup are outside this rehearsal.

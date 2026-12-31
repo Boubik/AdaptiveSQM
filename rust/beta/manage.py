@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+ELEVENTH = '65b4e6482514f2f2c8a3b3f2af45e2f3edb1f2fa78c10c492ad92d8919ecfbf4'
+ELEVENTH_REV = 'a30bde07888cc074758e151162623686e5e276a9'
+ELEVENTH_PEM = 'cf7a57905e39136cbad2a73aa82954fe17395319015d64a8005caf69cbaafe04'
 TENTH = '48aac0af4221c0c6c28840024427784e29b3ed82af4ec67464e4eeecd60a7b94'
 TENTH_REV = 'e6406d058bee7e81fbfbcc592976f2a490b20968'
 TENTH_PEM = 'd06ef66f3aa9c5c099b6fdae4a40c8e3fed39f0f88310b21af56ee82b3edacf8'
@@ -1165,7 +1168,29 @@ def offline_ten(tree,action):
     return offline_lab(tree,TENTH_REV,10,action=='test10')
 
 
+def load_eleventh(work):
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta11-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta11-lab.sig',
+                    folder/'Beta11-lab.pem',ELEVENTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    target=work/'eleventh'
+    target.mkdir(mode=0o700)
+    return unpack(target,archive,ELEVENTH,'AdaptiveSQM-Beta')
+
+
+def offline_eleven(tree,action):
+    subprocess.run([*PYTHON,'-c',
+        'import sys,unittest; sys.path[:0]=["tests","."]; unittest.main(module=None,argv=["","test_beta11","test_beta10","test_beta9","test_beta8","test_beta7"])'],
+        cwd=tree,check=True)
+    return offline_lab(tree,ELEVENTH_REV,11,action=='test11')
+
+
 def main(action):
+    if action in ('test11','selftest11'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            work=Path(name)
+            load_tenth(work)
+            return offline_eleven(load_eleventh(work),action)
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',
