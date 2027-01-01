@@ -13,6 +13,12 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 14 offline candidate
+
+- [x] [Verify one bounded rollback readback retry, paired forced entry and cadence](beta14-lab-cs.md).
+- [x] Compare fresh route and shaper command counts at identical synthetic load.
+- [ ] Measure end-to-end session CPU, CLI rates, cadence and WAN recovery on a separate appliance before promotion.
+
 ### Beta 13 offline candidate
 
 - [x] [Test transport denial, CLI overlap reporting and post-write renewal](beta13-lab-cs.md).

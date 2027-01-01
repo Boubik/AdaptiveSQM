@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+FOURTEENTH = '8940936847ba129f33ba67e0e52b1a61c8d3579a58c72aaa6352abb1953b186d'
+FOURTEENTH_REV = 'ae6508ed5c29d8d473c6c9c251288e0fc9edbb6b'
+FOURTEENTH_PEM = 'a254c09fad2a0b18eab64090f7f6058bd1a8d51071c2b1383e77fb33fd51d665'
 THIRTEENTH = 'f088bd2d38593822e1f736bda449a99e9b9d54c50f99cc755db9a5a0cddebf6a'
 THIRTEENTH_REV = 'c7c756cdaf55c582a066a17c5fcda097d1fde726'
 THIRTEENTH_PEM = '4b7ec72d7de0c22995c15f2114e71f0946dcc09cd08035c354011eaf1d208c1f'
@@ -1399,7 +1402,28 @@ def offline_thirteen(tree,action):
     return offline_lab(tree,THIRTEENTH_REV,13,action=='test13')
 
 
+def load_fourteenth(work):
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta14-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta14-lab.sig',
+                    folder/'Beta14-lab.pem',FOURTEENTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    target=work/'fourteenth'
+    target.mkdir(mode=0o700)
+    return unpack(target,archive,FOURTEENTH,'AdaptiveSQM-Beta')
+
+
+def offline_fourteen(tree,action):
+    subprocess.run([*PYTHON,'-c',
+        'import sys,unittest; sys.path[:0]=["tests","."]; unittest.main(module=None,argv=["","test_beta14","test_beta13","test_beta12","test_beta11","test_beta10","test_beta9","test_beta8","test_beta7"])'],
+        cwd=tree,check=True)
+    return offline_lab(tree,FOURTEENTH_REV,14,action=='test14')
+
+
 def main(action):
+    if action in ('test14','selftest14'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            print(json.dumps(offline_fourteen(load_fourteenth(Path(name)),action)))
+        return
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',

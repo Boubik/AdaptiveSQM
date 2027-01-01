@@ -899,6 +899,10 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
         Object.assign(payload.interval_cpu,{samples_per_minute:57,commands_per_sample:2,
             commands:{route:33,ipfw:25,ifconfig:11,netstat:9,ping:36}});show();
         assert.match(app.control("minute").label,/57.00 samples.*2.00 commands.*route 33.*ipfw 25/);
+        assert.match(app.control("minute").label,/IPFW \+ route\/min 57.05/);
+        assert.doesNotMatch(app.control("minute").label,/below 50/);
+        payload.interval_cpu.samples_per_minute=49;show();
+        assert.match(app.control("minute").label,/below 50/);
         payload.interval_cpu.commands.route=-1;show();
         assert.doesNotMatch(app.control("minute").label,/commands/);
         payload.interval_cpu.seconds=90;show();
