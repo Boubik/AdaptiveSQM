@@ -1,7 +1,7 @@
-# Beta 15 · offline kandidát pro FreeBSD 15.1 amd64
+# Beta 15 · testovací verze pro FreeBSD 15.1 amd64
 
 Revize zdrojů `21d64b30e76fe6422530a91bb5a19d446be319be`.
-Správce zatím podporuje u patnáctky jen testy. Čtrnáctka může běžet dál.
+Správce podporuje [přechod z Bety 14 a návrat](beta14-to-beta15-cs.md) při zastavené službě.
 Testy krátkodobě zatěžují disk a procesor. Během měření výkonu je nespouštěj.
 
 ## Kde se šetří
@@ -77,8 +77,7 @@ testovacího kódu a spouštění procesů na vývojovém systému. Skutečná c
 
 Na samostatném FreeBSD přidá `./beta.sh test15` kontrolu izolace a výměnu
 14 → 15 → 14 → 15 v dočasném kořeni bez spuštění služby.
-Před živým přechodem je potřeba ověřit stav čtrnáctky a připravit správce
-výměny se zálohou a návratem.
+Před živým přechodem ověř stav čtrnáctky a zálohu podle postupu pro přechod.
 
 Pro pozdější srovnání použij stejný profil, stejný server a podobnou
 zátěž. Srovnávej okna se stejným počtem zápisů. Monitor uvádí
