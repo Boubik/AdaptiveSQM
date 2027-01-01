@@ -1,6 +1,6 @@
 # Beta 15 · offline kandidát pro FreeBSD 15.1 amd64
 
-Revize zdrojů `dd58ec323bfc4ddde5483a77f9dce8c572143da6`.
+Revize zdrojů `7b3a2c6a37c6e9309e39c8624557332d5602918f`.
 Správce zatím podporuje u patnáctky jen testy. Čtrnáctka může běžet dál.
 Testy krátkodobě zatěžují disk a procesor. Během měření výkonu je nespouštěj.
 
@@ -13,9 +13,9 @@ identity pravidel, front a konfigurace. Nezíská novou dobu platnosti.
 Při neplatné referenci volí broker předem plnou kontrolu. Rozpor zjištěný
 během čtení nelze obejít opakováním zápisu ani změnou zdroje.
 
-Po spárovaném zahájení intervalu mohou až tři vynucené vzorky použít čerstvou
+Po spárovaném zahájení intervalu mohou až šest vynucených vzorků během méně než sedmi sekund použít čerstvou
 nativní vstupní kontrolu. První dva mohou získat čítače přímo z jádra
-a při zátěži použít vlastní ověřené ICMP odpovědi. Třetí měření vyžaduje
+a při zátěži použít vlastní ověřené ICMP odpovědi. Od třetího měření vyžaduje každý vzorek
 nezávislý čítač a sondy přes CLI. Každé zachovává výstupní kontrolu shaperu
 a tras přes CLI. Při chybě sond se neodesílá druhá série paketů pro stejný
 vzorek. Při chybě kvóra se přeruší regulace. Ověření před zápisem, kvórum
@@ -41,13 +41,27 @@ ověřenou WAN. Počty jsou za scénář, nikoli za minutu provozu.
 |---|---:|---:|---:|
 | 5 s | 1 | 70 | 56 |
 | 5 s | 3 | 106 | 74 |
-| 5 s | 4 | 124 | 92 |
+| 5 s | 4 | 124 | 85 |
+| 5 s | 6 | 160 | 107 |
 | 22 nebo 32 s | 1 | 73 | 69 |
 | 22 nebo 32 s | 3 | 109 | 87 |
-| 22 nebo 32 s | 4 | 127 | 105 |
+| 22 nebo 32 s | 4 | 127 | 98 |
+| 22 nebo 32 s | 6 | 163 | 120 |
 
 Při 5 s a třech měřeních klesly počty IPFW z 37 na 28, route z 33 na 24,
 ifconfig ze 14 na 8, ping z 18 na 12 a netstat ze 4 na 2.
+
+Při šesti měřeních a referenci 5 s kleslo IPFW z 55 na 37 a route z 51 na 33.
+První návrh Bety 15 potřeboval v tomto scénáři 128 příkazů. Ne každý pokus
+o zvýšení rychlosti vyžaduje šest vzorků.
+
+Samostatný test potvrzení vyšší rychlosti (`test_beta15.Confirmation`) porovnává
+plné kontroly s aktivním nativním adaptérem. Při shodné referenci a dostatku
+čtení klesá počet příkazů z 32 na 17 (IPFW 9 → 6, route 15 → 6). Při vyčerpání
+čtení se použije plná kontrola IPFW. Konečné ověření trasy, druhý snímek přes CLI,
+kontrola deníku a časové limity zůstávají povinné. Změna brány ponechá značku
+nepotvrzeného zvýšení v deníku. Potvrzení není zahrnuto v tabulce.
+
 Volba `--spawn` přidává spuštění /usr/bin/true za každý příkaz. Měří cenu
 testovacího kódu a spouštění procesů na vývojovém systému. Skutečná cena
 čtení IPFW, tras, ICMP a ověřování na OPNsense závisí na routeru a zátěži.
@@ -69,8 +83,7 @@ poslední úplné okno. Čas CPU není latence sítě.
 ## Záznam ověření
 
 - Dvě sestavení měla shodný SHA-256. Nesprávný klíč i pozměněný archiv byly odmítnuty.
-- Linux hlásil 1 875 testů, bez selhání, jeden přeskočený. Kontrola odebrání oprávnění prošla samostatně na FreeBSD.
-- QEMU bez síťové karty na FreeBSD 15.1-RELEASE-p8 amd64 dokončilo 67 testů balíčku, kontrolu Capsicum, výměnu v dočasném kořeni a návrat na předchozí verzi.
-- Obecná simulace nativního adaptéru proběhla za 86 400 virtuálních cyklů bez fallbacku. Vyřadila 13 přechodových vzorků. Nejde o celodenní provoz routeru. Samostatně prošlo 60 opakování syntetického zápisu a série měření.
-- Při dočasné změně brány nebo chybě přenosu se v simulaci nativní adaptér obnovil. Při trvalé změně indexu nebo trvalé ztrátě nativních odpovědí se do konce scénáře neobnovil.
-- V prvním porovnání s modelem spouštění procesů byl medián CPU nižší v 7 z 9 kombinací, ve druhém po vypnutí VM v 9 z 9. Při 5 s a třech vzorcích byly mediány 340,4 → 301,5 ms a 382,2 → 173,8 ms. Rozptyl je velký. Samotné testovací výpočty bez spouštění procesů byly místy dražší. Stabilně se opakovaly počty příkazů. Cíl 5 % jednoho jádra na OPNsense zůstává neověřený.
+- Linux dokončil 1 881 testů bez selhání, jeden přeskočil. Kontroly Overview a webu prošly.
+- FreeBSD 15.1-RELEASE-p8 amd64 v QEMU bez síťové karty dokončilo 69 testů balíčku, kontrolu Capsicum, výměnu v dočasném kořeni 14 → 15 → 14 → 15 a samostatnou kontrolu odebrání oprávnění.
+- Dodatečná změna indexu v odpovědích nativní trasy ve čtvrtém, pátém a šestém měření zastavila příslušné měření. Při nulovém rozpočtu dalších čtení potřebovalo potvrzení devět příkazů IPFW.
+- Model CPU včetně spouštění procesů vyšel pro Betu 15 lépe v 5 z 12 kombinací při souběhu s QEMU a v 8 z 12 po ukončení ostatních testů. V samostatném běhu při referenci 5 s a třech vzorcích byl medián 217,9 → 159,7 ms, při šesti 245,9 → 252,2 ms. Samotné výpočty testu byly rychlejší jen ve 4 z 12 kombinací. Počty příkazů se opakovaly přesně. Cíl 5 % jednoho jádra na OPNsense zůstává neověřený.
