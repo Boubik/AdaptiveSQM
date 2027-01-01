@@ -177,10 +177,13 @@ def load_fifth(work, verify_signature):
     return unpack(folder,archive,FIFTH,'AdaptiveSQM-Beta')
 
 
-def transition_marker(s, second, third, *, fourth=False, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False):
+def transition_marker(s, second, third, *, fourth=False, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False, fourteenth=False):
     # Bind every path, mode, configuration generation and original RC40 anchor.
     def fingerprint(plan):
         return s.sha(s.encode({k:[s.u.digest(v),v[1] if v else None] for k,v in plan.items()}))
+    if fourteenth:
+        return s.encode(dict(operation='asqm-beta13-beta14',thirteenth=fingerprint(second),
+                             fourteenth=fingerprint(third))),0o600
     if thirteenth:
         return s.encode(dict(operation='asqm-beta12-beta13',twelfth=fingerprint(second),
                              thirteenth=fingerprint(third))),0o600
@@ -216,7 +219,7 @@ def transition_marker(s, second, third, *, fourth=False, fifth=False, sixth=Fals
 
 
 class Manager:
-    def __init__(self, kit, second, previous, web_tree, root=Path('/'), *, third=None, fourth=None, fifth=None, sixth=None, seventh=None, eighth=None, ninth=None, tenth=None, eleventh=None, twelfth=None, thirteenth=None):
+    def __init__(self, kit, second, previous, web_tree, root=Path('/'), *, third=None, fourth=None, fifth=None, sixth=None, seventh=None, eighth=None, ninth=None, tenth=None, eleventh=None, twelfth=None, thirteenth=None, fourteenth=None):
         self.s = kit
         self.root = root
         self.tree = second
@@ -495,6 +498,28 @@ class Manager:
             require(self.thirteenth_editor.BETA_SERVICE and self.thirteenth_editor.BETA_REVISION==THIRTEENTH_REV,
                     'Wrong Beta 13 editor')
 
+        self.fourteenth = fourteenth
+        if fourteenth is not None:
+            require(thirteenth is not None,'Missing Beta 13 rollback kit')
+            self.fourteenth_core = kit.u.candidate_core(fourteenth)
+            self.fourteenth_web = web_plan(kit,fourteenth)
+            info = json.loads((fourteenth/'BETA.json').read_bytes())
+            require(info['revision']==FOURTEENTH_REV and info['target']=='FreeBSD-15.1-amd64'
+                    and info['channel']=='Beta 14 lab' and self.fourteenth_core.keys()==self.thirteenth_core.keys()
+                    and self.fourteenth_web.keys()==self.thirteenth_web.keys(), 'Wrong Beta 14 build')
+            changes = {'usr/local/etc/rc.d/adaptive_sqm',kit.u.BUNDLE_MANIFEST,
+                       base+'overview.py',base+'management.py',
+                       *(base+'contrib/experimental/'+name+'.py' for name in
+                         ('native_backend','supervised_runtime','trusted_measurements'))}
+            require({k for k,v in self.fourteenth_core.items() if self.thirteenth_core[k]!=v}==changes
+                    and {k for k,v in self.fourteenth_web.items() if self.thirteenth_web[k]!=v}
+                    ==allowed-{kit.u.UI_BASE+'/'+VIEWS+'logs.volt'},'Unexpected Beta 14 core or web changes')
+            spec = importlib.util.spec_from_file_location('fourteenth_editor',fourteenth/'management.py')
+            self.fourteenth_editor = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.fourteenth_editor)
+            require(self.fourteenth_editor.BETA_SERVICE and self.fourteenth_editor.BETA_REVISION==FOURTEENTH_REV,
+                    'Wrong Beta 14 editor')
+
     def seventh_plan(self, second):
         u = self.s.u
         meta = json.loads(second[u.INSTALL_METADATA][0])
@@ -502,6 +527,15 @@ class Manager:
         result = {**second, **self.seventh_core, u.INSTALL_METADATA:(self.seventh_editor.editor_bytes(meta),0o600)}
         if u.UI_MANIFEST in second:
             result.update(self.seventh_web)
+        return result
+
+    def fourteenth_plan(self, second):
+        u = self.s.u
+        meta = json.loads(second[u.INSTALL_METADATA][0])
+        meta['source_commit'] = FOURTEENTH_REV
+        result = {**second, **self.fourteenth_core, u.INSTALL_METADATA:(self.fourteenth_editor.editor_bytes(meta),0o600)}
+        if u.UI_MANIFEST in second:
+            result.update(self.fourteenth_web)
         return result
 
     def thirteenth_plan(self, second):
@@ -652,6 +686,9 @@ class Manager:
                 if json.loads(now[key][0])['source_commit']==FIFTH_REV:
                     require(self.fifth is not None,'Beta 5 detected. Use back4 first.')
                     editor = self.fifth_editor
+                if json.loads(now[key][0])['source_commit']==FOURTEENTH_REV:
+                    require(self.fourteenth is not None,'Beta 14 detected. Use back13 first.')
+                    editor = self.fourteenth_editor
                 if json.loads(now[key][0])['source_commit']==THIRTEENTH_REV:
                     require(self.thirteenth is not None,'Beta 13 detected. Use back12 first.')
                     editor = self.thirteenth_editor
@@ -706,7 +743,15 @@ class Manager:
                     if digest==expected:
                         prior_ui[index] = installed
                     choices += (prior_ui,)
-        if self.thirteenth is not None and (pending is None or switching):
+        if self.fourteenth is not None and (pending is None or switching):
+            pair = (self.thirteenth_plan(second),self.fourteenth_plan(second))
+            if switching:
+                require(pending==transition_marker(s,*pair,fourteenth=True) and len(edit['accepted'])==1,
+                        'Unrelated Beta 14 transaction')
+                choices = pair
+            else:
+                choices += (self.third_plan(second),self.fourth_plan(second),self.fifth_plan(second),self.sixth_plan(second),self.seventh_plan(second),self.eighth_plan(second),self.ninth_plan(second),self.tenth_plan(second),self.eleventh_plan(second),self.twelfth_plan(second),*pair)
+        elif self.thirteenth is not None and (pending is None or switching):
             pair = (self.twelfth_plan(second),self.thirteenth_plan(second))
             if switching:
                 require(pending==transition_marker(s,*pair,thirteenth=True) and len(edit['accepted'])==1,
@@ -801,7 +846,7 @@ class Manager:
     def status(self):
         s = self.s
         _, pending, now, old, first, prior, previous_web, _ = self.inspect()
-        require(pending is None, 'Interrupted switch. Check plan13, plan12, plan11, plan10, plan9, plan8, plan7, plan6, plan5, plan4 or plan3 before recovery.')
+        require(pending is None, 'Interrupted switch. Check plan14, plan13, plan12, plan11, plan10, plan9, plan8, plan7, plan6, plan5, plan4 or plan3 before recovery.')
         builds = ((old,s.RC40,'RC40'), (first,s.REV,'Beta 1'), (prior,PREVIOUS_REV,'Beta 2'),
                   (previous_web,WEB_REV,'Beta 2 Web'))
         rev, channel = next(((rev, label) for plan,rev,label in builds if now==plan),
@@ -814,6 +859,8 @@ class Manager:
             rev, channel = FIFTH_REV, 'Beta 5 lab'
         if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==SIXTH_REV:
             rev, channel = SIXTH_REV, 'Beta 6 lab'
+        if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==FOURTEENTH_REV:
+            rev, channel = FOURTEENTH_REV, 'Beta 14 lab'
         if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==THIRTEENTH_REV:
             rev, channel = THIRTEENTH_REV, 'Beta 13 lab'
         if rev==REV and json.loads(now[s.u.INSTALL_METADATA][0])['source_commit']==TWELFTH_REV:
@@ -830,7 +877,7 @@ class Manager:
             rev, channel = SEVENTH_REV, 'Beta 7 lab'
         if rev != s.RC40:
             s.entry.pinned_sources(self.root/s.u.BASE, os.geteuid())
-        web = {THIRTEENTH_REV:'OPNsense', TWELFTH_REV:'OPNsense', ELEVENTH_REV:'OPNsense', TENTH_REV:'OPNsense', NINTH_REV:'OPNsense', EIGHTH_REV:'OPNsense', SEVENTH_REV:'OPNsense', SIXTH_REV:'OPNsense', FIFTH_REV:'OPNsense', FOURTH_REV:'OPNsense', THIRD_REV:'OPNsense', REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
+        web = {FOURTEENTH_REV:'OPNsense', THIRTEENTH_REV:'OPNsense', TWELFTH_REV:'OPNsense', ELEVENTH_REV:'OPNsense', TENTH_REV:'OPNsense', NINTH_REV:'OPNsense', EIGHTH_REV:'OPNsense', SEVENTH_REV:'OPNsense', SIXTH_REV:'OPNsense', FIFTH_REV:'OPNsense', FOURTH_REV:'OPNsense', THIRD_REV:'OPNsense', REV:'Editor', WEB_REV:'Beta 2'}.get(rev,'RC40') if s.u.UI_MANIFEST in now else 'absent'
         overview = 'cards-v2' if rev==THIRD_REV and web!='absent' else None
         if rev==FOURTH_REV and web!='absent':
             overview = 'cards-v3'
@@ -838,6 +885,8 @@ class Manager:
             overview = 'cards-v4'
         if rev==SIXTH_REV and web!='absent':
             overview = 'cards-v5'
+        if rev==FOURTEENTH_REV and web!='absent':
+            overview = 'cards-v13'
         if rev==THIRTEENTH_REV and web!='absent':
             overview = 'cards-v12'
         if rev==TWELFTH_REV and web!='absent':
@@ -861,12 +910,12 @@ class Manager:
         elif rev == REV and now.get(s.u.UI_MANIFEST)==self.previous_manifests[TABLE_INDEX]:
             web = 'OPNsense tables'
         cfg = s.mg.service_settings(now[s.u.RC][0])
-        edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev in (REV,THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV) else None
+        edit = json.loads(now[s.u.INSTALL_METADATA][0])['editor'] if rev in (REV,THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV) else None
         return dict(installed=rev, channel=channel, web=web,
                     overview=overview, profile=cfg['profile'],
                     settings_pending=bool(edit and len(edit['accepted'])==2),
                     settings_generation=edit['generation'] if edit else None,
-                    candidate=rev if rev in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV) else REV, rc40_backup_verified=True, autostart=cfg['enable'])
+                    candidate=rev if rev in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV) else REV, rc40_backup_verified=True, autostart=cfg['enable'])
 
     def backup(self, lease):
         """Export the verified installed files and OPNsense configuration outside Git."""
@@ -874,9 +923,9 @@ class Manager:
         s.guard(root, lease, None)
         status = self.status()
         rev = status['installed']
-        require(rev in (s.REV, REV, THIRD_REV, FOURTH_REV, FIFTH_REV, SIXTH_REV, SEVENTH_REV, EIGHTH_REV, NINTH_REV, TENTH_REV, ELEVENTH_REV, TWELFTH_REV, THIRTEENTH_REV) and not status['settings_pending'],
+        require(rev in (s.REV, REV, THIRD_REV, FOURTH_REV, FIFTH_REV, SIXTH_REV, SEVENTH_REV, EIGHTH_REV, NINTH_REV, TENTH_REV, ELEVENTH_REV, TWELFTH_REV, THIRTEENTH_REV, FOURTEENTH_REV) and not status['settings_pending'],
                 'Expected settled Beta installation')
-        number = {s.REV:1,REV:2,THIRD_REV:3,FOURTH_REV:4,FIFTH_REV:5,SIXTH_REV:6,SEVENTH_REV:7,EIGHTH_REV:8,NINTH_REV:9,TENTH_REV:10,ELEVENTH_REV:11,TWELFTH_REV:12,THIRTEENTH_REV:13}[rev]
+        number = {s.REV:1,REV:2,THIRD_REV:3,FOURTH_REV:4,FIFTH_REV:5,SIXTH_REV:6,SEVENTH_REV:7,EIGHTH_REV:8,NINTH_REV:9,TENTH_REV:10,ELEVENTH_REV:11,TWELFTH_REV:12,THIRTEENTH_REV:13,FOURTEENTH_REV:14}[rev]
         row, pending, now, _, first, *_ = self.inspect()
         require(pending is None and (now==first if number==1 else
                 now[s.u.INSTALL_METADATA] and
@@ -920,7 +969,11 @@ class Manager:
         require(backup_hash(target)==digest,'Backup changed after verification')
         return dict(backup=str(target),sha256=digest,files=len(files),verified=True)
 
-    def pair(self, second, fourth, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False):
+    def pair(self, second, fourth, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False, fourteenth=False):
+        if fourteenth:
+            require(self.fourteenth is not None and not (fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth),'Missing or ambiguous Beta 14')
+            return ((THIRTEENTH_REV,FOURTEENTH_REV),('back13','beta14'),
+                    (self.thirteenth_plan(second),self.fourteenth_plan(second)))
         if thirteenth:
             require(self.thirteenth is not None and not (fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth),'Missing or ambiguous Beta 13')
             return ((TWELFTH_REV,THIRTEENTH_REV),('back12','beta13'),
@@ -964,13 +1017,13 @@ class Manager:
                     (self.third_plan(second),self.fourth_plan(second)))
         return (REV,THIRD_REV),('beta2','beta3'),(second,self.third_plan(second))
 
-    def preview(self, *, fourth=False, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False):
+    def preview(self, *, fourth=False, fifth=False, sixth=False, seventh=False, eighth=False, ninth=False, tenth=False, eleventh=False, twelfth=False, thirteenth=False, fourteenth=False):
         """Read only. No native observation, lock, backup, stop or service start."""
         s = self.s
         _, pending, now, _, _, _, _, second = self.inspect()
-        versions,actions,plans = self.pair(second,fourth,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth)
+        versions,actions,plans = self.pair(second,fourth,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth,fourteenth)
         if pending is not None:
-            require(pending==transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth),'Pending unrelated migration')
+            require(pending==transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth,fourteenth=fourteenth),'Pending unrelated migration')
             return dict(read_only=True,interrupted=True,recovery=actions[0],service_started=False)
         status = self.status()
         require(status['installed'] in versions and not status['settings_pending'],
@@ -986,6 +1039,7 @@ class Manager:
         """A cut may only recover the older member of the exact recorded pair."""
         s, root = self.s, self.root
         row, pending, now, _, _, _, _, second = self.inspect()
+        fourteenth = action in ('beta14','back13')
         thirteenth = action in ('beta13','back12')
         twelfth = action in ('beta12','back11')
         eleventh = action in ('beta11','back10')
@@ -996,9 +1050,9 @@ class Manager:
         sixth = action in ('beta6','back5')
         fifth = action in ('beta5','back4')
         fourth = action in ('beta4','back3')
-        versions,actions,plans = self.pair(second,fourth,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth)
+        versions,actions,plans = self.pair(second,fourth,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth,fourteenth)
         require(action in actions,'Unknown editor switch')
-        receipt = transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth)
+        receipt = transition_marker(s,*plans,fourth=fourth,fifth=fifth,sixth=sixth,seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth,fourteenth=fourteenth)
         s.guard(root,lease,pending)
         require(pending is None or (pending==receipt and action==actions[0]),
                 'Interrupted switch. Use '+actions[0]+' for editor recovery.')
@@ -1012,17 +1066,17 @@ class Manager:
             if status['installed']==versions[index]:
                 return {}
             proof()
-            config = s.u.sqm.config_bytes(root/'conf/config.xml') if fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth else None
+            config = s.u.sqm.config_bytes(root/'conf/config.xml') if fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth or fourteenth else None
             backup = self.backup(lease)
             proof()
-            if fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth:
+            if fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth or fourteenth:
                 require(config==s.u.sqm.config_bytes(root/'conf/config.xml'),'Configuration changed during switch')
             require(backup_hash(Path(backup['backup']))==backup['sha256'],
                     'Backup changed before switch')
         def verify_inputs():
             if identity is not None:
                 identity()
-            if (fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth) and pending is None:
+            if (fourth or fifth or sixth or seventh or eighth or ninth or tenth or eleventh or twelfth or thirteenth or fourteenth) and pending is None:
                 require(config==s.u.sqm.config_bytes(root/'conf/config.xml') and
                         backup_hash(Path(backup['backup']))==backup['sha256'],
                         'Configuration or backup changed during switch')
@@ -1073,6 +1127,7 @@ class Manager:
         s, root = self.s, self.root
         row, pending, now, old, first, prior, previous_web, second = self.inspect()
         s.guard(root, lease, pending)
+        require(self.fourteenth is None or now!=self.fourteenth_plan(second),'Return to Beta 13 first with back13')
         require(self.thirteenth is None or now!=self.thirteenth_plan(second),'Return to Beta 12 first with back12')
         require(self.twelfth is None or now!=self.twelfth_plan(second),'Return to Beta 11 first with back11')
         require(self.eleventh is None or now!=self.eleventh_plan(second),'Return to Beta 10 first with back10')
@@ -1136,14 +1191,14 @@ print(json.dumps(adaptive_sqm.runtime_health(sys.argv[2])))"""
 def live(action, manager):
     s = manager.s
     require_native(s)
-    if action in ('plan3','plan4','plan5','plan6','plan7','plan8','plan9','plan10','plan11','plan12','plan13'):
-        return manager.preview(fourth=action=='plan4',fifth=action=='plan5',sixth=action=='plan6',seventh=action=='plan7',eighth=action=='plan8',ninth=action=='plan9',tenth=action=='plan10',eleventh=action=='plan11',twelfth=action=='plan12',thirteenth=action=='plan13')
+    if action in ('plan3','plan4','plan5','plan6','plan7','plan8','plan9','plan10','plan11','plan12','plan13','plan14'):
+        return manager.preview(fourth=action=='plan4',fifth=action=='plan5',sixth=action=='plan6',seventh=action=='plan7',eighth=action=='plan8',ninth=action=='plan9',tenth=action=='plan10',eleventh=action=='plan11',twelfth=action=='plan12',thirteenth=action=='plan13',fourteenth=action=='plan14')
     if action == 'backup':
         with s.acceptance.stopped_lease() as lease:
             return manager.backup(lease)
     if action == 'migrate':
         return s.run('apply')
-    if action in ('apply','rollback','beta2','beta3','beta4','back3','beta5','back4','beta6','back5','beta7','back6','beta8','back7','beta9','back8','beta10','back9','beta11','back10','beta12','back11','beta13','back12'):
+    if action in ('apply','rollback','beta2','beta3','beta4','back3','beta5','back4','beta6','back5','beta7','back6','beta8','back7','beta9','back8','beta10','back9','beta11','back10','beta12','back11','beta13','back12','beta14','back13'):
         with s.acceptance.stopped_lease() as lease:
             backup = {}
             if action == 'rollback':
@@ -1160,7 +1215,7 @@ def live(action, manager):
                             baseline.append(before)
                         require(before==baseline[0],'Shaper changed during backup')
                         verify()
-                    if action in ('beta2','beta3','beta4','back3','beta5','back4','beta6','back5','beta7','back6','beta8','back7','beta9','back8','beta10','back9','beta11','back10','beta12','back11','beta13','back12'):
+                    if action in ('beta2','beta3','beta4','back3','beta5','back4','beta6','back5','beta7','back6','beta8','back7','beta9','back8','beta10','back9','beta11','back10','beta12','back11','beta13','back12','beta14','back13'):
                         backup = manager.transition(action,lease,proof,identity=verify)
                     else:
                         manager.change(action, lease, proof)
@@ -1171,7 +1226,9 @@ def live(action, manager):
     info = manager.status()
     rev = info['installed']
     if action in ('check','status','verify'):
-        if rev==THIRTEENTH_REV:
+        if rev==FOURTEENTH_REV:
+            health=signed_health(manager.fourteenth,manager.root/s.STATE)
+        elif rev==THIRTEENTH_REV:
             health=signed_health(manager.thirteenth,manager.root/s.STATE)
         elif rev==TWELFTH_REV:
             health=signed_health(manager.twelfth,manager.root/s.STATE)
@@ -1191,21 +1248,21 @@ def live(action, manager):
                     health_state=health.get('state'),wait_reason=health.get('wait_reason'),read_only=True)
     require(rev != s.RC40, 'Requires installed Beta')
     if action == 'fast':
-        tree = {THIRTEENTH_REV:manager.thirteenth,TWELFTH_REV:manager.twelfth,ELEVENTH_REV:manager.eleventh,TENTH_REV:manager.tenth,NINTH_REV:manager.ninth,EIGHTH_REV:manager.eighth,SEVENTH_REV:manager.seventh,SIXTH_REV:manager.sixth,FIFTH_REV:manager.fifth,FOURTH_REV:manager.fourth,THIRD_REV:manager.third,REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
+        tree = {FOURTEENTH_REV:manager.fourteenth,THIRTEENTH_REV:manager.thirteenth,TWELFTH_REV:manager.twelfth,ELEVENTH_REV:manager.eleventh,TENTH_REV:manager.tenth,NINTH_REV:manager.ninth,EIGHTH_REV:manager.eighth,SEVENTH_REV:manager.seventh,SIXTH_REV:manager.sixth,FIFTH_REV:manager.fifth,FOURTH_REV:manager.fourth,THIRD_REV:manager.third,REV:manager.tree, WEB_REV:manager.web_tree, PREVIOUS_REV:manager.previous, s.REV:s.BETA}[rev]
         script = tree/'scripts/native_light_policy.py'
         subprocess.run([*PYTHON, '-c',
                         'import runpy,sys; sys.argv.pop(0); sys.path.insert(0,"scripts"); '
                         'runpy.run_path(sys.argv[0],run_name="__main__")',
                         script,'--enable-fast'], cwd=tree,check=True)
         return
-    if action in ('monitor','check2','check3','check4','check5','check6','check7','check8','check9','check10','check11','check12','check13'):
+    if action in ('monitor','check2','check3','check4','check5','check6','check7','check8','check9','check10','check11','check12','check13','check14'):
         # switch keeps its private reference. Decode current telemetry using the checkout.
         sys.modules.pop("adaptive_sqm",None)
         sys.path[:0] = [str(HERE), str(ROOT/'scripts')]
         import monitor
         import native_trial_report
         if action!='monitor':
-            return monitor.editor_check(native_trial_report,manager,{'check2':REV,'check3':THIRD_REV,'check4':FOURTH_REV,'check5':FIFTH_REV,'check6':SIXTH_REV,'check7':SEVENTH_REV,'check8':EIGHTH_REV,'check9':NINTH_REV,'check10':TENTH_REV,'check11':ELEVENTH_REV,'check12':TWELFTH_REV,'check13':THIRTEENTH_REV}[action])
+            return monitor.editor_check(native_trial_report,manager,{'check2':REV,'check3':THIRD_REV,'check4':FOURTH_REV,'check5':FIFTH_REV,'check6':SIXTH_REV,'check7':SEVENTH_REV,'check8':EIGHTH_REV,'check9':NINTH_REV,'check10':TENTH_REV,'check11':ELEVENTH_REV,'check12':TWELFTH_REV,'check13':THIRTEENTH_REV,'check14':FOURTEENTH_REV}[action])
         return dict(monitor.measure(native_trial_report, rev), installed=rev)
     flags = ['--brief'] if action == 'report' else ['--watch-hours','1','--watch-progress']
     subprocess.run([*PYTHON, ROOT/'scripts/native_trial_report.py','--expect-commit',rev,*flags],check=True)
@@ -1420,10 +1477,6 @@ def offline_fourteen(tree,action):
 
 
 def main(action):
-    if action in ('test14','selftest14'):
-        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
-            print(json.dumps(offline_fourteen(load_fourteenth(Path(name)),action)))
-        return
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',
@@ -1435,7 +1488,8 @@ def main(action):
                        'beta10','back9','plan10','check10','test10','selftest10',
                        'beta11','back10','plan11','check11','test11','selftest11',
                        'beta12','back11','plan12','check12','test12','selftest12',
-                       'beta13','back12','plan13','check13','test13','selftest13'), 'Use sh beta.sh help')
+                       'beta13','back12','plan13','check13','test13','selftest13',
+                       'beta14','back13','plan14','check14','test14','selftest14'), 'Use sh beta.sh help')
     with tempfile.TemporaryDirectory(dir=ROOT, prefix='.asqm-') as name:
         work = Path(name)
         kit = unpack(work, 'ASQM-switch.tar.gz', KIT, 'ASQM-switch')
@@ -1444,9 +1498,12 @@ def main(action):
         (work/'web').mkdir(mode=0o700)
         web_tree = unpack(work/'web','Beta2-web.tar.gz', WEB, 'AdaptiveSQM-Beta')
         second = unpack(work, 'Beta2-editor.tar.gz', SECOND, 'AdaptiveSQM-Beta')
-        offline = action in ('test','selftest','test3','selftest3','test4','selftest4','test5','selftest5','test6','selftest6','test7','selftest7','test8','selftest8','test9','selftest9','test10','selftest10','test11','selftest11','test12','selftest12','test13','selftest13')
+        offline = action in ('test','selftest','test3','selftest3','test4','selftest4','test5','selftest5','test6','selftest6','test7','selftest7','test8','selftest8','test9','selftest9','test10','selftest10','test11','selftest11','test12','selftest12','test13','selftest13','test14','selftest14')
+        fourteenth = None
+        if action in ('beta14','back13','plan14','test14','selftest14','selftest','test'):
+            fourteenth = load_fourteenth(work)
         thirteenth = None
-        if action in ('beta13','back12','plan13','test13','selftest13','selftest','test'):
+        if fourteenth is not None or action in ('beta13','back12','plan13','test13','selftest13','selftest','test'):
             thirteenth = load_thirteenth(work)
         twelfth = None
         if thirteenth is not None or action in ('beta12','back11','plan12','test12','selftest12','selftest','test'):
@@ -1485,7 +1542,9 @@ def main(action):
         if offline or fourth is not None or action in ('plan3','beta3','beta2'):
             third = load_third(work,action!='beta2')
         if offline:
-            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous, web_tree,third,action,*([fourth] if fourth else []),*([fifth] if fifth else []),*([sixth] if sixth else []),*([seventh] if seventh else []),*([eighth] if eighth else []),*([ninth] if ninth else []),*([tenth] if tenth else []),*([eleventh] if eleventh else []),*([twelfth] if twelfth else []),*([thirteenth] if thirteenth else [])],check=True)
+            subprocess.run([*PYTHON, HERE/'test_manage.py', kit, second, previous, web_tree,third,action,*([fourth] if fourth else []),*([fifth] if fifth else []),*([sixth] if sixth else []),*([seventh] if seventh else []),*([eighth] if eighth else []),*([ninth] if ninth else []),*([tenth] if tenth else []),*([eleventh] if eleventh else []),*([twelfth] if twelfth else []),*([thirteenth] if thirteenth else []),*([fourteenth] if fourteenth else [])],check=True)
+            if action in ('test14','selftest14'):
+                return offline_fourteen(fourteenth,action)
             if action in ('test13','selftest13'):
                 return offline_thirteen(thirteenth,action)
             if action in ('test12','selftest12'):
@@ -1514,33 +1573,35 @@ def main(action):
         sys.path.insert(0,str(kit))
         import switch
         # A missing future candidate must not disable Beta 2 monitoring or RC40 rollback.
-        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup','check2','check3','check4','check5','check6','check7','check8','check9','check10','check11','check12','check13'):
+        if third is None and action in ('check','status','verify','monitor','report','watch','fast','backup','check2','check3','check4','check5','check6','check7','check8','check9','check10','check11','check12','check13','check14'):
             require_native(switch)
             meta = switch.u.existing(Path('/')/switch.u.INSTALL_METADATA)
             revision = json.loads(meta[0]).get('source_commit') if meta else None
-            if revision==THIRTEENTH_REV:
+            if revision==FOURTEENTH_REV:
+                fourteenth = load_fourteenth(work)
+            if revision in (THIRTEENTH_REV,FOURTEENTH_REV):
                 thirteenth = load_thirteenth(work)
-            if revision in (TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 twelfth = load_twelfth(work)
-            if revision in (ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 eleventh = load_eleventh(work)
-            if revision in (TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 tenth = load_tenth(work)
-            if revision in (NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 ninth = load_ninth(work)
-            if revision in (EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 eighth = load_eighth(work,False)
-            if revision in (SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 seventh = load_seventh(work,False)
-            if revision in (SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 sixth = load_sixth(work,False)
-            if revision in (FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 fifth = load_fifth(work,False)
-            if revision in (FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 fourth = load_fourth(work,False)
-            if revision in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV):
+            if revision in (THIRD_REV,FOURTH_REV,FIFTH_REV,SIXTH_REV,SEVENTH_REV,EIGHTH_REV,NINTH_REV,TENTH_REV,ELEVENTH_REV,TWELFTH_REV,THIRTEENTH_REV,FOURTEENTH_REV):
                 third = load_third(work,False)
-        return live(action, Manager(switch, second, previous, web_tree, third=third, fourth=fourth, fifth=fifth, sixth=sixth, seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth))
+        return live(action, Manager(switch, second, previous, web_tree, third=third, fourth=fourth, fifth=fifth, sixth=sixth, seventh=seventh,eighth=eighth,ninth=ninth,tenth=tenth,eleventh=eleventh,twelfth=twelfth,thirteenth=thirteenth,fourteenth=fourteenth))
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 # Beta 14 · offline kandidát pro FreeBSD 15.1 amd64
 
 Zdroj balíčku je `ae6508ed5c29d8d473c6c9c251288e0fc9edbb6b`.
-Správce zpřístupňuje pouze testy této verze. Aktualizace checkoutu
+Pro instalaci použij [postup se zálohou a návratem](beta13-to-beta14-cs.md). Aktualizace checkoutu
 nemění běžící třináctku. Během měřeného intervalu nespouštěj testy,
 které samy využívají CPU a disk.
 
@@ -46,7 +46,7 @@ lokálního prázdného procesu. Úsporu na celé relaci musí ověřit testy A/
 Na vývojovém stroji použij `./beta.sh selftest14`. Na odděleném FreeBSD
 přidá `./beta.sh test14` zkoušku izolace a výměnu v dočasném kořeni
 13 → 14 → 13 → 14. Příkaz neinstaluje službu na router ani ji nespouští.
-Před živým přechodem bude potřeba ověřit stav třináctky a samostatný
+Před živým přechodem ověř stav třináctky a použij samostatný
 postup výměny se zálohou a návratem.
 
 ## Výsledek offline zkoušky

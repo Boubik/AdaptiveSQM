@@ -60,4 +60,4 @@ The active Beta 10 installation and RC40 backup are outside this rehearsal.
 [Beta 13](../../../docs/beta13-lab-cs.md) supports the [stopped 12 ↔ 13 switch](../../../docs/beta12-to-beta13-cs.md).
 Use plan13, test13 and a verified stopped backup. Resolve pending recovery first.
 
-Beta 14 offline candidate only. See [lab checks](../../../docs/beta14-lab-cs.md).
+Beta 14 [stopped switch and recovery](../../../docs/beta13-to-beta14-cs.md). See [lab checks](../../../docs/beta14-lab-cs.md).
