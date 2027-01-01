@@ -18,8 +18,12 @@ import json
 import subprocess
 spawn=sys.argv[1]=='spawn'
 rows=[]
-for age in (5,22,32):
-    for n in (1,3,4,6):
+focus=sys.argv[2]=='six'
+if focus:
+    sim.commit(True,5)
+    sim.burst(True,6)
+for age in ((5,) if focus else (5,22,32)):
+    for n in ((6,) if focus else (1,3,4,6)):
         before=sim.cpu()
         commit=sim.commit(True,age)
         calls=commit['calls']+Counter(sim.burst(True,n))
@@ -34,7 +38,7 @@ print(json.dumps(rows))
 """
 
 
-def compare(spawn=False):
+def compare(spawn=False,focus=False):
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
         trees={14:manage.load_fourteenth(root),15:manage.load_fifteenth(root)}
@@ -44,19 +48,22 @@ def compare(spawn=False):
             relative=f'scripts/virtual_beta{n}_cost.py'
             (trees[14]/relative).write_bytes((trees[15]/relative).read_bytes())
         runs={14:[],15:[]}
-        for v in (14,15,15,14,15,14,14,15):
-            rows=json.loads(subprocess.check_output([*manage.PYTHON,'-c',PROGRAM,'spawn' if spawn else 'plain'],
+        cases=1 if focus else 12
+        order=(14,15,15,14,15,14,14,15)
+        for v in order*(4 if focus else 1):
+            rows=json.loads(subprocess.check_output([*manage.PYTHON,'-c',PROGRAM,'spawn' if spawn else 'plain',
+                                                     'six' if focus else 'all'],
                             cwd=trees[v],timeout=120))
-            manage.require(len(rows)==12,'Incomplete run')
+            manage.require(len(rows)==cases,'Incomplete run')
             runs[v].append(rows)
-        for i in range(12):
+        for i in range(cases):
             old,new=[runs[v][0][i] for v in (14,15)]
             manage.require(old['age']==new['age'] and old['polls']==new['polls']
                            and new['total']<old['total'],'Unexpected comparison')
             for v in (14,15):
                 row=runs[v][0][i]
                 manage.require(all(r[i]['calls']==row['calls'] for r in runs[v]),'Unstable counts')
-                print(json.dumps(dict(version=v,age=row['age'],polls=row['polls'],total=row['total'],
+                print(json.dumps(dict(version=v,repeats=len(runs[v]),age=row['age'],polls=row['polls'],total=row['total'],
                     calls=row['calls'],median_fixture_plus_launch_ms=statistics.median(
                         r[i]['model_ms'] for r in runs[v]) if spawn else None,
                     median_fixture_cpu_ms=statistics.median(
@@ -66,4 +73,7 @@ def compare(spawn=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--spawn',action='store_true',help='Model each CLI call with /usr/bin/true')
-    compare(parser.parse_args().spawn)
+    parser.add_argument('--six',action='store_true',
+                        help='Warm up each process and repeat the six-sample case 16 times per version')
+    args=parser.parse_args()
+    compare(args.spawn,args.six)
