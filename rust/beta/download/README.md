@@ -61,3 +61,5 @@ The active Beta 10 installation and RC40 backup are outside this rehearsal.
 Use plan13, test13 and a verified stopped backup. Resolve pending recovery first.
 
 Beta 14 [stopped switch and recovery](../../../docs/beta13-to-beta14-cs.md). See [lab checks](../../../docs/beta14-lab-cs.md).
+
+Beta 15 offline candidate only. See [lab checks and repeated cost comparison](../../../docs/beta15-lab-cs.md).

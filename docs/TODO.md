@@ -13,6 +13,12 @@ candidate sections below retain their original scope and evidence. An old open
 box can refer to an older build. Check the [changelog](../CHANGELOG.md) and
 current code before reimplementing anything.
 
+### Beta 15 offline candidate
+
+- [x] [Compare signed packages on nine synthetic workloads](beta15-lab-cs.md) with repeated forced checks, simulated stale routes, missing quorum and counter drift.
+- [x] Keep independent CLI exits, protected dispatch and the original Rust worker. Show combined IPFW and route child CPU and CPU time per sample.
+- [ ] Verify actual load CPU, CLI rates, matched throughput and recovery on the target before promotion.
+
 ### Beta 14 offline candidate
 
 - [x] [Verify one bounded rollback readback retry, paired forced entry and cadence](beta14-lab-cs.md).
