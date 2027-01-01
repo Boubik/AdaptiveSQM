@@ -61,6 +61,8 @@
                 children.forEach(function(k){
                     $("#asqm-cpu-"+k).text(fmt(n["child_"+k+"_us"]/(seconds*10000))+"%");
                 });
+                costs.push("IPFW + route child CPU "+fmt((n.child_ipfw_us+n.child_route_us)/
+                    (seconds*10000))+"% of one core · excludes mixed commands");
                 $("#asqm-external").prop("hidden",false);
             }
         }
@@ -83,6 +85,9 @@
                         keys.map(function(k){return k+" "+interval.commands[k];}).join(" / ");
                     activity+=" · IPFW + route/min "+fmt(60*(interval.commands.ipfw+
                         interval.commands.route)/interval.seconds);
+                    if(interval.samples_per_minute>0){
+                        activity+=" · CPU "+fmt(interval.percent*600/interval.samples_per_minute)+" ms/sample";
+                    }
                     if(interval.samples_per_minute<50){activity+=" · below 50 samples/min";}
                 }
             }

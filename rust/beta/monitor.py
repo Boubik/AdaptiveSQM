@@ -130,7 +130,16 @@ def interval_costs(row,native):
     per_write=(round(phases['commit']/writes,3) if phases is not None and type(writes) is int
                and writes>0 else None)
     combined=round((counts['ipfw']+counts['route'])*60/duration,3) if rates else None
-    return dict(ipfw_route_per_minute=combined,cli_per_minute=rates,commit_commands_per_sample_write=per_write,
+    grouped=None
+    if children is not None and 'ipfw' in children and 'route' in children:
+        grouped=round(children['ipfw']+children['route'],4)
+    total_cpu=row.get('cpu_percent_of_one_core')
+    per_sample=None
+    if (type(total_cpu) in (float,int) and total_cpu>=0 and type(samples) is int and samples>0
+            and type(duration) in (int,float) and duration>0):
+        per_sample=round(total_cpu*duration*10/samples,3)
+    return dict(ipfw_route_child_cpu_pct=grouped,broker_with_children_ms_per_sample=per_sample,
+                ipfw_route_per_minute=combined,cli_per_minute=rates,commit_commands_per_sample_write=per_write,
                 inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
                 child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),
                 adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),

@@ -16,7 +16,7 @@ import adaptive_sqm as sqm
 import supervised_runtime as runtime
 
 
-def bracket(fast,forced=False,fault=None,compact=False,adaptive=False,paired_gain=False):
+def bracket(fast,forced=False,fault=None,compact=False,adaptive=False,paired_gain=False,*,cascade=False,polls=1,inject=None):
     cfg=SimpleNamespace(interface='pppoe0',targets=tuple('.'.join(map(str,v)) for v in TARGETS))
     observation='inet 192.0.2.10 --> 192.0.2.1 netmask 0xffffffff'
     link=Link()
@@ -70,6 +70,7 @@ def bracket(fast,forced=False,fault=None,compact=False,adaptive=False,paired_gai
         c.compact_commit=compact
         c.adaptive_prime=adaptive
         c.paired_gain=paired_gain
+        c.paired_return=cascade
         c.operation_stats=dict.fromkeys(sqm.OPERATION_FIELDS,0)
         c.operation_stats['proof_calls']=1
         for m in (cli,ifconfig,ref):
@@ -79,10 +80,15 @@ def bracket(fast,forced=False,fault=None,compact=False,adaptive=False,paired_gai
         c.prime(RATES,minimum_counters=(1,1),after_commit=fast)
         if fast and c.operation_stats["paired_primes"] and c.last_full!=v.now-1:
             raise AssertionError("Full poll deadline postponed")
-        v.advance((165,23))
-        link.values=v.counts
-        link.now=v.now
-        sample=c.poll(RATES,force_full=forced)
+        for i in range(polls):
+            v.advance((165,23))
+            link.values=v.counts
+            link.now=v.now
+            if inject:
+                inject(i,a,link,c,v)
+            sample=c.poll(RATES,force_full=forced)
+            if sample.traffic!=(165.,23.) or sample.replies!=(10.,12.,14.):
+                raise AssertionError('Changed observed sample')
         commands=dict(ipfw=3*(c.reader.snapshot.call_count+ref.call_count),
             route=3*c.reader.route.call_count,netstat=c.counters.call_count,
             ping=3*c.probes.call_count,ifconfig=c.reader.route.call_count+ifconfig.call_count)

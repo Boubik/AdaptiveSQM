@@ -47,6 +47,7 @@ def transaction(fast,spawn=False,drift=False):
                     subprocess.run(['/usr/bin/true'],check=True)
                 if program=='/sbin/ipfw' and args[0]=='pipe':
                     fixture.calls.append('ipfw')
+                    if hasattr(fixture,'on_pipe'): fixture.on_pipe()
                     writes.append(args)
                     return ''
                 result=run(program,*args,**kwargs)

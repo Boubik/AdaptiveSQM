@@ -1791,6 +1791,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     collector.refresh_commit=True
                                     collector.adaptive_prime=True
                                     collector.paired_gain=True
+                                    collector.paired_return=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

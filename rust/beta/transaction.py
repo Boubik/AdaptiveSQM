@@ -16,8 +16,8 @@ import supervised_entry as entry
 def rehearse(target, archive, metadata):
     """Only invoked inside check's disposable installation root."""
     raw=Path(archive).read_bytes()
-    if hashlib.sha256(raw).hexdigest()!='f088bd2d38593822e1f736bda449a99e9b9d54c50f99cc755db9a5a0cddebf6a':
-        raise ValueError('Expected pinned Beta 13 archive')
+    if hashlib.sha256(raw).hexdigest()!='8940936847ba129f33ba67e0e52b1a61c8d3579a58c72aaa6352abb1953b186d':
+        raise ValueError('Expected pinned Beta 14 archive')
     with tempfile.TemporaryDirectory() as work:
         with tarfile.open(fileobj=io.BytesIO(raw)) as bundle:
             bundle.extractall(work,filter='data')
@@ -40,7 +40,7 @@ def rehearse(target, archive, metadata):
                     upgrade.existing(rc)!=(fragment,0o600)):
                 raise ValueError('Unexpected staged upgrade or settings drift')
         rc.unlink()
-        print('Staged 13 -> 14 -> 13 -> 14 passed, manual start preserved')
+        print('Staged 14 -> 15 -> 14 -> 15 passed, manual start preserved')
 
 
 def check():

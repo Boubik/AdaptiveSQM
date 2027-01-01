@@ -503,13 +503,12 @@ class Collector:
         if not 0<=at-start<=end-start<=2:
             raise ValueError('Counter prime deadline exceeded')
         if adapter is not None:
-            # One fresh paired bracket. Only the next settled, calibrated
-            # poll can use normal native load sensing. Pending gain still
-            # forces the independent CLI poll and calibration stays strict.
+            # Keep the original deadline. A pending gain always forces
+            # independent CLI exit checks and cannot become telemetry.
             self.last_full=prior_full  # A write never postpones the periodic full poll.
             self.operation_stats['paired_primes']+=1
         self.previous=(at,counters,rates)
-        self.paired_entry=(self.previous,adapter) if adapter is not None else None
+        self.paired_entry=(self.previous,adapter,at,0) if adapter is not None else None
         self.native_tail=False
 
     def transition_ready(self):
@@ -536,6 +535,8 @@ class Collector:
         # select fresh route brackets, never a single snapshot or delta.
         transition_end,self.transition_end=self.transition_end,None
         route_transition,self.route_transition=self.route_transition,None
+        direct_gain=paired_gain=False
+        cascade=getattr(self,"paired_return",False) is True
         paired,self.paired_entry=getattr(self,'paired_entry',None),None
         old_at,old,rates_before=self.previous
         if self.recovery is not None and self.recovery.tick(rates,old,
@@ -734,16 +735,17 @@ class Collector:
                 if not load:
                     self.check_route()
             elif self.compact_poll:
-                # First forced sample after a paired commit. Use fresh kernel
-                # inventory and WAN entry only. Keep strict netstat, three CLI
-                # probes, independent CLI exit and every write check.
+                # Bounded forced observations after a paired commit. Every
+                # sample retains its independent CLI exit. The third always
+                # requires a CLI counter and probes as well.
                 paired_gain=(force_full and paired is not None and paired[0] is self.previous
                     and adapter is not None and paired[1] is adapter and previous_bracketed
                     and getattr(self,'paired_gain',False) is True and rates==rates_before
                     and .5<=start-old_at<=2 and not self.native_tail and not adapter.closed
                     and not adapter.force_parity and not adapter.validate and adapter.native_address
                     and adapter.bounded_routes() is True and adapter.anchored_shaper()
-                    and adapter.window.left>=2 and 0<=start-adapter.window.checked_at<3
+                    and adapter.window.left>=2 and 0<=start-adapter.window.checked_at<(5 if cascade else 3)
+                    and (not cascade or (paired[3]<3 and 0<=start-paired[2]<4))
                     and adapter.route_reference is not None and 0<=start-adapter.route_reference<18
                     and adapter.route_matches>=3 and adapter.echo is not None and adapter.ip is not None
                     and adapter.local==adapter.ip and adapter.recovery is not None and adapter.recovery.stage is None)
@@ -864,7 +866,22 @@ class Collector:
                     return self.reject_load(rates,old)
             else:
                 self.state(rates)
-            if load:
+            direct_gain=(paired_gain and cascade and paired[3]<2 and
+                         adapter.counter.index==adapter.route_index and
+                         adapter.counter.last_parity_at is not None and
+                         0<=start-adapter.counter.last_parity_at<3 and
+                         all(len(b)>=15 for b in self.baseline))
+            if direct_gain:
+                # Spend a new indexed read against the paired high-water
+                # mark. The endpoint still enforces count and time parity.
+                counters=adapter.read(old)
+                if counters is None or adapter.counter.index!=adapter.route_index:
+                    raise ValueError('Forced counter epoch changed')
+                if adapter.counter.last_bracketed:
+                    if not adapter.load_route(True):
+                        raise ValueError('Forced counter route parity changed')
+                    adapter.validate=False
+            elif load:
                 counters=self.native_light.begin_load(old,start)
                 if counters is None:
                     return self.reject_load(rates,old)
@@ -928,7 +945,18 @@ class Collector:
         if not (0<=traffic[0]<=100000 and 0<=traffic[1]<=100000):
             raise ValueError('Invalid measured traffic')
         try:
-            if load:
+            if (direct_gain and not self.idle_traffic(traffic,rates)
+                    and not self.low_demand_traffic(traffic,rates) and not adapter.validate):
+                # Fresh matched replies for busy measurement only. Never
+                # update idle calibration or satisfy the writer's quorum.
+                replies=adapter.probe()
+                if replies is None:
+                    # Complete the strict exit then take the quorum pause.
+                    # Never replay a partial transport round via ping.
+                    replies=(None,None,None)
+                if type(replies) is not tuple or len(replies)!=3 or not all(map(valid_reply,replies)):
+                    raise ValueError('Invalid forced probe replies')
+            elif load:
                 replies=self.native_light.probe()
                 if replies is None:
                     return self.reject_load(rates,old)
@@ -1103,6 +1131,9 @@ class Collector:
                     not adapter.closed and adapter.sparse and not adapter.force_parity):
                 adapter.load_streak=carry
                 adapter.last_load_end=end
+        if (paired_gain and cascade and ready and not missing and not idle and not self.was_low_demand
+                and paired[3]<2 and adapter is self.native_light and not adapter.closed):
+            self.paired_entry=(self.previous,adapter,paired[2],paired[3]+1)
         kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)

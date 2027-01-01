@@ -402,6 +402,31 @@ class CommitEdges:
         self.local=None
         self.first=True
         self.expected_rates=None
+        self.paired_return=(self.refresh and getattr(collector,'paired_return',False) is True)
+        self.returned=None
+
+    def warm(self):
+        a=self.adapter
+        return (self.paired_return and not self.cancelled and
+                self.collector.native_light is a and self.reader.route is sqm.route_identity and
+                _proof_gate(a,False) is None and a.route_matches==4 and
+                a.address_at is not None and 0<=a.counter.clock()-a.address_at<18 and
+                a.address_count<55 and a.bounded_routes() is True)
+
+    def returned_route(self,live,expected):
+        # Only after write_rate has independently checked both CLI listings.
+        # The next evidence still ends with complete independent CLI checks.
+        if not self.warm():
+            return False
+        a=self.adapter
+        if a.route!=expected:
+            raise sqm.WANInterrupted('Unexpected return path','route_changed')
+        observation=a.address_observation(False)
+        rows=cli_addresses(observation)
+        addresses=re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation)
+        _native_edge(self.collector,a,a.interface,a.hosts,a.route_index,rows,addresses,expected)
+        self.returned=live
+        return True
 
     def scope(self):
         a=self.adapter
@@ -441,7 +466,7 @@ class CommitEdges:
             stamp=(a.counter.clock(),self.scope())
         elif gate not in ((None,'renew') if self.compact else (None,)):
             return self.reader.route()
-        observation=sqm.wan_interface_observation()
+        observation=a.address_observation(False) if self.warm() else sqm.wan_interface_observation()
         try:
             rows=cli_addresses(observation)
             if len(rows)!=1 or (a.route_index,rows)!=a.address_anchor[:2]:
@@ -468,6 +493,10 @@ class CommitEdges:
         # read for the final supplemental comparison. The full CLI exit
         # snapshot, independent write brackets and receipt remain mandatory.
         anchor,self.prepared_anchor=self.prepared_anchor,None
+        result,self.returned=self.returned,None
+        if result is not None and self.warm() and self.observation is not None:
+            checked=self._compare(result,returned=True)
+            return self.reader.snapshot() if checked is None else checked
         # For the first opening only, spend a fourth read if available.
         # The window supplies expectations only. Read rules, queues, FQ,
         # rates and persistent binding again and retain the full CLI exit.
@@ -502,7 +531,7 @@ class CommitEdges:
             self.prepared_anchor=checked
         return checked
 
-    def _compare(self,live):
+    def _compare(self,live,*,returned=False):
         a=self.adapter
         persistent=getattr(self.reader,'measurement_persistent',None)
         if (live is None or self.collector.native_light is not a or
@@ -512,10 +541,16 @@ class CommitEdges:
         w=a.window
         if (not w.primed or w.left<=0 or w.checked_at is None or
                 not 0<=w.clock()-w.checked_at<9.5 or w.reference is None or
-                w.anchor is None or w.anchor[0]!=live or w.interface!=sqm.IFACE or
+                w.anchor is None or w.interface!=sqm.IFACE or
                 type(w.reader) is not RuleReader or type(w.shaper) is not ShaperGuard or
                 type(w.shaper.shaper) is not BatchReader or w.shaper.fq is not None or
                 w.shaper.anchor is None):
+            return None
+        # The stored reference only establishes static binding. After a
+        # write the rate pair must come from the writer's verified result
+        # AND a new kernel read. Never rewrite the measurement anchor.
+        prior=w.anchor[0]
+        if (prior[0]!=live[0] or prior[2]!=live[2] or (not returned and prior!=live)):
             return None
         # Spend a read, never extend the measurement epoch. Neither cached
         # topology nor telemetry alone can pass this supplemental check.
@@ -528,7 +563,7 @@ class CommitEdges:
             parity(rows,w.anchor[1],w.anchor[1],live)
             w.shaper.check(live,False)
             checked=sqm._revalidate_measurement(w.reference,persistent)
-            if checked!=live or self.collector.native_light is not a or a.window is not w:
+            if checked!=prior or self.collector.native_light is not a or a.window is not w:
                 raise ValueError('Commit shaper or scope changed')
             # A natural deadline crossing cancels the undispatched intent
             # through the existing fresh receipt path. Never retry a write.
@@ -539,7 +574,7 @@ class CommitEdges:
             if age>=10 or gate is not None:
                 raise EvidenceFreshnessExpired('Commit comparison expired')
             self.stats['extra_native']+=1
-            return checked
+            return live
         finally:
             a.account_cpu('shaper_cpu_us',start)
 

@@ -361,7 +361,8 @@ class Backend:
         if (observed!=intent.desired or
                 fingerprint([self.reader.source,signature])!=p.identity):
             raise ValueError('Native writer result mismatch')
-        self.ops.checked_route(p.route)
+        if not (self.ops is sqm and edges is not None and edges.returned_route(result,p.route)):
+            self.ops.checked_route(p.route)
 
     def fresh_receipt(self,rates,receipt):
         """Bounded independent proof; no writes, no stale evidence reuse."""

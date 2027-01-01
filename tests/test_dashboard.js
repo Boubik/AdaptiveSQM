@@ -892,7 +892,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
     assert.equal(app.control("beta-cpu").label,"1.16%");
     assert.equal(app.control("beta-writes").label,"1");
     if(process.argv[3]){
-        assert.match(view,/Beta 14 lab/);
+        assert.match(view,/Beta 15 lab/);
         payload.history_available=true;
         payload.interval_cpu={percent:4.85,seconds:61,ended:1700000000};show();
         assert.match(app.control("minute").label,/61 s.*4.85%/);
@@ -901,6 +901,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
         assert.match(app.control("minute").label,/57.00 samples.*2.00 commands.*route 33.*ipfw 25/);
         assert.match(app.control("minute").label,/IPFW \+ route\/min 57.05/);
         assert.doesNotMatch(app.control("minute").label,/below 50/);
+        assert.match(app.control("minute").label,/CPU 51.05 ms\/sample/);
         payload.interval_cpu.samples_per_minute=49;show();
         assert.match(app.control("minute").label,/below 50/);
         payload.interval_cpu.commands.route=-1;show();
@@ -929,6 +930,7 @@ assert.match(gapUI.control("history-status").label,/3 windows.*Recording gaps: 1
         Object.assign(d.native_light,{entry_native:6,extra_native:3,poll_commands:25,commit_commands:31,prime_commands:4,
             child_route_us:19420000,child_ipfw_us:0,child_ifconfig_us:0,child_ping_us:0,child_netstat_us:0,child_mixed_us:0});
         show();
+        assert.match(cost.label,/IPFW \+ route child CPU 1.00%/);
         assert.match(cost.label,/Native entry routes 6.*commit 31/s);
         assert.equal(app.control("cpu-route").label,"1.00%");
         assert.equal(app.control("phases").props.hidden,false);
@@ -1029,7 +1031,7 @@ console.log("Beta settings validation, discard, confirmation and revision checks
 // Optionally exercise the final staged Beta 3 template, including package substitutions.
 if(process.argv[2]){
     const view=fs.readFileSync(process.argv[2],"utf8");
-    assert.match(view,process.argv[3]?/Beta 14 lab/:/Beta 3 lab/);
+    assert.match(view,process.argv[3]?/Beta 15 lab/:/Beta 3 lab/);
     const script=view.match(/<script>([\s\S]*?)<\/script>/)[1];
     for(const pending of [true,false,undefined]){
         const app=harness({},script);
