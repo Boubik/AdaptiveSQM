@@ -130,6 +130,18 @@ if __name__=='__main__':
     from test_status import check as check_status
     check_status()
     with tempfile.TemporaryDirectory() as work:
+        tree=manage.load_sixteenth(Path(work))
+        manage.offline_sixteen(tree,'selftest16')
+        from package import stage_sixteen
+        index=Path(work)/'index.volt'
+        index.write_bytes(git(manage.SIXTEENTH_REV,VIEWS+'index.volt'))
+        stage_sixteen(index,git(manage.SIXTEENTH_REV,'rust/beta/session-cost.js').decode())
+        require(index.read_bytes()==(tree/VIEWS/'index.volt').read_bytes(),'Beta 16 view drift')
+        for path in ['adaptive_sqm.py','scripts/native_trial_report.py']+[
+                'contrib/experimental/'+name+'.py' for name in
+                ('native_echo','native_light','supervised_runtime','trusted_measurements','broker_evidence','native_backend','regulation_cycle')]:
+            require((tree/path).read_bytes()==git(manage.SIXTEENTH_REV,path),'Beta 16 core drift '+path)
+    with tempfile.TemporaryDirectory() as work:
         tree=manage.load_fifteenth(Path(work))
         manage.offline_fifteen(tree,'selftest15')
         from package import stage_fifteen

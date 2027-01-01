@@ -25,6 +25,9 @@ THIRD = '547143ad49b25fb0b39645dfb424c876e309276963ce1b8e84b82d2af6c9edc8'
 THIRD_REV = '32877c34a7d8370f5848f1a165f98fae05e0ec1b'
 FIFTH = 'ed8b366dcc871f8b941c48c94f19a3851dc60c3ab7668416d7a670ad6315ef6b'
 FIFTH_REV = '26971265c46955c434f400011dd894f63792c337'
+SIXTEENTH = 'd99af057a4366bad1d730cbf4bcb70be793624712ee08de161a474b0d83c5198'
+SIXTEENTH_REV = '459371d2b833ad4bde2dda7ca9ab073ae9d61068'
+SIXTEENTH_PEM = '18bc1f4a84500a2e8651ca904f33d42522a41cd1a7b1c35d388142b9000910b5'
 FIFTEENTH = 'e2d3ef6c330fc33da3dab89a4ede1c99cd9881b10c5d07707a1e6b59b74056ae'
 FIFTEENTH_REV = '21d64b30e76fe6422530a91bb5a19d446be319be'
 FIFTEENTH_PEM = 'd6dd7fb2486ac987f7e3af32cbe7b76241fc6a34dcccafad2e2d8b63f647ac84'
@@ -1553,7 +1556,28 @@ def offline_fifteen(tree,action):
     return offline_lab(tree,FIFTEENTH_REV,15,action=='test15')
 
 
+def load_sixteenth(work):
+    folder=HERE/'download'
+    archive='AdaptiveSQM-Beta16-lab.tar.gz'
+    subprocess.run(['/bin/sh',HERE/'verify_lab.sh',folder/archive,folder/'Beta16-lab.sig',
+                    folder/'Beta16-lab.pem',SIXTEENTH_PEM],check=True,stdout=subprocess.DEVNULL)
+    target=work/'sixteenth'
+    target.mkdir(mode=0o700)
+    return unpack(target,archive,SIXTEENTH,'AdaptiveSQM-Beta')
+
+
+def offline_sixteen(tree,action):
+    subprocess.run([*PYTHON,'-c',
+        'import sys,unittest; sys.path[:0]=["tests","."]; unittest.main(module=None,argv=["","test_beta16","test_beta15","test_beta14_guards","test_beta14","test_beta13","test_beta12","test_beta11","test_beta10","test_beta9","test_beta8","test_beta7"])'],
+        cwd=tree,check=True)
+    return offline_lab(tree,SIXTEENTH_REV,16,action=='test16')
+
+
 def main(action):
+    if action in ('test16','selftest16'):
+        with tempfile.TemporaryDirectory(dir=ROOT,prefix='.asqm-') as name:
+            print(json.dumps(offline_sixteen(load_sixteenth(Path(name)),action)))
+        return
     require(action in ('check','status','verify','monitor','report','watch','selftest','test',
                        'apply','rollback','migrate','fast','backup','beta2','beta3','test3','selftest3','plan3','check2','check3',
                        'beta4','back3','test4','selftest4','plan4','check4','timing4',

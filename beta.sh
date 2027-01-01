@@ -51,6 +51,7 @@ case "${1-help}" in
         echo "Stopped only: beta11 (10 to 11) | back10 (11 to 10 or interrupted switch recovery)"
         echo "Beta 12 rate epoch fix: selftest12 | test12 (FreeBSD) | plan12 | check12"
         echo "Stopped only: beta12 (11 to 12) | back11 (12 to 11 or interrupted switch recovery)"
+        echo "Beta 16 offline only: selftest16 | test16 (FreeBSD smoke and staged round trip)"
         echo "Beta 15: selftest15 (switch simulations) | test15 (also FreeBSD smoke and staged round trip)"
         echo "Read-only: plan15 (14/15 preview) | check15 (running Beta 15)"
         echo "Stopped only: beta15 (14 to 15) | back14 (15 to 14 or interrupted switch recovery)"
