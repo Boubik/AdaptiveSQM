@@ -107,7 +107,7 @@ def wait_next(collector,stopping,clock=time.monotonic,sleep=time.sleep):
     lead=getattr(collector,'acquisition_lead',None)
     credit=0.
     paired=getattr(collector,'paired_commit',False) is True
-    cap=.24 if getattr(collector,"compact_commit",False) is True else (.20 if paired else .15)
+    cap=.28 if getattr(collector,"paired_gain",False) is True else .24 if getattr(collector,"compact_commit",False) is True else (.20 if paired else .15)
     if (type(lead) is tuple and len(lead)==2 and lead[0] is collector.previous
             and type(lead[1]) in (int,float) and 0<=lead[1]<=cap):
         credit=lead[1]
@@ -1790,6 +1790,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     collector.compact_commit=True
                                     collector.refresh_commit=True
                                     collector.adaptive_prime=True
+                                    collector.paired_gain=True
                             else:
                                 collector.native_light=fresh_light()
                                 source_stack.callback(collector.native_light.close)

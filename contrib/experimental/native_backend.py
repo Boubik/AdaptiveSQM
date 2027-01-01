@@ -163,7 +163,35 @@ class Backend:
         edges=getattr(self.reader,'commit_edges',None)
         if edges is not None:
             edges.expected_rates=self.policy.rates
-        self.last=self.reader.collect()
+        try:
+            self.last=self.reader.collect()
+        except sqm.WANInterrupted as exc:
+            # One fresh proof after a returned rollback only. Never retry
+            # dispatch, a speculative gain, or evidence before the write.
+            if (exc.reason!='probe_quorum_lost' or not self.dispatch_attempted or
+                    self.prepared is None or self.prepared[2] is not True or
+                    self.policy.closed or self.policy.pending!=self.prepared[0]):
+                raise
+            intent,receipt,_,_=self.prepared
+            if edges is not None:
+                edges.cancelled=True
+                edges.local=edges.live=edges.observation=edges.prepared_anchor=None
+            self.guard()
+            if self.ops.read_recovery(self.path)!=receipt:
+                raise ValueError('Rollback recovery receipt changed')
+            self.snapshot(intent.desired)
+            self.ops.checked_route(self.policy.route)
+            self.guard()
+            # Independent strict reader, including both route and shaper
+            # boundaries. A second loss leaves the original receipt intact.
+            from broker_evidence import Reader
+            strict=Reader(self.reader.sources,self.reader.snapshot,self.reader.route,self.ops.verify_online,clock=self.reader.clock)
+            if strict.source!=self.reader.source:
+                raise ValueError('Rollback recovery source changed')
+            self.last=strict.collect()
+            self.guard()
+            if self.ops.read_recovery(self.path)!=receipt:
+                raise ValueError('Rollback recovery receipt changed')
         return self.last
 
     def snapshot(self,rates,*,supplemental=False):

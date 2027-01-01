@@ -81,6 +81,9 @@
                         keys.every(function(k){return count(interval.commands[k]);})){
                     activity+=" · "+fmt(interval.commands_per_sample)+" commands/sample · "+
                         keys.map(function(k){return k+" "+interval.commands[k];}).join(" / ");
+                    activity+=" · IPFW + route/min "+fmt(60*(interval.commands.ipfw+
+                        interval.commands.route)/interval.seconds);
+                    if(interval.samples_per_minute<50){activity+=" · below 50 samples/min";}
                 }
             }
             $("#asqm-minute").prop("hidden",!visible).text(visible?

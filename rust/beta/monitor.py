@@ -129,7 +129,8 @@ def interval_costs(row,native):
     writes=(row.get('rate_writes') or {}).get('sample')
     per_write=(round(phases['commit']/writes,3) if phases is not None and type(writes) is int
                and writes>0 else None)
-    return dict(cli_per_minute=rates,commit_commands_per_sample_write=per_write,
+    combined=round((counts['ipfw']+counts['route'])*60/duration,3) if rates else None
+    return dict(ipfw_route_per_minute=combined,cli_per_minute=rates,commit_commands_per_sample_write=per_write,
                 inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
                 child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),
                 adapter_thread_cpu_pct=portion,cli_counts=row.get('native_command_counts'),

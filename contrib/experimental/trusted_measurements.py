@@ -509,6 +509,7 @@ class Collector:
             self.last_full=prior_full  # A write never postpones the periodic full poll.
             self.operation_stats['paired_primes']+=1
         self.previous=(at,counters,rates)
+        self.paired_entry=(self.previous,adapter) if adapter is not None else None
         self.native_tail=False
 
     def transition_ready(self):
@@ -535,6 +536,7 @@ class Collector:
         # select fresh route brackets, never a single snapshot or delta.
         transition_end,self.transition_end=self.transition_end,None
         route_transition,self.route_transition=self.route_transition,None
+        paired,self.paired_entry=getattr(self,'paired_entry',None),None
         old_at,old,rates_before=self.previous
         if self.recovery is not None and self.recovery.tick(rates,old,
                 not force_full and not self.native_tail and rates==rates_before and previous_bracketed):
@@ -732,6 +734,21 @@ class Collector:
                 if not load:
                     self.check_route()
             elif self.compact_poll:
+                # First forced sample after a paired commit. Use fresh kernel
+                # inventory and WAN entry only. Keep strict netstat, three CLI
+                # probes, independent CLI exit and every write check.
+                paired_gain=(force_full and paired is not None and paired[0] is self.previous
+                    and adapter is not None and paired[1] is adapter and previous_bracketed
+                    and getattr(self,'paired_gain',False) is True and rates==rates_before
+                    and .5<=start-old_at<=2 and not self.native_tail and not adapter.closed
+                    and not adapter.force_parity and not adapter.validate and adapter.native_address
+                    and adapter.bounded_routes() is True and adapter.anchored_shaper()
+                    and adapter.window.left>=2 and 0<=start-adapter.window.checked_at<3
+                    and adapter.route_reference is not None and 0<=start-adapter.route_reference<18
+                    and adapter.route_matches>=3 and adapter.echo is not None and adapter.ip is not None
+                    and adapter.local==adapter.ip and adapter.recovery is not None and adapter.recovery.stage is None)
+                if paired_gain and not adapter.load_route(False):
+                    raise ValueError('Post-prime WAN entry changed')
                 if calibrating:
                     if self.reader.sources()!=self.reader.source:
                         raise ValueError('Measurement source changed during calibration')
@@ -841,8 +858,8 @@ class Collector:
                 # Zero remaining observations mandates a fresh paired entry.
                 if calibrating:
                     fast_entry=True
-                if self._state(rates,route_before=not (native_boundary or calibrating),route_after=False,
-                               load_adapter=adapter if fast_entry or renew else None,
+                if self._state(rates,route_before=not (native_boundary or calibrating or paired_gain),route_after=False,
+                               load_adapter=adapter if fast_entry or renew or paired_gain else None,
                                renew_streak=renew) is False:
                     return self.reject_load(rates,old)
             else:
@@ -1030,11 +1047,11 @@ class Collector:
         before=release[1] if released else start
         self.previous=(at,counters,rates)
         if self.compact_poll and not force_full and quorum and 0<=at-before<=.4:
-            # Never advance a counter by more than 240 ms. Actual elapsed
+            # Never advance a counter by more than 280 ms. Actual elapsed
             # time remains authoritative, including when demand changes.
             cap=.20 if getattr(self,'paired_commit',False) is True else .15
             if getattr(self,"compact_commit",False) is True:
-                cap=.24
+                cap=.28 if released and not missing and getattr(self,"paired_gain",False) is True else .24
             self.acquisition_lead=(self.previous,min(cap,at-before))
         self.quality.append(missing)
         missed_targets=0
