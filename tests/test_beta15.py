@@ -58,8 +58,38 @@ class Fifteen(unittest.TestCase):
         self.assertEqual(cost.burst(False),dict(ipfw=18,route=18,ifconfig=6,ping=9,netstat=4))
         # Seventh observation must be fully strict again.
         a,b=cost.burst(True,6),cost.burst(True,7)
-        self.assertEqual(a,dict(ipfw=21,route=21,ifconfig=7,ping=12,netstat=5))
+        self.assertEqual(a,dict(ipfw=21,route=21,ifconfig=7,ping=6,netstat=3))
         self.assertEqual({k:b[k]-a[k] for k in a},dict(ipfw=6,route=6,ifconfig=2,ping=3,netstat=1))
+
+    def test_third_counter_mismatch(self):
+        def inject(i,a,link,c,v):
+            if i==2:
+                link.index=8
+        with self.assertRaisesRegex(ValueError,'Forced counter parity'):
+            cost.burst(True,6,inject)
+
+    def test_second_pair_needs_fresh_parity(self):
+        def expire(i,a,link,c,v):
+            if i==3:
+                a.counter.last_parity_at-=3
+        row=cost.burst(True,6,expire)
+        self.assertEqual((row['ping'],row['netstat']),(12,5))
+
+    def test_second_pair_quorum(self):
+        for target in (3,4):
+            def inject(i,a,link,c,v):
+                if i==target:
+                    a.echo.return_value=(None,1.,None)
+            with self.assertRaises(ProbeQuorumFault):
+                cost.burst(True,6,inject)
+
+    def test_late_wan_change(self):
+        for target in (3,4,5):
+            def inject(i,a,link,c,v):
+                if i==target:
+                    link.routes.collect_set.return_value=(('pppoe0','192.0.2.1',8),)*3
+            with self.assertRaisesRegex(ValueError,'Post-prime WAN entry'):
+                cost.burst(True,6,inject)
 
     def test_lost_replies(self):
         def inject(i,a,link,c,v):

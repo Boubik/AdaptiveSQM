@@ -508,7 +508,7 @@ class Collector:
             self.last_full=prior_full  # A write never postpones the periodic full poll.
             self.operation_stats['paired_primes']+=1
         self.previous=(at,counters,rates)
-        self.paired_entry=(self.previous,adapter,at,0) if adapter is not None else None
+        self.paired_entry=(self.previous,adapter,at,0,False) if adapter is not None else None
         self.native_tail=False
 
     def transition_ready(self):
@@ -535,7 +535,7 @@ class Collector:
         # select fresh route brackets, never a single snapshot or delta.
         transition_end,self.transition_end=self.transition_end,None
         route_transition,self.route_transition=self.route_transition,None
-        direct_gain=paired_gain=False
+        renew_gain=direct_gain=paired_gain=False
         cascade=getattr(self,"paired_return",False) is True
         paired,self.paired_entry=getattr(self,'paired_entry',None),None
         old_at,old,rates_before=self.previous
@@ -736,7 +736,7 @@ class Collector:
                     self.check_route()
             elif self.compact_poll:
                 # Bounded forced observations after a paired commit. Every
-                # sample retains its independent CLI exit. From the third onward each
+                # sample retains its independent CLI exit. Every third sample
                 # requires a CLI counter and probes as well.
                 paired_gain=(force_full and paired is not None and paired[0] is self.previous
                     and adapter is not None and paired[1] is adapter and previous_bracketed
@@ -866,12 +866,23 @@ class Collector:
                     return self.reject_load(rates,old)
             else:
                 self.state(rates)
-            direct_gain=(paired_gain and cascade and paired[3]<2 and
+            # Only a new indexed CLI comparison on the third observation
+            # can open a second pair. Never extend the original parity age.
+            renew_gain=(paired_gain and cascade and paired[3]==2 and
+                        self.periodic_cli is True and self.verified_counters is None and
+                        adapter.counter.index==adapter.route_index and
+                        all(len(b)>=15 for b in self.baseline))
+            direct_gain=(paired_gain and cascade and
+                         (paired[3]<2 or (paired[3] in (3,4) and paired[4])) and
                          adapter.counter.index==adapter.route_index and
                          adapter.counter.last_parity_at is not None and
                          0<=start-adapter.counter.last_parity_at<3 and
                          all(len(b)>=15 for b in self.baseline))
-            if direct_gain:
+            if renew_gain:
+                counters=adapter.periodic_reference(old)
+                if counters is None:
+                    raise ValueError('Forced counter parity changed')
+            elif direct_gain:
                 # Spend a new indexed read against the paired high-water
                 # mark. The endpoint still enforces count and time parity.
                 counters=adapter.read(old)
@@ -1133,7 +1144,8 @@ class Collector:
                 adapter.last_load_end=end
         if (paired_gain and cascade and ready and not missing and not idle and not self.was_low_demand
                 and paired[3]<5 and adapter is self.native_light and not adapter.closed):
-            self.paired_entry=(self.previous,adapter,paired[2],paired[3]+1)
+            second_pair=renew_gain or (paired[3]==3 and direct_gain)
+            self.paired_entry=(self.previous,adapter,paired[2],paired[3]+1,second_pair)
         kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),
                            traffic,raw,delay,ready,quality,replies)
