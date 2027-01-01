@@ -580,6 +580,17 @@ class CommitEdges:
 
 
 @contextmanager
+def gain_checks(reader,collector):
+    # Confirmation gets its own fresh evidence, never the write's scope.
+    if (getattr(collector,'paired_commit',False) is not True or
+            not CommitEdges(reader,collector).warm()):
+        yield
+        return
+    with commit_checks(reader,collector):
+        yield
+
+
+@contextmanager
 def commit_checks(reader,collector):
     strict=reader.verify_online
     if strict is not sqm.verify_online:

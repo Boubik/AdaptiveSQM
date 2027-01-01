@@ -736,7 +736,7 @@ class Collector:
                     self.check_route()
             elif self.compact_poll:
                 # Bounded forced observations after a paired commit. Every
-                # sample retains its independent CLI exit. The third always
+                # sample retains its independent CLI exit. From the third onward each
                 # requires a CLI counter and probes as well.
                 paired_gain=(force_full and paired is not None and paired[0] is self.previous
                     and adapter is not None and paired[1] is adapter and previous_bracketed
@@ -744,8 +744,8 @@ class Collector:
                     and .5<=start-old_at<=2 and not self.native_tail and not adapter.closed
                     and not adapter.force_parity and not adapter.validate and adapter.native_address
                     and adapter.bounded_routes() is True and adapter.anchored_shaper()
-                    and adapter.window.left>=2 and 0<=start-adapter.window.checked_at<(5 if cascade else 3)
-                    and (not cascade or (paired[3]<3 and 0<=start-paired[2]<4))
+                    and adapter.window.left>=2 and 0<=start-adapter.window.checked_at<(8 if cascade else 3)
+                    and (not cascade or (paired[3]<6 and 0<=start-paired[2]<7))
                     and adapter.route_reference is not None and 0<=start-adapter.route_reference<18
                     and adapter.route_matches>=3 and adapter.echo is not None and adapter.ip is not None
                     and adapter.local==adapter.ip and adapter.recovery is not None and adapter.recovery.stage is None)
@@ -1132,7 +1132,7 @@ class Collector:
                 adapter.load_streak=carry
                 adapter.last_load_end=end
         if (paired_gain and cascade and ready and not missing and not idle and not self.was_low_demand
-                and paired[3]<2 and adapter is self.native_light and not adapter.closed):
+                and paired[3]<5 and adapter is self.native_light and not adapter.closed):
             self.paired_entry=(self.previous,adapter,paired[2],paired[3]+1)
         kind=(IdleObservation if idle else LowDemandObservation) if light else Evidence
         return Measurement(kind(self.identity,self.route,rates,at,True),

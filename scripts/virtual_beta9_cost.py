@@ -15,7 +15,7 @@ from test_inventory import QUEUES,SCHED
 import native_counter_source as native
 
 
-def transaction(age=5,paired=True,spawn=False,fault=None,compact=False,refresh=False):
+def transaction(age=5,paired=True,spawn=False,fault=None,compact=False,refresh=False,exercise=None):
     f=Proof()
     setup=f.setUp
     def configure():
@@ -59,6 +59,12 @@ def transaction(age=5,paired=True,spawn=False,fault=None,compact=False,refresh=F
         if fault:
             fault(f)
     f.setUp=configure
+    if exercise is not None:
+        try:
+            f.setUp()
+            return exercise(f)
+        finally:
+            f.doCleanups()
     with patch.object(c,'Proof',return_value=f):
         calls,cpu=c.transaction(True,spawn=spawn)
     return dict(calls=calls,total=sum(calls.values()),cpu_ms=round(cpu*1000,3),

@@ -56,8 +56,9 @@ class Fifteen(unittest.TestCase):
     def test_burst(self):
         self.assertEqual(cost.burst(True),dict(ipfw=12,route=12,ifconfig=4,ping=3,netstat=2))
         self.assertEqual(cost.burst(False),dict(ipfw=18,route=18,ifconfig=6,ping=9,netstat=4))
-        # Fourth observation must be fully strict again.
-        a,b=cost.burst(True),cost.burst(True,4)
+        # Seventh observation must be fully strict again.
+        a,b=cost.burst(True,6),cost.burst(True,7)
+        self.assertEqual(a,dict(ipfw=21,route=21,ifconfig=7,ping=12,netstat=5))
         self.assertEqual({k:b[k]-a[k] for k in a},dict(ipfw=6,route=6,ifconfig=2,ping=3,netstat=1))
 
     def test_lost_replies(self):
@@ -77,7 +78,7 @@ class Fifteen(unittest.TestCase):
     def test_expired_pair(self):
         def inject(i,a,link,c,v):
             if i==1:
-                a.window.checked_at-=6
+                a.window.checked_at-=9
         row=cost.burst(True,inject=inject)
         self.assertEqual((row['ipfw'],row['route'],row['ping']),(18,18,6))
 
@@ -138,3 +139,59 @@ class Fifteen(unittest.TestCase):
             self.assertEqual(a.route_reference,10-age)
             self.assertEqual(a.window.anchor[0][1],(200.,41.))
             self.assertIsNone(a.proof_stamp)
+
+class Confirmation(unittest.TestCase):
+    def confirm(self,enabled,inject=None):
+        def run(f):
+            c=sim.c
+            sqm=sim.sqm
+            now=[10.]
+            clock=lambda:now[0]
+            f.collector.paired_return=enabled
+            f.adapter.address_at=9
+            f.adapter.address_count=0
+            reader=c.broker_evidence.Reader(lambda:'a'*64,sqm.snapshot,sqm.route_identity,sqm.verify_online,clock=clock)
+            first=reader.collect()
+            policy=c.Policy('c'*64,first.identity,first.route,first.rates,
+                            (40000,8000),(300000,60000),active=True,clock=clock)
+            with c.tempfile.TemporaryDirectory() as work:
+                path=c.Path(work)/'journal'
+                sqm.begin_journal(path,first.route,sqm.snapshot())
+                j=sqm.read_recovery(path)
+                j['unconfirmed_increase']=dict(direction=0,before=[198.,41.],after=[200.,41.])
+                sqm.atomic_json(path,j)
+                b=c.native_backend.Backend(policy,reader,path,lambda:None)
+                intent=c.native_backend.Intent('down',(198000,41000),first.rates)
+                b.gain.begin(intent,196.)
+                for _ in range(3):
+                    now[0]+=1
+                    b.observe_gain(reader.collect(),(199.,1.),.5,.5,True,True)
+                f.calls.clear()
+                if inject:
+                    inject(f)
+                try:
+                    with patch.object(sqm,'write_rate',side_effect=AssertionError):
+                        with sim.light.gain_checks(reader,f.collector):
+                            self.assertTrue(b.confirm_gain())
+                except Exception:
+                    self.assertEqual(sqm.read_recovery(path),j)
+                    raise
+                finally:
+                    self.assertFalse(hasattr(reader,'commit_edges'))
+                    self.assertIs(reader.verify_online,sqm.verify_online)
+                self.assertNotIn('unconfirmed_increase',sqm.read_recovery(path))
+                return c.Counter(f.calls)
+        return sim.transaction(5,compact=True,refresh=True,exercise=run)
+
+    def test_confirm(self):
+        old=self.confirm(False)
+        self.assertEqual(old,dict(ipfw=9,route=15,ifconfig=5,ping=3))
+        new=self.confirm(True)
+        self.assertEqual(new,dict(ipfw=6,route=6,ifconfig=2,ping=3))
+        self.assertEqual(self.confirm(True,lambda f:setattr(f.adapter,'force_parity',True)),old)
+
+    def test_gateway_change(self):
+        def change(f):
+            f.adapter.routes.collect_set.return_value=(('pppoe0','192.0.2.99',7),)*3
+        with self.assertRaises((ValueError,sim.sqm.WANInterrupted)):
+            self.confirm(True,change)

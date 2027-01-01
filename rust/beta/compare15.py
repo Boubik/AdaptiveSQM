@@ -19,7 +19,7 @@ import subprocess
 spawn=sys.argv[1]=='spawn'
 rows=[]
 for age in (5,22,32):
-    for n in (1,3,4):
+    for n in (1,3,4,6):
         before=sim.cpu()
         commit=sim.commit(True,age)
         calls=commit['calls']+Counter(sim.burst(True,n))
@@ -47,9 +47,9 @@ def compare(spawn=False):
         for v in (14,15,15,14,15,14,14,15):
             rows=json.loads(subprocess.check_output([*manage.PYTHON,'-c',PROGRAM,'spawn' if spawn else 'plain'],
                             cwd=trees[v],timeout=120))
-            manage.require(len(rows)==9,'Incomplete run')
+            manage.require(len(rows)==12,'Incomplete run')
             runs[v].append(rows)
-        for i in range(9):
+        for i in range(12):
             old,new=[runs[v][0][i] for v in (14,15)]
             manage.require(old['age']==new['age'] and old['polls']==new['polls']
                            and new['total']<old['total'],'Unexpected comparison')

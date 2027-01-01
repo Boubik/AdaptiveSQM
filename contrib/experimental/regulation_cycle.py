@@ -485,8 +485,9 @@ class Cycle:
                     raise ValueError('Required gain rollback not proposed')
                 if row['gain_state']=='confirm':
                     try:
-                        confirmed=self.backend.confirm_gain(
-                            **({'defer_freshness':True} if allow_controller_recovery else {}))
+                        with getattr(self.collector,"gain_checks",nullcontext)():
+                            confirmed=self.backend.confirm_gain(
+                                **({'defer_freshness':True} if allow_controller_recovery else {}))
                     except EvidenceFreshnessExpired as exc:
                         if not allow_controller_recovery or p.closed:
                             raise
