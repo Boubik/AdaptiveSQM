@@ -1,7 +1,7 @@
 # Beta 13 · offline zkouška
 
-Podepsaný kandidát pro FreeBSD 15.1 amd64. Správce nadále obsluhuje
-Betu 12. Příkaz pro živou výměnu není součástí tohoto kroku.
+Podepsaný kandidát pro FreeBSD 15.1 amd64. Pro instalaci použij
+[postup se zálohou a návratem](beta12-to-beta13-cs.md).
 
 ## Ověření
 
@@ -16,7 +16,7 @@ cd /root/AdaptiveSQM
 ./beta.sh status
 ```
 
-Očekávej 40 testů, izolovaný worker, virtuální zápisy a zkoušku
+Očekávej 8 testů migrace a 40 testů balíčku, izolovaný worker, virtuální zápisy a zkoušku
 12 → 13 → 12 → 13 v dočasné instalaci. Požaduj závěrečné offline=true,
 manual_start_guard=true a smoke=true. Kratší selftest13 vynechá FreeBSD
 a vrátí smoke=false. Před testem a po něm ověř stejnou instalovanou

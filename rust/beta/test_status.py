@@ -19,6 +19,7 @@ def check():
         ten=manage.load_tenth(root)
         eleven=manage.load_eleventh(root)
         twelve=manage.load_twelfth(root)
+        thirteen=manage.load_thirteenth(root)
         f=pub.PublicationTests()
         try:
             f.setUp()
@@ -51,11 +52,13 @@ def check():
             f.assertTrue(manage.signed_health(ten,f.state)['ready'])
             f.assertTrue(manage.signed_health(eleven,f.state)['ready'])
             f.assertTrue(manage.signed_health(twelve,f.state)['ready'])
+            f.assertTrue(manage.signed_health(thirteen,f.state)['ready'])
             (f.state/'heartbeat').unlink()
             f.assertFalse(manage.signed_health(nine,f.state)['ready'])
             f.assertFalse(manage.signed_health(ten,f.state)['ready'])
             f.assertFalse(manage.signed_health(eleven,f.state)['ready'])
             f.assertFalse(manage.signed_health(twelve,f.state)['ready'])
+            f.assertFalse(manage.signed_health(thirteen,f.state)['ready'])
         finally:
             f.doCleanups()
 

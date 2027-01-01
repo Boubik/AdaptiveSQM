@@ -57,5 +57,5 @@ The active Beta 10 installation and RC40 backup are outside this rehearsal.
 
 [Beta 12](../../../docs/beta12-recovery-cs.md) checks the broker rate epoch before native opening reads. Use plan12, test12 and a verified stopped backup before beta12.
 
-[Beta 13](../../../docs/beta13-lab-cs.md) is offline only. Use selftest13
-for signed simulations or test13 on FreeBSD for the disposable round trip.
+[Beta 13](../../../docs/beta13-lab-cs.md) supports the [stopped 12 ↔ 13 switch](../../../docs/beta12-to-beta13-cs.md).
+Use plan13, test13 and a verified stopped backup. Resolve pending recovery first.

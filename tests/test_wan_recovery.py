@@ -118,6 +118,32 @@ class WanRecoveryTests(unittest.TestCase):
             write.assert_not_called()
         self.assertNotIn('unconfirmed_increase',sqm.read_json(self.path))
 
+    def test_manual_restore_after_uncertain_readback(self):
+        journal=sqm.read_json(self.path)
+        journal['allowed']=[list(AFTER[1]),list(BEFORE[1])]
+        journal['initial']=[180.,35.]
+        for live in (BEFORE,AFTER):
+            sqm.atomic_json(self.path,journal)
+            def write(state,index,value):
+                rates=list(state[1])
+                rates[index]=value
+                return state[0],tuple(rates),state[2]
+            with patch.object(sqm,'route_identity',return_value='old'), \
+                    patch.object(sqm,'snapshot',return_value=live), \
+                    patch.object(sqm,'ping',return_value=8), \
+                    patch.object(sqm,'write_rate',side_effect=write) as writes:
+                self.assertEqual(sqm.restore_journal(self.path),(180.,35.))
+                self.assertEqual(writes.call_count,2)
+                self.assertFalse(self.path.exists())
+        sqm.atomic_json(self.path,journal)
+        with patch.object(sqm,'route_identity',return_value='old'), \
+                patch.object(sqm,'snapshot',return_value=(BEFORE[0],(201.,41.),BEFORE[2])), \
+                patch.object(sqm,'write_rate') as writes:
+            with self.assertRaisesRegex(RuntimeError,'external bandwidth change'):
+                sqm.restore_journal(self.path)
+            writes.assert_not_called()
+            self.assertEqual(sqm.read_json(self.path),journal)
+
     def test_manual_restore_requires_fresh_quorum(self):
         original=self.path.read_bytes()
         with patch.object(sqm,'route_identity',return_value='old'),patch.object(sqm,'snapshot',return_value=AFTER),patch.object(sqm,'ping',return_value=None),patch.object(sqm,'write_rate') as write:
