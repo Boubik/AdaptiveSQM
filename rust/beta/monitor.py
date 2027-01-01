@@ -138,7 +138,12 @@ def interval_costs(row,native):
     if (type(total_cpu) in (float,int) and total_cpu>=0 and type(samples) is int and samples>0
             and type(duration) in (int,float) and duration>0):
         per_sample=round(total_cpu*duration*10/samples,3)
-    return dict(ipfw_route_child_cpu_pct=grouped,broker_with_children_ms_per_sample=per_sample,
+    total_rate=round(sum(counts[k] for k in rates)*60/duration,3) if rates else None
+    own=row.get('broker_process_cpu_pct')
+    own_ms=(round(own*duration*10/samples,3) if per_sample is not None and
+            type(own) in (float,int) and own>=0 else None)
+    return dict(cli_total_per_minute=total_rate,broker_process_ms_per_sample=own_ms,
+                ipfw_route_child_cpu_pct=grouped,broker_with_children_ms_per_sample=per_sample,
                 ipfw_route_per_minute=combined,cli_per_minute=rates,commit_commands_per_sample_write=per_write,
                 inner_checks=proof,broker_thread_cpu_pct=operations,commands_by_phase=phases,
                 child_group_cpu_pct=children,cli_wall_seconds=row.get('native_command_wall_seconds'),

@@ -171,13 +171,14 @@ class Fifteen(unittest.TestCase):
             self.assertIsNone(a.proof_stamp)
 
 class Confirmation(unittest.TestCase):
-    def confirm(self,enabled,inject=None):
+    def confirm(self,enabled,inject=None,*,dispatch=False,traffic=199.):
         def run(f):
             c=sim.c
             sqm=sim.sqm
             now=[10.]
             clock=lambda:now[0]
             f.collector.paired_return=enabled
+            f.collector.dispatch_pair=dispatch
             f.adapter.address_at=9
             f.adapter.address_count=0
             reader=c.broker_evidence.Reader(lambda:'a'*64,sqm.snapshot,sqm.route_identity,sqm.verify_online,clock=clock)
@@ -195,7 +196,11 @@ class Confirmation(unittest.TestCase):
                 b.gain.begin(intent,196.)
                 for _ in range(3):
                     now[0]+=1
-                    b.observe_gain(reader.collect(),(199.,1.),.5,.5,True,True)
+                    b.observe_gain(reader.collect(),(traffic,1.),.5,.5,True,True)
+                if traffic==196.:
+                    self.assertFalse(b.confirm_gain())
+                    self.assertEqual(sqm.read_recovery(path),j)
+                    return b.gain.probe_state()
                 f.calls.clear()
                 if inject:
                     inject(f)

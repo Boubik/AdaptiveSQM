@@ -413,11 +413,34 @@ class CommitEdges:
                 a.address_at is not None and 0<=a.counter.clock()-a.address_at<18 and
                 a.address_count<55 and a.bounded_routes() is True)
 
+    dispatching=False
+    opening=None
+
+    def paired_dispatch(self):
+        return (self.dispatching and getattr(self.collector,'dispatch_pair',False) is True
+                and self.warm() and self.local is None
+                and self.reader.snapshot is getattr(self.reader,'commit_snapshot',None))
+
+    def exit_snapshot(self):
+        # Only the middle proof, between durable prepare and write_rate.
+        # The authorization, writer (both sides), and final receipt retain
+        # independent CLI listings. Reserve reads for dispatch and receipt.
+        opening,self.opening=self.opening,None
+        if (opening is not None and self.paired_dispatch() and
+                self.adapter.window.left>=3 and self.observation is not None):
+            fresh=self._compare(opening)
+            if fresh is not None:
+                return fresh
+        return self.reader.snapshot()
+
     def returned_route(self,live,expected):
-        # Only after write_rate has independently checked both CLI listings.
-        # The next evidence still ends with complete independent CLI checks.
         if not self.warm():
             return False
+        self.check_paths(expected)
+        self.returned=live
+        return True
+
+    def check_paths(self,expected):
         a=self.adapter
         if a.route!=expected:
             raise sqm.WANInterrupted('Unexpected return path','route_changed')
@@ -425,8 +448,6 @@ class CommitEdges:
         rows=cli_addresses(observation)
         addresses=re.findall(r'(?m)^\s*inet\s+([^\n]+)',observation)
         _native_edge(self.collector,a,a.interface,a.hosts,a.route_index,rows,addresses,expected)
-        self.returned=live
-        return True
 
     def scope(self):
         a=self.adapter
@@ -448,7 +469,7 @@ class CommitEdges:
     def begin(self):
         # The exit still obtains the complete independent CLI route triplet.
         # Only the entry may use a fresh native set and one CLI address read.
-        self.live=self.observation=None
+        self.live=self.observation=self.opening=None
         a=self.adapter
         if (self.cancelled or self.collector.native_light is not a or
                 self.reader.route is not sqm.route_identity):
@@ -516,6 +537,8 @@ class CommitEdges:
                 type(self.adapter.window) is not RuleWindow or self.adapter.window.left<2):
             return self.reader.snapshot()
         fresh=self._compare(anchor)
+        if self.dispatching:
+            self.opening=fresh
         return self.reader.snapshot() if fresh is None else fresh
 
     def finish(self,live):
@@ -653,7 +676,7 @@ def _proof_gate(a,renewable):
 
 
 def _inner_quorum(collector,expected,stats,edges):
-    """Inside a fresh route bracket with independent snapshots and full CLI exit.
+    """Inside a fresh route bracket with independent reads and a CLI route exit.
 
     Never use a previous observation as evidence. Require a fresh CLI IPv4
     listing and two complete native path sets. A failed inner check cannot

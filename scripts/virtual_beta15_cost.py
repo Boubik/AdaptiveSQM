@@ -7,9 +7,10 @@ from virtual_beta7_cost import bracket
 from virtual_beta13_cost import cpu
 
 
-def commit(enabled,age=5,inject=None):
+def commit(enabled,age=5,inject=None,*,dispatch=False):
     def config(f):
         f.collector.paired_return=enabled
+        f.collector.dispatch_pair=dispatch
         a=f.adapter
         a.address_at=9
         a.address_count=0

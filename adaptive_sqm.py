@@ -388,7 +388,7 @@ def _verify_snapshot_text(rules,queues,sched,queue_stats,persistent_reader):
 
 def _bound_snapshot(live,verified,selected,persistent_reader):
     persistent=(read_persistent if persistent_reader is None else persistent_reader)()
-    plan=setup_plan(persistent,live,selected)
+    plan=setup_plan(persistent,live,selected,_preview=False)
     verify_binding(BINDING,plan)
     if verified is None:
         raise ValueError('Missing verified live shaper snapshot')
@@ -1056,17 +1056,18 @@ def runtime_shaper_scope_tree(root,binding):
     return digest,persistent
 
 
-def setup_plan(persistent, live, selected=None):
+def setup_plan(persistent, live, selected=None, *, _preview=True):
     """Preview only. No ownership, writes, service changes or guessed rates."""
     result=dict(schema=1,version=VERSION,state='review_required',ready=False,
                 interface=live.get('interface'),persistent_counts={k:len(persistent[k]) for k in ('pipes','queues','rules')},
                 bindings=[],proposed_action='none')
     # Provide the GUI with selectable persistent rule UUIDs only; these
     # suggestions are not a compatibility verdict or an ownership claim.
-    result['candidates']=[dict(rule_uuid=r['uuid'],direction=r['direction'],
-        logical_interface=r['interface'],description=r['description'])
-        for r in persistent['rules'] if r['enabled'] and r['direction'] in ('in','out')]
-    if selected:
+    if _preview:
+        result['candidates']=[dict(rule_uuid=r['uuid'],direction=r['direction'],
+            logical_interface=r['interface'],description=r['description'])
+            for r in persistent['rules'] if r['enabled'] and r['direction'] in ('in','out')]
+    if _preview and selected:
         result['selection']={'down_rule_uuid':selected[0],'up_rule_uuid':selected[1]}
     if not any(result['persistent_counts'].values()):
         if not selected and live.get('state')=='setup_required' and not persistent['external_target_references']:
@@ -1083,6 +1084,7 @@ def setup_plan(persistent, live, selected=None):
     pipes={p['uuid']:p for p in persistent['pipes']}
     queues={q['uuid']:q for q in persistent['queues']}
     rules={r['uuid']:r for r in persistent['rules']}
+    external=set(persistent['external_target_references'])
     used=set()
     bindings=[]
     def reject(message):
@@ -1122,7 +1124,7 @@ def setup_plan(persistent, live, selected=None):
         # Conservative: even disabled additional references block adoption.
         if sum(q['pipe']==pipe['uuid'] for q in queues.values())!=1 or sum(r['target'] in (queue['uuid'],pipe['uuid']) for r in rules.values())!=1:
             return reject('Persistent pipe or queue has additional references')
-        if {queue['uuid'],pipe['uuid']} & set(persistent['external_target_references']):
+        if {queue['uuid'],pipe['uuid']} & external:
             return reject('Shaper is referenced outside TrafficShaper model')
         used.update((rule['uuid'],queue['uuid'],pipe['uuid']))
         bindings.append(dict(direction=direction,rule_uuid=rule['uuid'],queue_uuid=queue['uuid'],pipe_uuid=pipe['uuid'],
@@ -1870,13 +1872,22 @@ def binding_from_plan(plan):
     if not plan.get('ready') or len(plan.get('bindings',[]))!=2:
         raise ValueError('Binding refused: '+plan.get('reason','unverified selection'))
     obj={'schema':1,'pairs':[]}
+    first,second=plan['bindings']
+    if first['direction']==second['direction']:
+        raise ValueError('Ambiguous binding direction')
     for direction in NAMES:
-        rows=[b for b in plan['bindings'] if b['direction']==direction]
-        if len(rows)!=1:
+        b=first if first['direction']==direction else second
+        if b['direction']!=direction:
             raise ValueError('Ambiguous binding direction')
-        b=rows[0]
         obj['pairs'].append({k:b[k] for k in ('direction','rule_uuid','queue_uuid','pipe_uuid','logical_interface')})
     return validate_binding(obj)
+
+
+# Bound the cache to grammar checks of short immutable strings. Always
+# re-check direction, uniqueness and the complete live/persistent relation.
+@lru_cache(maxsize=24)
+def _uuid_syntax(text):
+    return UUID_RE.fullmatch(text) is not None and text==text.lower()
 
 
 def validate_binding(obj):
@@ -1887,7 +1898,7 @@ def validate_binding(obj):
         if not isinstance(b,dict) or set(b)!= {'direction','rule_uuid','queue_uuid','pipe_uuid','logical_interface'} or b['direction']!=direction:
             raise ValueError('Invalid saved binding pair')
         for key in ('rule_uuid','queue_uuid','pipe_uuid'):
-            if not isinstance(b[key],str) or not UUID_RE.fullmatch(b[key]) or b[key]!=b[key].lower():
+            if type(b[key]) is not str or len(b[key])!=36 or not _uuid_syntax(b[key]):
                 raise ValueError('Invalid saved UUID')
             uuids.append(b[key])
         if not isinstance(b['logical_interface'],str) or not re.fullmatch(r'[A-Za-z0-9_]{1,32}',b['logical_interface']):
@@ -3325,6 +3336,12 @@ _NATIVE_VALUES=tuple(itemgetter(*keys) for keys in _NATIVE_LAYOUTS)
 
 
 def pack_native_light(value):
+    # Common broker layout. itemgetter fails closed on any missing field.
+    if len(value)==len(_NATIVE_LAYOUTS[-1]):
+        try:
+            return {'native_v1':[len(_NATIVE_LAYOUTS)-1,*_NATIVE_VALUES[-1](value)]}
+        except KeyError:
+            return value.copy()
     layout=int('long_rule_checks' in value)+2*int('light_shared_sets' in value)
     layout+=4*int('proof_calls' in value)+4*int('proof_renewed' in value)+4*int('entry_native' in value)
     if len(value)==len(_NATIVE_LAYOUTS[layout]):

@@ -73,7 +73,7 @@ class Reader:
         # The trusted verifier raises on missing quorum/changed route.
         # No client-supplied readiness flags are consulted.
         self.verify_online(route)
-        live = self.snapshot()
+        live = self.snapshot() if edges is None else edges.exit_snapshot()
         after = snapshot_fields(live)
         if before != after:
             raise ValueError('Shaper changed during evidence collection')

@@ -1792,6 +1792,7 @@ def run(config,supervisor_fd,parent_pid,*,stopping,publish,progress,selection_ch
                                     collector.adaptive_prime=True
                                     collector.paired_gain=True
                                     collector.paired_return=True
+                                    collector.dispatch_pair=True
                                     collector.gain_checks=lambda c=collector: native_light.gain_checks(reader,c)
                             else:
                                 collector.native_light=fresh_light()

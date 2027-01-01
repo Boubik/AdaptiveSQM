@@ -129,7 +129,9 @@ class Backend:
             if not self.gain.confirmed(intent):
                 return False
             evidence=self.evidence()
-            live=self.snapshot(intent.desired)
+            edges=getattr(self.reader,'commit_edges',None)
+            paired=edges is not None and getattr(edges.collector,'dispatch_pair',False) is True and edges.warm()
+            live=self.snapshot(intent.desired,supplemental=paired)
             j=self.journal(live)
             i=DIRECTIONS.index(intent.direction)
             marker=dict(direction=i,before=[v/1000 for v in intent.previous],
@@ -343,9 +345,22 @@ class Backend:
         # Fresh independently collected evidence after durable preparation,
         # plus original authorization age. The real write_rate rechecks the
         # full native snapshot immediately before its fixed IPFW command.
-        evidence=self.evidence()
-        live=self.snapshot(intent.previous,supplemental=True)
-        self.ops.checked_route(p.route)
+        edges=getattr(self.reader,'commit_edges',None) if self.ops is sqm else None
+        if edges is not None:
+            edges.dispatching=True
+        try:
+            evidence=self.evidence()
+            live=self.snapshot(intent.previous,supplemental=True)
+            # A full CLI triplet closed evidence. Read all paths again,
+            # including address and index, after the supplemental check.
+            if edges is not None and edges.paired_dispatch():
+                edges.check_paths(p.route)
+            else:
+                self.ops.checked_route(p.route)
+        finally:
+            if edges is not None:
+                edges.dispatching=False
+                edges.opening=None
         self.guard()
         p.verify(self.authorized,intent.previous,p.clock())
         p.verify(evidence,intent.previous,p.clock())
